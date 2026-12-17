@@ -878,6 +878,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             sleeve_allocations = sleeve_ledger.register_cash_receivable(
                                 event_id, receivable_amount,
                                 entitlement.get("sleeve_quantities", {}),
+                                event.cash_pay_date.date(),
                             )
                             if abs(sum(sleeve_allocations.values()) - receivable_amount) > 0.01:
                                 raise BacktestError(

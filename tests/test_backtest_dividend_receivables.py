@@ -72,9 +72,7 @@ def test_multi_strategy_receivables_reconcile_and_settle_by_record_date_weights(
     ledger = StrategySleeveLedger(
         initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
     )
-    allocations = ledger.register_cash_receivable(
-        "div-001", 100, {"alpha": 60, "beta": 40}
-    )
+    allocations = ledger.register_cash_receivable("div-001", 100, {"alpha": 60, "beta": 40}, date(2026, 12, 18))
     assert allocations == pytest.approx({"alpha": 60, "beta": 40})
     assert ledger.total_dividend_receivables() == pytest.approx(100)
 
@@ -93,9 +91,7 @@ def test_multi_strategy_checkpoint_preserves_unpaid_receivables():
     ledger = StrategySleeveLedger(
         initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
     )
-    ledger.register_cash_receivable(
-        "div-001", 100, {"alpha": 60, "beta": 40}
-    )
+    ledger.register_cash_receivable("div-001", 100, {"alpha": 60, "beta": 40}, date(2026, 12, 18))
 
     restored = StrategySleeveLedger()
     restored.restore_state(ledger.export_state())
@@ -130,9 +126,7 @@ def test_sleeve_receivable_invalid_settlement_date_does_not_consume_receivable()
     ledger = StrategySleeveLedger(
         initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
     )
-    ledger.register_cash_receivable(
-        "div-date", 100, {"alpha": 60, "beta": 40}
-    )
+    ledger.register_cash_receivable("div-date", 100, {"alpha": 60, "beta": 40}, date(2026, 12, 18))
 
     with pytest.raises(ValueError, match="纯日期"):
         ledger.settle_cash_receivable(
@@ -176,14 +170,14 @@ def test_checkpoint_reconciliation_checks_dividend_receivables():
     ledger = StrategySleeveLedger(
         initial_cash=1000, strategy_weights={"alpha": 1.0}
     )
-    ledger.register_cash_receivable("div-001", 45, {"alpha": 100})
+    ledger.register_cash_receivable("div-001", 45, {"alpha": 100}, date(2026, 12, 18))
 
     _assert_receivables(portfolio, ledger)
 
     mismatched = StrategySleeveLedger(
         initial_cash=1000, strategy_weights={"alpha": 1.0}
     )
-    mismatched.register_cash_receivable("div-001", 44, {"alpha": 100})
+    mismatched.register_cash_receivable("div-001", 44, {"alpha": 100}, date(2026, 12, 18))
     with pytest.raises(BacktestError, match="股利应收账本不一致"):
         _assert_receivables(portfolio, mismatched)
 
@@ -201,3 +195,88 @@ def test_strategy_equity_summary_reports_ending_dividend_receivables():
 
     assert summary[0]["final_equity"] == 1000
     assert summary[0]["final_dividend_receivables"] == 100
+
+
+def test_sleeve_receivable_rejects_early_payment_and_preserves_ledger():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
+    )
+    ledger.register_cash_receivable(
+        "div-early", 100, {"alpha": 60, "beta": 40}, date(2026, 12, 20)
+    )
+
+    with pytest.raises(BacktestError, match="尚未到派息日"):
+        ledger.settle_cash_receivable("div-early", date(2026, 12, 19))
+
+    assert ledger.total_dividend_receivables() == pytest.approx(100)
+    assert ledger.dividend_receivables_by_event["div-early"] == pytest.approx(
+        {"alpha": 60, "beta": 40}
+    )
+    assert ledger.cash_by_strategy == pytest.approx({"alpha": 600, "beta": 400})
+
+    assert ledger.settle_cash_receivable(
+        "div-early", date(2026, 12, 20)
+    ) == pytest.approx(100)
+
+
+def test_sleeve_receivable_checkpoint_preserves_pay_date_and_rejects_early_settlement():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    ledger.register_cash_receivable(
+        "div-checkpoint", 50, {"alpha": 100}, date(2026, 12, 22)
+    )
+    restored = StrategySleeveLedger()
+    restored.restore_state(ledger.export_state())
+
+    with pytest.raises(BacktestError, match="尚未到派息日"):
+        restored.settle_cash_receivable(
+            "div-checkpoint", date(2026, 12, 21)
+        )
+    assert restored.total_dividend_receivables() == pytest.approx(50)
+    assert restored.settle_cash_receivable(
+        "div-checkpoint", date(2026, 12, 22)
+    ) == pytest.approx(50)
+
+
+def test_sleeve_checkpoint_rejects_receivable_without_pay_date():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    ledger.register_cash_receivable(
+        "div-legacy", 50, {"alpha": 100}, date(2026, 12, 22)
+    )
+    state = ledger.export_state()
+    state.pop("dividend_receivable_pay_dates")
+
+    with pytest.raises(BacktestError, match="派息日期账本不一致"):
+        StrategySleeveLedger().restore_state(state)
+
+
+
+def test_sleeve_receivable_rejects_invalid_pay_date():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    with pytest.raises(ValueError, match="纯日期"):
+        ledger.register_cash_receivable(
+            "div-invalid-date", 50, {"alpha": 100},
+            datetime(2026, 12, 22),
+        )
+    assert ledger.total_dividend_receivables() == 0
+
+
+def test_checkpoint_reconciliation_checks_dividend_pay_dates():
+    portfolio = Portfolio(1000)
+    portfolio.accrue_cash_dividend(
+        "div-date-match", "sh600000", 100, 0.5, 0.1, date(2026, 12, 18)
+    )
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    ledger.register_cash_receivable(
+        "div-date-match", 45, {"alpha": 100}, date(2026, 12, 19)
+    )
+
+    with pytest.raises(BacktestError, match="派息日期账本不一致"):
+        _assert_receivables(portfolio, ledger)

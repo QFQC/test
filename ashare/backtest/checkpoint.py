@@ -297,6 +297,14 @@ def _assert_receivables(portfolio, ledger, tolerance=0.05):
         raise BacktestError(
             f"检查点股利应收账本不一致：{physical:.6f} != {virtual:.6f}"
         )
+    physical_rows = portfolio.dividend_receivables
+    virtual_rows = ledger.dividend_receivables_by_event
+    if set(physical_rows) != set(virtual_rows):
+        raise BacktestError("检查点股利应收事件账本不一致")
+    for event_id, row in physical_rows.items():
+        expected_pay_date = date.fromisoformat(str(row["pay_date"]))
+        if ledger.dividend_receivable_pay_dates.get(event_id) != expected_pay_date:
+            raise BacktestError("检查点股利应收派息日期账本不一致")
 
 
 def _assert_positions(portfolio, ledger, tolerance=0.05):

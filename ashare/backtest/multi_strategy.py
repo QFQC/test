@@ -198,6 +198,7 @@ class StrategySleeveLedger:
         self.realized: list[dict] = []
         self.cash_by_strategy: dict[str, float] = {}
         self.dividend_receivables_by_event: dict[str, dict[str, float]] = {}
+        self.dividend_receivable_pay_dates: dict[str, date] = {}
         initial = float(initial_cash)
         if not isfinite(initial) or initial < 0:
             raise ValueError("initial_cash 必须是有限非负数")
@@ -518,13 +519,15 @@ class StrategySleeveLedger:
 
     def register_cash_receivable(
         self, event_id: str, amount: float,
-        entitlement_quantities: Mapping[str, int],
+        entitlement_quantities: Mapping[str, int], pay_date: date,
     ) -> dict[str, float]:
         """Allocate an unpaid cash distribution to record-date strategy sleeves."""
         key = str(event_id).strip()
         value = float(amount)
         if not key or key in self.dividend_receivables_by_event:
             raise BacktestError("策略股利应收事件编号不能为空且不得重复")
+        if not isinstance(pay_date, date) or isinstance(pay_date, datetime):
+            raise ValueError("策略股利派息日期必须为纯日期")
         if not isfinite(value) or value < 0:
             raise ValueError("策略股利应收金额必须是有限非负数")
         quantities = {
@@ -544,6 +547,7 @@ class StrategySleeveLedger:
             allocations[name] = part
         if allocations:
             self.dividend_receivables_by_event[key] = allocations
+            self.dividend_receivable_pay_dates[key] = pay_date
         return allocations
 
     def settle_cash_receivable(self, event_id: str, trade_date: date) -> float:
@@ -551,9 +555,16 @@ class StrategySleeveLedger:
         if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
             raise ValueError("策略股利结算日期必须为纯日期")
         key = str(event_id).strip()
-        allocations = self.dividend_receivables_by_event.pop(key, None)
+        allocations = self.dividend_receivables_by_event.get(key)
         if allocations is None:
             raise BacktestError(f"找不到策略股利应收记录：{key}")
+        pay_date = self.dividend_receivable_pay_dates.get(key)
+        if not isinstance(pay_date, date) or isinstance(pay_date, datetime):
+            raise BacktestError(f"策略股利应收记录缺少有效派息日期：{key}")
+        if trade_date < pay_date:
+            raise BacktestError(f"策略股利尚未到派息日：{key}")
+        self.dividend_receivables_by_event.pop(key)
+        self.dividend_receivable_pay_dates.pop(key)
         total = 0.0
         for name, amount in sorted(allocations.items()):
             value = float(amount)
@@ -796,6 +807,10 @@ class StrategySleeveLedger:
                 event_id: dict(sorted(allocations.items()))
                 for event_id, allocations in sorted(self.dividend_receivables_by_event.items())
             },
+            "dividend_receivable_pay_dates": {
+                event_id: pay_date.isoformat()
+                for event_id, pay_date in sorted(self.dividend_receivable_pay_dates.items())
+            },
         }
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
@@ -863,10 +878,26 @@ class StrategySleeveLedger:
                     raise BacktestError("策略股利应收分配包含无效策略或金额")
                 clean[strategy] = value
             receivables[key] = clean
+        raw_pay_dates = state.get("dividend_receivable_pay_dates", {})
+        if not isinstance(raw_pay_dates, Mapping):
+            raise BacktestError("策略股利应收派息日期快照格式无效")
+        pay_dates = {}
+        for event_id, raw_date in raw_pay_dates.items():
+            key = str(event_id).strip()
+            try:
+                parsed = date.fromisoformat(str(raw_date))
+            except (TypeError, ValueError) as exc:
+                raise BacktestError("策略股利应收派息日期无效") from exc
+            if not key or key in pay_dates:
+                raise BacktestError("策略股利应收派息日期事件编号无效或重复")
+            pay_dates[key] = parsed
+        if set(pay_dates) != set(receivables):
+            raise BacktestError("策略股利应收与派息日期账本不一致")
         self.cash_by_strategy = cash
         self._positions = positions
         self.realized = realized
         self.dividend_receivables_by_event = receivables
+        self.dividend_receivable_pay_dates = pay_dates
 
     def cash_snapshot(self) -> dict[str, float]:
         return dict(sorted(self.cash_by_strategy.items()))
