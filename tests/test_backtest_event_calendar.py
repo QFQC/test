@@ -26,6 +26,28 @@ def test_event_calendar_accepts_events_on_exchange_sessions():
     )
 
 
+def test_event_calendar_rejects_non_session_corporate_action_date():
+    actions = pd.DataFrame([{
+        "code": "sh600000",
+        "event_id": "dividend-001",
+        "record_date": pd.Timestamp("2026-12-14"),
+        "cash_pay_date": pd.Timestamp("2026-12-13"),
+        "share_credit_date": pd.NaT,
+        "share_ex_date": pd.NaT,
+        "rights_pay_date": pd.NaT,
+        "rights_credit_date": pd.NaT,
+        "split_effective_date": pd.NaT,
+    }])
+
+    with pytest.raises(BacktestError, match="cash_pay_date"):
+        validate_event_calendar_dates(
+            [date(2026, 12, 14), date(2026, 12, 15)],
+            date(2026, 12, 14),
+            date(2026, 12, 15),
+            corporate_actions=actions,
+        )
+
+
 def test_event_calendar_rejects_non_session_delisting_settlement():
     settlements = pd.DataFrame([{
         "code": "sh600000",
