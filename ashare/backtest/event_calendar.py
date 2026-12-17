@@ -28,6 +28,7 @@ def validate_event_calendar_dates(
             corporate_actions,
             (
                 "record_date",
+                "cash_ex_date",
                 "cash_pay_date",
                 "share_credit_date",
                 "share_ex_date",
