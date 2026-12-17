@@ -33,7 +33,7 @@ The published port is bound to loopback only. A sample Nginx TLS reverse-proxy c
 
 ## SQLite backup and restore
 
-Create an online backup while the service is running:
+Create an online backup while the service is running. The command publishes the verified SQLite file together with an adjacent `.sha256` manifest; both are generated atomically, and the restore command verifies the checksum when the manifest is present:
 
 ```powershell
 docker compose exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
@@ -41,7 +41,7 @@ docker compose exec stock1 python database_admin.py backup --database data/ashar
 
 When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
 
-For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. If an adjacent `.sha256` manifest exists, the restore utility verifies its filename and SHA-256 before checking SQLite integrity. The host-mounted export directory is available read-only at `/external-backups` inside the one-off container:
+For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility verifies an adjacent `.sha256` manifest's filename and SHA-256 before checking SQLite integrity. It refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only at `/external-backups` inside the one-off container:
 
 ```powershell
 docker compose stop stock1
