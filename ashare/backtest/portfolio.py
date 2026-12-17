@@ -13,12 +13,13 @@ class Portfolio:
         pos = self.positions.setdefault(fill.code, Position(code=fill.code))
         was_flat = pos.quantity == 0
         total_cost = fill.gross_amount + fill.commission + fill.transfer_fee
-        new_qty = pos.quantity + fill.quantity
+        old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
+        new_economic_quantity = old_economic_quantity + fill.quantity
         pos.average_cost = (
-            (pos.average_cost * pos.quantity + total_cost) / new_qty
-            if new_qty else 0.0
+            (pos.average_cost * old_economic_quantity + total_cost) / new_economic_quantity
+            if new_economic_quantity else 0.0
         )
-        pos.quantity = new_qty
+        pos.quantity += fill.quantity
         if was_flat or pos.buy_date is None:
             pos.buy_date = fill.trade_date
         pos.last_price = fill.price
@@ -47,8 +48,10 @@ class Portfolio:
         pos.quantity -= fill.quantity
         pos.sellable_quantity -= fill.quantity
         self.cash += fill.net_cash_change
-        if pos.quantity == 0:
+        if pos.quantity == 0 and pos.pending_bonus_quantity == 0:
             self.positions.pop(fill.code, None)
+        else:
+            pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
 
     def roll_trade_day(self):
         for pos in self.positions.values():
@@ -71,7 +74,7 @@ class Portfolio:
                     pos.valuation_status = status
                 else:
                     pos.valuation_status = "stale"
-            pos.market_value = pos.quantity * pos.last_price
+            pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
             market_value += pos.market_value
         return {
             "cash": self.cash,
@@ -125,12 +128,14 @@ class Portfolio:
                 raise ValueError("Portfolio 持仓记录格式无效")
             code = str(row.get("code", "")).strip()
             qty, sellable = row.get("quantity"), row.get("sellable_quantity")
+            pending_bonus = row.get("pending_bonus_quantity", 0)
             cost = float(row.get("average_cost"))
             last = float(row.get("last_price"))
             market_value = float(row.get("market_value"))
             if (not code or code in restored or isinstance(qty, bool) or not isinstance(qty, int)
                     or isinstance(sellable, bool) or not isinstance(sellable, int)
-                    or qty <= 0 or sellable < 0 or sellable > qty
+                    or isinstance(pending_bonus, bool) or not isinstance(pending_bonus, int)
+                    or qty <= 0 or sellable < 0 or sellable > qty or pending_bonus < 0
                     or any(not isfinite(x) or x < 0 for x in (cost, last, market_value))):
                 raise ValueError("Portfolio 快照持仓数量/价格/成本无效")
             buy_date = date.fromisoformat(row["buy_date"]) if row.get("buy_date") else None
@@ -138,6 +143,7 @@ class Portfolio:
             restored[code] = Position(
                 code=code, quantity=qty, sellable_quantity=sellable,
                 average_cost=cost, last_price=last, market_value=market_value,
+                pending_bonus_quantity=pending_bonus,
                 buy_date=buy_date, last_price_date=price_date,
                 stale_sessions=int(row.get("stale_sessions", 0)),
                 valuation_status=str(row.get("valuation_status", "fresh")),
@@ -156,26 +162,46 @@ class Portfolio:
         self.cash += amount
         return amount
 
-    def apply_bonus_shares(self, code: str, eligible_quantity: int, share_ratio: float, trade_date):
+    def apply_bonus_shares(self, code: str, eligible_quantity: int, share_ratio: float,
+                           trade_date, *, sellable: bool = True):
+        """Apply the economic share entitlement; pending shares stay non-sellable until credit."""
         if eligible_quantity <= 0 or share_ratio <= 0:
             return 0
         pos = self.positions.get(code)
         if pos is None:
             raise ValueError(
-                f"{code} 公司行为送转股到账时原持仓不存在；拒绝静默丢弃权益"
+                f"{code} 公司行为送转股除权时原持仓不存在；拒绝静默丢弃权益"
             )
         new_shares = int(eligible_quantity * float(share_ratio))
         if new_shares <= 0:
             return 0
-        old_quantity = pos.quantity
-        pos.quantity += new_shares
-        # Preserve aggregate remaining cost basis; bonus shares are sellable on credit date.
-        pos.average_cost = pos.average_cost * old_quantity / pos.quantity
-        pos.sellable_quantity += new_shares
+        old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
+        new_economic_quantity = old_economic_quantity + new_shares
+        pos.average_cost = pos.average_cost * old_economic_quantity / new_economic_quantity
+        if sellable:
+            pos.quantity += new_shares
+            pos.sellable_quantity += new_shares
+        else:
+            pos.pending_bonus_quantity += new_shares
         if pos.last_price > 0:
-            pos.last_price = pos.last_price * old_quantity / pos.quantity
-        pos.market_value = pos.quantity * pos.last_price
+            pos.last_price = pos.last_price * old_economic_quantity / new_economic_quantity
+        pos.market_value = new_economic_quantity * pos.last_price
         return new_shares
+
+    def credit_bonus_shares(self, code: str, quantity: int, trade_date):
+        """Move ex-date economic entitlements into the tradable share balance."""
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+            raise ValueError("送转股到账数量必须是非负整数")
+        if quantity == 0:
+            return 0
+        pos = self.positions.get(code)
+        if pos is None or pos.pending_bonus_quantity < quantity:
+            raise ValueError(f"{code} 待到账送转股数量不足，拒绝重复或越权到账")
+        pos.pending_bonus_quantity -= quantity
+        pos.quantity += quantity
+        pos.sellable_quantity += quantity
+        pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
+        return quantity
 
     def apply_rights_subscription(self, code: str, eligible_quantity: int, rights_ratio: float,
                                    rights_price: float, trade_date):
@@ -195,17 +221,17 @@ class Portfolio:
         if quantity <= 0:
             return 0
         pos = self.positions.setdefault(code, Position(code=code))
-        old_qty = pos.quantity
-        new_qty = old_qty + int(quantity)
-        total_cost = pos.average_cost * old_qty + float(unit_cost) * int(quantity)
-        pos.average_cost = total_cost / new_qty if new_qty else 0.0
-        pos.quantity = new_qty
+        old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
+        new_economic_quantity = old_economic_quantity + int(quantity)
+        total_cost = pos.average_cost * old_economic_quantity + float(unit_cost) * int(quantity)
+        pos.average_cost = total_cost / new_economic_quantity if new_economic_quantity else 0.0
+        pos.quantity += int(quantity)
         pos.sellable_quantity += int(quantity)
         if pos.last_price <= 0:
             pos.last_price = float(unit_cost)
             pos.last_price_date = trade_date
             pos.valuation_status = "corporate_action_estimate"
-        pos.market_value = pos.quantity * pos.last_price
+        pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
         return int(quantity)
 
     def apply_share_ratio_adjustment(self, code: str, ratio: float, trade_date):
@@ -214,19 +240,29 @@ class Portfolio:
         if pos is None or ratio <= 0 or ratio == 1:
             return {"old_quantity": 0, "new_quantity": 0, "fractional_shares": 0.0}
         old_qty = pos.quantity
-        exact_qty = old_qty * float(ratio)
-        new_qty = int(exact_qty)  # fractional entitlement is reported, never silently paid in cash
-        fractional = exact_qty - new_qty
-        old_total_cost = pos.average_cost * old_qty
+        old_pending = pos.pending_bonus_quantity
+        old_economic_quantity = old_qty + old_pending
+        exact_economic_quantity = old_economic_quantity * float(ratio)
+        new_economic_quantity = int(exact_economic_quantity)  # fractional entitlement is reported, never silently paid in cash
+        fractional = exact_economic_quantity - new_economic_quantity
+        old_total_cost = pos.average_cost * old_economic_quantity
+        new_pending = int(old_pending * float(ratio))
+        new_qty = new_economic_quantity - new_pending
         pos.quantity = new_qty
+        pos.pending_bonus_quantity = new_pending
         pos.sellable_quantity = min(new_qty, int(pos.sellable_quantity * float(ratio)))
-        pos.average_cost = old_total_cost / new_qty if new_qty else 0.0
+        pos.average_cost = old_total_cost / new_economic_quantity if new_economic_quantity else 0.0
         if pos.last_price > 0:
             pos.last_price = pos.last_price / float(ratio)
-        pos.market_value = pos.quantity * pos.last_price
-        if new_qty == 0:
+        pos.market_value = new_economic_quantity * pos.last_price
+        if new_economic_quantity == 0:
             self.positions.pop(code, None)
-        return {"old_quantity": old_qty, "new_quantity": new_qty, "fractional_shares": fractional}
+        return {
+            "old_quantity": old_qty, "new_quantity": new_qty,
+            "old_pending_bonus_quantity": old_pending,
+            "new_pending_bonus_quantity": new_pending,
+            "fractional_shares": fractional,
+        }
 
     def apply_delisting_cash_settlement(self, code: str, cash_per_share: float, trade_date):
         pos = self.positions.get(code)
@@ -235,7 +271,7 @@ class Portfolio:
         price = float(cash_per_share)
         if price < 0 or not price < float("inf"):
             raise ValueError("退市结算价必须是有限非负数")
-        quantity = pos.quantity
+        quantity = pos.quantity + pos.pending_bonus_quantity
         proceeds = quantity * price
         cost_basis = quantity * pos.average_cost
         self.cash += proceeds

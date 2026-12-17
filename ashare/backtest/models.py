@@ -202,6 +202,7 @@ class Position:
     last_price_date: Optional[date] = None
     stale_sessions: int = 0
     valuation_status: str = "fresh"
+    pending_bonus_quantity: int = 0
 
 
 @dataclass

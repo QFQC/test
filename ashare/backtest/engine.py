@@ -25,7 +25,8 @@ from ashare.backtest.risk_manager import RiskManager, RiskPolicy
 from ashare.backtest.performance import calculate_performance
 from ashare.backtest.benchmark import compare_benchmark
 from ashare.backtest.market_events import (
-    load_security_status, load_corporate_actions, load_delisting_settlements, status_on_day,
+    load_security_status, load_corporate_actions, load_delisting_settlements,
+    resolve_share_ex_date, status_on_day,
 )
 from ashare.backtest.historical_rules import (
     load_historical_price_limits, load_historical_limit_rules,
@@ -631,6 +632,17 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         portfolio.roll_trade_day()
         if sleeve_ledger is not None:
             sleeve_ledger.roll_trade_day()
+            # A sleeve roll would otherwise unlock ex-date bonus entitlements;
+            # reconcile its tradable quantity to the physical account's T+1 balance.
+            for held_code, held_position in portfolio.positions.items():
+                if held_position.pending_bonus_quantity > 0:
+                    economic_quantity = held_position.quantity + held_position.pending_bonus_quantity
+                    sleeve_ledger.reconcile_position(
+                        held_code, economic_quantity,
+                        held_position.average_cost * economic_quantity,
+                        day, "bonus_shares_pending",
+                        sellable_quantity=held_position.sellable_quantity,
+                    )
         # Apply explicitly documented share-only code changes before matching.
         if security_reorganizations is not None:
             due_reorganizations = security_reorganizations[
@@ -650,7 +662,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             continue
                         future_dates = [
                             action.cash_pay_date, action.share_credit_date,
-                            action.rights_pay_date, action.rights_credit_date,
+                            action.share_ex_date, action.rights_pay_date, action.rights_credit_date,
                             action.split_effective_date,
                         ]
                         if any(pd.notna(d) and d.date() >= day for d in future_dates):
@@ -719,6 +731,39 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     continue
                 cash_date = event.cash_pay_date.date() if pd.notna(event.cash_pay_date) else None
                 share_date = event.share_credit_date.date() if pd.notna(event.share_credit_date) else None
+                share_ex_date = resolve_share_ex_date(event, calendar)
+                if (share_ex_date == day and float(event.share_ratio) > 0
+                        and not entitlement.get("shares_ex_adjusted", False)):
+                    before_position = portfolio.positions.get(code)
+                    before_economic_quantity = (
+                        before_position.quantity + before_position.pending_bonus_quantity
+                        if before_position is not None else 0
+                    )
+                    shares = portfolio.apply_bonus_shares(
+                        code, entitlement["quantity"], float(event.share_ratio),
+                        day, sellable=False,
+                    )
+                    if shares > 0 and before_economic_quantity > 0:
+                        risk_manager.adjust_price_scale(
+                            code, before_economic_quantity / (before_economic_quantity + shares)
+                        )
+                    if sleeve_ledger is not None and code in portfolio.positions:
+                        pos = portfolio.positions[code]
+                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
+                        sleeve_ledger.reconcile_position(
+                            code, economic_quantity, pos.average_cost * economic_quantity,
+                            day, "bonus_shares_ex_date",
+                            sellable_quantity=pos.sellable_quantity,
+                        )
+                    entitlement["bonus_shares_quantity"] = shares
+                    entitlement["shares_ex_adjusted"] = True
+                    action_log.append({
+                        "code": code, "date": day.isoformat(),
+                        "type": "bonus_shares_ex_date",
+                        "quantity": shares,
+                        "share_credit_date": share_date.isoformat() if share_date else None,
+                        "ex_date_inferred": pd.isna(getattr(event, "share_ex_date", None)),
+                    })
                 if cash_date == day and float(event.cash_per_share) > 0 and not entitlement.get("cash_paid", False):
                     gross_amount = float(entitlement["quantity"]) * float(event.cash_per_share)
                     tax_amount = gross_amount * float(event.cash_tax_rate)
@@ -730,21 +775,22 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     entitlement["cash_paid"] = True
                     action_log.append({"code": code, "date": day.isoformat(), "type": "cash_dividend", "gross_amount": gross_amount, "tax_amount": tax_amount, "net_amount": amount, "tax_rate": float(event.cash_tax_rate)})
                 if share_date == day and float(event.share_ratio) > 0 and not entitlement.get("shares_credited", False):
-                    before_position = portfolio.positions.get(code)
-                    before_quantity = before_position.quantity if before_position is not None else 0
-                    shares = portfolio.apply_bonus_shares(code, entitlement["quantity"], float(event.share_ratio), day)
-                    if shares > 0 and before_quantity > 0:
-                        risk_manager.adjust_price_scale(
-                            code, before_quantity / (before_quantity + shares)
+                    if not entitlement.get("shares_ex_adjusted", False):
+                        raise BacktestError(
+                            f"{code} 送转股到账前缺少除权日权益调整，拒绝直接补记股份"
                         )
+                    shares = portfolio.credit_bonus_shares(
+                        code, int(entitlement.get("bonus_shares_quantity", 0)), day
+                    )
                     if sleeve_ledger is not None and code in portfolio.positions:
                         pos = portfolio.positions[code]
+                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
                         sleeve_ledger.reconcile_position(
-                            code, pos.quantity, pos.average_cost * pos.quantity, day,
-                            "bonus_shares", sellable_quantity=pos.sellable_quantity,
+                            code, economic_quantity, pos.average_cost * economic_quantity, day,
+                            "bonus_shares_credit", sellable_quantity=pos.sellable_quantity,
                         )
                     entitlement["shares_credited"] = True
-                    action_log.append({"code": code, "date": day.isoformat(), "type": "bonus_shares", "quantity": shares})
+                    action_log.append({"code": code, "date": day.isoformat(), "type": "bonus_shares_credit", "quantity": shares})
                 rights_pay = event.rights_pay_date.date() if pd.notna(event.rights_pay_date) else None
                 rights_credit = event.rights_credit_date.date() if pd.notna(event.rights_credit_date) else None
                 if (rights_pay == day and float(event.rights_ratio) > 0
@@ -895,6 +941,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         "sleeve_quantities": sleeve_quantities,
                         "cash_paid": False,
                         "shares_credited": False,
+                        "shares_ex_adjusted": False,
+                        "bonus_shares_quantity": 0,
                         "rights_paid": False,
                         "rights_credited": False,
                         "split_applied": False,
