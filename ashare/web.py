@@ -22,11 +22,12 @@ from sqlalchemy import text
 
 from ashare.database import (
     CollectTask,
+    DataSource,
     SessionLocal,
     Stock,
     engine,
 )
-from ashare.data.market_query_service import get_daily_bars
+from ashare.data.market_query_service import get_daily_bars, get_daily_bar_coverage
 from ashare.observability import configure_logging, request_id_context
 
 
@@ -96,12 +97,21 @@ def readiness():
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+            foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one()
+            busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+            if foreign_keys != 1 or busy_timeout < 1000:
+                raise RuntimeError("sqlite_connection_pragmas_invalid")
     except Exception as exc:
         raise HTTPException(
             status_code=503,
             detail=f"database_unavailable: {type(exc).__name__}",
         ) from exc
-    return {"status": "ready", "database": "ok"}
+    return {
+        "status": "ready",
+        "database": "ok",
+        "sqlite_foreign_keys": True,
+        "busy_timeout_ms": int(busy_timeout),
+    }
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -181,6 +191,49 @@ def daily_bars(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"code": code, "count": len(rows), "items": rows}
+
+
+@app.get("/api/v1/data-sources", dependencies=[Depends(require_api_key)])
+def list_data_sources():
+    session = SessionLocal()
+    try:
+        rows = session.query(DataSource).order_by(DataSource.source.asc()).all()
+        return {
+            "items": [
+                {
+                    "source": row.source,
+                    "provider": row.provider,
+                    "enabled": bool(row.enabled),
+                    "status": row.status,
+                    "last_success_at": row.last_success_at,
+                    "cooldown_until": row.cooldown_until,
+                    "updated_at": row.updated_at,
+                }
+                for row in rows
+            ]
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/market/coverage", dependencies=[Depends(require_api_key)])
+def market_coverage(
+    codes: str = Query(min_length=8, max_length=8 * 50 + 49),
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+):
+    code_list = [item.strip() for item in codes.split(",") if item.strip()]
+    if not code_list or len(code_list) > 50:
+        raise HTTPException(status_code=422, detail="Provide between 1 and 50 comma-separated stock codes.")
+    try:
+        coverage = get_daily_bar_coverage(
+            code_list,
+            source=source,
+            adjust_type=adjust_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"items": coverage}
 
 
 @app.get("/api/v1/collect/tasks", dependencies=[Depends(require_api_key)])
@@ -290,6 +343,41 @@ def list_backtest_runs(
             "trade_count": result.get("trade_count"),
         })
     return {"items": items, "configured": True}
+
+
+@app.get("/api/v1/backtests/experiments", dependencies=[Depends(require_api_key)])
+def list_backtest_experiments(
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        return {"items": [], "configured": False}
+    root = Path(configured_dir).expanduser().resolve()
+    experiments_dir = root / "experiments"
+    if not experiments_dir.is_dir():
+        return {"items": [], "configured": True}
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = experiments_dir
+    registry.optimization_batches_dir = root / "optimization_batches"
+    rows = registry.list_experiments()[:limit]
+    return {
+        "items": [
+            {
+                "experiment_id": row.get("experiment_id"),
+                "description": row.get("description"),
+                "tags": row.get("tags", []),
+                "run_count": len(row.get("run_ids", [])),
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+            }
+            for row in rows
+        ],
+        "configured": True,
+    }
 
 
 DASHBOARD_HTML = """<!doctype html>

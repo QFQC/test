@@ -12,7 +12,7 @@
 | 因子与指标 | `ashare/analysis/` | 因子、技术指标和注册服务 |
 | 回测 | `ashare/backtest/` | T+1 撮合、费用、风险、公司行为、检查点和报告 |
 | 自动化测试 | `tests/` | 隔离数据库回归测试 |
-| Web/API | `ashare/web.py` | 只读运维看板、健康检查、股票/行情/任务/策略/因子 API |
+| Web/API | `ashare/web.py` | 只读运维看板、健康检查、股票/行情覆盖/数据源/任务/回测实验/策略/因子 API |
 | 定时调度 | `ashare/scheduler.py` | 交易日增量刷新与每日 SQLite 在线备份校验 |
 | CI | `.github/workflows/` | 功能完成后的手动回归与构建工作流 |
 
@@ -46,7 +46,7 @@ python -m ashare.web
 默认仅监听 `127.0.0.1:8000`。浏览器打开 `http://127.0.0.1:8000/`，输入 API Key 后查看股票主数据、采集任务、策略与因子目录。API 文档位于 `/api/docs`。
 
 - `/health/live` 和 `/health/ready` 提供存活/就绪探针。
-- `/api/v1/stocks`、`/api/v1/market/daily-bars`、`/api/v1/collect/tasks`、`/api/v1/strategies`、`/api/v1/factors` 和 `/api/v1/backtests/runs` 均为只读接口，要求 `X-API-Key`。
+- `/api/v1/stocks`、`/api/v1/data-sources`、`/api/v1/market/daily-bars`、`/api/v1/market/coverage`、`/api/v1/collect/tasks`、`/api/v1/strategies`、`/api/v1/factors`、`/api/v1/backtests/runs` 和 `/api/v1/backtests/experiments` 均为只读接口，要求 `X-API-Key`。就绪探针同时检查 SQLite 外键约束和 busy timeout。
 - 未配置 `STOCK1_API_KEY` 时，业务 API 会拒绝服务；不会开放匿名数据接口。
 - 回测任务目录通过 `STOCK1_TASK_STORE_DIR` 指定。
 - 不提供实盘交易、券商账户或数据库写入接口。远程部署必须放在 TLS 反向代理和网络访问控制之后，并妥善管理密钥。
