@@ -730,7 +730,13 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     entitlement["cash_paid"] = True
                     action_log.append({"code": code, "date": day.isoformat(), "type": "cash_dividend", "gross_amount": gross_amount, "tax_amount": tax_amount, "net_amount": amount, "tax_rate": float(event.cash_tax_rate)})
                 if share_date == day and float(event.share_ratio) > 0 and not entitlement.get("shares_credited", False):
+                    before_position = portfolio.positions.get(code)
+                    before_quantity = before_position.quantity if before_position is not None else 0
                     shares = portfolio.apply_bonus_shares(code, entitlement["quantity"], float(event.share_ratio), day)
+                    if shares > 0 and before_quantity > 0:
+                        risk_manager.adjust_price_scale(
+                            code, before_quantity / (before_quantity + shares)
+                        )
                     if sleeve_ledger is not None and code in portfolio.positions:
                         pos = portfolio.positions[code]
                         sleeve_ledger.reconcile_position(
@@ -779,6 +785,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 if (split_date == day and float(event.split_ratio) != 1.0
                         and not entitlement.get("split_applied", False)):
                     adjusted = portfolio.apply_share_ratio_adjustment(code, float(event.split_ratio), day)
+                    if adjusted["old_quantity"] > 0 and adjusted["new_quantity"] > 0:
+                        risk_manager.adjust_price_scale(
+                            code, 1.0 / float(event.split_ratio)
+                        )
+                    elif adjusted["old_quantity"] > 0:
+                        risk_manager.high_watermarks.pop(code, None)
                     if sleeve_ledger is not None and code in portfolio.positions:
                         pos = portfolio.positions[code]
                         sleeve_ledger.reconcile_position(
