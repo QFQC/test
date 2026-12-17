@@ -213,6 +213,9 @@ README = r'''# Stock1 V19.1 市场数据刷新补丁
 
 
 def main() -> None:
+    if len(FILES) != len(set(FILES)):
+        raise RuntimeError("补丁文件清单存在重复路径")
+
     if WORK.exists():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
@@ -255,6 +258,18 @@ def main() -> None:
                     path,
                     path.relative_to(WORK).as_posix(),
                 )
+
+    with zipfile.ZipFile(OUTPUT, "r") as archive:
+        bad_member = archive.testzip()
+        if bad_member is not None:
+            raise RuntimeError(f"ZIP 完整性检查失败：{bad_member}")
+        required = {
+            "apply_market_refresh_v19_1.py",
+            "README_V19_1.txt",
+            "MANIFEST.json",
+        }
+        if not required.issubset(set(archive.namelist())):
+            raise RuntimeError("ZIP 缺少安装器、说明文件或清单")
 
     print(f"V19.1 补丁已生成：{OUTPUT}")
     print(f"ZIP 大小：{OUTPUT.stat().st_size:,} bytes")
