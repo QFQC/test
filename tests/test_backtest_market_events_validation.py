@@ -75,10 +75,10 @@ def test_generated_event_id_collision_with_explicit_id_is_rejected(tmp_path):
     generated = "sh600000|2026-12-14||||||"
     pd.DataFrame([
         _base_event(),
-        _base_event(event_id=generated),
+        _base_event(code="sz000001", event_id=generated),
     ]).to_csv(path, index=False)
 
     with pytest.raises(BacktestError, match="自动生成后发生冲突"):
         load_corporate_actions(
-            path, ["sh600000"], date(2026, 12, 14), date(2026, 12, 31)
+            path, ["sh600000", "sz000001"], date(2026, 12, 14), date(2026, 12, 31)
         )
