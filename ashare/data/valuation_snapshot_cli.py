@@ -55,6 +55,7 @@ def run_valuation_snapshot_backfill(
     end_date: date | str,
     *,
     delay_seconds: float = 0.5,
+    progress_callback=None,
 ) -> dict:
     """Fetch and upsert one full-market valuation snapshot per open trading day.
 
@@ -80,6 +81,13 @@ def run_valuation_snapshot_backfill(
                 failed.append({
                     "trade_date": trade_date.isoformat(),
                     "error": f"{type(exc).__name__}: {exc}",
+                })
+            if progress_callback is not None:
+                progress_callback({
+                    "index": index,
+                    "total": len(dates),
+                    "trade_date": trade_date.isoformat(),
+                    "status": "completed" if completed and completed[-1]["trade_date"] == trade_date.isoformat() else "failed",
                 })
             if index < len(dates):
                 time.sleep(delay_seconds)
@@ -128,6 +136,9 @@ def main(argv=None) -> int:
         args.start_date,
         args.end_date,
         delay_seconds=args.delay_seconds,
+        progress_callback=lambda item: print(
+            json.dumps(item, ensure_ascii=False), flush=True
+        ),
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["failed_days"] else 0
