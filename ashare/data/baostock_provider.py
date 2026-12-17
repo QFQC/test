@@ -336,6 +336,7 @@ class BaostockProvider:
         code: str,
         start_date: str,
         end_date: str,
+        adjust_type: str = ADJUST_TYPE,
     ) -> pd.DataFrame:
         """
         获取单只股票历史日线。
@@ -344,7 +345,8 @@ class BaostockProvider:
             sh.600000
             sz.000001
 
-        adjustflag=2：前复权。
+        adjust_type:
+            qfq：前复权；hfq：后复权；none：不复权。
         """
 
         if not self.logged_in:
@@ -366,13 +368,23 @@ class BaostockProvider:
         if start_date > end_date:
             raise ValueError("开始日期不能晚于结束日期")
 
+        adjust_flags = {
+            "hfq": "1",
+            "qfq": "2",
+            "none": "3",
+        }
+        if adjust_type not in adjust_flags:
+            raise ValueError(
+                "adjust_type 仅支持 qfq、hfq、none"
+            )
+
         result = bs.query_history_k_data_plus(
             code,
             self.FIELDS,
             start_date=start_date,
             end_date=end_date,
             frequency="d",
-            adjustflag="2",
+            adjustflag=adjust_flags[adjust_type],
         )
 
         if result is None:
@@ -468,7 +480,7 @@ class BaostockProvider:
         # 统一输出字段
         df["code"] = code.replace(".", "")
         df["source"] = self.SOURCE
-        df["adjust_type"] = self.ADJUST_TYPE
+        df["adjust_type"] = adjust_type
 
         df = df[
             [
