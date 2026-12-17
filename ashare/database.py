@@ -578,6 +578,15 @@ SessionLocal = create_session_factory(engine)
 def assert_schema_migrated(db_engine=None) -> dict:
     """Fail closed unless the versioned migration registry and bootstrap recovery point exist."""
     target_engine = db_engine or engine
+    database_location = target_engine.url.database
+    if (
+        database_location
+        and database_location != ":memory:"
+        and not Path(database_location).is_file()
+    ):
+        raise RuntimeError(
+            "Database file does not exist; initialize the database and apply migrations before startup."
+        )
     with target_engine.connect() as connection:
         table_names = set(inspect(connection).get_table_names())
         required_tables = {"schema_migrations", "schema_migration_bootstrap"}
@@ -616,7 +625,6 @@ def assert_schema_migrated(db_engine=None) -> dict:
             raise RuntimeError(
                 "Database migration registry is incomplete or lacks its bootstrap recovery point."
             )
-    database_location = target_engine.url.database
     if database_location and database_location != ":memory:":
         # The runner compares the recorded SHA-256 values with the migration
         # source files currently shipped with this application. A database
