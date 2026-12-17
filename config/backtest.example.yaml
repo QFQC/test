@@ -1,0 +1,49 @@
+# 回测配置示例。复制后按研究范围修改。
+# 行情数据库路径单独读取自 config/config.yaml 的 database.path。
+
+backtest:
+  start_date: "2023-01-01"
+  end_date: "2026-12-16"
+  strategy_name: "short_ma_alignment"
+  strategy_params: {}
+
+  # 可选：指定证券代码；不填时按行情数据库可用代码加载。
+  # codes:
+  #   - "sh600000"
+  #   - "sz000001"
+
+  source: "baostock"
+  signal_adjust_type: "qfq"
+  execution_adjust_type: "none"
+  allow_adjusted_execution: false
+
+  initial_cash: 1000000
+  commission_rate: 0.0003
+  min_commission: 5.0
+  stamp_duty_rate: 0.0005
+  transfer_fee_rate: 0.00001
+  slippage_rate: 0.001
+  max_participation_rate: 0.10
+
+  max_position: 0.95
+  max_single_weight: 0.10
+  max_industry_weight: 0.30
+  position_sizing_mode: "equal_weight"
+  risk_budget_per_position: 0.03
+  volatility_lookback: 20
+
+  lot_size: 100
+  allow_unverified_limit_fill: false
+  cancel_unfilled_orders_daily: true
+  stop_loss_pct: 0.08
+
+  # 需要时配置经核实的历史文件；不提供时系统会对相关历史风险发出警告。
+  # security_status_path: "data/security_status.csv"
+  # corporate_actions_path: "data/corporate_actions.csv"
+  # delisting_settlements_path: "data/delisting_settlements_path.csv"
+  # security_reorganizations_path: "data/security_reorganizations.csv"
+  # historical_price_limits_path: "data/historical_price_limits.csv"
+  # historical_limit_rules_path: "data/historical_limit_rules.csv"
+  # industry_data_path: "data/industry_history.csv"
+  # factor_data_path: "data/factors/factor_snapshots.csv"
+  # benchmark_code: "sh000300"
