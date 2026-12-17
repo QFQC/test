@@ -1,0 +1,532 @@
+"""Orchestrate a durable market-wide refresh as a leased parent task.
+
+This module is intentionally not executed during development. Runtime calls
+perform live Baostock requests and write to the configured application DB.
+"""
+import json
+import uuid
+from datetime import date, timedelta
+
+import pandas as pd
+from sqlalchemy import and_, or_, update
+
+from ashare.database import (
+    CollectLog,
+    CollectTask,
+    DailyBar,
+    SessionLocal,
+    now_shanghai_naive,
+)
+from ashare.data.task_lease import (
+    TaskLeaseHeartbeat,
+    TaskLeaseLostError,
+    validate_task_lease,
+)
+from ashare.data.market_refresh_events import (
+    EVENT_SOURCE,
+    append_event,
+    read_events,
+    rebuild_state,
+)
+
+PARENT_TASK_TYPE = "market_refresh"
+SOURCE = "baostock"
+STALE_SECONDS = 120
+
+
+def _today():
+    return now_shanghai_naive().date()
+
+
+def _snapshot_options(options):
+    value = dict(options or {})
+    value.setdefault("scope", "all")
+    value.setdefault("mode", "incremental")
+    value.setdefault("active_only", True)
+    value.setdefault("calendar_start_date", "2020-01-01")
+    value.setdefault("calendar_end_date", _today().isoformat())
+    if value["scope"] not in ("all", "pool", "codes"):
+        raise ValueError("scope 仅支持 all、pool、codes")
+    if value["mode"] not in ("incremental", "history"):
+        raise ValueError("mode 仅支持 incremental、history")
+    if value["scope"] == "pool" and value.get("pool_id") is None:
+        raise ValueError("pool 范围必须提供 pool_id")
+    if value["scope"] == "codes" and not value.get("codes"):
+        raise ValueError("codes 范围必须提供股票代码")
+    if value["mode"] == "history" and not value.get("start_date"):
+        raise ValueError("history 模式必须提供 start_date")
+    return value
+
+
+def create_market_refresh(options=None):
+    """Create a parent task and its first event in one transaction."""
+    options = _snapshot_options(options)
+    worker_id = str(uuid.uuid4())
+    session = SessionLocal()
+    try:
+        with session.begin():
+            task = CollectTask(
+                task_type=PARENT_TASK_TYPE,
+                source=SOURCE,
+                status="running",
+                total_count=6,
+                success_count=0,
+                failed_count=0,
+                started_at=now_shanghai_naive(),
+                worker_id=worker_id,
+                heartbeat_at=now_shanghai_naive(),
+                lease_version=1,
+            )
+            session.add(task)
+            session.flush()
+            append_event(
+                session,
+                task.id,
+                "created",
+                {"options": options, "worker_id": worker_id},
+            )
+        return {
+            "task_id": task.id,
+            "worker_id": worker_id,
+            "lease_version": 1,
+            "status": "running",
+        }
+    finally:
+        session.close()
+
+
+def _load_parent(task_id):
+    session = SessionLocal()
+    try:
+        task = session.get(CollectTask, task_id)
+        if task is None:
+            raise ValueError(f"父任务不存在：{task_id}")
+        if task.task_type != PARENT_TASK_TYPE:
+            raise ValueError(f"任务 {task_id} 不是 market_refresh 父任务")
+        return {
+            "id": task.id,
+            "status": task.status,
+            "worker_id": task.worker_id,
+            "lease_version": task.lease_version,
+            "heartbeat_at": task.heartbeat_at,
+        }
+    finally:
+        session.close()
+
+
+def _claim_parent(task_id):
+    worker_id = str(uuid.uuid4())
+    stale_before = now_shanghai_naive() - timedelta(seconds=STALE_SECONDS)
+    session = SessionLocal()
+    try:
+        with session.begin():
+            result = session.execute(
+                update(CollectTask)
+                .where(
+                    CollectTask.id == task_id,
+                    CollectTask.task_type == PARENT_TASK_TYPE,
+                    or_(
+                        CollectTask.status.in_(("interrupted", "failed", "partial")),
+                        and_(
+                            CollectTask.status.in_(("running", "resuming")),
+                            or_(
+                                CollectTask.heartbeat_at.is_(None),
+                                CollectTask.heartbeat_at <= stale_before,
+                            ),
+                        ),
+                    ),
+                )
+                .values(
+                    status="resuming",
+                    worker_id=worker_id,
+                    heartbeat_at=now_shanghai_naive(),
+                    lease_version=CollectTask.lease_version + 1,
+                    finished_at=None,
+                )
+            )
+            if result.rowcount != 1:
+                raise RuntimeError("父任务仍由其他执行器持有，或当前状态不可恢复")
+            task = session.get(CollectTask, task_id)
+            return worker_id, task.lease_version
+    finally:
+        session.close()
+
+
+def _parent_event(task_id, worker_id, lease_version, event_type, payload):
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            return append_event(session, task_id, event_type, payload)
+    finally:
+        session.close()
+
+
+def _set_status(task_id, worker_id, lease_version, status, error=None):
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            task = session.get(CollectTask, task_id)
+            task.status = status
+            task.error_message = error
+            if status in ("completed", "partial", "failed", "interrupted"):
+                task.finished_at = now_shanghai_naive()
+            append_event(
+                session, task_id, "parent_status",
+                {"status": status, "error": error},
+                level="ERROR" if status in ("failed", "interrupted") else "INFO",
+            )
+    finally:
+        session.close()
+
+
+def _record_stage(task_id, worker_id, lease_version, stage, event_type, payload):
+    _parent_event(
+        task_id, worker_id, lease_version, event_type,
+        {"stage": stage, **payload},
+    )
+
+
+def _run_stages(task_id, worker_id, lease_version, options):
+    """Execute stages sequentially. Child tasks remain independently leased."""
+    from ashare.data.baostock_provider import BaostockProvider
+    from ashare.data.stock_service import sync_stock_basic
+    from ashare.data.trade_calendar_service import sync_trade_calendar
+    from ashare.data.market_data_service import plan_daily_bar_update
+    from ashare.data.collection_service import collect_daily_bars
+    from ashare.data.data_quality_service import check_daily_bars
+    from ashare.data.market_integrity_service import check_daily_bar_integrity
+
+    stage_results = {}
+    warnings = []
+
+    def start(stage):
+        _record_stage(task_id, worker_id, lease_version, stage, "stage_started", {})
+
+    def finish(stage, result):
+        stage_results[stage] = result
+        _record_stage(
+            task_id, worker_id, lease_version, stage,
+            "stage_finished", {"result": result},
+        )
+
+    # Stage 1: stock master and industry.
+    start("stock_basic")
+    with BaostockProvider() as provider:
+        basic = provider.query_stock_basic()
+        try:
+            industry = provider.query_stock_industry()
+            industry_error = None
+        except Exception as exc:
+            industry = None
+            industry_error = str(exc)
+
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            stock_result = sync_stock_basic(basic, industry_df=industry, session=session)
+            append_event(session, task_id, "stage_finished", {
+                "stage": "stock_basic",
+                "result": {
+                    "processed": stock_result["processed"],
+                    "industry_available": industry is not None,
+                    "industry_error": industry_error,
+                },
+            })
+    finally:
+        session.close()
+    if industry_error:
+        warnings.append("行业分类刷新失败：" + industry_error)
+    stage_results["stock_basic"] = {
+        "processed": stock_result["processed"],
+        "industry_available": industry is not None,
+        "industry_error": industry_error,
+    }
+
+    # Stage 2: calendar must finish before an implicit daily plan is generated.
+    start("trade_calendar")
+    calendar_start = date.fromisoformat(str(options["calendar_start_date"]))
+    calendar_end = date.fromisoformat(str(options["calendar_end_date"]))
+    if calendar_start > calendar_end:
+        raise ValueError("calendar_start_date 不能晚于 calendar_end_date")
+    with BaostockProvider() as provider:
+        calendar = provider.query_trade_dates(
+            start_date=calendar_start.isoformat(),
+            end_date=calendar_end.isoformat(),
+        )
+    if calendar is None or calendar.empty:
+        raise RuntimeError("Baostock 未返回交易日历，拒绝继续")
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            calendar_result = sync_trade_calendar(
+                calendar, market="CN", source=SOURCE, session=session
+            )
+            append_event(session, task_id, "stage_finished", {
+                "stage": "trade_calendar",
+                "result": {
+                    "processed": calendar_result["processed"],
+                    "start_date": calendar_result["start_date"].isoformat(),
+                    "end_date": calendar_result["end_date"].isoformat(),
+                },
+            })
+    finally:
+        session.close()
+    stage_results["trade_calendar"] = {
+        "processed": calendar_result["processed"],
+        "start_date": calendar_result["start_date"].isoformat(),
+        "end_date": calendar_result["end_date"].isoformat(),
+    }
+
+    # Stage 3: create and execute the existing daily_bars child tasks.
+    start("daily_bars")
+    plan = plan_daily_bar_update(
+        scope=options["scope"],
+        pool_id=options.get("pool_id"),
+        codes=options.get("codes"),
+        mode=options["mode"],
+        start_date=options.get("start_date"),
+        end_date=options.get("end_date"),
+        active_only=options["active_only"],
+    )
+    _parent_event(task_id, worker_id, lease_version, "plan_created", {"plan": plan})
+    child_results = []
+    child_errors = []
+    for group_index, group in enumerate(plan["groups"], start=1):
+        def on_child_created(child_task, child_session):
+            validate_task_lease(
+                child_session, task_id, worker_id, lease_version
+            )
+            append_event(
+                child_session, task_id, "child_task_created",
+                {
+                    "child_task_id": child_task.id,
+                    "group_index": group_index,
+                    "start_date": group["start_date"],
+                    "end_date": group["end_date"],
+                    "codes": group["codes"],
+                },
+            )
+
+        try:
+            child_result = collect_daily_bars(
+                codes=group["codes"],
+                start_date=group["start_date"],
+                end_date=group["end_date"],
+                task_created_callback=on_child_created,
+            )
+            child_results.append(child_result)
+            if child_result["status"] not in ("completed", "no_data"):
+                child_errors.append({
+                    "group": group_index,
+                    "task_id": child_result["task_id"],
+                    "status": child_result["status"],
+                })
+        except Exception as exc:
+            child_errors.append({"group": group_index, "error": str(exc)})
+    daily_result = {
+        "planned_count": plan["planned_count"],
+        "skipped_count": plan["skipped_count"],
+        "child_task_count": len(child_results),
+        "child_results": child_results,
+        "errors": child_errors,
+        "skipped": plan["skipped"],
+    }
+    finish("daily_bars", daily_result)
+    if child_errors or plan["skipped"]:
+        warnings.append("日线采集存在失败分组或跳过股票")
+
+    # Stage 4: read-only quality audit over the planned symbols and date range.
+    start("data_quality")
+    codes = sorted({
+        code.replace(".", "")
+        for group in plan["groups"]
+        for code in group["codes"]
+    })
+    quality_rows = []
+    if codes:
+        session = SessionLocal()
+        try:
+            rows = session.query(DailyBar).filter(
+                DailyBar.code.in_(codes),
+                DailyBar.trade_date >= date.fromisoformat(plan["start_date"]),
+                DailyBar.trade_date <= date.fromisoformat(plan["end_date"]),
+                DailyBar.source == SOURCE,
+                DailyBar.adjust_type == "qfq",
+            ).order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id).all()
+            quality_rows = [{
+                "code": row.code,
+                "trade_date": row.trade_date,
+                "open": row.open,
+                "high": row.high,
+                "low": row.low,
+                "close": row.close,
+                "volume": row.volume,
+                "amount": row.amount,
+                "source": row.source,
+                "adjust_type": row.adjust_type,
+            } for row in rows]
+        finally:
+            session.close()
+    quality = check_daily_bars(pd.DataFrame(quality_rows), persist=False)
+    quality_result = {
+        "total": quality["total"],
+        "passed": quality["passed"],
+        "failed": quality["failed"],
+    }
+    finish("data_quality", quality_result)
+    if quality["failed"]:
+        warnings.append("日线数据质量检查发现异常")
+
+    # Stage 5: completeness check. Unverifiable is never treated as passed.
+    start("market_integrity")
+    integrity_results = []
+    integrity_errors = []
+    for group in plan["groups"]:
+        internal_codes = [code.replace(".", "") for code in group["codes"]]
+        try:
+            report = check_daily_bar_integrity(
+                internal_codes,
+                group["start_date"],
+                group["end_date"],
+                source=SOURCE,
+                adjust_type="qfq",
+                market="cn",
+            )
+            integrity_results.append({
+                "total_count": report["total_count"],
+                "passed_count": report["passed_count"],
+                "warning_count": report["warning_count"],
+                "unverifiable_count": report["unverifiable_count"],
+            })
+            if report["warning_count"] or report["unverifiable_count"]:
+                warnings.append("行情完整性检查存在 warning 或 unverifiable")
+        except Exception as exc:
+            integrity_errors.append(str(exc))
+            warnings.append("行情完整性检查执行失败")
+    integrity_result = {
+        "groups_checked": len(integrity_results),
+        "results": integrity_results,
+        "errors": integrity_errors,
+    }
+    finish("market_integrity", integrity_result)
+
+    # Stage 6: finalize.
+    start("finalize")
+    final_status = "partial" if warnings else "completed"
+    finish("finalize", {
+        "status": final_status,
+        "warnings": warnings,
+        "stage_results": stage_results,
+    })
+    return {
+        "status": final_status,
+        "warnings": warnings,
+        "stage_results": stage_results,
+    }
+
+
+def run_market_refresh(task_id, worker_id=None, lease_version=None):
+    """Run a newly-created parent task or a task already claimed by resume."""
+    parent = _load_parent(task_id)
+    if worker_id is None:
+        worker_id = parent["worker_id"]
+    if lease_version is None:
+        lease_version = parent["lease_version"]
+    if not worker_id:
+        raise ValueError("父任务缺少 worker_id")
+
+    session = SessionLocal()
+    try:
+        events = read_events(session, task_id)
+        state = rebuild_state(events)
+        if state["options"] is None:
+            raise RuntimeError("父任务事件中缺少参数快照")
+        options = state["options"]
+    finally:
+        session.close()
+
+    heartbeat = TaskLeaseHeartbeat(task_id, worker_id, lease_version)
+    try:
+        with heartbeat:
+            result = _run_stages(task_id, worker_id, lease_version, options)
+            heartbeat.raise_if_lost()
+            _set_status(
+                task_id, worker_id, lease_version,
+                result["status"],
+                error="；".join(result["warnings"]) or None,
+            )
+            return {"task_id": task_id, **result}
+    except TaskLeaseLostError:
+        raise
+    except Exception as exc:
+        try:
+            _set_status(
+                task_id, worker_id, lease_version,
+                "failed", error=str(exc),
+            )
+        except TaskLeaseLostError:
+            pass
+        raise
+
+
+def resume_market_refresh(task_id):
+    """Atomically claim a stale/interrupted parent and replay from its event log."""
+    worker_id, lease_version = _claim_parent(task_id)
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(
+                session, task_id, worker_id, lease_version,
+                allowed_statuses=("resuming",),
+            )
+            append_event(
+                session, task_id, "parent_status",
+                {"status": "resuming", "worker_id": worker_id},
+            )
+    finally:
+        session.close()
+    # Re-run is conservative: if prior child IDs exist, do not silently create
+    # duplicate children. Until child-state reconciliation is implemented,
+    # resume stops before any replayed daily-bar stage.
+    session = SessionLocal()
+    try:
+        state = rebuild_state(read_events(session, task_id))
+    finally:
+        session.close()
+    if state["child_tasks"] and state["stage"] == "daily_bars":
+        _set_status(
+            task_id, worker_id, lease_version, "interrupted",
+            error="检测到已关联日线子任务；需先核对子任务状态，当前版本禁止自动重建日线计划",
+        )
+        raise RuntimeError(
+            "父任务存在已关联日线子任务。为避免重复采集，本次停止自动恢复；请先核对子任务状态。"
+        )
+    return run_market_refresh(task_id, worker_id, lease_version)
+
+
+def get_market_refresh_detail(task_id):
+    """Return parent metadata, reconstructed state, and ordered events."""
+    session = SessionLocal()
+    try:
+        task = session.get(CollectTask, task_id)
+        if task is None or task.task_type != PARENT_TASK_TYPE:
+            return None
+        events = read_events(session, task_id)
+        return {
+            "task_id": task.id,
+            "status": task.status,
+            "worker_id": task.worker_id,
+            "lease_version": task.lease_version,
+            "created_at": task.created_at,
+            "started_at": task.started_at,
+            "finished_at": task.finished_at,
+            "error_message": task.error_message,
+            "state": rebuild_state(events),
+            "events": events,
+        }
+    finally:
+        session.close()
