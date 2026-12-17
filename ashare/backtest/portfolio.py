@@ -8,6 +8,7 @@ class Portfolio:
         self.cash = float(initial_cash)
         self.positions: dict[str, Position] = {}
         self.realized_trades: list[dict] = []
+        self.dividend_receivables: dict[str, dict] = {}
 
     def apply_buy(self, fill: Fill):
         pos = self.positions.setdefault(fill.code, Position(code=fill.code))
@@ -76,10 +77,12 @@ class Portfolio:
                     pos.valuation_status = "stale"
             pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
             market_value += pos.market_value
+        receivables = self.total_dividend_receivables
         return {
             "cash": self.cash,
+            "dividend_receivables": receivables,
             "market_value": market_value,
-            "equity": self.cash + market_value,
+            "equity": self.cash + receivables + market_value,
             "position_count": len(self.positions),
         }
 
@@ -106,6 +109,9 @@ class Portfolio:
             "cash": float(self.cash),
             "positions": positions,
             "realized_trades": realized,
+            "dividend_receivables": {
+                key: dict(value) for key, value in sorted(self.dividend_receivables.items())
+            },
         }
 
     def restore_state(self, state: dict) -> None:
@@ -150,10 +156,68 @@ class Portfolio:
             )
         if any(not isinstance(row, dict) for row in realized):
             raise ValueError("Portfolio 已实现交易记录格式无效")
+        raw_receivables = state.get("dividend_receivables", {})
+        if not isinstance(raw_receivables, dict):
+            raise ValueError("Portfolio 股利应收账款快照格式无效")
+        receivables = {}
+        for event_id, row in raw_receivables.items():
+            key = str(event_id).strip()
+            if not key or not isinstance(row, dict):
+                raise ValueError("Portfolio 股利应收账款事件编号/记录无效")
+            code = str(row.get("code", "")).strip()
+            amount = float(row.get("amount", 0.0))
+            pay_date = date.fromisoformat(str(row.get("pay_date", "")))
+            if not code or not isfinite(amount) or amount < 0:
+                raise ValueError("Portfolio 股利应收账款证券/金额无效")
+            receivables[key] = {
+                "code": code, "amount": amount, "pay_date": pay_date.isoformat()
+            }
         self.initial_cash = initial_cash
         self.cash = cash
         self.positions = restored
         self.realized_trades = [dict(row) for row in realized]
+        self.dividend_receivables = receivables
+
+    def accrue_cash_dividend(
+        self, event_id: str, code: str, eligible_quantity: int,
+        cash_per_share: float, tax_rate: float, pay_date,
+    ) -> float:
+        """Recognize a record-date dividend right as a non-cash asset."""
+        key = str(event_id).strip()
+        gross_rate, tax = float(cash_per_share), float(tax_rate)
+        if not key or key in self.dividend_receivables:
+            raise ValueError("现金分红应收事件编号不能为空且不得重复")
+        if (
+            isinstance(eligible_quantity, bool) or not isinstance(eligible_quantity, int)
+            or eligible_quantity < 0 or not isfinite(gross_rate) or gross_rate < 0
+            or not isfinite(tax) or not 0 <= tax <= 1
+        ):
+            raise ValueError("现金分红应收数量/金额/税率无效")
+        amount = eligible_quantity * gross_rate * (1.0 - tax)
+        if not isfinite(amount) or amount < 0:
+            raise ValueError("现金分红应收金额无效")
+        self.dividend_receivables[key] = {
+            "code": str(code), "amount": amount,
+            "pay_date": pay_date.isoformat(),
+        }
+        return amount
+
+    def settle_cash_dividend(self, event_id: str, trade_date) -> float:
+        """Convert a recognized dividend receivable into cash on its pay date."""
+        key = str(event_id).strip()
+        item = self.dividend_receivables.get(key)
+        if item is None:
+            raise ValueError(f"找不到现金分红应收记录：{key}")
+        if trade_date.isoformat() < item["pay_date"]:
+            raise ValueError(f"现金分红尚未到派息日：{key}")
+        amount = float(item["amount"])
+        self.cash += amount
+        self.dividend_receivables.pop(key)
+        return amount
+
+    @property
+    def total_dividend_receivables(self) -> float:
+        return sum(float(row["amount"]) for row in self.dividend_receivables.values())
 
     def apply_cash_dividend(self, code: str, eligible_quantity: int, cash_per_share: float):
         if eligible_quantity <= 0 or cash_per_share <= 0:
