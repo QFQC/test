@@ -387,7 +387,8 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     from ashare.data.data_quality_service import check_daily_bars
     from ashare.data.market_integrity_service import check_daily_bar_integrity
 
-    stage_results = {}
+    state = state or _load_parent_state(task_id)
+    stage_results = dict(state.get("stage_results", {}))
     warnings = []
 
     def start(stage):
