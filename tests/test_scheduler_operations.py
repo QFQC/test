@@ -59,7 +59,8 @@ def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
     assert manifest.read_text(encoding="ascii") == (
         f"{expected_hash}  {backup.name}\n"
     )
-    assert verification_calls == [backup, exported]
+    assert verification_calls == [backup, export_dir / (backup.name + ".tmp")]
+    assert not (export_dir / (backup.name + ".tmp")).exists()
     assert database.exists()
 
 
@@ -92,6 +93,7 @@ def test_backup_export_failure_removes_partial_export_and_manifest(
         scheduler.run_database_backup_job()
 
     assert not (export_dir / backup.name).exists()
+    assert not (export_dir / (backup.name + ".tmp")).exists()
     assert not (export_dir / (backup.name + ".sha256.tmp")).exists()
     assert not (export_dir / (backup.name + ".sha256")).exists()
 
@@ -137,3 +139,38 @@ def test_backup_job_prunes_expired_local_and_exported_backups(
     assert not expired_manifest.exists()
     assert backup.exists()
     assert (export_dir / backup.name).exists()
+
+
+
+def test_backup_export_copy_failure_leaves_no_partial_final_file(
+    monkeypatch, tmp_path
+):
+    _, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup = backup_dir / "ashare_backup_20261217_020000_000004.db"
+    backup.write_bytes(b"verified sqlite backup")
+
+    monkeypatch.setattr(
+        database_admin,
+        "backup_database",
+        lambda source, target: backup,
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    def partial_copy(source, destination):
+        Path(destination).write_bytes(b"partial")
+        raise OSError("simulated interrupted copy")
+
+    monkeypatch.setattr(scheduler.shutil, "copy2", partial_copy)
+
+    with pytest.raises(OSError, match="interrupted copy"):
+        scheduler.run_database_backup_job()
+
+    assert not (export_dir / backup.name).exists()
+    assert not (export_dir / (backup.name + ".tmp")).exists()
+    assert not (export_dir / (backup.name + ".sha256")).exists()
