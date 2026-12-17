@@ -33,7 +33,6 @@ class BacktestConfig:
     benchmark_code: Optional[str] = None
     commission_rate: float = 0.0003
     min_commission: float = 5.0
-    historical_fee_schedule_path: Optional[str] = None
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
     slippage_rate: float = 0.001
@@ -54,6 +53,7 @@ class BacktestConfig:
     position_sizing_mode: str = "equal_weight"
     risk_budget_per_position: float = 0.03
     volatility_lookback: int = 20
+    historical_fee_schedule_path: Optional[str] = None
 
     def __post_init__(self):
         if not isinstance(self.start_date, date) or not isinstance(self.end_date, date):
