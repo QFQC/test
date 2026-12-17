@@ -145,12 +145,13 @@ def load_corporate_actions(path, codes, start_date, end_date):
             raise BacktestError("公司行为 event_id 不得为空或重复")
         frame.loc[frame.event_id.notna(), "event_id"] = ids.values
     frame = frame[frame.code.isin(codes)].copy()
-    relevant_dates = ["record_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
+    relevant_dates = ["record_date", "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
     relevant = pd.Series(False, index=frame.index)
     for col in relevant_dates:
         relevant |= frame[col].notna() & (frame[col].dt.date >= start_date) & (frame[col].dt.date <= end_date)
     # Keep pre-start record dates whose settlement/effective date falls in range.
     relevant |= (frame.record_date.dt.date <= end_date) & (
+        (frame.cash_ex_date.notna() & (frame.cash_ex_date.dt.date >= start_date)) |
         (frame.cash_pay_date.notna() & (frame.cash_pay_date.dt.date >= start_date)) |
         (frame.share_credit_date.notna() & (frame.share_credit_date.dt.date >= start_date)) |
         (frame.rights_pay_date.notna() & (frame.rights_pay_date.dt.date >= start_date)) |
