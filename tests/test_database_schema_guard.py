@@ -86,3 +86,16 @@ def test_schema_guard_rejects_migration_checksum_drift(monkeypatch, tmp_path):
             assert_schema_migrated(engine)
     finally:
         engine.dispose()
+
+
+
+def test_schema_guard_does_not_create_missing_database_file(tmp_path):
+    database = tmp_path / "missing.db"
+    engine = create_database_engine(database)
+
+    try:
+        with pytest.raises(RuntimeError, match="Database file does not exist"):
+            assert_schema_migrated(engine)
+        assert not database.exists()
+    finally:
+        engine.dispose()
