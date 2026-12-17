@@ -779,6 +779,19 @@ class StrategySleeveLedger:
     def register_cash_income(self, code: str, amount: float,
                              entitlement_quantities: Mapping[str, int],
                              trade_date: date) -> list[dict]:
+        """Attribute cash income atomically across entitled strategy sleeves."""
+        staged = deepcopy(self)
+        records = staged._register_cash_income_inplace(
+            code, amount, entitlement_quantities, trade_date
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+        return records
+
+    def _register_cash_income_inplace(
+        self, code: str, amount: float,
+        entitlement_quantities: Mapping[str, int], trade_date: date,
+    ) -> list[dict]:
         """Attribute a cash distribution using record-date sleeve quantities."""
         key = _require_ledger_code(code)
         cash = _require_ledger_real(amount, "现金分配金额", allow_negative=True)
@@ -807,6 +820,20 @@ class StrategySleeveLedger:
     def reconcile_position(self, code: str, total_quantity: int, total_cost_basis: float,
                            trade_date: date, event_type: str = "corporate_action",
                            sellable_quantity: int | None = None) -> None:
+        """Reconcile physical and sleeve positions atomically."""
+        staged = deepcopy(self)
+        staged._reconcile_position_inplace(
+            code, total_quantity, total_cost_basis, trade_date,
+            event_type, sellable_quantity,
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+
+    def _reconcile_position_inplace(
+        self, code: str, total_quantity: int, total_cost_basis: float,
+        trade_date: date, event_type: str = "corporate_action",
+        sellable_quantity: int | None = None,
+    ) -> None:
         """Reconcile sleeve ownership to the physical portfolio after a corporate action.
 
         Quantities are apportioned by prior sleeve ownership using largest remainders;
