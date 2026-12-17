@@ -181,11 +181,37 @@ def _set_status(task_id, worker_id, lease_version, status, error=None):
         session.close()
 
 
-def _record_stage(task_id, worker_id, lease_version, stage, event_type, payload):
-    _parent_event(
-        task_id, worker_id, lease_version, event_type,
+def _append_stage_event(session, task_id, stage, event_type, payload):
+    """Persist a stage event and derive parent counters from unique stage events."""
+    append_event(
+        session, task_id, event_type,
         {"stage": stage, **payload},
+        level="ERROR" if event_type == "stage_failed" else "INFO",
     )
+    events = read_events(session, task_id)
+    completed = {
+        (event.get("payload") or {}).get("stage")
+        for event in events
+        if event["event_type"] == "stage_finished"
+    }
+    failed = {
+        (event.get("payload") or {}).get("stage")
+        for event in events
+        if event["event_type"] == "stage_failed"
+    }
+    task = session.get(CollectTask, task_id)
+    task.success_count = len(completed)
+    task.failed_count = len(failed)
+
+
+def _record_stage(task_id, worker_id, lease_version, stage, event_type, payload):
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            _append_stage_event(session, task_id, stage, event_type, payload)
+    finally:
+        session.close()
 
 
 def _run_stages(task_id, worker_id, lease_version, options):
@@ -227,8 +253,7 @@ def _run_stages(task_id, worker_id, lease_version, options):
         with session.begin():
             validate_task_lease(session, task_id, worker_id, lease_version)
             stock_result = sync_stock_basic(basic, industry_df=industry, session=session)
-            append_event(session, task_id, "stage_finished", {
-                "stage": "stock_basic",
+            _append_stage_event(session, task_id, "stock_basic", "stage_finished", {
                 "result": {
                     "processed": stock_result["processed"],
                     "industry_available": industry is not None,
@@ -265,8 +290,7 @@ def _run_stages(task_id, worker_id, lease_version, options):
             calendar_result = sync_trade_calendar(
                 calendar, market="CN", source=SOURCE, session=session
             )
-            append_event(session, task_id, "stage_finished", {
-                "stage": "trade_calendar",
+            _append_stage_event(session, task_id, "trade_calendar", "stage_finished", {
                 "result": {
                     "processed": calendar_result["processed"],
                     "start_date": calendar_result["start_date"].isoformat(),
