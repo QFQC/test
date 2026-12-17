@@ -412,7 +412,35 @@ class SimulatedBroker:
                     cumulative_fee["commission"] - order.commission_paid
                     + cumulative_fee["transfer_fee"] - order.transfer_fee_paid
                 )
-                if candidate_amount + incremental_fee <= self.portfolio.cash + 1e-8:
+                candidate_total_cost = candidate_amount + incremental_fee
+                fits_strategy_cash = True
+                strategy_cash_available = getattr(
+                    order, "_strategy_cash_available", None
+                )
+                if strategy_cash_available is not None:
+                    allocations = getattr(order, "strategy_allocations", None)
+                    if not isinstance(strategy_cash_available, dict) or not isinstance(allocations, dict) or not allocations:
+                        fits_strategy_cash = False
+                    else:
+                        for strategy_name, weight in allocations.items():
+                            available = strategy_cash_available.get(strategy_name, 0.0)
+                            try:
+                                available = float(available)
+                                weight = float(weight)
+                            except (TypeError, ValueError, OverflowError):
+                                fits_strategy_cash = False
+                                break
+                            if (
+                                not isfinite(available) or available < 0
+                                or not isfinite(weight) or weight <= 0
+                                or candidate_total_cost * weight > available + 1e-8
+                            ):
+                                fits_strategy_cash = False
+                                break
+                if (
+                    candidate_total_cost <= self.portfolio.cash + 1e-8
+                    and fits_strategy_cash
+                ):
                     low_lots = mid_lots
                 else:
                     high_lots = mid_lots - 1
