@@ -97,7 +97,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Stock1 A股量化研究系统 API",
     version="1.0.0",
-    description="Read-only research, market-data and operations API.",
+    description="Research and operations API; compute-only endpoints never write market data or submit orders.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     lifespan=lifespan,
@@ -183,7 +183,13 @@ def _json_safe(value):
 def _load_market_frame(codes, signal_date, lookback_days, source, adjust_type):
     from ashare.data.stock_service import normalize_stock_code
 
-    normalized = list(dict.fromkeys(normalize_stock_code(code) for code in codes))
+    try:
+        normalized = list(dict.fromkeys(normalize_stock_code(code) for code in codes))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    from ashare.database import now_shanghai_naive
+    if signal_date > now_shanghai_naive().date():
+        raise HTTPException(status_code=422, detail="signal_date cannot be in the future.")
     start_date = signal_date - timedelta(days=lookback_days)
     market_data = get_daily_bars(
         normalized,
@@ -446,19 +452,19 @@ def run_strategy_api(request: StrategyRunRequest):
             )
 
     factor_data = _calculate_factor_frame(market_data, request.factors) if request.factors else None
-    context = StrategyContext(
-        signal_date=request.signal_date,
-        execute_date=request.execute_date,
-        market_data=market_data,
-        factor_data=factor_data,
-        stock_pool=normalized,
-        metadata={
-            "source": request.source,
-            "adjust_type": request.adjust_type,
-            "lookback_days": request.lookback_days,
-        },
-    )
     try:
+        context = StrategyContext(
+            signal_date=request.signal_date,
+            execute_date=request.execute_date,
+            market_data=market_data,
+            factor_data=factor_data,
+            stock_pool=normalized,
+            metadata={
+                "source": request.source,
+                "adjust_type": request.adjust_type,
+                "lookback_days": request.lookback_days,
+            },
+        )
         result = run_strategy(
             name=request.strategy_name,
             context=context,
