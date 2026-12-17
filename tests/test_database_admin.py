@@ -9,8 +9,8 @@ from database_admin import backup_database, restore_database, verify_database
 
 def write_manifest(path):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    path.with_name(path.name + ".sha256").write_text(
-        f"{digest}  {path.name}\\n", encoding="ascii"
+    path.with_name(path.name + ".sha256").write_bytes(
+        f"{digest}  {path.name}\n".encode("ascii")
     )
 
 def make_database(path, value):

@@ -19,7 +19,7 @@
    ```
 
 5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
-7. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup and then every `STOCK1_RECOVERY_INTERVAL_SECONDS` (default 60, allowed 15–3600), it scans for stale interrupted market-refresh parent tasks and resumes them using their existing task IDs and lease records. Recovery runs with a single concurrent instance and coalesces missed intervals.
+6. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup and then every `STOCK1_RECOVERY_INTERVAL_SECONDS` (default 60, allowed 15–3600), it scans for stale interrupted market-refresh parent tasks and resumes them using their existing task IDs and lease records. Recovery runs with a single concurrent instance and coalesces missed intervals.
 
 The published port is bound to loopback only. A sample Nginx TLS reverse-proxy configuration is provided at `deploy/nginx/stock1.conf`; replace the example hostname and certificate paths before use. Add network access controls and do not expose the service directly to the public internet.
 
@@ -33,7 +33,7 @@ The published port is bound to loopback only. A sample Nginx TLS reverse-proxy c
 
 ## SQLite backup and restore
 
-Create an online backup while the service is running. The command publishes the verified SQLite file together with an adjacent `.sha256` manifest; both are generated atomically, and the restore command verifies the checksum when the manifest is present:
+Create an online backup while the service is running. The command publishes the verified SQLite file together with an adjacent `.sha256` manifest. Restore requires this checksum manifest by default and verifies both its filename and SHA-256 before checking SQLite integrity. Older backups without a manifest require the explicit `--allow-legacy-unverified-backup` flag and should only be used when their provenance is independently trusted:
 
 ```powershell
 docker compose exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
@@ -41,7 +41,7 @@ docker compose exec stock1 python database_admin.py backup --database data/ashar
 
 When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
 
-For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility verifies an adjacent `.sha256` manifest's filename and SHA-256 before checking SQLite integrity. It refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only at `/external-backups` inside the one-off container:
+For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility requires an adjacent `.sha256` manifest and verifies its filename and SHA-256 before checking SQLite integrity. For a legacy backup without a manifest, add `--allow-legacy-unverified-backup` only after independently verifying its provenance. Restore refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only at `/external-backups` inside the one-off container:
 
 ```powershell
 docker compose stop stock1
