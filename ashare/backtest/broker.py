@@ -94,19 +94,23 @@ class SimulatedBroker:
                 raise ValueError("Broker 快照订单代码/撮合次数无效")
             raw_fee_schedule = row.get("fee_schedule")
             if raw_fee_schedule is not None:
-                if not isinstance(raw_fee_schedule, dict):
+                required_fee_fields = {
+                    "commission_rate", "min_commission",
+                    "stamp_duty_rate", "transfer_fee_rate",
+                }
+                if (
+                    not isinstance(raw_fee_schedule, dict)
+                    or set(raw_fee_schedule) != required_fee_fields
+                ):
                     raise ValueError("Broker 快照订单历史费率格式无效")
                 try:
                     restored_fee_schedule = fee_schedule_to_dict(FeeSchedule(
                         **{
                             name: float(raw_fee_schedule[name])
-                            for name in (
-                                "commission_rate", "min_commission",
-                                "stamp_duty_rate", "transfer_fee_rate",
-                            )
+                            for name in required_fee_fields
                         }
                     ))
-                except (TypeError, ValueError) as exc:
+                except (TypeError, ValueError, KeyError) as exc:
                     raise ValueError("Broker 快照订单历史费率字段无效") from exc
             else:
                 restored_fee_schedule = None
