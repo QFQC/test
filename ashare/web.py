@@ -270,7 +270,6 @@ def _load_market_frame(codes, signal_date, lookback_days, source, adjust_type):
             "board": row.board,
             "listing_date": row.listing_date,
             "listing_status": row.listing_status,
-            "is_st": str(row.name or "").strip().upper().startswith(("ST", "*ST", "S*ST")),
         }
         for row in rows
     ])
@@ -282,7 +281,6 @@ def _load_market_frame(codes, signal_date, lookback_days, source, adjust_type):
         market_data["board"] = None
         market_data["listing_date"] = None
         market_data["listing_status"] = None
-        market_data["is_st"] = None
 
     return normalized, market_data
 
@@ -292,6 +290,7 @@ def _calculate_factor_frame(market_data, factors):
     from ashare.analysis.factor_service import calculate_factors
     import ashare.analysis.fundamental_factors  # noqa: F401
     import ashare.analysis.technical_factors  # noqa: F401
+    import ashare.analysis.valuation_factors  # noqa: F401
 
     if not factors:
         return None
@@ -299,7 +298,7 @@ def _calculate_factor_frame(market_data, factors):
         raise HTTPException(status_code=422, detail="Duplicate factor names are not allowed.")
 
     factor_input = market_data.drop(
-        columns=["name", "industry", "board", "listing_date", "listing_status", "is_st"],
+        columns=["name", "industry", "board", "listing_date", "listing_status"],
         errors="ignore",
     )
     missing = {}
@@ -615,12 +614,23 @@ def run_strategy_api(request: StrategyRunRequest):
         missing_trading_status = latest_rows.loc[
             latest_rows["tradestatus"].isna(), "code"
         ].tolist()
+        missing_st_status = latest_rows.loc[
+            latest_rows["is_st"].isna(), "code"
+        ].tolist()
         if missing_trading_status:
             raise HTTPException(
                 status_code=422,
                 detail={
                     "message": "Risk-filtered strategy signals require a stored point-in-time trading-status value. Refresh the affected symbols after applying migration 0006.",
                     "missing_codes": missing_trading_status,
+                },
+            )
+        if missing_st_status:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Risk-filtered strategy signals require a point-in-time ST flag. Refresh the all-market valuation snapshot for the signal date.",
+                    "missing_codes": missing_st_status,
                 },
             )
         missing_master = [
@@ -665,7 +675,7 @@ def run_strategy_api(request: StrategyRunRequest):
         "excluded_stale_codes": excluded_stale_codes,
         "execution_notice": "Research signal output only. No orders are submitted.",
         "risk_filter_limitations": [
-            "ST status is inferred from the current stock name; there is no point-in-time ST event history.",
+            "Risk-filtered strategy requests require a point-in-time Baostock ST flag from the daily valuation snapshot.",
             "Risk-filtered strategy requests require a point-in-time Baostock trading-status value; legacy rows must be refreshed after migration 0006.",
             "Upper/lower price-limit values are not stored, so those checks remain unavailable.",
             "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
