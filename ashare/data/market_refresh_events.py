@@ -152,6 +152,8 @@ def rebuild_state(events):
             raise MarketRefreshEventError(f"父任务事件类型未知：{kind!r}")
         if not isinstance(payload, dict):
             raise MarketRefreshEventError("父任务事件 payload 必须是字典")
+        if not created_seen and kind != "created":
+            raise MarketRefreshEventError("父任务事件流必须以 created 事件开始")
 
         if kind == "created":
             options = payload.get("options")
