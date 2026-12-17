@@ -45,3 +45,26 @@ def test_backup_database_rejects_missing_source(tmp_path, monkeypatch):
 
     with pytest.raises(FileNotFoundError):
         upgrade_db.backup_database()
+
+
+def test_backup_database_creates_distinct_recovery_points(tmp_path, monkeypatch):
+    source_path = tmp_path / "source.db"
+    source = sqlite3.connect(source_path)
+    try:
+        source.execute("CREATE TABLE sample (value INTEGER)")
+        source.commit()
+    finally:
+        source.close()
+
+    monkeypatch.setattr(
+        upgrade_db,
+        "engine",
+        SimpleNamespace(url=SimpleNamespace(database=str(source_path))),
+    )
+
+    first = upgrade_db.backup_database()
+    second = upgrade_db.backup_database()
+
+    assert first != second
+    assert Path(first).is_file()
+    assert Path(second).is_file()
