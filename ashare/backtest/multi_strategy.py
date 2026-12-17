@@ -630,6 +630,15 @@ class StrategySleeveLedger:
 
     def register_rights_payment(self, amount: float,
                                 entitlement_quantities: Mapping[str, int]) -> None:
+        """Debit rights-subscription cash atomically across entitled sleeves."""
+        staged = deepcopy(self)
+        staged._register_rights_payment_inplace(amount, entitlement_quantities)
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+
+    def _register_rights_payment_inplace(
+        self, amount: float, entitlement_quantities: Mapping[str, int]
+    ) -> None:
         """Debit subscription cash from record-date strategy sleeves."""
         cash = _require_ledger_real(amount, "配股缴款金额")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
@@ -647,6 +656,18 @@ class StrategySleeveLedger:
 
     def apply_rights_credit(self, code: str, quantity: int, total_cost: float,
                             entitlement_quantities: Mapping[str, int]) -> None:
+        """Credit rights shares atomically to record-date strategy sleeves."""
+        staged = deepcopy(self)
+        staged._apply_rights_credit_inplace(
+            code, quantity, total_cost, entitlement_quantities
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+
+    def _apply_rights_credit_inplace(
+        self, code: str, quantity: int, total_cost: float,
+        entitlement_quantities: Mapping[str, int],
+    ) -> None:
         """Allocate newly credited rights shares and subscription cost to record-date sleeves."""
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
             raise ValueError("配股到账数量必须是非负整数")
@@ -710,6 +731,16 @@ class StrategySleeveLedger:
         return allocations
 
     def settle_cash_receivable(self, event_id: str, trade_date: date) -> float:
+        """Settle a dividend receivable atomically into strategy cash."""
+        staged = deepcopy(self)
+        total = staged._settle_cash_receivable_inplace(event_id, trade_date)
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+        return total
+
+    def _settle_cash_receivable_inplace(
+        self, event_id: str, trade_date: date
+    ) -> float:
         """Move an accrued sleeve dividend right into sleeve cash on payment date."""
         _require_ledger_date(trade_date)
         if not isinstance(event_id, str) or not event_id.strip():
