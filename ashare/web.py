@@ -29,6 +29,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 from ashare.database import (
     CollectTask,
     DataSource,
+    DataQuality,
     SessionLocal,
     Stock,
     engine,
@@ -520,6 +521,59 @@ def run_strategy_api(request: StrategyRunRequest):
     }
 
 
+@app.get("/api/v1/data-quality", dependencies=[Depends(require_api_key)])
+def list_data_quality(
+    status: str | None = Query(default=None, pattern="^(passed|failed)$"),
+    code: str | None = Query(default=None, min_length=8, max_length=8),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must not exceed end_date")
+    session = SessionLocal()
+    try:
+        query = session.query(DataQuality)
+        if status:
+            query = query.filter(DataQuality.quality_status == status)
+        if code:
+            query = query.filter(DataQuality.code == code.lower().replace(".", ""))
+        if start_date:
+            query = query.filter(DataQuality.trade_date >= start_date)
+        if end_date:
+            query = query.filter(DataQuality.trade_date <= end_date)
+        total = query.count()
+        rows = (
+            query.order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
+            .limit(limit)
+            .all()
+        )
+        items = []
+        for row in rows:
+            try:
+                checks = json.loads(row.checks_json) if row.checks_json else {}
+            except json.JSONDecodeError:
+                checks = {"invalid_json": True}
+            try:
+                issues = json.loads(row.issues_json) if row.issues_json else []
+            except json.JSONDecodeError:
+                issues = ["Stored issue details are invalid JSON."]
+            items.append({
+                "id": row.id,
+                "code": row.code,
+                "trade_date": row.trade_date,
+                "source": row.source,
+                "adjust_type": row.adjust_type,
+                "quality_status": row.quality_status,
+                "checks": checks,
+                "issues": issues,
+                "checked_at": row.checked_at,
+            })
+        return {"items": items, "limit": limit, "total": total}
+    finally:
+        session.close()
+
+
 @app.get("/api/v1/data-sources", dependencies=[Depends(require_api_key)])
 def list_data_sources():
     session = SessionLocal()
@@ -796,9 +850,11 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <div class="panel"><div class="label">采集任务（最近）</div><div class="metric" id="tasks">—</div></div>
 <div class="panel"><div class="label">数据源登记</div><div class="metric" id="sources">—</div></div>
 <div class="panel"><div class="label">回测任务（最近）</div><div class="metric" id="runs">—</div></div>
+<div class="panel"><div class="label">质量异常（最近）</div><div class="metric" id="qualityFailures">—</div></div>
 </section>
 <section class="panel"><h2>股票主数据</h2><input id="stockQuery" type="search" placeholder="按股票代码或名称搜索"><button id="searchStocks">搜索</button><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>行情数据质量异常</h2><div class="scroll"><table><thead><tr><th>代码</th><th>交易日</th><th>来源</th><th>状态</th><th>问题</th></tr></thead><tbody id="qualityRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>数据源状态</h2><div class="scroll"><table><thead><tr><th>来源</th><th>提供方</th><th>启用</th><th>状态</th><th>最近成功</th></tr></thead><tbody id="sourceRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th></tr></thead><tbody id="runRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>策略与因子目录</h2><div id="catalog" class="muted">连接 API 后加载</div></section>
@@ -830,19 +886,22 @@ function cell(row,value){const td=document.createElement("td");td.textContent=va
 async function refresh(){
  el("message").textContent="正在连接…";el("message").className="muted";
  try{
-  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches]=await Promise.all([
+  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches,quality]=await Promise.all([
    request("/api/v1/stocks?page=1&page_size=20"+(el("stockQuery").value.trim()?"&q="+encodeURIComponent(el("stockQuery").value.trim()):"")),
    request("/api/v1/collect/tasks?limit=20"),
    request("/api/v1/strategies"),request("/api/v1/factors"),
    request("/api/v1/data-sources"),request("/api/v1/backtests/runs?limit=20"),
    request("/api/v1/backtests/experiments?limit=20"),
-   request("/api/v1/backtests/optimization-batches?limit=20")]);
+   request("/api/v1/backtests/optimization-batches?limit=20"),
+   request("/api/v1/data-quality?status=failed&limit=50")]);
   el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
-  el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;
+  el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   const sr=el("stockRows");sr.replaceChildren();
   for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
   const tr=el("taskRows");tr.replaceChildren();
   for(const item of tasks.items){const row=document.createElement("tr");[item.id,item.task_type,item.source,item.status,item.success_count,item.failed_count,item.error_message].forEach(v=>cell(row,v));tr.appendChild(row)}
+  const qr=el("qualityRows");qr.replaceChildren();
+  for(const item of quality.items){const row=document.createElement("tr");[item.code,item.trade_date,item.source,item.quality_status,(item.issues||[]).join("; ")].forEach(v=>cell(row,v));qr.appendChild(row)}
   const dr=el("sourceRows");dr.replaceChildren();
   for(const item of sources.items){const row=document.createElement("tr");[item.source,item.provider,item.enabled?"是":"否",item.status,item.last_success_at].forEach(v=>cell(row,v));dr.appendChild(row)}
   const rr=el("runRows");rr.replaceChildren();
