@@ -208,6 +208,9 @@ def run_database_backup_job() -> dict:
         if candidate.is_file() and not candidate.is_symlink():
             if candidate.stat().st_mtime < cutoff:
                 candidate.unlink()
+                candidate.with_name(candidate.name + ".sha256").unlink(
+                    missing_ok=True
+                )
                 removed += 1
 
     exported_removed = 0

@@ -110,6 +110,10 @@ def test_backup_job_prunes_expired_local_and_exported_backups(
     backup.write_bytes(b"new backup")
     expired_local = backup_dir / "ashare_backup_20200101_000000_000000.db"
     expired_local.write_bytes(b"expired local")
+    expired_local_manifest = expired_local.with_name(
+        expired_local.name + ".sha256"
+    )
+    expired_local_manifest.write_text("old checksum\\n", encoding="ascii")
     expired_export = export_dir / expired_local.name
     expired_export.write_bytes(b"expired export")
     expired_manifest = export_dir / (expired_local.name + ".sha256")
@@ -135,6 +139,7 @@ def test_backup_job_prunes_expired_local_and_exported_backups(
     assert result["expired_backups_removed"] == 1
     assert result["expired_exports_removed"] == 1
     assert not expired_local.exists()
+    assert not expired_local_manifest.exists()
     assert not expired_export.exists()
     assert not expired_manifest.exists()
     assert backup.exists()
