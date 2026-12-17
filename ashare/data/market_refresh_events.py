@@ -149,8 +149,10 @@ def rebuild_state(events):
         "partial", "failed", "interrupted",
     }
     created_seen = False
+    plan_seen = False
     child_ids = set()
     group_indexes = set()
+    active_stages = set()
 
     for event in events:
         if not isinstance(event, dict):
@@ -174,24 +176,40 @@ def rebuild_state(events):
             stage = payload.get("stage")
             if stage not in known_stages:
                 raise MarketRefreshEventError(f"父任务事件包含未知阶段：{stage!r}")
-            state["stage"] = stage
             if kind == "stage_started":
+                if stage in active_stages:
+                    raise MarketRefreshEventError(f"阶段尚未结束却再次启动：{stage}")
+                active_stages.add(stage)
+                state["stage"] = stage
                 state["stage_status"][stage] = "running"
                 if stage not in state["started_stages"]:
                     state["started_stages"].append(stage)
                 state["status"] = "running"
             elif kind == "stage_finished":
+                if stage not in active_stages:
+                    raise MarketRefreshEventError(f"阶段未启动却收到完成事件：{stage}")
                 if not isinstance(payload.get("result"), dict):
                     raise MarketRefreshEventError(f"阶段完成事件缺少有效 result：{stage}")
+                active_stages.remove(stage)
+                state["stage"] = stage
                 state["stage_status"][stage] = "completed"
                 if stage not in state["finished_stages"]:
                     state["finished_stages"].append(stage)
                 state["stage_results"][stage] = payload.get("result")
                 state["last_error"] = None
             else:
+                if stage not in active_stages:
+                    raise MarketRefreshEventError(f"阶段未启动却收到失败事件：{stage}")
+                active_stages.remove(stage)
+                state["stage"] = stage
                 state["stage_status"][stage] = "failed"
                 state["last_error"] = payload.get("error")
         elif kind == "plan_created":
+            if plan_seen:
+                raise MarketRefreshEventError("父任务日线计划事件重复")
+            if state["stage_status"].get("daily_bars") != "running":
+                raise MarketRefreshEventError("日线计划必须在 daily_bars 阶段启动后创建")
+            plan_seen = True
             plan = payload.get("plan")
             if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
                 raise MarketRefreshEventError("日线计划事件格式无效")
@@ -216,6 +234,8 @@ def rebuild_state(events):
                 raise MarketRefreshEventError("父任务事件中存在互相冲突的日线计划")
             state["plan"] = plan
         elif kind == "child_task_created":
+            if not plan_seen or state["plan"] is None:
+                raise MarketRefreshEventError("创建日线子任务前必须先持久化计划")
             child_id = payload.get("child_task_id")
             group_index = payload.get("group_index")
             if (
