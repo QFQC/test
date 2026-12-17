@@ -1,5 +1,6 @@
 import re
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -113,7 +114,7 @@ class AShareDataProvider:
         provider_code = self._normalize_provider_code(code)
         start = self._normalize_date(start_date, "start_date")
         end = (
-            date.today().isoformat()
+            datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
             if end_date is None
             else self._normalize_date(end_date, "end_date")
         )
