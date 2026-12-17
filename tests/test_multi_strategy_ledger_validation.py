@@ -1,0 +1,82 @@
+from datetime import date, datetime
+
+import pytest
+
+from ashare.backtest.models import BacktestError
+from ashare.backtest.multi_strategy import StrategySleeveLedger
+
+
+def _ledger():
+    ledger = StrategySleeveLedger(1000, {"alpha": 1})
+    return ledger
+
+
+@pytest.mark.parametrize("value", [True, "1", float("nan"), float("inf"), -1])
+def test_ledger_rejects_invalid_initial_cash(value):
+    with pytest.raises(ValueError):
+        StrategySleeveLedger(value, {"alpha": 1})
+
+
+@pytest.mark.parametrize("allocations", [{"alpha": True}, {"alpha": "1"}, {1: 1}, {" ": 1}])
+def test_ledger_rejects_invalid_allocations(allocations):
+    with pytest.raises(ValueError):
+        StrategySleeveLedger._normalize_allocations(allocations)
+
+
+@pytest.mark.parametrize("code", [None, 600000, " "])
+def test_buy_fill_rejects_invalid_security_code_without_mutation(code):
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(ValueError):
+        ledger.register_buy_fill(code, 100, 1000, {"alpha": 1}, date(2025, 1, 2))
+    assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize("trade_date", [datetime(2025, 1, 2), "2025-01-02"])
+def test_buy_fill_requires_pure_date_without_mutation(trade_date):
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(ValueError):
+        ledger.register_buy_fill("sh600000", 100, 1000, {"alpha": 1}, trade_date)
+    assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize("value", [True, "1000", float("nan"), float("inf")])
+def test_buy_fill_rejects_non_real_cost(value):
+    ledger = _ledger()
+    with pytest.raises(ValueError):
+        ledger.register_buy_fill("sh600000", 100, value, {"alpha": 1}, date(2025, 1, 2))
+    assert ledger.snapshot() == []
+
+
+def test_sell_fill_rejects_invalid_date_before_changing_cost_basis():
+    ledger = _ledger()
+    ledger.register_buy_fill("sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2))
+    ledger.roll_trade_day()
+    before = ledger.export_state()
+    with pytest.raises(ValueError):
+        ledger.register_sell_fill("sh600000", 100, 1100, datetime(2025, 1, 3))
+    assert ledger.export_state() == before
+
+
+def test_receivable_rejects_non_string_event_id_and_preserves_state():
+    ledger = _ledger()
+    with pytest.raises(ValueError):
+        ledger.register_cash_receivable(1, 10, {"alpha": 100}, date(2025, 1, 5))
+    assert ledger.dividend_receivables_by_event == {}
+
+
+def test_receivable_rejects_invalid_entitlement_mapping():
+    ledger = _ledger()
+    with pytest.raises(ValueError):
+        ledger.register_cash_receivable("event-1", 10, {"alpha": True}, date(2025, 1, 5))
+    assert ledger.dividend_receivables_by_event == {}
+
+
+def test_restore_rejects_string_numeric_cash_without_mutating_existing_ledger():
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {"cash_by_strategy": {"alpha": "1000"}}
+    with pytest.raises(BacktestError):
+        ledger.restore_state(state)
+    assert ledger.export_state() == before

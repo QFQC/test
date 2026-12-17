@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import date
 from math import isfinite
+from numbers import Real
 from typing import Optional
 
 
@@ -16,34 +17,31 @@ class StrategySignal:
     metadata: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        if not self.code:
-            raise ValueError("signal code 不能为空")
-
         if not isinstance(self.code, str) or not self.code.strip():
             raise ValueError("signal code 必须是非空字符串")
 
-        if self.action not in ("buy", "sell", "hold"):
+        if not isinstance(self.action, str) or self.action not in ("buy", "sell", "hold"):
             raise ValueError(
                 "action 只能是 buy、sell 或 hold"
             )
 
-        if isinstance(self.score, bool):
+        if isinstance(self.score, bool) or not isinstance(self.score, Real):
             raise ValueError("score 必须是有限数值")
-        try:
-            score = float(self.score)
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError("score 必须是有限数值") from exc
+        score = float(self.score)
         if not isfinite(score):
             raise ValueError("score 必须是有限数值")
         self.score = score
 
+        if type(self.signal_date) is not date:
+            raise ValueError("signal_date 必须是纯日期")
+        if self.execute_date is not None and type(self.execute_date) is not date:
+            raise ValueError("execute_date 必须是纯日期或 None")
+        if not isinstance(self.reason, str):
+            raise ValueError("reason 必须是字符串")
         if self.target_weight is not None:
-            if isinstance(self.target_weight, bool):
+            if isinstance(self.target_weight, bool) or not isinstance(self.target_weight, Real):
                 raise ValueError("target_weight 必须是 [0, 1] 内的有限数值")
-            try:
-                target_weight = float(self.target_weight)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError("target_weight 必须是 [0, 1] 内的有限数值") from exc
+            target_weight = float(self.target_weight)
             if not isfinite(target_weight) or not 0 <= target_weight <= 1:
                 raise ValueError("target_weight 必须是 [0, 1] 内的有限数值")
             self.target_weight = target_weight

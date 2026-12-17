@@ -222,6 +222,44 @@ def resolve_signal_conflicts(signals_by_strategy: Mapping[str, Iterable[Any]],
     return merged
 
 
+def _require_ledger_code(code: Any) -> str:
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("证券代码必须是非空字符串")
+    return code.strip()
+
+
+def _require_ledger_date(value: Any, field_name: str = "trade_date") -> date:
+    if type(value) is not date:
+        raise ValueError(f"{field_name} 必须是纯日期")
+    return value
+
+
+def _require_ledger_real(value: Any, field_name: str, *, minimum: float | None = None,
+                         allow_negative: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{field_name} 必须是有限数值")
+    normalized = float(value)
+    if not isfinite(normalized) or (minimum is not None and normalized < minimum):
+        raise ValueError(f"{field_name} 必须是有限有效数值")
+    if not allow_negative and minimum is None and normalized < 0:
+        raise ValueError(f"{field_name} 必须是有限非负数")
+    return normalized
+
+
+def _normalize_entitlement_quantities(values: Mapping[str, int]) -> dict[str, int]:
+    if not isinstance(values, Mapping):
+        raise ValueError("entitlement_quantities 必须是映射")
+    result = {}
+    for name, quantity in values.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("权益归属策略名称必须是非空字符串")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+            raise ValueError("权益数量必须是非负整数")
+        if quantity:
+            result[name.strip()] = quantity
+    return result
+
+
 class StrategySleeveLedger:
     """Virtual ownership ledger over one physical portfolio position.
 
@@ -237,10 +275,10 @@ class StrategySleeveLedger:
         self.cash_by_strategy: dict[str, float] = {}
         self.dividend_receivables_by_event: dict[str, dict[str, float]] = {}
         self.dividend_receivable_pay_dates: dict[str, date] = {}
-        initial = float(initial_cash)
-        if not isfinite(initial) or initial < 0:
-            raise ValueError("initial_cash 必须是有限非负数")
-        if strategy_weights:
+        initial = _require_ledger_real(initial_cash, "initial_cash")
+        if strategy_weights is not None:
+            if not isinstance(strategy_weights, Mapping):
+                raise ValueError("strategy_weights 必须是映射")
             weights = self._normalize_allocations(strategy_weights)
             allocated = 0.0
             names = sorted(weights)
@@ -255,11 +293,14 @@ class StrategySleeveLedger:
             raise ValueError("strategy_allocations 不能为空")
         cleaned = {}
         for name, weight in allocations.items():
-            value = float(weight)
-            if not isinstance(name, str) or not name.strip() or not isfinite(value) or value < 0:
+            if not isinstance(name, str) or not name.strip():
                 raise ValueError("策略分配权重必须是有限非负数，且策略名不能为空")
+            value = _require_ledger_real(weight, "策略分配权重")
+            normalized_name = name.strip()
+            if normalized_name in cleaned:
+                raise ValueError(f"策略名称规范化后重复：{normalized_name}")
             if value > 0:
-                cleaned[name] = value
+                cleaned[normalized_name] = value
         total = sum(cleaned.values())
         if total <= 0:
             raise ValueError("策略分配权重之和必须大于零")
@@ -269,9 +310,9 @@ class StrategySleeveLedger:
                           allocations: Mapping[str, float], trade_date: date) -> dict[str, int]:
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("成交数量必须是正整数")
-        cost = float(total_cost)
-        if not isfinite(cost) or cost < 0:
-            raise ValueError("total_cost 必须是有限非负数")
+        key = _require_ledger_code(code)
+        _require_ledger_date(trade_date)
+        cost = _require_ledger_real(total_cost, "total_cost")
         weights = self._normalize_allocations(allocations)
         qty = int(quantity)
         raw = {k: qty * w for k, w in weights.items()}
@@ -280,7 +321,7 @@ class StrategySleeveLedger:
         order = sorted(weights, key=lambda k: (raw[k] - assigned[k], weights[k], k), reverse=True)
         for name in order[:remainder]:
             assigned[name] += 1
-        book = self._positions.setdefault(str(code), {})
+        book = self._positions.setdefault(key, {})
         allocated_cost = 0.0
         names = [n for n, q in assigned.items() if q]
         for index, name in enumerate(names):
@@ -295,7 +336,7 @@ class StrategySleeveLedger:
 
     def sellable_quantity_by_strategy(self, code: str) -> dict[str, int]:
         """Return the currently sellable sleeve quantity for one security."""
-        book = self._positions.get(str(code), {})
+        book = self._positions.get(_require_ledger_code(code), {})
         return {
             name: int(position.sellable_quantity)
             for name, position in sorted(book.items())
@@ -308,7 +349,13 @@ class StrategySleeveLedger:
         quantities = self.sellable_quantity_by_strategy(code)
         if strategy_names is None:
             return sum(quantities.values())
-        selected = {str(name) for name in strategy_names}
+        if isinstance(strategy_names, (str, bytes)):
+            raise ValueError("strategy_names 必须是策略名称序列")
+        selected = set()
+        for name in strategy_names:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("策略名称必须是非空字符串")
+            selected.add(name.strip())
         return sum(quantity for name, quantity in quantities.items() if name in selected)
 
     def register_sell_fill(self, code: str, quantity: int, net_proceeds: float,
@@ -325,13 +372,19 @@ class StrategySleeveLedger:
         """
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("卖出数量必须是正整数")
-        proceeds = float(net_proceeds)
-        if not isfinite(proceeds):
-            raise ValueError("net_proceeds 必须是有限数值")
-        qty = int(quantity)
-        key = str(code)
+        proceeds = _require_ledger_real(net_proceeds, "net_proceeds")
+        _require_ledger_date(trade_date)
+        key = _require_ledger_code(code)
         book = self._positions.get(key, {})
-        selected_names = None if strategy_names is None else {str(n) for n in strategy_names}
+        if isinstance(strategy_names, (str, bytes)):
+            raise ValueError("strategy_names 必须是策略名称序列")
+        selected_names = None
+        if strategy_names is not None:
+            selected_names = set()
+            for name in strategy_names:
+                if not isinstance(name, str) or not name.strip():
+                    raise ValueError("策略名称必须是非空字符串")
+                selected_names.add(name.strip())
         eligible = {
             name: position for name, position in book.items()
             if position.sellable_quantity > 0
@@ -347,9 +400,7 @@ class StrategySleeveLedger:
 
         pooled_unit_cost = None
         if total_cost_basis is not None:
-            physical_cost = float(total_cost_basis)
-            if not isfinite(physical_cost) or physical_cost < -1e-8:
-                raise ValueError("total_cost_basis 必须是有限非负数")
+            physical_cost = _require_ledger_real(total_cost_basis, "total_cost_basis")
             sleeve_quantity = sum(position.quantity for position in book.values())
             sleeve_cost = sum(position.cost_basis for position in book.values())
             if sleeve_quantity <= 0:
@@ -447,7 +498,11 @@ class StrategySleeveLedger:
         """
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("强制结算数量必须是正整数")
-        book = self._positions.get(str(code), {})
+        key = _require_ledger_code(code)
+        _require_ledger_date(trade_date)
+        _require_ledger_real(net_proceeds, "net_proceeds")
+        _require_ledger_real(total_cost_basis, "total_cost_basis")
+        book = self._positions.get(key, {})
         physical_quantity = sum(pos.quantity for pos in book.values())
         if physical_quantity != quantity:
             raise BacktestError(
@@ -476,10 +531,9 @@ class StrategySleeveLedger:
         Fractional quantities are rejected; cash-in-lieu must be reconciled by the
         corporate-action layer before calling this method.
         """
-        value = float(ratio)
-        if not isfinite(value) or value <= 0:
-            raise ValueError("ratio 必须是有限正数")
-        book = self._positions.get(str(code), {})
+        key = _require_ledger_code(code)
+        value = _require_ledger_real(ratio, "ratio", minimum=1e-300)
+        book = self._positions.get(key, {})
         for name, pos in book.items():
             new_qty = pos.quantity * value
             rounded = round(new_qty)
@@ -494,14 +548,8 @@ class StrategySleeveLedger:
     def register_rights_payment(self, amount: float,
                                 entitlement_quantities: Mapping[str, int]) -> None:
         """Debit subscription cash from record-date strategy sleeves."""
-        cash = float(amount)
-        if not isfinite(cash) or cash < 0:
-            raise ValueError("配股缴款金额必须是有限非负数")
-        quantities = {
-            str(name): int(value)
-            for name, value in entitlement_quantities.items()
-            if int(value) > 0
-        }
+        cash = _require_ledger_real(amount, "配股缴款金额")
+        quantities = _normalize_entitlement_quantities(entitlement_quantities)
         total = sum(quantities.values())
         if cash <= 1e-12:
             return
@@ -519,14 +567,9 @@ class StrategySleeveLedger:
         """Allocate newly credited rights shares and subscription cost to record-date sleeves."""
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
             raise ValueError("配股到账数量必须是非负整数")
-        cost = float(total_cost)
-        if not isfinite(cost) or cost < 0:
-            raise ValueError("配股成本必须是有限非负数")
-        quantities = {
-            str(name): int(value)
-            for name, value in entitlement_quantities.items()
-            if int(value) > 0
-        }
+        key = _require_ledger_code(code)
+        cost = _require_ledger_real(total_cost, "配股成本")
+        quantities = _normalize_entitlement_quantities(entitlement_quantities)
         total_entitled = sum(quantities.values())
         if quantity == 0:
             return
@@ -542,7 +585,7 @@ class StrategySleeveLedger:
         recipient_weight = sum(quantities[name] for name in recipients)
         if not recipients or recipient_weight <= 0:
             raise BacktestError(f"{code} 配股数量无法分配到策略虚拟持仓")
-        book = self._positions.setdefault(str(code), {})
+        book = self._positions.setdefault(key, {})
         allocated_cost = 0.0
         for index, name in enumerate(recipients):
             part_cost = (
@@ -560,19 +603,14 @@ class StrategySleeveLedger:
         entitlement_quantities: Mapping[str, int], pay_date: date,
     ) -> dict[str, float]:
         """Allocate an unpaid cash distribution to record-date strategy sleeves."""
-        key = str(event_id).strip()
-        value = float(amount)
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("策略股利应收事件编号必须是非空字符串")
+        key = event_id.strip()
+        value = _require_ledger_real(amount, "策略股利应收金额")
         if not key or key in self.dividend_receivables_by_event:
             raise BacktestError("策略股利应收事件编号不能为空且不得重复")
-        if not isinstance(pay_date, date) or isinstance(pay_date, datetime):
-            raise ValueError("策略股利派息日期必须为纯日期")
-        if not isfinite(value) or value < 0:
-            raise ValueError("策略股利应收金额必须是有限非负数")
-        quantities = {
-            str(name): int(quantity)
-            for name, quantity in entitlement_quantities.items()
-            if int(quantity) > 0
-        }
+        _require_ledger_date(pay_date, "pay_date")
+        quantities = _normalize_entitlement_quantities(entitlement_quantities)
         total = sum(quantities.values())
         if value > 1e-12 and total <= 0:
             raise BacktestError("现金分红应收无法分配：记录日没有策略持仓归属")
@@ -590,9 +628,10 @@ class StrategySleeveLedger:
 
     def settle_cash_receivable(self, event_id: str, trade_date: date) -> float:
         """Move an accrued sleeve dividend right into sleeve cash on payment date."""
-        if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
-            raise ValueError("策略股利结算日期必须为纯日期")
-        key = str(event_id).strip()
+        _require_ledger_date(trade_date)
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("策略股利应收事件编号必须是非空字符串")
+        key = event_id.strip()
         allocations = self.dividend_receivables_by_event.get(key)
         if allocations is None:
             raise BacktestError(f"找不到策略股利应收记录：{key}")
@@ -627,14 +666,10 @@ class StrategySleeveLedger:
                              entitlement_quantities: Mapping[str, int],
                              trade_date: date) -> list[dict]:
         """Attribute a cash distribution using record-date sleeve quantities."""
-        cash = float(amount)
-        if not isfinite(cash):
-            raise ValueError("现金分配金额必须是有限数值")
-        quantities = {
-            str(name): int(quantity)
-            for name, quantity in entitlement_quantities.items()
-            if int(quantity) > 0
-        }
+        key = _require_ledger_code(code)
+        cash = _require_ledger_real(amount, "现金分配金额", allow_negative=True)
+        _require_ledger_date(trade_date)
+        quantities = _normalize_entitlement_quantities(entitlement_quantities)
         total = sum(quantities.values())
         if total <= 0 or abs(cash) <= 1e-12:
             return []
@@ -645,7 +680,7 @@ class StrategySleeveLedger:
             part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
             allocated += part
             record = {
-                "code": str(code), "strategy_name": name,
+                "code": key, "strategy_name": name,
                 "trade_date": trade_date.isoformat(), "quantity": quantities[name],
                 "cost_basis": 0.0, "net_proceeds": part,
                 "realized_pnl": part, "event_type": "cash_dividend",
@@ -663,12 +698,19 @@ class StrategySleeveLedger:
         Quantities are apportioned by prior sleeve ownership using largest remainders;
         aggregate cost basis is preserved at the physical portfolio's new total.
         """
-        qty = int(total_quantity)
-        cost = float(total_cost_basis)
-        sellable = qty if sellable_quantity is None else int(sellable_quantity)
+        key = _require_ledger_code(code)
+        _require_ledger_date(trade_date)
+        if isinstance(total_quantity, bool) or not isinstance(total_quantity, int):
+            raise ValueError("total_quantity 必须是非负整数")
+        qty = total_quantity
+        cost = _require_ledger_real(total_cost_basis, "total_cost_basis")
+        if sellable_quantity is not None and (
+            isinstance(sellable_quantity, bool) or not isinstance(sellable_quantity, int)
+        ):
+            raise ValueError("sellable_quantity 必须是非负整数")
+        sellable = qty if sellable_quantity is None else sellable_quantity
         if qty < 0 or sellable < 0 or sellable > qty or not isfinite(cost) or cost < -1e-8:
             raise ValueError("组合持仓数量/可卖数量/成本无效")
-        key = str(code)
         book = self._positions.get(key, {})
         old_total = sum(p.quantity for p in book.values())
         if qty == 0:
@@ -719,18 +761,23 @@ class StrategySleeveLedger:
                              trade_date: date,
                              target_sellable_quantity: int | None = None) -> None:
         """Move sleeve ownership across a share-only code exchange."""
-        ratio = float(exchange_ratio)
-        if not isfinite(ratio) or ratio <= 0:
-            raise ValueError("换股比例必须是有限正数")
-        source_key, target_key = str(source_code), str(target_code)
-        source_book = self._positions.pop(source_key, {})
+        ratio = _require_ledger_real(exchange_ratio, "换股比例", minimum=1e-300)
+        source_key = _require_ledger_code(source_code)
+        target_key = _require_ledger_code(target_code)
+        _require_ledger_date(trade_date)
+        _require_ledger_real(fractional_cash, "fractional_cash")
+        if source_key == target_key:
+            raise ValueError("换股前后证券代码不能相同")
+        source_book = self._positions.get(source_key, {})
         if not source_book:
             if int(target_total_quantity) > 0:
                 raise BacktestError(f"{source_key} 换股后缺少策略虚拟持仓")
             return
         old_total_qty = sum(p.quantity for p in source_book.values())
         exact_total = old_total_qty * ratio
-        target_qty = int(target_total_quantity)
+        if isinstance(target_total_quantity, bool) or not isinstance(target_total_quantity, int):
+            raise ValueError("target_total_quantity 必须是非负整数")
+        target_qty = target_total_quantity
         if target_qty < 0 or target_qty > int(exact_total + 1e-8):
             raise BacktestError("换股后的目标持仓数量与换股比例不一致")
         source_sellable = sum(pos.sellable_quantity for pos in source_book.values())
@@ -741,7 +788,9 @@ class StrategySleeveLedger:
         else:
             if isinstance(target_sellable_quantity, bool):
                 raise ValueError("target_sellable_quantity 必须是非负整数")
-            target_sellable = int(target_sellable_quantity)
+            if not isinstance(target_sellable_quantity, int):
+                raise ValueError("target_sellable_quantity 必须是非负整数")
+            target_sellable = target_sellable_quantity
             if target_sellable < 0 or target_sellable > target_qty:
                 raise ValueError("target_sellable_quantity 必须在 [0, target_total_quantity] 范围内")
         raw = {name: pos.quantity * ratio for name, pos in source_book.items()}
