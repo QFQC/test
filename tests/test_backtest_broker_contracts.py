@@ -111,6 +111,7 @@ def test_partial_order_locks_historical_fee_schedule_at_first_successful_fill():
         {
             "effective_from": pd.Timestamp("2025-01-01"),
             "effective_to": pd.Timestamp("2025-01-02"),
+            "source": "historical_fee_schedule",
             "commission_rate": 0.001,
             "min_commission": 0.0,
             "stamp_duty_rate": 0.0005,
@@ -119,6 +120,7 @@ def test_partial_order_locks_historical_fee_schedule_at_first_successful_fill():
         {
             "effective_from": pd.Timestamp("2025-01-03"),
             "effective_to": pd.Timestamp("2025-12-31"),
+            "source": "historical_fee_schedule",
             "commission_rate": 0.002,
             "min_commission": 0.0,
             "stamp_duty_rate": 0.0005,
@@ -142,7 +144,9 @@ def test_partial_order_locks_historical_fee_schedule_at_first_successful_fill():
     assert second.quantity == 1000
     assert second.commission == pytest.approx(10.0)
     assert order.fee_schedule["commission_rate"] == pytest.approx(0.001)
+    assert order.fee_schedule_source == "historical_fee_schedule"
 
     restored = SimulatedBroker(config, Portfolio(config.initial_cash), {}, schedules)
     restored.restore_state(broker.export_state())
     assert restored.orders[0].fee_schedule["commission_rate"] == pytest.approx(0.001)
+    assert restored.orders[0].fee_schedule_source == "historical_fee_schedule"
