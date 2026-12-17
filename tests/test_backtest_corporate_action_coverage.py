@@ -78,3 +78,19 @@ def test_strict_coverage_manifest_is_mandatory(tmp_path):
             csv_path, ["sh600000"],
             date(2026, 2, 1), date(2026, 11, 30),
         )
+
+
+def test_strict_coverage_manifest_rejects_changed_csv_bytes(tmp_path):
+    csv_path = tmp_path / "corporate_actions.csv"
+    csv_path.write_text("code,record_date\\nsh600000,2026-12-14\\n", encoding="utf-8")
+    _write_manifest(csv_path)
+    csv_path.write_text(
+        "code,record_date\\nsh600000,2026-12-14\\nsh000001,2026-12-15\\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(BacktestError, match="csv_sha256"):
+        validate_corporate_action_coverage(
+            csv_path, ["sh600000"],
+            date(2026, 2, 1), date(2026, 11, 30),
+        )
