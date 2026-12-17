@@ -522,6 +522,11 @@ class SimulatedBroker:
         if order.side == "buy" and -net > self.portfolio.cash + 1e-8:
             self._defer_or_reject(order, "扣费后现金不足")
             return None
+        if order.side == "sell" and net < -1e-8:
+            self._defer_or_reject(
+                order, "卖出成交金额不足以覆盖佣金、印花税和过户费"
+            )
+            return None
 
         fill = Fill(
             order.order_id, order.code, order.side, trade_date, quantity,
