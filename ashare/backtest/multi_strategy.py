@@ -197,6 +197,7 @@ class StrategySleeveLedger:
         self._positions: dict[str, dict[str, _SleevePosition]] = {}
         self.realized: list[dict] = []
         self.cash_by_strategy: dict[str, float] = {}
+        self.dividend_receivables_by_event: dict[str, dict[str, float]] = {}
         initial = float(initial_cash)
         if not isfinite(initial) or initial < 0:
             raise ValueError("initial_cash 必须是有限非负数")
@@ -515,6 +516,62 @@ class StrategySleeveLedger:
             pos.sellable_quantity += assigned[name]
             pos.cost_basis += part_cost
 
+    def register_cash_receivable(
+        self, event_id: str, amount: float,
+        entitlement_quantities: Mapping[str, int],
+    ) -> dict[str, float]:
+        """Allocate an unpaid cash distribution to record-date strategy sleeves."""
+        key = str(event_id).strip()
+        value = float(amount)
+        if not key or key in self.dividend_receivables_by_event:
+            raise BacktestError("策略股利应收事件编号不能为空且不得重复")
+        if not isfinite(value) or value < 0:
+            raise ValueError("策略股利应收金额必须是有限非负数")
+        quantities = {
+            str(name): int(quantity)
+            for name, quantity in entitlement_quantities.items()
+            if int(quantity) > 0
+        }
+        total = sum(quantities.values())
+        if value > 1e-12 and total <= 0:
+            raise BacktestError("现金分红应收无法分配：记录日没有策略持仓归属")
+        allocations = {}
+        allocated = 0.0
+        names = sorted(quantities)
+        for index, name in enumerate(names):
+            part = value - allocated if index == len(names) - 1 else value * quantities[name] / total
+            allocated += part
+            allocations[name] = part
+        if allocations:
+            self.dividend_receivables_by_event[key] = allocations
+        return allocations
+
+    def settle_cash_receivable(self, event_id: str, trade_date: date) -> float:
+        """Move an accrued sleeve dividend right into sleeve cash on payment date."""
+        key = str(event_id).strip()
+        allocations = self.dividend_receivables_by_event.pop(key, None)
+        if allocations is None:
+            raise BacktestError(f"找不到策略股利应收记录：{key}")
+        total = 0.0
+        for name, amount in sorted(allocations.items()):
+            value = float(amount)
+            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + value
+            self.realized.append({
+                "code": "", "strategy_name": name,
+                "trade_date": trade_date.isoformat(), "quantity": 0,
+                "cost_basis": 0.0, "net_proceeds": value,
+                "realized_pnl": value, "event_type": "cash_dividend",
+            })
+            total += value
+        return total
+
+    def total_dividend_receivables(self) -> float:
+        return sum(
+            float(amount)
+            for allocations in self.dividend_receivables_by_event.values()
+            for amount in allocations.values()
+        )
+
     def register_cash_income(self, code: str, amount: float,
                              entitlement_quantities: Mapping[str, int],
                              trade_date: date) -> list[dict]:
@@ -733,6 +790,10 @@ class StrategySleeveLedger:
             "cash_by_strategy": dict(sorted(self.cash_by_strategy.items())),
             "positions": self.snapshot(),
             "realized": [dict(row) for row in self.realized],
+            "dividend_receivables_by_event": {
+                event_id: dict(sorted(allocations.items()))
+                for event_id, allocations in sorted(self.dividend_receivables_by_event.items())
+            },
         }
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
@@ -784,9 +845,26 @@ class StrategySleeveLedger:
                 if field_name in copied and not isfinite(float(copied[field_name])):
                     raise BacktestError(f"策略账本快照归因字段无效：{field_name}")
             realized.append(copied)
+        raw_receivables = state.get("dividend_receivables_by_event", {})
+        if not isinstance(raw_receivables, Mapping):
+            raise BacktestError("策略股利应收快照格式无效")
+        receivables = {}
+        for event_id, allocations in raw_receivables.items():
+            key = str(event_id).strip()
+            if not key or not isinstance(allocations, Mapping):
+                raise BacktestError("策略股利应收事件编号/分配记录无效")
+            clean = {}
+            for name, amount in allocations.items():
+                strategy = str(name).strip()
+                value = float(amount)
+                if not strategy or strategy not in cash or not isfinite(value) or value < 0:
+                    raise BacktestError("策略股利应收分配包含无效策略或金额")
+                clean[strategy] = value
+            receivables[key] = clean
         self.cash_by_strategy = cash
         self._positions = positions
         self.realized = realized
+        self.dividend_receivables_by_event = receivables
 
     def cash_snapshot(self) -> dict[str, float]:
         return dict(sorted(self.cash_by_strategy.items()))
@@ -802,13 +880,18 @@ class StrategySleeveLedger:
                 continue
             for name, pos in sleeves.items():
                 market_values[name] = market_values.get(name, 0.0) + pos.quantity * value
+        receivables_by_strategy = {name: 0.0 for name in self.cash_by_strategy}
+        for allocations in self.dividend_receivables_by_event.values():
+            for name, amount in allocations.items():
+                receivables_by_strategy[name] = receivables_by_strategy.get(name, 0.0) + float(amount)
         return [
             {
                 "trade_date": trade_date.isoformat(),
                 "strategy_name": name,
                 "cash": cash,
+                "dividend_receivables": receivables_by_strategy.get(name, 0.0),
                 "market_value": market_values.get(name, 0.0),
-                "equity": cash + market_values.get(name, 0.0),
+                "equity": cash + receivables_by_strategy.get(name, 0.0) + market_values.get(name, 0.0),
             }
             for name, cash in sorted(self.cash_by_strategy.items())
         ]
