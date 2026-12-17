@@ -120,7 +120,7 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 6
+ENGINE_SEMANTICS_VERSION = 7
 
 
 def _infer_board(code, metadata):
