@@ -44,6 +44,16 @@ database:
 
 正式行情库为本机的 `data/ashare.db`。数据库初始化模块 `ashare.database` 在导入时会调用初始化逻辑，因此：
 
+连接工厂现已支持显式指定数据库路径，且连接工厂本身不会创建表或执行迁移：
+
+- `create_database_engine(path, create_parent=False)`：创建独立 SQLite Engine，并统一启用外键约束与忙等待；默认不创建父目录、不创建表。
+- `create_session_factory(engine)`：为指定 Engine 创建独立 Session 工厂。
+- `init_database(path)`：显式初始化指定数据库的 ORM 表结构；不传路径时继续使用配置中的默认数据库。
+- 现有全局 `engine`、`SessionLocal` 和 `get_session()` 接口保持兼容。
+
+维护工具应优先使用显式路径的连接工厂，避免误连默认行情库。连接工厂不会替代版本化迁移；生产结构变更仍必须通过 `migrate.py` 执行。
+
+
 - 只做静态源码检查时，不要导入 `ashare.database`。
 - 回测行情读取通过 SQLite `mode=ro` 只读连接，不执行 ORM 初始化。
 - 采集服务会向配置的数据库写入数据。
