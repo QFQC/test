@@ -119,7 +119,9 @@ def target_quantities(
         # A tiny tolerance prevents binary floating-point noise from
         # turning an exact lot boundary into one lot less.
         raw_quantity = budget / price
-        quantity = int(math.floor((raw_quantity + 1e-9) / lot_size)) * lot_size
+        raw_lots = raw_quantity / lot_size
+        tolerance = 1e-12 * max(1.0, abs(raw_lots))
+        quantity = int(math.floor(raw_lots + tolerance)) * lot_size
         if quantity > 0:
             result[code] = quantity
             amount = quantity * price
