@@ -399,7 +399,7 @@ def system_status():
             "free_disk_bytes": free_disk,
         },
         "scheduler": {
-            "enabled": os.getenv(
+            "configured": os.getenv(
                 "STOCK1_SCHEDULER_ENABLED", "false"
             ).strip().lower() in {"1", "true", "yes", "on"},
             "backup_export_configured": bool(
@@ -1128,7 +1128,7 @@ async function refresh(){
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   el("latestDate").textContent=latest.latest_trade_date||"无数据";
   el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
-  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · 调度器 "+(system.scheduler.enabled?"已启用":"未启用")+" · Python "+system.runtime.python_version;
+  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
   if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}
   const sr=el("stockRows");sr.replaceChildren();
   for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
