@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+
+import migrate
+from ashare.database import assert_schema_migrated, create_database_engine
+
+
+REQUIRED_VERSIONS = (
+    "0001_stock_master",
+    "0002_market_data_base",
+    "0003_collect_task_items",
+    "0004_collect_task_lease",
+    "0005_collect_log_lookup",
+    "0006_daily_bar_market_fields",
+)
+
+
+def _create_migrated_database(path: Path):
+    engine = create_database_engine(path)
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE schema_migrations (
+                version TEXT PRIMARY KEY,
+                checksum TEXT NOT NULL
+            )
+        """))
+        connection.execute(text("""
+            CREATE TABLE schema_migration_bootstrap (
+                id INTEGER PRIMARY KEY,
+                backup_path TEXT NOT NULL
+            )
+        """))
+        for version in REQUIRED_VERSIONS:
+            connection.execute(
+                text("INSERT INTO schema_migrations(version, checksum) VALUES (:version, 'x')"),
+                {"version": version},
+            )
+        connection.execute(
+            text("INSERT INTO schema_migration_bootstrap(id, backup_path) VALUES (1, 'bootstrap.db')")
+        )
+    return engine
+
+
+def test_schema_guard_checks_current_migration_checksums(monkeypatch, tmp_path):
+    database = tmp_path / "guard.db"
+    engine = _create_migrated_database(database)
+    monkeypatch.setattr(
+        migrate,
+        "migration_status",
+        lambda path: [
+            {"version": version, "status": "applied"}
+            for version in REQUIRED_VERSIONS
+        ],
+    )
+
+    try:
+        result = assert_schema_migrated(engine)
+        assert result["migration_count"] == len(REQUIRED_VERSIONS)
+        assert result["bootstrap_backup_path"] == "bootstrap.db"
+    finally:
+        engine.dispose()
+
+
+def test_schema_guard_rejects_migration_checksum_drift(monkeypatch, tmp_path):
+    database = tmp_path / "guard-drift.db"
+    engine = _create_migrated_database(database)
+    monkeypatch.setattr(
+        migrate,
+        "migration_status",
+        lambda path: [
+            {
+                "version": version,
+                "status": "checksum_mismatch" if version == "0003_collect_task_items" else "applied",
+            }
+            for version in REQUIRED_VERSIONS
+        ],
+    )
+
+    try:
+        with pytest.raises(RuntimeError, match="0003_collect_task_items=checksum_mismatch"):
+            assert_schema_migrated(engine)
+    finally:
+        engine.dispose()
