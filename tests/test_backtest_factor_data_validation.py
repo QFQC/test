@@ -38,7 +38,7 @@ def test_factor_snapshot_accepts_valid_numeric_fields(tmp_path):
     ("field", "value", "message"),
     [
         ("composite_score", "not-a-number", "非数值内容"),
-        ("composite_score", float("inf"), "Infinity"),
+        ("composite_score", float("inf"), "无穷大"),
         ("factor_count", 1.5, "非负整数"),
         ("factor_count", -1, "非负整数"),
         ("factor_coverage", 1.01, r"\[0, 1\]"),
