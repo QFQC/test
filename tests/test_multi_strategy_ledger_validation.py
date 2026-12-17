@@ -297,3 +297,62 @@ def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     ]
     assert sum(row["net_proceeds"] for row in second_rows) == pytest.approx(2.0)
     assert all(row["net_proceeds"] >= 0 for row in second_rows)
+
+
+
+def test_rights_payment_failure_rolls_back_sleeve_cash(monkeypatch):
+    ledger = _ledger()
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged.cash_by_strategy["alpha"] = -500.0
+        raise RuntimeError("injected rights payment failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_register_rights_payment_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.register_rights_payment(100, {"alpha": 10})
+    assert ledger.export_state() == before
+
+
+def test_rights_credit_failure_rolls_back_positions(monkeypatch):
+    ledger = _ledger()
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged._positions["sh600000"] = {
+            "alpha": _SleevePosition(quantity=100, cost_basis=1000.0)
+        }
+        raise RuntimeError("injected rights credit failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_apply_rights_credit_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.apply_rights_credit("sh600000", 100, 1000, {"alpha": 10})
+    assert ledger.export_state() == before
+
+
+def test_dividend_settlement_failure_preserves_receivable(monkeypatch):
+    ledger = _ledger()
+    ledger.register_cash_receivable(
+        "dividend-1", 100, {"alpha": 10}, date(2025, 1, 5)
+    )
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged.dividend_receivables_by_event.pop("dividend-1")
+        staged.dividend_receivable_pay_dates.pop("dividend-1")
+        staged.cash_by_strategy["alpha"] += 100
+        raise RuntimeError("injected dividend settlement failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_settle_cash_receivable_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.settle_cash_receivable("dividend-1", date(2025, 1, 5))
+    assert ledger.export_state() == before
