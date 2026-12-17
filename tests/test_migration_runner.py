@@ -142,13 +142,19 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
     # The initial migration-registry DDL also gets a pre-change recovery point.
     bootstrap_backups = list((tmp_path / "backups").glob("*.db"))
     assert bootstrap_backups
-    bootstrap_connection = sqlite3.connect(bootstrap_backups[0])
-    try:
-        assert bootstrap_connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
-        ).fetchone() is None
-    finally:
-        bootstrap_connection.close()
+    pre_registry_backup = None
+    for candidate in bootstrap_backups:
+        bootstrap_connection = sqlite3.connect(candidate)
+        try:
+            has_registry = bootstrap_connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+            ).fetchone()
+        finally:
+            bootstrap_connection.close()
+        if has_registry is None:
+            pre_registry_backup = candidate
+            break
+    assert pre_registry_backup is not None
 
     connection = sqlite3.connect(database)
     try:
@@ -160,7 +166,7 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
             "SELECT backup_path FROM schema_migration_bootstrap WHERE id=1"
         ).fetchone()
         assert bootstrap_record is not None
-        assert bootstrap_record[0] == str(bootstrap_backups[0])
+        assert bootstrap_record[0] == str(pre_registry_backup)
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
