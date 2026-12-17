@@ -69,7 +69,7 @@ def backup_database(db_path=None):
         f"ashare_before_upgrade_{timestamp}.db"
     )
 
-    source = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+    source = sqlite3.connect(str(db_path))
     destination = sqlite3.connect(str(backup_path))
     try:
         # SQLite's online backup API includes committed WAL content;
