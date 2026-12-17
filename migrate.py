@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -304,8 +305,9 @@ def _migration_lock(database: Path):
     lock_path = database.with_name(database.name + ".migration.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     stream = lock_path.open("a+b")
+    acquired = False
     try:
-        if __import__("os").name == "nt":
+        if os.name == "nt":
             import msvcrt
 
             stream.seek(0, 2)
@@ -315,6 +317,7 @@ def _migration_lock(database: Path):
             stream.seek(0)
             try:
                 msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                acquired = True
             except OSError as exc:
                 raise RuntimeError(
                     f"数据库迁移正在由其他进程执行：{lock_path}"
@@ -324,6 +327,7 @@ def _migration_lock(database: Path):
 
             try:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
             except OSError as exc:
                 raise RuntimeError(
                     f"数据库迁移正在由其他进程执行：{lock_path}"
@@ -331,8 +335,8 @@ def _migration_lock(database: Path):
         yield
     finally:
         try:
-            if not stream.closed:
-                if __import__("os").name == "nt":
+            if not stream.closed and acquired:
+                if os.name == "nt":
                     import msvcrt
 
                     stream.seek(0)
