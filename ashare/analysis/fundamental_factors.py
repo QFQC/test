@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 
 from ashare.analysis.factor_registry import register_factor
@@ -29,6 +29,21 @@ def _prepare_fundamental_data(data):
         )
 
     df = data.copy()
+
+    if not df["code"].map(lambda value: isinstance(value, str)).all():
+        raise ValueError("基本面数据 code 必须是字符串")
+    df["code"] = df["code"].str.strip()
+    if df["code"].eq("").any():
+        raise ValueError("基本面数据 code 存在空值")
+
+    for column in ("trade_date", "report_publish_date"):
+        numeric_values = df[column].map(
+            lambda value: isinstance(value, (bool, int, float, np.number))
+        )
+        if numeric_values.any():
+            raise ValueError(
+                f"基本面数据 {column} 必须是明确的日期或日期时间，不能使用数值时间戳"
+            )
 
     df["trade_date"] = pd.to_datetime(
         df["trade_date"], errors="coerce"

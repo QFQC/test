@@ -159,3 +159,30 @@ def test_factor_input_rejects_numeric_trade_dates(bad_date):
     })
     with pytest.raises(ValueError, match="trade_date"):
         calculate_factors(frame, factors=["momentum_20"], normalize=False)
+
+
+
+@pytest.mark.parametrize("bad_publication_date", [20261216, 0, True])
+def test_fundamental_factor_rejects_numeric_publication_dates(
+    bad_publication_date,
+):
+    frame = pd.DataFrame({
+        "code": ["sh600000"],
+        "trade_date": [date(2026, 12, 16)],
+        "report_publish_date": [bad_publication_date],
+        "roe": [12.5],
+    })
+    with pytest.raises(ValueError, match="report_publish_date"):
+        calculate_factors(frame, factors=["roe"], normalize=False)
+
+
+@pytest.mark.parametrize("bad_code", [600000, "", "   ", None])
+def test_fundamental_factor_rejects_invalid_security_identity(bad_code):
+    frame = pd.DataFrame({
+        "code": [bad_code],
+        "trade_date": [date(2026, 12, 16)],
+        "report_publish_date": [date(2026, 12, 15)],
+        "roe": [12.5],
+    })
+    with pytest.raises(ValueError, match="code"):
+        calculate_factors(frame, factors=["roe"], normalize=False)
