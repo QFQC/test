@@ -1,4 +1,5 @@
 from numbers import Integral
+from math import isfinite
 
 from .commission import FeeSchedule
 from .models import Fill, Order
@@ -230,14 +231,33 @@ class SimulatedBroker:
         except (KeyError, TypeError, ValueError):
             self._defer_or_reject(order, "行情字段缺失或格式无效")
             return None
+        if not all(isfinite(value) for value in (volume, open_price, high, low)):
+            self._defer_or_reject(order, "行情包含 NaN 或无穷大数值")
+            return None
         if volume <= 0:
-            self._defer_or_reject(order, "成交量为零")
+            self._defer_or_reject(order, "成交量为零或负数")
+            return None
+        if min(open_price, high, low) <= 0 or high < low:
+            self._defer_or_reject(order, "OHLC 价格必须为正数且最高价不低于最低价")
             return None
         if not (low <= open_price <= high):
             self._defer_or_reject(order, "开盘价不在当日价格区间")
             return None
 
         upper, lower = bar.get("upper_limit"), bar.get("lower_limit")
+        for name, value in (("upper_limit", upper), ("lower_limit", lower)):
+            if value is not None:
+                try:
+                    numeric_limit = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    self._defer_or_reject(order, f"{name} 不是有效价格")
+                    return None
+                if not isfinite(numeric_limit) or numeric_limit <= 0:
+                    self._defer_or_reject(order, f"{name} 必须是有限正数")
+                    return None
+        if upper is not None and lower is not None and float(lower) > float(upper):
+            self._defer_or_reject(order, "涨跌停价区间无效")
+            return None
         if not bar.get("_no_price_limit", False):
             if upper is None or lower is None:
                 if not self.config.allow_unverified_limit_fill:
