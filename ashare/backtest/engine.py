@@ -151,6 +151,22 @@ def _holding_session_counts(positions, calendar, trade_date):
     return counts
 
 
+def _resize_pending_sell_orders_after_bonus(pending, code, position, sleeve_ledger=None):
+    """Expand deferred liquidation orders to include newly tradable bonus shares."""
+    updated = 0
+    for order in pending:
+        if order.code != code or order.side != "sell" or order.remaining_quantity <= 0:
+            continue
+        strategy_names = getattr(order, "strategy_sell_names", None)
+        if sleeve_ledger is not None and strategy_names:
+            sellable = sleeve_ledger.sellable_quantity(code, strategy_names)
+        else:
+            sellable = position.sellable_quantity
+        order.quantity = int(order.filled_quantity) + int(sellable)
+        updated += 1
+    return updated
+
+
 def _assert_multi_strategy_reconciliation(portfolio, sleeve_ledger, trade_date):
     """Fail closed if virtual sleeve holdings diverge from the physical account."""
     sleeve_by_code = {}
@@ -168,7 +184,10 @@ def _assert_multi_strategy_reconciliation(portfolio, sleeve_ledger, trade_date):
         sleeve = sleeve_by_code.get(
             code, {"quantity": 0, "sellable_quantity": 0, "cost_basis": 0.0}
         )
-        physical_quantity = int(physical.quantity) if physical is not None else 0
+        physical_quantity = (
+            int(physical.quantity + physical.pending_bonus_quantity)
+            if physical is not None else 0
+        )
         physical_sellable = int(physical.sellable_quantity) if physical is not None else 0
         physical_cost = (
             float(physical.average_cost) * physical_quantity if physical is not None else 0.0
@@ -709,6 +728,18 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         float(outcome["cash_proceeds"]), day,
                         total_cost_basis=float(outcome["cost_basis"]),
                     )
+                if outcome and outcome.get("quantity", 0) > 0 and corporate_actions is not None:
+                    for action_idx, action in corporate_actions.iterrows():
+                        action_entitlement = action_entitlements.get(int(action_idx))
+                        if (str(action.code) == code and action_entitlement is not None
+                                and action_entitlement.get("shares_ex_adjusted", False)
+                                and not action_entitlement.get("shares_credited", False)):
+                            action_entitlement["shares_credited"] = True
+                            action_entitlement["bonus_shares_quantity"] = 0
+                            action_log.append({
+                                "code": code, "date": day.isoformat(),
+                                "type": "bonus_shares_included_in_delisting_settlement",
+                            })
                 settled_codes.add(code)
                 action_log.append({
                     "code": code, "date": day.isoformat(),
@@ -790,6 +821,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             "bonus_shares_credit", sellable_quantity=pos.sellable_quantity,
                         )
                     entitlement["shares_credited"] = True
+                    if shares > 0 and code in portfolio.positions:
+                        _resize_pending_sell_orders_after_bonus(
+                            pending, code, portfolio.positions[code], sleeve_ledger
+                        )
                     action_log.append({"code": code, "date": day.isoformat(), "type": "bonus_shares_credit", "quantity": shares})
                 rights_pay = event.rights_pay_date.date() if pd.notna(event.rights_pay_date) else None
                 rights_credit = event.rights_credit_date.date() if pd.notna(event.rights_credit_date) else None
@@ -831,6 +866,20 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 split_date = event.split_effective_date.date() if pd.notna(event.split_effective_date) else None
                 if (split_date == day and float(event.split_ratio) != 1.0
                         and not entitlement.get("split_applied", False)):
+                    unresolved_bonus = []
+                    for action_idx, action in corporate_actions.iterrows():
+                        action_entitlement = action_entitlements.get(int(action_idx))
+                        credit = action.share_credit_date.date() if pd.notna(action.share_credit_date) else None
+                        if (str(action.code) == code and action_entitlement is not None
+                                and float(action.share_ratio) > 0
+                                and not action_entitlement.get("shares_credited", False)
+                                and credit is not None and day < credit):
+                            unresolved_bonus.append(str(action.event_id))
+                    if unresolved_bonus:
+                        raise BacktestError(
+                            f"{code} 拆并股与未到账送转权益重叠：{unresolved_bonus}；"
+                            "请提供合并后的公司行为序列，系统拒绝猜测股份比例。"
+                        )
                     adjusted = portfolio.apply_share_ratio_adjustment(code, float(event.split_ratio), day)
                     if adjusted["old_quantity"] > 0 and adjusted["new_quantity"] > 0:
                         risk_manager.adjust_price_scale(

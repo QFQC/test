@@ -99,3 +99,98 @@ def test_corporate_action_loader_rejects_invalid_explicit_share_ex_date(tmp_path
         load_corporate_actions(
             path, ["sh600000"], date(2025, 1, 1), date(2025, 1, 31)
         )
+
+
+def test_split_adjustment_preserves_pending_bonus_entitlements():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.apply_bonus_shares(
+        "sh600000", 100, 0.5, date(2025, 1, 3), sellable=False
+    )
+
+    adjusted = portfolio.apply_share_ratio_adjustment(
+        "sh600000", 2.0, date(2025, 1, 6)
+    )
+    position = portfolio.positions["sh600000"]
+
+    assert adjusted["new_pending_bonus_quantity"] == 100
+    assert position.quantity == 200
+    assert position.pending_bonus_quantity == 100
+    assert position.sellable_quantity == 200
+    assert position.market_value == pytest.approx(1_000.0)
+
+
+def test_delisting_cash_settlement_includes_pending_bonus_entitlement():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.apply_bonus_shares(
+        "sh600000", 100, 0.5, date(2025, 1, 3), sellable=False
+    )
+
+    result = portfolio.apply_delisting_cash_settlement(
+        "sh600000", 5.0, date(2025, 1, 10)
+    )
+
+    assert result["quantity"] == 150
+    assert result["cash_proceeds"] == pytest.approx(750.0)
+    assert "sh600000" not in portfolio.positions
+    assert portfolio.cash == pytest.approx(1_750.0)
+
+
+def test_pending_bonus_reconciliation_matches_multi_strategy_physical_account():
+    from ashare.backtest.engine import _assert_multi_strategy_reconciliation
+    from ashare.backtest.multi_strategy import StrategySleeveLedger
+
+    day = date(2025, 1, 3)
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    ledger = StrategySleeveLedger(1_000.0, {"strategy_a": 1.0})
+    ledger.register_buy_fill("sh600000", 100, 1_000.0, {"strategy_a": 1.0}, day)
+
+    portfolio.apply_bonus_shares(
+        "sh600000", 100, 0.5, day, sellable=False
+    )
+    position = portfolio.positions["sh600000"]
+    economic_quantity = position.quantity + position.pending_bonus_quantity
+    ledger.reconcile_position(
+        "sh600000", economic_quantity,
+        position.average_cost * economic_quantity,
+        day, "bonus_ex_date", sellable_quantity=position.sellable_quantity,
+    )
+
+    _assert_multi_strategy_reconciliation(portfolio, ledger, day)
+
+    ledger.roll_trade_day()
+    ledger.reconcile_position(
+        "sh600000", economic_quantity,
+        position.average_cost * economic_quantity,
+        date(2025, 1, 6), "next_day_t1",
+        sellable_quantity=position.sellable_quantity,
+    )
+    _assert_multi_strategy_reconciliation(portfolio, ledger, date(2025, 1, 6))
+
+
+def test_pending_sell_orders_expand_when_bonus_shares_become_tradable():
+    from types import SimpleNamespace
+    from ashare.backtest.engine import _resize_pending_sell_orders_after_bonus
+
+    position = SimpleNamespace(sellable_quantity=150)
+    order = SimpleNamespace(
+        code="sh600000", side="sell", quantity=100, filled_quantity=20,
+        remaining_quantity=80, strategy_sell_names=None,
+    )
+
+    assert _resize_pending_sell_orders_after_bonus(
+        [order], "sh600000", position
+    ) == 1
+    assert order.quantity == 170
+    assert order.remaining_quantity == 150
