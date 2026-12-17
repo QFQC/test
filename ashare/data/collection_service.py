@@ -801,7 +801,7 @@ def _process_task_items(
     }
 
 
-def collect_daily_bars(codes, start_date, end_date):
+def collect_daily_bars(codes, start_date, end_date, task_created_callback=None):
     """
     批量采集股票日线行情。
 
@@ -866,6 +866,11 @@ def collect_daily_bars(codes, start_date, end_date):
             ]
 
             session.add_all(items)
+            session.flush()
+
+            # 父任务可在同一事务中记录子任务关联；回调失败则子任务整体回滚。
+            if task_created_callback is not None:
+                task_created_callback(task, session)
 
     finally:
         session.close()
