@@ -200,3 +200,9 @@ def test_snapshot_options_normalizes_date_strings_and_preserves_codes():
     assert result["start_date"] == "2026-01-01"
     assert result["end_date"] == "2026-12-17"
     assert result["codes"] == ["sh.600000", "sz.000001"]
+
+
+
+def test_snapshot_options_reject_unknown_fields():
+    with pytest.raises(ValueError, match="未知字段"):
+        service._snapshot_options({"scpoe": "all"})
