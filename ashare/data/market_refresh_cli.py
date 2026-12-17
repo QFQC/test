@@ -32,7 +32,7 @@ def main(argv=None):
     create.add_argument("--calendar-end-date")
     create.add_argument("--include-inactive", action="store_true")
 
-    resume = sub.add_parser("resume", help="恢复父任务（存在子任务时采取安全停止策略）")
+    resume = sub.add_parser("resume", help="恢复父任务并核对、续跑原有日线子任务")
     resume.add_argument("task_id", type=int)
 
     detail = sub.add_parser("detail", help="查看父任务状态和事件")
