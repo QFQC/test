@@ -965,7 +965,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>行情数据质量异常</h2><div class="scroll"><table><thead><tr><th>代码</th><th>交易日</th><th>来源</th><th>状态</th><th>问题</th></tr></thead><tbody id="qualityRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>数据源状态</h2><div class="scroll"><table><thead><tr><th>来源</th><th>提供方</th><th>启用</th><th>状态</th><th>最近成功</th></tr></thead><tbody id="sourceRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
-<section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th></tr></thead><tbody id="runRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th><th>详情</th></tr></thead><tbody id="runRows"><tr><td colspan="8">连接 API 后加载</td></tr></tbody></table></div><pre id="runDetail">选择一条回测记录查看安全摘要</pre></section>
 <section class="panel"><h2>策略与因子目录</h2><div id="catalog" class="muted">连接 API 后加载</div></section>
 <section class="panel">
 <h2>策略信号研究（仅生成信号，不下单）</h2>
@@ -1017,7 +1017,13 @@ async function refresh(){
   const dr=el("sourceRows");dr.replaceChildren();
   for(const item of sources.items){const row=document.createElement("tr");[item.source,item.provider,item.enabled?"是":"否",item.status,item.last_success_at].forEach(v=>cell(row,v));dr.appendChild(row)}
   const rr=el("runRows");rr.replaceChildren();
-  for(const item of runs.items){const row=document.createElement("tr");[item.run_id,item.strategy_name,item.status,item.total_return,item.max_drawdown,item.sharpe_ratio,item.trade_count].forEach(v=>cell(row,v));rr.appendChild(row)}
+  for(const item of runs.items){
+   const row=document.createElement("tr");
+   [item.run_id,item.strategy_name,item.status,item.total_return,item.max_drawdown,item.sharpe_ratio,item.trade_count].forEach(v=>cell(row,v));
+   const action=document.createElement("td");const button=document.createElement("button");button.type="button";button.textContent="查看";
+   button.addEventListener("click",async()=>{try{const detail=await request("/api/v1/backtests/runs/"+encodeURIComponent(item.run_id));el("runDetail").textContent=JSON.stringify(detail,null,2)}catch(e){el("runDetail").textContent=e.message}});
+   action.appendChild(button);row.appendChild(action);rr.appendChild(row)
+  }
   el("catalog").textContent="已登记策略 "+strategies.items.length+" 个；因子 "+factors.items.length+" 个；实验 "+experiments.items.length+" 个；优化批次 "+batches.items.length+" 个。";
   const selector=el("strategySelect");const selected=selector.value;selector.replaceChildren();
   for(const strategy of strategies.items){const option=document.createElement("option");option.value=strategy.name;option.textContent=strategy.name+" · "+strategy.category;selector.appendChild(option)}
