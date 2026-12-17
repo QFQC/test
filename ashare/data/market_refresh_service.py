@@ -69,7 +69,7 @@ def create_market_refresh(options=None):
                 task_type=PARENT_TASK_TYPE,
                 source=SOURCE,
                 status="running",
-                total_count=6,
+                total_count=7,
                 success_count=0,
                 failed_count=0,
                 started_at=now_shanghai_naive(),
@@ -498,7 +498,68 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     if plan.get("planned_count", 0) == 0:
         warnings.append("本次日线计划为空，没有可执行的采集分组")
 
-    # Stage 4: read-only quality audit over the planned symbols and date range.
+    # Stage 4: point-in-time all-market valuation and ST snapshot.
+    if "valuation_snapshot" in state.get("finished_stages", []):
+        stage_results["valuation_snapshot"] = state["stage_results"].get(
+            "valuation_snapshot", {}
+        )
+    else:
+        start("valuation_snapshot")
+        try:
+            from ashare.data.valuation_snapshot_service import (
+                sync_daily_valuation_snapshot,
+            )
+
+            snapshot_date = date.fromisoformat(plan["end_date"])
+            with BaostockProvider() as provider:
+                valuation_snapshot = provider.get_daily_market_snapshot(
+                    snapshot_date
+                )
+
+            session = SessionLocal()
+            try:
+                with session.begin():
+                    validate_task_lease(
+                        session, task_id, worker_id, lease_version
+                    )
+                    valuation_result = sync_daily_valuation_snapshot(
+                        valuation_snapshot,
+                        snapshot_date,
+                        session=session,
+                    )
+                    valuation_stage_result = {
+                        "status": "completed",
+                        "trade_date": snapshot_date.isoformat(),
+                        "processed": valuation_result["processed"],
+                        "inserted": valuation_result["inserted"],
+                        "updated": valuation_result["updated"],
+                    }
+                    _append_stage_event(
+                        session,
+                        task_id,
+                        "valuation_snapshot",
+                        "stage_finished",
+                        {"result": valuation_stage_result},
+                    )
+            finally:
+                session.close()
+            stage_results["valuation_snapshot"] = valuation_stage_result
+        except Exception as exc:
+            _record_stage(
+                task_id,
+                worker_id,
+                lease_version,
+                "valuation_snapshot",
+                "stage_failed",
+                {"error": f"{type(exc).__name__}: {exc}"},
+            )
+            stage_results["valuation_snapshot"] = {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+            warnings.append("全市场估值与历史 ST 快照采集失败")
+
+    # Stage 5: read-only quality audit over the planned symbols and date range.
     start("data_quality")
     quality_rows = []
     quality_scopes = _quality_scopes(plan)
@@ -541,7 +602,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     if quality["failed"]:
         warnings.append("日线数据质量检查发现异常")
 
-    # Stage 5: completeness check. Unverifiable is never treated as passed.
+    # Stage 6: completeness check. Unverifiable is never treated as passed.
     start("market_integrity")
     integrity_results = []
     integrity_errors = []
@@ -574,7 +635,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     }
     finish("market_integrity", integrity_result)
 
-    # Stage 6: finalize.
+    # Stage 7: finalize.
     start("finalize")
     final_status = "partial" if warnings else "completed"
     finish("finalize", {
