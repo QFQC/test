@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from math import isfinite
+from numbers import Real
 from typing import Any, Iterable, Mapping
 
 from .models import BacktestError
@@ -25,19 +26,21 @@ class StrategySpec:
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("策略名称不能为空")
-        if isinstance(self.weight, bool):
+        if isinstance(self.weight, bool) or not isinstance(self.weight, Real):
             raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数")
-        try:
-            weight = float(self.weight)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数") from exc
+        weight = float(self.weight)
         if not isfinite(weight) or weight <= 0:
             raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数")
         object.__setattr__(self, "weight", weight)
         if not isinstance(self.params, Mapping):
             raise TypeError(f"策略 {self.name} 的 params 必须是映射")
         if self.stock_pool is not None:
-            pool = tuple(str(code).strip() for code in self.stock_pool)
+            if isinstance(self.stock_pool, (str, bytes)):
+                raise ValueError(f"策略 {self.name} 的 stock_pool 必须是代码序列")
+            raw_pool = tuple(self.stock_pool)
+            if any(not isinstance(code, str) for code in raw_pool):
+                raise ValueError(f"策略 {self.name} 的 stock_pool 只能包含字符串代码")
+            pool = tuple(code.strip() for code in raw_pool)
             if not pool or any(not code for code in pool) or len(set(pool)) != len(pool):
                 raise ValueError(f"策略 {self.name} 的 stock_pool 必须非空且不能重复/含空值")
             object.__setattr__(self, "stock_pool", pool)
@@ -99,6 +102,11 @@ def allocate_strategy_budgets(total_equity: float, available_cash: float,
     The returned budgets are accounting limits, not cash accounts. Their sum
     never exceeds available_cash or total_equity.
     """
+    if (
+        isinstance(total_equity, bool) or not isinstance(total_equity, Real)
+        or isinstance(available_cash, bool) or not isinstance(available_cash, Real)
+    ):
+        raise ValueError("total_equity 和 available_cash 必须是有限非负数值")
     equity, cash = float(total_equity), float(available_cash)
     if not isfinite(equity) or equity < 0 or not isfinite(cash) or cash < 0:
         raise ValueError("total_equity 和 available_cash 必须是有限非负数")
