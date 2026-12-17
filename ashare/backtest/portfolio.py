@@ -312,10 +312,8 @@ class Portfolio:
     def apply_cash_dividend(self, code: str, eligible_quantity: int, cash_per_share: float):
         _require_action_code(code)
         quantity = _require_action_quantity(eligible_quantity, "现金分红权益数量")
-        rate = _require_action_number(
-            cash_per_share, "每股现金分红", minimum=0, minimum_inclusive=False
-        )
-        if quantity == 0:
+        rate = _require_action_number(cash_per_share, "每股现金分红", minimum=0)
+        if quantity == 0 or rate == 0:
             return 0.0
         amount = quantity * rate
         if not isfinite(amount):
@@ -327,11 +325,11 @@ class Portfolio:
                            trade_date, *, sellable: bool = True):
         """Apply the economic share entitlement; pending shares stay non-sellable until credit."""
         code = _require_action_code(code)
-        quantity = _require_action_quantity(eligible_quantity, "送转股权益数量", allow_zero=False)
-        ratio = _require_action_number(
-            share_ratio, "送转股比例", minimum=0, minimum_inclusive=False
-        )
+        quantity = _require_action_quantity(eligible_quantity, "送转股权益数量")
+        ratio = _require_action_number(share_ratio, "送转股比例", minimum=0)
         _require_action_date(trade_date, "送转股生效日期")
+        if quantity == 0 or ratio == 0:
+            return 0
         if not isinstance(sellable, bool):
             raise ValueError("sellable 必须是布尔值")
         pos = self.positions.get(code)
@@ -379,10 +377,12 @@ class Portfolio:
         """Pay for record-date rights; credited shares are added on the credit date."""
         code = _require_action_code(code)
         eligible_quantity = _require_action_quantity(eligible_quantity, "配股权益数量")
-        ratio = _require_action_number(rights_ratio, "配股比例", minimum=0, minimum_inclusive=False)
+        ratio = _require_action_number(rights_ratio, "配股比例", minimum=0)
         price = _require_action_number(rights_price, "配股价格", minimum=0)
         _require_action_date(trade_date, "配股缴款日期")
         exact_quantity = eligible_quantity * ratio
+        if exact_quantity == 0:
+            return {"quantity": 0, "cash_paid": 0.0}
         if not isfinite(exact_quantity) or exact_quantity > 2**63 - 1:
             raise ValueError("配股数量超出可处理范围")
         quantity = int(exact_quantity)

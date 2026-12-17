@@ -219,3 +219,20 @@ def test_dividend_receivable_rejects_non_string_event_identity_without_mutation(
     with pytest.raises(ValueError, match="事件编号"):
         portfolio.accrue_cash_dividend(1, "sh600000", 100, 0.1, 0.1, date(2026, 2, 1))
     assert portfolio.export_state() == before
+
+
+
+@pytest.mark.parametrize("quantity,ratio", [(0, 0.1), (100, 0)])
+def test_zero_bonus_entitlement_is_a_valid_noop(quantity, ratio):
+    from datetime import date
+    from ashare.backtest.models import Position
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+    assert portfolio.apply_bonus_shares(
+        "sh600000", quantity, ratio, date(2026, 1, 7)
+    ) == 0
+    assert portfolio.export_state() == before
