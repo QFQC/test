@@ -379,7 +379,7 @@ def list_stocks(
 
 @app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_api_key)])
 def daily_bars(
-    code: str = Query(min_length=8, max_length=8),
+    code: str = Query(min_length=8, max_length=9),
     start_date: date = Query(),
     end_date: date = Query(),
     source: str = Query(default="baostock", min_length=1, max_length=30),
@@ -524,7 +524,7 @@ def run_strategy_api(request: StrategyRunRequest):
 @app.get("/api/v1/data-quality", dependencies=[Depends(require_api_key)])
 def list_data_quality(
     status: str | None = Query(default=None, pattern="^(passed|failed)$"),
-    code: str | None = Query(default=None, min_length=8, max_length=8),
+    code: str | None = Query(default=None, min_length=8, max_length=9),
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
@@ -537,7 +537,12 @@ def list_data_quality(
         if status:
             query = query.filter(DataQuality.quality_status == status)
         if code:
-            query = query.filter(DataQuality.code == code.lower().replace(".", ""))
+            from ashare.data.stock_service import normalize_stock_code
+            try:
+                normalized_code = normalize_stock_code(code)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            query = query.filter(DataQuality.code == normalized_code)
         if start_date:
             query = query.filter(DataQuality.trade_date >= start_date)
         if end_date:
@@ -599,7 +604,7 @@ def list_data_sources():
 
 @app.get("/api/v1/market/coverage", dependencies=[Depends(require_api_key)])
 def market_coverage(
-    codes: str = Query(min_length=8, max_length=8 * 50 + 49),
+    codes: str = Query(min_length=8, max_length=9 * 50 + 49),
     source: str = Query(default="baostock", min_length=1, max_length=30),
     adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
 ):
