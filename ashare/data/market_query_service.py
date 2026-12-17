@@ -13,6 +13,7 @@ DEFAULT_ADJUST_TYPE = "qfq"
 BAR_COLUMNS = [
     "code", "trade_date", "open", "high", "low", "close",
     "volume", "amount", "preclose", "turn", "tradestatus", "pct_chg",
+    "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
     "source", "adjust_type",
 ]
 
@@ -65,6 +66,11 @@ def _bar_to_dict(row):
         "turn": row.turn,
         "tradestatus": row.tradestatus,
         "pct_chg": row.pct_chg,
+        "pe_ttm": row.pe_ttm,
+        "pb_mrq": row.pb_mrq,
+        "ps_ttm": row.ps_ttm,
+        "pcf_ncf_ttm": row.pcf_ncf_ttm,
+        "is_st": row.is_st,
         "source": row.source,
         "adjust_type": row.adjust_type,
     }
@@ -113,6 +119,33 @@ def get_daily_bars(
         ).all()
 
         records = [_bar_to_dict(row) for row in rows]
+        if adjust_type != "none" and records:
+            valuation_query = session.query(DailyBar).filter(
+                DailyBar.code.in_(normalized_codes),
+                DailyBar.source == source,
+                DailyBar.adjust_type == "none",
+            )
+            if start:
+                valuation_query = valuation_query.filter(DailyBar.trade_date >= start)
+            if end:
+                valuation_query = valuation_query.filter(DailyBar.trade_date <= end)
+            valuation_rows = valuation_query.all()
+            valuation_map = {
+                (row.code, row.trade_date): row
+                for row in valuation_rows
+            }
+            valuation_fields = (
+                "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st"
+            )
+            for record in records:
+                snapshot = valuation_map.get(
+                    (record["code"], record["trade_date"])
+                )
+                if snapshot is None:
+                    continue
+                for field in valuation_fields:
+                    if record[field] is None:
+                        record[field] = getattr(snapshot, field)
 
         if not as_dataframe:
             return records
