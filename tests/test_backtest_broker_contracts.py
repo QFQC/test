@@ -254,3 +254,47 @@ def test_broker_snapshot_rejects_inconsistent_fill_accounting(field, value, mess
     state["fills"][0][field] = value
     with pytest.raises(ValueError, match=message):
         _broker().restore_state(state)
+
+
+
+@pytest.mark.parametrize("code", [None, "", "   ", 600000])
+def test_market_order_rejects_invalid_security_code(code):
+    with pytest.raises(ValueError, match="证券代码"):
+        _broker().submit_market_order(
+            code, "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+        )
+
+
+@pytest.mark.parametrize("signal_date, execute_date", [
+    (pd.Timestamp("2025-01-01"), date(2025, 1, 2)),
+    (date(2025, 1, 1), pd.Timestamp("2025-01-02")),
+])
+def test_market_order_rejects_datetime_instead_of_pure_date(signal_date, execute_date):
+    with pytest.raises(ValueError, match="纯 date"):
+        _broker().submit_market_order(
+            "sh600000", "buy", signal_date, execute_date, 100,
+        )
+
+
+def test_market_order_rejects_non_string_reason():
+    with pytest.raises(ValueError, match="原因必须是字符串"):
+        _broker().submit_market_order(
+            "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+            reason=None,
+        )
+
+
+def test_broker_rejects_datetime_trade_date_before_mutating_order():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    with pytest.raises(ValueError, match="成交日期必须是纯 date"):
+        broker.execute_order(
+            order,
+            {"open": 10.0, "high": 10.0, "low": 10.0, "volume": 10000,
+             "_no_price_limit": True},
+            pd.Timestamp("2025-01-02"),
+        )
+    assert order.attempt_count == 0
+    assert broker.fills == []

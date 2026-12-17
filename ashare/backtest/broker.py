@@ -29,14 +29,20 @@ class SimulatedBroker:
 
     def submit_market_order(self, code, side, signal_date, execute_date,
                             quantity, reason=""):
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("订单证券代码必须是非空字符串")
         if side not in ("buy", "sell"):
             raise ValueError("订单方向必须是 buy 或 sell")
+        if type(signal_date) is not date or type(execute_date) is not date:
+            raise ValueError("订单信号日期和执行日期必须是纯 date")
+        if not isinstance(reason, str):
+            raise ValueError("订单原因必须是字符串")
         if isinstance(quantity, bool) or not isinstance(quantity, Integral) or quantity <= 0:
             raise ValueError("订单数量必须是正整数")
         if execute_date <= signal_date:
             raise ValueError("订单执行日期必须晚于信号日期")
         order = Order(
-            self._next_order_id, str(code), side, signal_date,
+            self._next_order_id, code.strip(), side, signal_date,
             execute_date, int(quantity), reason,
         )
         self._next_order_id += 1
@@ -272,6 +278,8 @@ class SimulatedBroker:
     def execute_order(self, order, bar, trade_date):
         if order.status not in ("pending", "partially_filled"):
             return None
+        if type(trade_date) is not date:
+            raise ValueError("成交日期必须是纯 date")
         if trade_date < order.execute_date:
             raise ValueError("订单不得在计划执行日期之前撮合")
         order.attempt_count += 1
