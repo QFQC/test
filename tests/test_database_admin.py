@@ -118,7 +118,7 @@ def test_restore_verifies_exported_sha256_manifest(tmp_path):
 
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text(f"{digest}  {backup.name}\\n", encoding="ascii")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
 
     recovery_point = restore_database(backup, target, confirm=True)
 
@@ -154,7 +154,7 @@ def test_restore_rejects_backup_with_mismatched_sha256_manifest(tmp_path):
     make_database(target, 20)
 
     manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text(f"{'0' * 64}  {backup.name}\\n", encoding="ascii")
+    manifest.write_text(f"{'0' * 64}  {backup.name}\n", encoding="ascii")
 
     with pytest.raises(RuntimeError, match="SHA-256"):
         restore_database(backup, target, confirm=True)
@@ -169,7 +169,7 @@ def test_restore_rejects_malformed_sha256_manifest(tmp_path):
     make_database(target, 20)
 
     manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text("not-a-checksum\\n", encoding="ascii")
+    manifest.write_text("not-a-checksum\n", encoding="ascii")
 
     with pytest.raises(RuntimeError, match="格式无效"):
         restore_database(backup, target, confirm=True)
