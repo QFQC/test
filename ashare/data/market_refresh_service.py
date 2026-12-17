@@ -188,20 +188,15 @@ def _append_stage_event(session, task_id, stage, event_type, payload):
         {"stage": stage, **payload},
         level="ERROR" if event_type == "stage_failed" else "INFO",
     )
-    events = read_events(session, task_id)
-    completed = {
-        (event.get("payload") or {}).get("stage")
-        for event in events
-        if event["event_type"] == "stage_finished"
-    }
-    failed = {
-        (event.get("payload") or {}).get("stage")
-        for event in events
-        if event["event_type"] == "stage_failed"
-    }
+    state = rebuild_state(read_events(session, task_id))
+    stage_status = state.get("stage_status", {})
     task = session.get(CollectTask, task_id)
-    task.success_count = len(completed)
-    task.failed_count = len(failed)
+    task.success_count = sum(
+        status == "completed" for status in stage_status.values()
+    )
+    task.failed_count = sum(
+        status == "failed" for status in stage_status.values()
+    )
 
 
 def _record_stage(task_id, worker_id, lease_version, stage, event_type, payload):
