@@ -116,7 +116,10 @@ def target_quantities(
         sector_used = float(current_industry_exposure.get(industry, 0.0))
         sector_room = max(0.0, max_industry_weight - sector_used)
         budget = min(equity * weight, remaining_cash, equity * sector_room)
-        quantity = int(budget / price) // lot_size * lot_size
+        # A tiny tolerance prevents binary floating-point noise from
+        # turning an exact lot boundary into one lot less.
+        raw_quantity = budget / price
+        quantity = int(math.floor((raw_quantity + 1e-9) / lot_size)) * lot_size
         if quantity > 0:
             result[code] = quantity
             amount = quantity * price
