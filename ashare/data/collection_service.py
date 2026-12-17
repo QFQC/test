@@ -1,5 +1,7 @@
 
 from datetime import date, timedelta
+import os
+import time
 import uuid
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -573,6 +575,70 @@ def resume_collect_task(task_id):
 
 
 
+def _fetch_daily_history_with_retry(
+    provider,
+    code,
+    start_date,
+    end_date,
+    task_id,
+    heartbeat,
+):
+    """Retry transient Baostock failures with bounded reconnect and backoff."""
+    try:
+        max_attempts = int(os.getenv("STOCK1_PROVIDER_MAX_RETRIES", "3"))
+        base_delay = float(os.getenv("STOCK1_PROVIDER_RETRY_BASE_SECONDS", "1"))
+    except ValueError as exc:
+        raise ValueError("Baostock retry settings must be numeric") from exc
+
+    if not 1 <= max_attempts <= 5:
+        raise ValueError("STOCK1_PROVIDER_MAX_RETRIES must be between 1 and 5")
+    if not 0.1 <= base_delay <= 10:
+        raise ValueError("STOCK1_PROVIDER_RETRY_BASE_SECONDS must be between 0.1 and 10")
+
+    last_error = None
+    for attempt in range(1, max_attempts + 1):
+        heartbeat.raise_if_lost()
+        try:
+            if not provider.logged_in:
+                provider.login()
+            return provider.get_daily_history(
+                code=code,
+                start_date=start_date,
+                end_date=end_date,
+            )
+        except ValueError:
+            # Invalid response data is not a transient transport failure.
+            raise
+        except Exception as exc:
+            last_error = exc
+            if attempt >= max_attempts:
+                break
+
+            _safe_write_log(
+                task_id,
+                "WARNING",
+                code,
+                f"Baostock 请求失败，将重连重试（{attempt}/{max_attempts - 1}）：{exc}",
+            )
+            try:
+                provider.logout()
+            except Exception as logout_error:
+                _safe_write_log(
+                    task_id,
+                    "WARNING",
+                    code,
+                    f"Baostock 断开旧连接时出现异常，将继续重试：{logout_error}",
+                )
+
+            delay = min(base_delay * (2 ** (attempt - 1)), 30.0)
+            time.sleep(delay)
+            heartbeat.raise_if_lost()
+
+    raise RuntimeError(
+        f"Baostock 行情请求在 {max_attempts} 次尝试后仍失败：{last_error}"
+    ) from last_error
+
+
 def _process_task_items(
     task_id,
     codes,
@@ -622,10 +688,13 @@ def _process_task_items(
 
                     # 获取行情。
                     try:
-                        df = provider.get_daily_history(
+                        df = _fetch_daily_history_with_retry(
+                            provider=provider,
                             code=code,
                             start_date=start_date,
                             end_date=end_date,
+                            task_id=task_id,
+                            heartbeat=heartbeat,
                         )
 
                     except ValueError as exc:
