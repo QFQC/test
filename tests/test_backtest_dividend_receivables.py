@@ -1,0 +1,104 @@
+from datetime import date
+
+import pytest
+
+from ashare.backtest.portfolio import Portfolio
+from ashare.backtest.multi_strategy import StrategySleeveLedger
+
+
+def test_portfolio_dividend_receivable_preserves_equity_until_cash_payment():
+    portfolio = Portfolio(1000)
+    portfolio.accrue_cash_dividend(
+        "div-001", "sh600000", 100, 0.5, 0.1, date(2026, 12, 18)
+    )
+
+    accrued = portfolio.mark_to_market({}, trade_date=date(2026, 12, 15))
+    assert accrued["cash"] == 1000
+    assert accrued["dividend_receivables"] == pytest.approx(45)
+    assert accrued["equity"] == pytest.approx(1045)
+
+    paid = portfolio.settle_cash_dividend("div-001", date(2026, 12, 18))
+    settled = portfolio.mark_to_market({}, trade_date=date(2026, 12, 18))
+    assert paid == pytest.approx(45)
+    assert settled["cash"] == pytest.approx(1045)
+    assert settled["dividend_receivables"] == 0
+    assert settled["equity"] == pytest.approx(1045)
+
+
+def test_portfolio_rejects_early_duplicate_and_unknown_dividend_settlement():
+    portfolio = Portfolio(1000)
+    portfolio.accrue_cash_dividend(
+        "div-001", "sh600000", 100, 0.5, 0, date(2026, 12, 18)
+    )
+
+    with pytest.raises(ValueError, match="不得重复"):
+        portfolio.accrue_cash_dividend(
+            "div-001", "sh600000", 100, 0.5, 0, date(2026, 12, 18)
+        )
+    with pytest.raises(ValueError, match="尚未到派息日"):
+        portfolio.settle_cash_dividend("div-001", date(2026, 12, 17))
+    with pytest.raises(ValueError, match="找不到"):
+        portfolio.settle_cash_dividend("missing", date(2026, 12, 18))
+
+
+def test_portfolio_checkpoint_roundtrip_preserves_dividend_receivables():
+    portfolio = Portfolio(1000)
+    portfolio.accrue_cash_dividend(
+        "div-001", "sh600000", 100, 0.5, 0.1, date(2026, 12, 18)
+    )
+
+    restored = Portfolio(1)
+    restored.restore_state(portfolio.export_state())
+
+    assert restored.total_dividend_receivables == pytest.approx(45)
+    assert restored.settle_cash_dividend("div-001", date(2026, 12, 18)) == pytest.approx(45)
+
+
+def test_legacy_portfolio_checkpoint_defaults_to_no_receivables():
+    restored = Portfolio(1)
+    restored.restore_state({
+        "schema_version": 1,
+        "initial_cash": 1000,
+        "cash": 1000,
+        "positions": [],
+        "realized_trades": [],
+    })
+    assert restored.total_dividend_receivables == 0
+
+
+def test_multi_strategy_receivables_reconcile_and_settle_by_record_date_weights():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
+    )
+    allocations = ledger.register_cash_receivable(
+        "div-001", 100, {"alpha": 60, "beta": 40}
+    )
+    assert allocations == pytest.approx({"alpha": 60, "beta": 40})
+    assert ledger.total_dividend_receivables() == pytest.approx(100)
+
+    rows = ledger.equity_snapshot({}, date(2026, 12, 15))
+    by_name = {row["strategy_name"]: row for row in rows}
+    assert by_name["alpha"]["dividend_receivables"] == pytest.approx(60)
+    assert by_name["beta"]["dividend_receivables"] == pytest.approx(40)
+    assert sum(row["equity"] for row in rows) == pytest.approx(1100)
+
+    assert ledger.settle_cash_receivable("div-001", date(2026, 12, 18)) == pytest.approx(100)
+    assert ledger.total_dividend_receivables() == 0
+    assert sum(ledger.cash_by_strategy.values()) == pytest.approx(1100)
+
+
+def test_multi_strategy_checkpoint_preserves_unpaid_receivables():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
+    )
+    ledger.register_cash_receivable(
+        "div-001", 100, {"alpha": 60, "beta": 40}
+    )
+
+    restored = StrategySleeveLedger()
+    restored.restore_state(ledger.export_state())
+
+    assert restored.total_dividend_receivables() == pytest.approx(100)
+    assert restored.settle_cash_receivable(
+        "div-001", date(2026, 12, 18)
+    ) == pytest.approx(100)
