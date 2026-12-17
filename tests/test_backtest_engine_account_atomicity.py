@@ -60,3 +60,79 @@ def test_paired_account_mutation_requires_sleeve_operation_when_ledger_exists():
         )
     assert portfolio.cash == 100.0
     assert sleeves.cash_by_strategy == {"alpha": 100.0}
+
+
+
+class _FakeSleeveLedger:
+    def __init__(self, *, fail=False):
+        self.registered = []
+        self.fail = fail
+
+    def register_buy_fill(self, code, quantity, cost, allocations, trade_date):
+        self.registered.append((code, quantity, cost, allocations, trade_date))
+        if self.fail:
+            raise ValueError("sleeve fill allocation failed")
+
+
+def _execution_broker():
+    from datetime import date
+    from ashare.backtest.broker import SimulatedBroker
+    from ashare.backtest.models import BacktestConfig
+    from ashare.backtest.portfolio import Portfolio
+
+    config = BacktestConfig(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+        strategy_name="atomic-fill",
+        initial_cash=100_000.0,
+        slippage_rate=0.0,
+        max_participation_rate=1.0,
+        min_commission=0.0,
+        transfer_fee_rate=0.0,
+    )
+    portfolio = Portfolio(config.initial_cash)
+    broker = SimulatedBroker(config, portfolio, {})
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2026, 1, 5), date(2026, 1, 6), 100
+    )
+    order.strategy_allocations = {"alpha": 100.0}
+    bar = {
+        "open": 10.0, "high": 10.0, "low": 10.0,
+        "volume": 100_000, "_no_price_limit": True,
+    }
+    return broker, order, bar
+
+
+def test_broker_fill_and_sleeve_failure_roll_back_physical_account():
+    from datetime import date
+    broker, order, bar = _execution_broker()
+    ledger = _FakeSleeveLedger(fail=True)
+    before_cash = broker.portfolio.cash
+
+    with pytest.raises(ValueError, match="sleeve fill allocation failed"):
+        _execute_order_transactionally(
+            broker, order, bar, date(2026, 1, 6), ledger, None
+        )
+
+    assert broker.portfolio.cash == before_cash
+    assert broker.portfolio.positions == {}
+    assert order.filled_quantity == 0
+    assert broker.fills == []
+    assert ledger.registered == []
+
+
+def test_broker_fill_and_sleeve_allocation_commit_together():
+    from datetime import date
+    broker, order, bar = _execution_broker()
+    ledger = _FakeSleeveLedger()
+
+    fill = _execute_order_transactionally(
+        broker, order, bar, date(2026, 1, 6), ledger, None
+    )
+
+    assert fill is not None
+    assert order.filled_quantity == 100
+    assert broker.fills == [fill]
+    assert broker.portfolio.positions["sh600000"].quantity == 100
+    assert len(ledger.registered) == 1
+    assert ledger.registered[0][1] == 100
