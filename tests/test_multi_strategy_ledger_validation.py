@@ -152,7 +152,7 @@ def test_share_exchange_rejects_sellable_quantity_without_source_position():
 
 
 def test_share_ratio_validates_all_sleeves_before_mutating_any():
-    ledger = _ledger()
+    ledger = StrategySleeveLedger(3000, {"alpha": 1, "beta": 1})
     ledger.register_buy_fill(
         "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
     )
@@ -170,7 +170,7 @@ def test_share_ratio_validates_all_sleeves_before_mutating_any():
 
 
 def test_share_ratio_preserves_total_cost_and_converts_sellable_quantity():
-    ledger = _ledger()
+    ledger = StrategySleeveLedger(4000, {"alpha": 1})
     ledger.register_buy_fill(
         "sh600000", 300, 3000, {"alpha": 1}, date(2025, 1, 2)
     )
@@ -270,7 +270,7 @@ def test_share_exchange_failure_rolls_back_all_sleeve_state(monkeypatch):
 
 
 def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
-    ledger = _ledger()
+    ledger = StrategySleeveLedger(3000, {"alpha": 1, "beta": 1})
     ledger.register_buy_fill(
         "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 2)
     )
@@ -497,5 +497,18 @@ def test_ledger_rejects_unknown_strategy_account_without_mutation(operation):
             ledger.register_cash_income(
                 "sh600000", 10, {"ghost": 100}, date(2025, 1, 3)
             )
+
+    assert ledger.export_state() == before
+
+
+
+def test_buy_fill_rejects_insufficient_strategy_cash_without_mutation():
+    ledger = _ledger()
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="策略 alpha 买入成交资金不足"):
+        ledger.register_buy_fill(
+            "sh600000", 100, 1000.01, {"alpha": 1}, date(2025, 1, 2)
+        )
 
     assert ledger.export_state() == before
