@@ -117,8 +117,10 @@ class StrategyContext:
             )
             if data["report_publish_date"].isna().any():
                 raise ValueError("因子数据包含无效 report_publish_date")
+            # Without an intraday publication timestamp, same-day filings
+            # cannot be proven available before the close-based signal.
             data = data[
-                data["report_publish_date"].dt.date <= self.signal_date
+                data["report_publish_date"].dt.date < self.signal_date
             ]
 
         return data.copy()
