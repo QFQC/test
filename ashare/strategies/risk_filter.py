@@ -59,9 +59,9 @@ def check_tradeability(
     checks = {}
 
     listing_status = row.get("listing_status")
-    if listing_status is not None:
+    if not _is_missing(listing_status):
         checks["listing_status"] = True
-        if str(listing_status).lower() != "listed":
+        if str(listing_status).strip().lower() != "listed":
             reasons.append("非正常上市状态")
     else:
         checks["listing_status"] = False
