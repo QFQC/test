@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 
 import pytest
@@ -95,6 +96,53 @@ def test_restore_refuses_invalid_backup(tmp_path):
     make_database(target, 20)
 
     with pytest.raises(sqlite3.DatabaseError):
+        restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 20
+
+
+
+def test_restore_verifies_exported_sha256_manifest(tmp_path):
+    backup = tmp_path / "exported.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = backup.with_name(backup.name + ".sha256")
+    manifest.write_text(f"{digest}  {backup.name}\\n", encoding="ascii")
+
+    recovery_point = restore_database(backup, target, confirm=True)
+
+    assert recovery_point.is_file()
+    assert read_value(target) == 10
+
+
+def test_restore_rejects_backup_with_mismatched_sha256_manifest(tmp_path):
+    backup = tmp_path / "tampered.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+
+    manifest = backup.with_name(backup.name + ".sha256")
+    manifest.write_text(f"{'0' * 64}  {backup.name}\\n", encoding="ascii")
+
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 20
+
+
+def test_restore_rejects_malformed_sha256_manifest(tmp_path):
+    backup = tmp_path / "malformed.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+
+    manifest = backup.with_name(backup.name + ".sha256")
+    manifest.write_text("not-a-checksum\\n", encoding="ascii")
+
+    with pytest.raises(RuntimeError, match="格式无效"):
         restore_database(backup, target, confirm=True)
 
     assert read_value(target) == 20
