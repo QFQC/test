@@ -455,3 +455,28 @@ def test_api_rejects_invalid_or_oversized_content_length_before_body_read(
     assert oversized.status_code == 413
     assert "x-request-id" in invalid.headers
     assert "x-request-id" in oversized.headers
+
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_status"),
+    [
+        ({"Content-Length": str(web.MAX_API_CONTENT_LENGTH + 1)}, 413),
+        ({"Content-Length": "invalid"}, 400),
+    ],
+)
+def test_early_request_rejections_keep_security_headers_and_no_store(
+    monkeypatch, headers, expected_status
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    response = TestClient(web.app).get(
+        "/api/v1/stocks",
+        headers=headers,
+    )
+
+    assert response.status_code == expected_status
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
