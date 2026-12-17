@@ -256,6 +256,48 @@ class BaostockProvider:
 
         return rows
 
+    @staticmethod
+    def _retry_settings():
+        try:
+            max_attempts = int(os.getenv("STOCK1_PROVIDER_MAX_ATTEMPTS", "3"))
+            base_delay = float(os.getenv("STOCK1_PROVIDER_RETRY_BASE_SECONDS", "1"))
+        except ValueError as exc:
+            raise ValueError("Baostock retry settings must be numeric") from exc
+        if not 1 <= max_attempts <= 5:
+            raise ValueError("STOCK1_PROVIDER_MAX_ATTEMPTS must be between 1 and 5")
+        if not 0.1 <= base_delay <= 10:
+            raise ValueError("STOCK1_PROVIDER_RETRY_BASE_SECONDS must be between 0.1 and 10")
+        return max_attempts, base_delay
+
+    def _execute_query(self, query_callable, query_name):
+        """Retry bounded request-level failures; pagination/data validation remains fail-closed."""
+        if not self.logged_in:
+            raise RuntimeError("请先登录 Baostock")
+        max_attempts, base_delay = self._retry_settings()
+        last_error = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                result = query_callable()
+                if result is None:
+                    raise RuntimeError(
+                        f"Baostock {query_name} 没有返回结果对象"
+                    )
+                if result.error_code != "0":
+                    raise RuntimeError(
+                        f"Baostock {query_name} 查询失败："
+                        f"{result.error_code} {result.error_msg}"
+                    )
+                return result
+            except (OSError, TimeoutError, ConnectionError, RuntimeError) as exc:
+                last_error = exc
+                if attempt >= max_attempts:
+                    raise
+                self._close_connection()
+                self.logged_in = False
+                time.sleep(min(base_delay * (2 ** (attempt - 1)), 30.0))
+                self.login()
+        raise RuntimeError(f"Baostock {query_name} 请求失败") from last_error
+
     def _query_dataframe(self, result, query_name):
         """将 Baostock 查询结果完整读取为 DataFrame。"""
 
@@ -298,15 +340,11 @@ class BaostockProvider:
         if not self.logged_in:
             raise RuntimeError("请先登录 Baostock")
 
-        result = bs.query_stock_basic(
-            code=code,
-            code_name=code_name,
-        )
-
-        return self._query_dataframe(
-            result,
+        result = self._execute_query(
+            lambda: bs.query_stock_basic(code=code, code_name=code_name),
             "证券基础信息",
         )
+        return self._query_dataframe(result, "证券基础信息")
 
     def query_stock_industry(self) -> pd.DataFrame:
         """查询 Baostock 股票行业分类。"""
@@ -314,23 +352,24 @@ class BaostockProvider:
         if not self.logged_in:
             raise RuntimeError("请先登录 Baostock")
 
-        result = bs.query_stock_industry()
-
-        return self._query_dataframe(
-            result,
+        result = self._execute_query(
+            bs.query_stock_industry,
             "股票行业分类",
         )
+        return self._query_dataframe(result, "股票行业分类")
 
     def query_trade_dates(self, start_date="", end_date=""):
         """查询指定日期范围内的交易日历。"""
         if not self.logged_in:
             raise RuntimeError("Baostock 尚未登录")
 
-        result = bs.query_trade_dates(
-            start_date=start_date,
-            end_date=end_date,
+        result = self._execute_query(
+            lambda: bs.query_trade_dates(
+                start_date=start_date,
+                end_date=end_date,
+            ),
+            "交易日历",
         )
-
         return self._query_dataframe(result, "交易日历")
 
     def get_daily_history(
@@ -380,13 +419,16 @@ class BaostockProvider:
                 "adjust_type 仅支持 qfq、hfq、none"
             )
 
-        result = bs.query_history_k_data_plus(
-            code,
-            self.FIELDS,
-            start_date=start_date,
-            end_date=end_date,
-            frequency="d",
-            adjustflag=adjust_flags[adjust_type],
+        result = self._execute_query(
+            lambda: bs.query_history_k_data_plus(
+                code,
+                self.FIELDS,
+                start_date=start_date,
+                end_date=end_date,
+                frequency="d",
+                adjustflag=adjust_flags[adjust_type],
+            ),
+            "历史日线",
         )
 
         if result is None:
