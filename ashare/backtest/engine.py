@@ -110,11 +110,12 @@ def _decorate_execution_bars(execution_data, metadata, calendar=None, status_dat
                 explicit_down = None
             historical_status = status_on_day(status_data, code, day)
             is_st = (
-                historical_status["is_st"]
-                if historical_status is not None
-                else row.get("is_st")
+                historical_status.get("is_st")
+                if historical_status is not None else None
             )
-            if pd.isna(is_st):
+            if is_st is None or pd.isna(is_st):
+                is_st = row.get("is_st")
+            if is_st is not None and pd.isna(is_st):
                 is_st = None
             limits = resolve_historical_price_limit(
                 code=code,
