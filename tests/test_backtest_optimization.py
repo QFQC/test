@@ -134,3 +134,17 @@ def test_walk_forward_does_not_compound_across_failed_folds(monkeypatch):
     assert result["failed_folds"] >= 1
     assert result["oos_compounded_return_complete"] is False
     assert result["oos_compounded_return"] is None
+
+
+def test_walk_forward_does_not_compound_across_gapped_test_windows(monkeypatch):
+    monkeypatch.setattr(engine, "run_backtest", lambda config: _result(score=1.0, total_return=0.02))
+    result = walk_forward_validation(
+        _config(), {"fast": [1]},
+        train_window_days=60,
+        test_window_days=30,
+        step_days=45,
+    )
+
+    assert result["successful_folds"] >= 2
+    assert result["oos_compounded_return_complete"] is False
+    assert result["oos_compounded_return"] is None

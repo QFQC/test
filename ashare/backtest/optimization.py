@@ -327,6 +327,17 @@ def walk_forward_validation(base_config: BacktestConfig,
         }
     compounded = 1.0
     compoundable = len(valid) == len(folds)
+    if compoundable:
+        for previous, current in zip(valid, valid[1:]):
+            try:
+                previous_end = date.fromisoformat(previous["test_period"][1])
+                current_start = date.fromisoformat(current["test_period"][0])
+            except (KeyError, TypeError, ValueError):
+                compoundable = False
+                break
+            if current_start != previous_end + timedelta(days=1):
+                compoundable = False
+                break
     for fold in valid:
         value = fold["test_metrics"].get("total_return")
         if value is None or isinstance(value, bool):
