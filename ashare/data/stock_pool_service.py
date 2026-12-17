@@ -16,11 +16,11 @@ def create_stock_pool(
     description=None,
     pool_type="manual",
 ):
-    name = str(name).strip()
-    if not name:
+    if not isinstance(name, str) or not name.strip():
         raise ValueError("股票池名称不能为空")
+    name = name.strip()
 
-    if pool_type not in {"manual", "system", "strategy"}:
+    if not isinstance(pool_type, str) or pool_type not in {"manual", "system", "strategy"}:
         raise ValueError(f"不支持的股票池类型：{pool_type}")
 
     session = get_session()
@@ -46,8 +46,10 @@ def create_stock_pool(
 
 
 def add_stocks_to_pool(pool_id, codes, notes=None):
+    if isinstance(codes, str):
+        codes = [codes]
     normalized = list(dict.fromkeys(
-        normalize_stock_code(code) for code in codes
+        normalize_stock_code(code) for code in (codes or [])
     ))
     if not normalized:
         raise ValueError("股票代码列表不能为空")
@@ -108,8 +110,10 @@ def add_stocks_to_pool(pool_id, codes, notes=None):
 
 
 def remove_stocks_from_pool(pool_id, codes):
+    if isinstance(codes, str):
+        codes = [codes]
     normalized = list(dict.fromkeys(
-        normalize_stock_code(code) for code in codes
+        normalize_stock_code(code) for code in (codes or [])
     ))
     if not normalized:
         return {"removed": 0}
