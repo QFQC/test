@@ -392,3 +392,33 @@ def test_heartbeat_recovers_after_transient_error(monkeypatch):
     finally:
         release_fourth_call.set()
         assert heartbeat.stop() is True
+
+
+
+@pytest.mark.parametrize("interval", [0, -1, float("inf"), float("nan"), True])
+def test_heartbeat_rejects_invalid_intervals(interval):
+    with pytest.raises(ValueError, match="心跳间隔"):
+        TaskLeaseHeartbeat(1, "worker-A", 1, interval=interval)
+
+
+@pytest.mark.parametrize("max_failures", [0, -1, 1.5, True])
+def test_heartbeat_rejects_invalid_failure_threshold(max_failures):
+    with pytest.raises(ValueError, match="连续心跳失败次数"):
+        TaskLeaseHeartbeat(
+            1, "worker-A", 1, interval=1, max_failures=max_failures
+        )
+
+
+def test_heartbeat_context_exit_raises_if_lease_lost_during_final_operation(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        lease_module, "heartbeat_task", lambda *args: False
+    )
+    heartbeat = TaskLeaseHeartbeat(
+        1, "worker-A", 1, interval=0.01
+    )
+
+    with pytest.raises(TaskLeaseLostError, match="任务租约已被其他执行器接管"):
+        with heartbeat:
+            assert heartbeat._lost_event.wait(timeout=2)
