@@ -53,3 +53,40 @@ def test_broker_refuses_fill_before_scheduled_execution_date():
 
     assert order.attempt_count == 0
     assert broker.fills == []
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("volume", float("inf")),
+        ("volume", float("nan")),
+        ("open", float("inf")),
+        ("high", float("nan")),
+        ("low", float("-inf")),
+        ("upper_limit", float("nan")),
+        ("lower_limit", float("inf")),
+    ],
+)
+def test_broker_rejects_non_finite_execution_bar_values(field, value):
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1),
+        date(2025, 1, 2), 100,
+    )
+    bar = {
+        "open": 10.0,
+        "high": 10.5,
+        "low": 9.5,
+        "volume": 100_000,
+        "upper_limit": 11.0,
+        "lower_limit": 9.0,
+        "_no_price_limit": True,
+    }
+    bar[field] = value
+
+    fill = broker.execute_order(order, bar, date(2025, 1, 2))
+
+    assert fill is None
+    assert order.status == "rejected"
+    assert "有限" in order.reject_reason or "NaN" in order.reject_reason
+    assert broker.fills == []
+
