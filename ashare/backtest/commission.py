@@ -56,6 +56,8 @@ def load_historical_fee_schedules(path, start_date: date, end_date: date):
         frame = pd.read_csv(source)
     except Exception as exc:
         raise BacktestError(f"读取历史费率 CSV 失败：{exc}") from exc
+    if frame.empty:
+        raise BacktestError("历史费率文件为空")
     required = {
         "effective_from", "effective_to", "commission_rate",
         "min_commission", "stamp_duty_rate", "transfer_fee_rate",
