@@ -1006,7 +1006,7 @@ def collect_daily_bars(codes, start_date, end_date, task_created_callback=None):
 
 
 
-def get_task_detail(task_id):
+def get_task_detail(task_id, *, log_limit=None):
     """查询采集任务及其日志。"""
 
     session = SessionLocal()
@@ -1017,13 +1017,27 @@ def get_task_detail(task_id):
         if task is None:
             return None
 
-        logs = session.execute(
-            select(CollectLog)
-            .where(CollectLog.task_id == task_id)
-            .order_by(CollectLog.id)
-        ).scalars().all()
+        log_query = select(CollectLog).where(CollectLog.task_id == task_id)
+        if log_limit is not None:
+            if isinstance(log_limit, bool) or not isinstance(log_limit, int) or log_limit < 1:
+                raise ValueError("log_limit must be a positive integer")
+            logs_total = session.query(CollectLog).filter(
+                CollectLog.task_id == task_id
+            ).count()
+            logs = session.execute(
+                log_query.order_by(CollectLog.id.desc()).limit(log_limit)
+            ).scalars().all()
+            logs.reverse()
+        else:
+            logs = session.execute(
+                log_query.order_by(CollectLog.id.asc())
+            ).scalars().all()
+            logs_total = len(logs)
 
         return {
+            "logs_total": logs_total,
+            "logs_returned": len(logs),
+            "logs_truncated": len(logs) < logs_total,
             "task": {
                 "id": task.id,
                 "status": task.status,
