@@ -527,3 +527,44 @@ def test_broker_snapshot_rejects_out_of_order_fills_for_same_order():
     restored = SimulatedBroker(config, Portfolio(config.initial_cash), {})
     with pytest.raises(ValueError, match="成交日期顺序倒置"):
         restored.restore_state(state)
+
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("signal_date", "2025-01-02", "执行日期必须晚于信号日期"),
+        ("execute_date", "not-a-date", "信号日期/执行日期无效"),
+        ("code", 600000, "证券代码必须是字符串"),
+        ("reason", 123, "订单原因必须是字符串"),
+        ("reject_reason", [], "拒绝原因必须是字符串"),
+    ],
+)
+def test_broker_snapshot_rejects_invalid_order_identity_and_dates(
+    field, value, message
+):
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100
+    )
+    state = broker.export_state()
+    state["orders"][0][field] = value
+
+    restored = _broker()
+    before = restored.export_state()
+    with pytest.raises(ValueError, match=message):
+        restored.restore_state(state)
+    assert restored.export_state() == before
+
+
+def test_broker_snapshot_rejects_rejected_order_with_fills():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100
+    )
+    order.filled_quantity = 1
+    order.status = "rejected"
+    state = broker.export_state()
+
+    with pytest.raises(ValueError, match="状态与累计成交数量不一致"):
+        _broker().restore_state(state)
