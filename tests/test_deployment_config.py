@@ -68,3 +68,18 @@ def test_full_regression_workflow_is_manual_during_feature_development():
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
     assert "\npull_request:" not in workflow
+
+
+
+def test_full_acceptance_workflow_is_manual_and_development_only():
+    from pathlib import Path
+
+    workflow = Path(".github/workflows/project-ci.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "workflow_dispatch:" in workflow
+    assert "push:" not in workflow
+    assert "pull_request:" not in workflow
+    assert workflow.count("if: github.ref == 'refs/heads/development'") == 3
+    assert "timeout-minutes: 45" in workflow
+    assert "timeout-minutes: 60" in workflow
