@@ -539,14 +539,27 @@ class StrategySleeveLedger:
         key = _require_ledger_code(code)
         value = _require_ledger_real(ratio, "ratio", minimum=1e-300)
         book = self._positions.get(key, {})
+        # Validate every sleeve first. A later fractional entitlement must not
+        # leave earlier sleeves converted and the ledger only partially updated.
+        converted = {}
         for name, pos in book.items():
             new_qty = pos.quantity * value
             rounded = round(new_qty)
+            new_sellable = pos.sellable_quantity * value
+            rounded_sellable = round(new_sellable)
             if abs(new_qty - rounded) > 1e-8:
                 raise BacktestError(f"{code}/{name} 换算后产生零碎股，需先处理现金补偿")
-            pos.quantity = int(rounded)
-            if pos.quantity:
-                pos.cost_basis = pos.cost_basis
+            if abs(new_sellable - rounded_sellable) > 1e-8:
+                raise BacktestError(
+                    f"{code}/{name} 可卖数量换算产生零碎股，需先处理 T+1 权益归属"
+                )
+            if rounded_sellable < 0 or rounded_sellable > rounded:
+                raise BacktestError(f"{code}/{name} 换算后的可卖数量超出持仓")
+            converted[name] = (int(rounded), int(rounded_sellable))
+        for name, (quantity, sellable_quantity) in converted.items():
+            pos = book[name]
+            pos.quantity = quantity
+            pos.sellable_quantity = sellable_quantity
 
 
 

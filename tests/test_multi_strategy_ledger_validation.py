@@ -146,3 +146,38 @@ def test_share_exchange_rejects_sellable_quantity_without_source_position():
             target_sellable_quantity=1,
         )
     assert ledger.export_state() == before
+
+
+
+def test_share_ratio_validates_all_sleeves_before_mutating_any():
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"beta": 1}, date(2025, 1, 2)
+    )
+    ledger.roll_trade_day()
+    # Force the second sleeve to have a fractional entitlement under 1/3.
+    ledger._positions["sh600000"]["beta"].quantity = 101
+    ledger._positions["sh600000"]["beta"].sellable_quantity = 101
+    before = ledger.export_state()
+    with pytest.raises(BacktestError, match="零碎股"):
+        ledger.apply_share_ratio("sh600000", 1 / 3)
+    assert ledger.export_state() == before
+
+
+def test_share_ratio_preserves_total_cost_and_converts_sellable_quantity():
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 300, 3000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.roll_trade_day()
+    before_cost = sum(
+        pos.cost_basis for pos in ledger._positions["sh600000"].values()
+    )
+    ledger.apply_share_ratio("sh600000", 2)
+    position = ledger._positions["sh600000"]["alpha"]
+    assert position.quantity == 600
+    assert position.sellable_quantity == 600
+    assert position.cost_basis == pytest.approx(before_cost)
