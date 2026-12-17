@@ -191,14 +191,17 @@ def _load_market_frame(codes, signal_date, lookback_days, source, adjust_type):
     if signal_date > now_shanghai_naive().date():
         raise HTTPException(status_code=422, detail="signal_date cannot be in the future.")
     start_date = signal_date - timedelta(days=lookback_days)
-    market_data = get_daily_bars(
-        normalized,
-        start_date=start_date,
-        end_date=signal_date,
-        source=source,
-        adjust_type=adjust_type,
-        as_dataframe=True,
-    )
+    try:
+        market_data = get_daily_bars(
+            normalized,
+            start_date=start_date,
+            end_date=signal_date,
+            source=source,
+            adjust_type=adjust_type,
+            as_dataframe=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if market_data.empty:
         raise HTTPException(status_code=404, detail="No market data found for the requested codes/date range.")
 
@@ -251,13 +254,17 @@ def _calculate_factor_frame(market_data, factors):
     if len(set(factors)) != len(factors):
         raise HTTPException(status_code=422, detail="Duplicate factor names are not allowed.")
 
+    factor_input = market_data.drop(
+        columns=["name", "industry", "board", "listing_date", "listing_status", "is_st"],
+        errors="ignore",
+    )
     missing = {}
     for name in factors:
         try:
             definition = factor_registry.get(name).definition
         except KeyError as exc:
             raise HTTPException(status_code=422, detail=f"Unknown factor: {name}") from exc
-        absent = sorted(set(definition.requires) - set(market_data.columns))
+        absent = sorted(set(definition.requires) - set(factor_input.columns))
         if absent:
             missing[name] = absent
     if missing:
@@ -266,7 +273,7 @@ def _calculate_factor_frame(market_data, factors):
             detail={"message": "Required factor input fields are unavailable.", "missing_fields": missing},
         )
     try:
-        return calculate_factors(market_data, factors, normalize=False)
+        return calculate_factors(factor_input, factors, normalize=False)
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -440,6 +447,15 @@ def run_strategy_api(request: StrategyRunRequest):
         request.source,
         request.adjust_type,
     )
+    latest_available_date = market_data["trade_date"].max()
+    if latest_available_date != request.signal_date:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Strategy signal API only accepts the latest available market date to avoid look-ahead from current stock-master fields.",
+                "latest_available_date": str(latest_available_date),
+            },
+        )
     if request.apply_risk_filter:
         missing_master = [
             code for code in normalized
@@ -481,6 +497,10 @@ def run_strategy_api(request: StrategyRunRequest):
         "result": _json_safe(result.to_dict()),
         "data_coverage": _market_coverage(market_data, normalized),
         "execution_notice": "Research signal output only. No orders are submitted.",
+        "risk_filter_limitations": [
+            "Stored daily bars do not contain historical suspension flags or upper/lower price-limit values; these checks are reported as unavailable.",
+            "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
+        ],
     }
 
 

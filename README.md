@@ -49,7 +49,7 @@ python -m ashare.web
 - `/api/v1/stocks`、`/api/v1/data-sources`、`/api/v1/market/daily-bars`、`/api/v1/market/coverage`、`/api/v1/analysis/factors/calculate`、`/api/v1/strategies/run`、`/api/v1/collect/tasks`、`/api/v1/collect/tasks/{task_id}`、`/api/v1/strategies`、`/api/v1/factors`、`/api/v1/backtests/runs`、`/api/v1/backtests/experiments` 和 `/api/v1/backtests/optimization-batches` 均为只读接口，要求 `X-API-Key`。就绪探针同时检查 SQLite 外键约束和 busy timeout；受 API Key 保护的 `/metrics` 提供 Prometheus 请求计数和耗时指标。
 - 未配置 `STOCK1_API_KEY` 时，业务 API 会拒绝服务；不会开放匿名数据接口。
 - 回测任务目录通过 `STOCK1_TASK_STORE_DIR` 指定。
-- 策略信号和因子计算接口只进行研究计算，不提交订单、不连接券商，也不写入行情数据库。远程部署必须放在 TLS 反向代理和网络访问控制之后，并妥善管理密钥。
+- 策略信号和因子计算接口只进行研究计算，不提交订单、不连接券商，也不写入行情数据库。策略信号接口仅接受最新可用行情日期，历史策略评估必须使用回测引擎，避免当前股票主数据造成前视偏差。远程部署必须放在 TLS 反向代理和网络访问控制之后，并妥善管理密钥。
 
 ## Docker 部署
 
