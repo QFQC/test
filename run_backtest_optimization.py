@@ -20,7 +20,7 @@ def build_parser():
         prog="ashare-backtest-optimize",
         description="A 股策略参数网格优化、样本外验证与 Walk-forward 评估",
     )
-    parser.add_argument("--config", default="config/config.yaml")
+    parser.add_argument("--config", default="config/backtest.example.yaml")
     parser.add_argument("--search-space", required=True, help="JSON 文件，格式为参数名到候选值数组的 mapping")
     parser.add_argument("--start-date")
     parser.add_argument("--end-date")
