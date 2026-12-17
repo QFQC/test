@@ -860,13 +860,15 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     gross_amount = float(entitlement["quantity"]) * float(event.cash_per_share)
                     tax_amount = gross_amount * float(event.cash_tax_rate)
                     event_id = str(event.event_id)
-                    amount = portfolio.settle_cash_dividend(event_id, day)
-                    if sleeve_ledger is not None and amount > 0:
-                        sleeve_amount = sleeve_ledger.settle_cash_receivable(event_id, day)
-                        if abs(sleeve_amount - amount) > 0.01:
-                            raise BacktestError(
-                                f"{code} 策略袖套派息金额与组合应收结算不平"
-                            )
+                    amount = 0.0
+                    if int(entitlement.get("quantity", 0)) > 0:
+                        amount = portfolio.settle_cash_dividend(event_id, day)
+                        if sleeve_ledger is not None and amount > 0:
+                            sleeve_amount = sleeve_ledger.settle_cash_receivable(event_id, day)
+                            if abs(sleeve_amount - amount) > 0.01:
+                                raise BacktestError(
+                                    f"{code} 策略袖套派息金额与组合应收结算不平"
+                                )
                     entitlement["cash_paid"] = True
                     action_log.append({
                         "event_id": event_id, "code": code, "date": day.isoformat(),
