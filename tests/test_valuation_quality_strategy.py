@@ -67,3 +67,17 @@ def test_valuation_quality_strategy_requires_point_in_time_snapshot_fields():
 
 def test_valuation_quality_strategy_is_registered():
     assert strategy_registry.get("mid_valuation_quality") is not None
+
+
+
+def test_valuation_quality_strategy_fails_when_snapshot_values_are_all_missing():
+    market = _market_data()
+    market[["pe_ttm", "pb_mrq", "is_st"]] = None
+    context = StrategyContext(
+        signal_date=date(2026, 11, 9),
+        execute_date=date(2026, 11, 10),
+        market_data=market,
+    )
+
+    with pytest.raises(ValueError, match="没有可用的点时估值"):
+        ValuationQualityStrategy().generate_signals(context)
