@@ -27,6 +27,19 @@ class RiskManager:
         self.policy = policy
         self.high_watermarks = {}
 
+    def adjust_price_scale(self, code, scale):
+        """Rescale a trailing high-water mark after a share-count adjustment."""
+        from math import isfinite
+
+        value = float(scale)
+        if not str(code).strip() or not isfinite(value) or value <= 0:
+            raise ValueError("证券代码和价格缩放比例必须有效")
+        if code in self.high_watermarks:
+            adjusted = self.high_watermarks[code] * value
+            if not isfinite(adjusted) or adjusted <= 0:
+                raise ValueError("调整后的风控高水位必须是有限正数")
+            self.high_watermarks[code] = adjusted
+
     def evaluate_close(self, positions, close_prices, trade_date,
                        holding_sessions=None):
         """
