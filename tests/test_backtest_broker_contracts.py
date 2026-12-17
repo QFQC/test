@@ -1,5 +1,6 @@
 from datetime import date
 
+import pandas as pd
 import pytest
 
 from ashare.backtest.broker import SimulatedBroker
@@ -90,3 +91,57 @@ def test_broker_rejects_non_finite_execution_bar_values(field, value):
     assert "有限" in order.reject_reason or "NaN" in order.reject_reason
     assert broker.fills == []
 
+
+
+
+def test_partial_order_locks_historical_fee_schedule_at_first_successful_fill():
+    config = BacktestConfig(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        strategy_name="test",
+        initial_cash=100_000,
+        commission_rate=0.0003,
+        min_commission=0,
+        transfer_fee_rate=0,
+        max_participation_rate=0.1,
+    )
+    portfolio = Portfolio(config.initial_cash)
+    schedules = pd.DataFrame([
+        {
+            "effective_from": pd.Timestamp("2025-01-01"),
+            "effective_to": pd.Timestamp("2025-01-02"),
+            "commission_rate": 0.001,
+            "min_commission": 0.0,
+            "stamp_duty_rate": 0.0005,
+            "transfer_fee_rate": 0.0,
+        },
+        {
+            "effective_from": pd.Timestamp("2025-01-03"),
+            "effective_to": pd.Timestamp("2025-12-31"),
+            "commission_rate": 0.002,
+            "min_commission": 0.0,
+            "stamp_duty_rate": 0.0005,
+            "transfer_fee_rate": 0.0,
+        },
+    ])
+    broker = SimulatedBroker(config, portfolio, {}, schedules)
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 2000
+    )
+    bar = {
+        "open": 10.0, "high": 10.0, "low": 10.0,
+        "volume": 10_000, "_no_price_limit": True,
+    }
+
+    first = broker.execute_order(order, bar, date(2025, 1, 2))
+    second = broker.execute_order(order, bar, date(2025, 1, 3))
+
+    assert first.quantity == 1000
+    assert first.commission == pytest.approx(10.0)
+    assert second.quantity == 1000
+    assert second.commission == pytest.approx(10.0)
+    assert order.fee_schedule["commission_rate"] == pytest.approx(0.001)
+
+    restored = SimulatedBroker(config, Portfolio(config.initial_cash), {}, schedules)
+    restored.restore_state(broker.export_state())
+    assert restored.orders[0].fee_schedule["commission_rate"] == pytest.approx(0.001)
