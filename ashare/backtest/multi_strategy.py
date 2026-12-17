@@ -351,6 +351,18 @@ class StrategySleeveLedger:
 
     def register_buy_fill(self, code: str, quantity: int, total_cost: float,
                           allocations: Mapping[str, float], trade_date: date) -> dict[str, int]:
+        """Apply a buy fill atomically across sleeve positions and cash."""
+        staged = deepcopy(self)
+        assigned = staged._register_buy_fill_inplace(
+            code, quantity, total_cost, allocations, trade_date
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+        return assigned
+
+    def _register_buy_fill_inplace(self, code: str, quantity: int, total_cost: float,
+                                   allocations: Mapping[str, float],
+                                   trade_date: date) -> dict[str, int]:
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("成交数量必须是正整数")
         key = _require_ledger_code(code)
