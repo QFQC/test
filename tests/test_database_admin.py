@@ -281,3 +281,20 @@ def test_restore_fsyncs_target_directory_after_atomic_replace(tmp_path, monkeypa
 
     assert read_value(target) == 12
     assert calls == [target.parent]
+
+
+
+def test_backup_database_and_manifest_permissions_are_owner_only_on_posix(tmp_path):
+    import os
+    import stat
+
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not enforced on Windows")
+
+    source = tmp_path / "source.db"
+    make_database(source, 99)
+    backup = backup_database(source)
+
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    manifest = backup.with_name(backup.name + ".sha256")
+    assert stat.S_IMODE(manifest.stat().st_mode) == 0o600
