@@ -174,6 +174,10 @@ class DailyBar(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint(
+            "code", "trade_date", "adjust_type", "source",
+            name="uq_daily_bars_identity",
+        ),
         Index("idx_daily_code_date", "code", "trade_date"),
     )
 
