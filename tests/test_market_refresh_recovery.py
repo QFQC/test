@@ -155,6 +155,35 @@ def test_rebuild_state_rejects_child_group_plan_mismatch():
         session.close()
 
 
+def test_rebuild_state_rejects_duplicate_child_group():
+    session = SessionLocal()
+    try:
+        parent = CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="running",
+            worker_id="parent-worker",
+            lease_version=1,
+        )
+        session.add(parent)
+        session.flush()
+        append_event(session, parent.id, "created", {"options": OPTIONS})
+        append_event(session, parent.id, "plan_created", {"plan": PLAN})
+        for child_id in (123, 124):
+            append_event(session, parent.id, "child_task_created", {
+                "child_task_id": child_id,
+                "group_index": 1,
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-15",
+                "codes": ["sh.600000"],
+            })
+        with pytest.raises(MarketRefreshEventError, match="分组重复"):
+            rebuild_state(read_events(session, parent.id))
+    finally:
+        session.rollback()
+        session.close()
+
+
 def test_daily_stage_reuses_completed_child_without_creating_duplicate():
     parent_id, child_id = _create_parent_and_state()
     session = SessionLocal()
