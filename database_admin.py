@@ -15,6 +15,19 @@ from datetime import datetime
 from pathlib import Path
 
 
+def _fsync_directory(directory: str | Path) -> bool:
+    """Persist directory-entry updates after atomic publication on POSIX."""
+    if os.name == "nt":
+        return False
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(str(Path(directory)), flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    return True
+
+
 def verify_database(path: str | Path) -> dict:
     """Return SQLite integrity and foreign-key diagnostics for an existing DB."""
     database = Path(path).expanduser().resolve()
@@ -102,6 +115,7 @@ def backup_database(
             os.fsync(stream.fileno())
         temporary.replace(destination)
         manifest_temporary.replace(manifest)
+        _fsync_directory(destination_dir)
     except Exception:
         temporary.unlink(missing_ok=True)
         manifest_temporary.unlink(missing_ok=True)
@@ -197,6 +211,7 @@ def restore_database(
         _online_copy(backup, temporary)
         verify_database(temporary)
         temporary.replace(target)
+        _fsync_directory(target.parent)
     except Exception:
         temporary.unlink(missing_ok=True)
         raise
