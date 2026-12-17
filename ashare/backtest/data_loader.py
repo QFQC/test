@@ -62,21 +62,52 @@ def load_backtest_data(start_date, end_date, codes=None,
         missing = required - columns
         if missing:
             raise ValueError(f"daily_bars 缺少必要字段：{sorted(missing)}")
-        optional = [x for x in ("upper_limit", "lower_limit") if x in columns]
+        optional = [
+            x for x in (
+                "preclose", "turn", "tradestatus", "pct_chg",
+                "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
+                "upper_limit", "lower_limit",
+            )
+            if x in columns
+        ]
         selected = [
-            "code", "trade_date", "open", "high", "low", "close",
-            "volume", "amount", "source", "adjust_type",
-        ] + optional
+            "b.code AS code", "b.trade_date AS trade_date",
+            "b.open AS open", "b.high AS high", "b.low AS low",
+            "b.close AS close", "b.volume AS volume", "b.amount AS amount",
+            "b.source AS source", "b.adjust_type AS adjust_type",
+        ]
+        valuation_fields = {
+            "preclose", "turn", "tradestatus", "pct_chg",
+            "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
+        }
+        join_valuation = (
+            adjust_type != "none"
+            and {"pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st"}.issubset(columns)
+        )
+        for column in optional:
+            if join_valuation and column in valuation_fields:
+                selected.append(
+                    f"COALESCE(b.{column}, v.{column}) AS {column}"
+                )
+            else:
+                selected.append(f"b.{column} AS {column}")
+        valuation_join = (
+            "LEFT JOIN daily_bars v "
+            "ON v.code = b.code AND v.trade_date = b.trade_date "
+            "AND v.source = b.source AND v.adjust_type = 'none' "
+            if join_valuation else ""
+        )
         sql = (
-            f"SELECT {','.join(selected)} FROM daily_bars "
-            "WHERE trade_date >= ? AND trade_date <= ? "
-            "AND source = ? AND adjust_type = ?"
+            f"SELECT {','.join(selected)} FROM daily_bars b "
+            f"{valuation_join}"
+            "WHERE b.trade_date >= ? AND b.trade_date <= ? "
+            "AND b.source = ? AND b.adjust_type = ?"
         )
         params = [start_date.isoformat(), end_date.isoformat(), source, adjust_type]
         if codes:
-            sql += " AND code IN (" + ",".join("?" for _ in codes) + ")"
+            sql += " AND b.code IN (" + ",".join("?" for _ in codes) + ")"
             params.extend(codes)
-        sql += " ORDER BY trade_date, code"
+        sql += " ORDER BY b.trade_date, b.code"
         frame = pd.DataFrame([dict(r) for r in conn.execute(sql, params).fetchall()])
         if frame.empty:
             raise ValueError(
@@ -86,6 +117,11 @@ def load_backtest_data(start_date, end_date, codes=None,
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
         for col in ("open", "high", "low", "close", "volume", "amount", *optional):
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        for col in ("tradestatus", "is_st"):
+            if col in frame.columns:
+                values = frame[col].dropna()
+                if not values.isin([0, 1]).all():
+                    raise ValueError(f"行情字段 {col} 仅允许 0 或 1")
         if frame["trade_date"].isna().any():
             raise ValueError("行情存在无效交易日期")
         if frame.duplicated(["code", "trade_date", "source", "adjust_type"]).any():
