@@ -38,13 +38,13 @@ def _result():
     )
 
 
-@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("Infinity"), 10 ** 10000])
-def test_optimizer_rejects_non_finite_and_unrepresentable_numeric_candidates(bad_value):
+@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("Infinity"), Decimal("1.25"), 10 ** 10000])
+def test_optimizer_rejects_unsupported_or_unrepresentable_numeric_candidates(bad_value):
     with pytest.raises(ValueError):
         optimize_parameters(_config(), {"threshold": [bad_value]})
 
 
-@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("-Infinity"), 10 ** 10000])
+@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("-Infinity"), Decimal("1.25"), 10 ** 10000])
 def test_robustness_scenarios_reject_non_finite_and_unrepresentable_numeric_candidates(bad_value):
     with pytest.raises(ValueError):
         run_robustness_scenarios(
