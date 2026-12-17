@@ -188,7 +188,12 @@ class SimulatedBroker:
                     value = snapshot_number("strategy_allocation", weight, minimum=0)
                     if not isinstance(name, str) or not name.strip():
                         raise ValueError("Broker 快照策略资金归属包含无效值")
-                    normalized[str(name)] = value
+                    normalized_name = name.strip()
+                    if normalized_name in normalized:
+                        raise ValueError("Broker 快照策略资金归属名称规范化后重复")
+                    if value <= 0:
+                        raise ValueError("Broker 快照策略资金归属权重必须为正数")
+                    normalized[normalized_name] = value
                 if abs(sum(normalized.values()) - 1.0) > 1e-6:
                     raise ValueError("Broker 快照策略资金归属权重之和必须为 1")
                 order.strategy_allocations = normalized
@@ -196,7 +201,10 @@ class SimulatedBroker:
                 names = row["strategy_sell_names"]
                 if not isinstance(names, list) or any(not isinstance(x, str) or not x.strip() for x in names) or len(names) != len(set(names)):
                     raise ValueError("Broker 快照策略卖出归属格式无效")
-                order.strategy_sell_names = list(names)
+                normalized_names = [name.strip() for name in names]
+                if len(normalized_names) != len(set(normalized_names)):
+                    raise ValueError("Broker 快照策略卖出归属名称规范化后重复")
+                order.strategy_sell_names = normalized_names
             orders.append(order)
         fills = []
         fill_totals = {}
@@ -217,9 +225,18 @@ class SimulatedBroker:
                 raise ValueError("Broker 快照成交证券代码无效")
             if row.get("side") not in ("buy", "sell"):
                 raise ValueError("Broker 快照成交方向无效")
+            raw_trade_date = row.get("trade_date")
+            if not isinstance(raw_trade_date, str):
+                raise ValueError("Broker 快照成交日期必须是 ISO 日期字符串")
+            try:
+                trade_date = date.fromisoformat(raw_trade_date)
+            except ValueError as exc:
+                raise ValueError("Broker 快照成交日期无效") from exc
+            if trade_date.isoformat() != raw_trade_date:
+                raise ValueError("Broker 快照成交日期必须是标准 ISO 日期")
             fill = Fill(
                 order_id=fill_order_id, code=fill_code.strip(), side=row["side"],
-                trade_date=date.fromisoformat(row["trade_date"]), quantity=quantity,
+                trade_date=trade_date, quantity=quantity,
                 price=snapshot_number("fill.price", row["price"], minimum=0), gross_amount=snapshot_number("fill.gross_amount", row["gross_amount"], minimum=0),
                 commission=snapshot_number("fill.commission", row["commission"], minimum=0), stamp_duty=snapshot_number("fill.stamp_duty", row["stamp_duty"], minimum=0),
                 transfer_fee=snapshot_number("fill.transfer_fee", row["transfer_fee"], minimum=0), slippage=snapshot_number("fill.slippage", row["slippage"], minimum=0),
