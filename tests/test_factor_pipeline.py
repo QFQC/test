@@ -1,0 +1,68 @@
+from datetime import date, timedelta
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from ashare.analysis.factor_normalizer import (
+    cross_sectional_normalize,
+    industry_neutralize,
+)
+from ashare.analysis.factor_service import calculate_factors
+
+
+def test_cross_sectional_normalization_is_grouped_by_trade_date():
+    frame = pd.DataFrame({
+        "trade_date": [
+            date(2026, 12, 15), date(2026, 12, 15), date(2026, 12, 15),
+            date(2026, 12, 16), date(2026, 12, 16), date(2026, 12, 16),
+        ],
+        "factor": [1.0, 2.0, 3.0, 10.0, 20.0, 30.0],
+    })
+    result = cross_sectional_normalize(
+        frame,
+        factor_columns=["factor"],
+        method="zscore",
+    )
+    for _, group in result.groupby("trade_date"):
+        assert group["factor"].mean() == pytest.approx(0.0)
+        assert group["factor"].std(ddof=0) == pytest.approx(1.0)
+
+
+def test_industry_neutralization_preserves_missing_industry_as_nan():
+    frame = pd.DataFrame({
+        "trade_date": [date(2026, 12, 16)] * 3,
+        "industry": ["bank", "bank", None],
+        "factor": [1.0, 3.0, 100.0],
+    })
+    result = industry_neutralize(
+        frame,
+        factor_columns=["factor"],
+        standardize=False,
+    )
+    assert result.loc[0, "factor"] == pytest.approx(-1.0)
+    assert result.loc[1, "factor"] == pytest.approx(1.0)
+    assert np.isnan(result.loc[2, "factor"])
+
+
+def test_fundamental_factor_rejects_publication_after_factor_date():
+    frame = pd.DataFrame({
+        "code": ["sh600000"],
+        "trade_date": [date(2026, 12, 15)],
+        "report_publish_date": [date(2026, 12, 16)],
+        "roe": [12.5],
+    })
+    with pytest.raises(ValueError, match="未来函数风险"):
+        calculate_factors(frame, factors=["roe"], normalize=False)
+
+
+def test_fundamental_factor_accepts_previously_published_report():
+    frame = pd.DataFrame({
+        "code": ["sh600000"],
+        "trade_date": [date(2026, 12, 16)],
+        "report_publish_date": [date(2026, 12, 15)],
+        "roe": [12.5],
+    })
+    result = calculate_factors(frame, factors=["roe"], normalize=False)
+    assert result.loc[0, "roe"] == pytest.approx(12.5)
+    assert result.loc[0, "roe_raw"] == pytest.approx(12.5)
