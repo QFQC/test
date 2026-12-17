@@ -79,12 +79,13 @@ def test_restore_refuses_nonempty_wal(tmp_path):
     target = tmp_path / "target.db"
     make_database(backup, 10)
     make_database(target, 20)
+    original_bytes = target.read_bytes()
     (tmp_path / "target.db-wal").write_bytes(b"active wal")
 
     with pytest.raises(RuntimeError, match="WAL"):
         restore_database(backup, target, confirm=True)
 
-    assert read_value(target) == 20
+    assert target.read_bytes() == original_bytes
 
 
 def test_restore_refuses_invalid_backup(tmp_path):
