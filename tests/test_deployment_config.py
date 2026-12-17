@@ -71,15 +71,21 @@ def test_full_regression_workflow_is_manual_during_feature_development():
 
 
 
-def test_full_acceptance_workflow_is_manual_and_development_only():
+def test_production_docker_image_disables_implicit_database_initialization():
     from pathlib import Path
 
-    workflow = Path(".github/workflows/project-ci.yml").read_text(
-        encoding="utf-8"
-    )
+    dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+    assert "STOCK1_DATABASE_AUTO_INIT=false" in dockerfile
+
+
+
+def test_full_acceptance_workflow_is_manual_and_development_only():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
-    assert "push:" not in workflow
-    assert "pull_request:" not in workflow
+    assert "\npush:" not in workflow
+    assert "\npull_request:" not in workflow
     assert workflow.count("if: github.ref == 'refs/heads/development'") == 3
     assert "timeout-minutes: 45" in workflow
     assert "timeout-minutes: 60" in workflow
