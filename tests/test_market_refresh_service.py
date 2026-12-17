@@ -1,0 +1,133 @@
+from datetime import timedelta
+
+import pytest
+
+from ashare.database import CollectLog, CollectTask, SessionLocal, now_shanghai_naive
+from ashare.data import market_refresh_service as service
+
+
+def _create_parent():
+    return service.create_market_refresh({
+        "scope": "codes",
+        "codes": ["sh600000"],
+        "mode": "incremental",
+        "calendar_start_date": "2020-01-01",
+        "calendar_end_date": "2026-12-17",
+    })
+
+
+def _cleanup(task_id):
+    session = SessionLocal()
+    try:
+        session.query(CollectLog).filter_by(task_id=task_id).delete(
+            synchronize_session=False
+        )
+        task = session.get(CollectTask, task_id)
+        if task is not None:
+            session.delete(task)
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_create_market_refresh_persists_parent_and_created_event():
+    created = _create_parent()
+    try:
+        detail = service.get_market_refresh_detail(created["task_id"])
+
+        assert detail is not None
+        assert detail["status"] == "running"
+        assert detail["lease_version"] == 1
+        assert detail["state"]["options"]["scope"] == "codes"
+        assert detail["state"]["options"]["codes"] == ["sh600000"]
+        assert [event["event_type"] for event in detail["events"]] == ["created"]
+    finally:
+        _cleanup(created["task_id"])
+
+
+def test_parent_claim_rejects_active_lease_then_claims_stale_worker():
+    created = _create_parent()
+    task_id = created["task_id"]
+    try:
+        with pytest.raises(RuntimeError, match="仍由其他执行器持有"):
+            service._claim_parent(task_id)
+
+        session = SessionLocal()
+        try:
+            task = session.get(CollectTask, task_id)
+            task.heartbeat_at = now_shanghai_naive() - timedelta(
+                seconds=service.STALE_SECONDS + 1
+            )
+            session.commit()
+        finally:
+            session.close()
+
+        worker_id, lease_version = service._claim_parent(task_id)
+        detail = service.get_market_refresh_detail(task_id)
+
+        assert worker_id
+        assert lease_version == 2
+        assert detail["status"] == "resuming"
+        assert detail["worker_id"] == worker_id
+        assert detail["lease_version"] == 2
+
+        with pytest.raises(RuntimeError, match="仍由其他执行器持有"):
+            service._claim_parent(task_id)
+    finally:
+        _cleanup(task_id)
+
+
+def test_resume_market_refresh_claims_parent_and_replays_under_new_lease(monkeypatch):
+    created = _create_parent()
+    task_id = created["task_id"]
+    try:
+        session = SessionLocal()
+        try:
+            task = session.get(CollectTask, task_id)
+            task.status = "interrupted"
+            task.worker_id = None
+            task.heartbeat_at = None
+            session.commit()
+        finally:
+            session.close()
+
+        calls = {}
+
+        def fake_run(task_id, worker_id, lease_version):
+            calls.update({
+                "task_id": task_id,
+                "worker_id": worker_id,
+                "lease_version": lease_version,
+            })
+            return {"task_id": task_id, "status": "completed"}
+
+        monkeypatch.setattr(service, "run_market_refresh", fake_run)
+        result = service.resume_market_refresh(task_id)
+        detail = service.get_market_refresh_detail(task_id)
+
+        assert result == {"task_id": task_id, "status": "completed"}
+        assert calls["task_id"] == task_id
+        assert calls["lease_version"] == 2
+        assert detail["status"] == "resuming"
+        assert detail["lease_version"] == 2
+        assert detail["events"][-1]["event_type"] == "parent_status"
+        assert detail["events"][-1]["payload"]["status"] == "resuming"
+    finally:
+        _cleanup(task_id)
+
+
+def test_parent_final_status_releases_lease_and_is_evented():
+    created = _create_parent()
+    task_id = created["task_id"]
+    try:
+        service._set_status(
+            task_id, created["worker_id"], created["lease_version"], "completed"
+        )
+        detail = service.get_market_refresh_detail(task_id)
+
+        assert detail["status"] == "completed"
+        assert detail["worker_id"] is None
+        assert detail["events"][-1]["event_type"] == "parent_status"
+        assert detail["events"][-1]["payload"]["status"] == "completed"
+    finally:
+        _cleanup(task_id)
