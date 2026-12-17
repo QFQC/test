@@ -42,7 +42,7 @@ from ashare.backtest.multi_strategy import (
 )
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 2
+ENGINE_SEMANTICS_VERSION = 3
 
 
 def _infer_board(code, metadata):
