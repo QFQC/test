@@ -7,12 +7,17 @@ from __future__ import annotations
 
 import hmac
 import os
+import logging
+import re
+import time
+import uuid
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
+from starlette.requests import Request
 from sqlalchemy import text
 
 from ashare.database import (
@@ -22,7 +27,10 @@ from ashare.database import (
     engine,
 )
 from ashare.data.market_query_service import get_daily_bars
+from ashare.observability import configure_logging, request_id_context
 
+
+logger = configure_logging()
 
 app = FastAPI(
     title="Stock1 A股量化研究系统 API",
@@ -31,6 +39,38 @@ app = FastAPI(
     docs_url="/api/docs",
     redoc_url="/api/redoc",
 )
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    incoming = request.headers.get("X-Request-ID", "")
+    request_id = incoming if re.fullmatch(r"[A-Za-z0-9._-]{1,80}", incoming) else uuid.uuid4().hex
+    token = request_id_context.set(request_id)
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    except Exception:
+        logger.exception(
+            "request_failed",
+            extra={"request_id": request_id, "method": request.method, "path": request.url.path},
+        )
+        raise
+    finally:
+        logger.info(
+            "http_request",
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": status_code,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            },
+        )
+        request_id_context.reset(token)
 
 
 def require_api_key(

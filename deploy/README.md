@@ -34,7 +34,16 @@ docker compose exec stock1 python database_admin.py backup --database data/ashar
 
 Copy the resulting backup out of the volume to independent storage. A backup stored only in the same Docker volume is not disaster recovery.
 
-For a restore, stop the service first, preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. Never restore while another process is connected to the database. Follow with integrity and foreign-key verification before restarting.
+For a restore, stop the service first, preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm` (the backup file must be available inside the container's data volume):
+
+```powershell
+docker compose stop stock1
+docker compose run --rm --no-deps stock1 python database_admin.py restore --backup data/backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
+docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
+docker compose up -d
+```
+
+Never restore while another process is connected to the database. Follow with integrity and foreign-key verification before restarting.
 
 ## Security boundaries
 
