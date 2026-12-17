@@ -186,3 +186,13 @@ def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
     assert job.max_instances == 1
     assert job.coalesce is True
     assert job.misfire_grace_time == 45
+
+
+
+@pytest.mark.parametrize("value", ["0", "14", "3601", "invalid"])
+def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
+    monkeypatch, value
+):
+    monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", value)
+    with pytest.raises(ValueError, match="STOCK1_RECOVERY_INTERVAL_SECONDS"):
+        scheduler.build_scheduler()
