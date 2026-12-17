@@ -746,7 +746,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         if entitlement is None:
                             continue
                         future_dates = [
-                            action.cash_pay_date, action.share_credit_date,
+                            action.cash_ex_date, action.cash_pay_date, action.share_credit_date,
                             action.share_ex_date, action.rights_pay_date, action.rights_credit_date,
                             action.split_effective_date,
                         ]
@@ -1503,7 +1503,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "security_status_rows": 0 if status_data is None else len(status_data),
             "corporate_actions_path": config.corporate_actions_path,
             "corporate_actions_rows": 0 if corporate_actions is None else len(corporate_actions),
-            "corporate_action_features": ["cash_dividend_withholding", "bonus_shares", "rights_subscription", "rights_share_credit", "split_consolidation", "share_only_security_exchange"],
+            "corporate_action_features": ["cash_dividend_receivable", "cash_dividend_withholding", "bonus_shares", "rights_subscription", "rights_share_credit", "split_consolidation", "share_only_security_exchange"],
             "corporate_action_log": action_log,
             "delisting_settlements_path": config.delisting_settlements_path,
             "security_reorganizations_path": config.security_reorganizations_path,
