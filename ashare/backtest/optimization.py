@@ -326,10 +326,21 @@ def walk_forward_validation(base_config: BacktestConfig,
             "observations": len(values),
         }
     compounded = 1.0
+    compoundable = len(valid) == len(folds)
     for fold in valid:
         value = fold["test_metrics"].get("total_return")
-        if value is not None:
-            compounded *= 1.0 + float(value)
+        if value is None or isinstance(value, bool):
+            compoundable = False
+            continue
+        try:
+            numeric_return = float(value)
+        except (TypeError, ValueError, OverflowError):
+            compoundable = False
+            continue
+        if not math.isfinite(numeric_return) or numeric_return <= -1.0:
+            compoundable = False
+            continue
+        compounded *= 1.0 + numeric_return
     return {
         "method": "walk_forward",
         "objective": objective,
@@ -339,12 +350,13 @@ def walk_forward_validation(base_config: BacktestConfig,
         "fold_count": len(folds),
         "successful_folds": len(valid),
         "failed_folds": len(folds) - len(valid),
-        "oos_compounded_return": compounded - 1.0,
+        "oos_compounded_return": compounded - 1.0 if compoundable else None,
+        "oos_compounded_return_complete": compoundable,
         "oos_fold_metric_summary": summary,
         "folds": folds,
         "warning": (
             "窗口长度按自然日计算，回测引擎按数据库交易日历执行；"
             "各窗口独立重置初始资金，复合收益仅用于顺序拼接各折样本外收益，"
-            "未模拟跨折持仓连续性。"
+            "未模拟跨折持仓连续性；若任一折失败或总收益无效，则不报告复合收益。"
         ),
     }
