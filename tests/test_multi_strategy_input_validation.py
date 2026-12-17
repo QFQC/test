@@ -3,6 +3,7 @@ import pytest
 from ashare.backtest.multi_strategy import (
     StrategySpec,
     MultiStrategyConfig,
+    StrategySleeveLedger,
     allocate_strategy_budgets,
 )
 
@@ -69,7 +70,7 @@ def test_extreme_weights_are_safe_for_initial_sleeve_cash_allocation():
 
     weights = _normalized_positive_weights([1e308, 1e308])
     assert weights == pytest.approx([0.5, 0.5])
-    ledger = __import__(
-        "ashare.backtest.multi_strategy", fromlist=["StrategySleeveLedger"]
-    ).StrategySleeveLedger(1000.0, {"alpha": weights[0], "beta": weights[1]})
+    ledger = StrategySleeveLedger(
+        1000.0, {"alpha": weights[0], "beta": weights[1]}
+    )
     assert ledger.cash_snapshot() == pytest.approx({"alpha": 500.0, "beta": 500.0})
