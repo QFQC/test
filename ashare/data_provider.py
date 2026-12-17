@@ -1,74 +1,85 @@
-
 import re
-from datetime import date
+from datetime import date, datetime
 
-import akshare as ak
 import pandas as pd
+
+from ashare.data.baostock_provider import BaostockProvider
+from ashare.data.stock_service import normalize_stock_code
 
 
 class AShareDataProvider:
-    """A股数据接口：新浪股票列表 + AKShare历史行情。"""
+    """兼容旧调用方式的 Baostock 适配器，不调用东方财富历史行情接口。"""
+
+    @staticmethod
+    def _normalize_provider_code(value):
+        code = str(value).strip().lower()
+        if re.fullmatch(r"\d{6}", code):
+            if code.startswith("6"):
+                code = f"sh.{code}"
+            elif code.startswith(("0", "3")):
+                code = f"sz.{code}"
+            else:
+                raise ValueError(
+                    f"无法从六位代码识别沪深交易所：{value!r}"
+                )
+
+        normalized = normalize_stock_code(code)
+        market = normalized[:2]
+        if market not in {"sh", "sz"}:
+            raise ValueError(
+                f"当前 Baostock 适配器仅支持沪深 A 股：{value!r}"
+            )
+        return f"{market}.{normalized[2:]}"
+
+    @staticmethod
+    def _normalize_date(value, field_name):
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        if isinstance(value, date):
+            return value.isoformat()
+        text = str(value).strip()
+        if re.fullmatch(r"\d{8}", text):
+            return datetime.strptime(text, "%Y%m%d").date().isoformat()
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError as exc:
+            raise ValueError(
+                f"{field_name} 必须是 YYYY-MM-DD 或 YYYYMMDD"
+            ) from exc
 
     def get_stock_list(self):
-        """通过新浪接口获取股票列表，并统一股票代码。"""
+        """通过 Baostock 获取普通股票列表，输出六位代码和交易所。"""
+        with BaostockProvider() as provider:
+            frame = provider.query_stock_basic()
 
-        try:
-            df = ak.stock_zh_a_spot_sina()
-
-            if df is None or df.empty:
-                raise ValueError("新浪接口返回空数据")
-
-            required = ["代码", "名称"]
-
-            for col in required:
-                if col not in df.columns:
-                    raise ValueError(f"缺少字段：{col}")
-
-            result = df[["代码", "名称"]].copy()
-
-            # 识别交易所前缀
-            result["market"] = (
-                result["代码"]
-                .astype(str)
-                .str.extract(r"^(sh|sz|bj)", flags=re.I)[0]
-                .str.lower()
+        required = {"code", "code_name", "type"}
+        missing = required - set(frame.columns)
+        if missing:
+            raise ValueError(
+                f"Baostock 股票基础信息缺少字段：{sorted(missing)}"
             )
 
-            # 转换为标准六位股票代码
-            result["code"] = (
-                result["代码"]
-                .astype(str)
-                .str.replace(r"^(sh|sz|bj)", "", regex=True)
-            )
+        frame = frame.copy()
+        frame["type"] = pd.to_numeric(frame["type"], errors="coerce")
+        frame = frame.loc[frame["type"] == 1].copy()
+        if frame.empty:
+            raise ValueError("Baostock 未返回普通股票")
 
-            # 只保留标准六位数字代码
-            mask = (
-                result["code"].str.fullmatch(r"\d{6}")
-                & result["market"].notna()
-            )
-
-            result = result.loc[
-                mask, ["code", "名称", "market"]
-            ].copy()
-
-            result = result.rename(
-                columns={"名称": "name"}
-            )
-
-            result["name"] = result["name"].astype(str)
-
-            result = result.drop_duplicates(
-                subset=["code"]
-            )
-
-            return result.sort_values(
-                "code"
-            ).reset_index(drop=True)
-
-        except Exception as e:
-            raise RuntimeError(
-                f"获取A股股票列表失败：{e}"
-            ) from e
+        normalized = [
+            normalize_stock_code(value)
+            for value in frame["code"]
+        ]
+        result = pd.DataFrame({
+            "code": [value[2:] for value in normalized],
+            "name": frame["code_name"].astype(str).str.strip().tolist(),
+            "market": [value[:2] for value in normalized],
+        })
+        result = result.loc[result["name"] != ""]
+        return (
+            result.drop_duplicates(subset=["market", "code"])
+            .sort_values(["market", "code"])
+            .reset_index(drop=True)
+        )
 
     def get_daily_history(
         self,
@@ -77,99 +88,47 @@ class AShareDataProvider:
         end_date=None,
         adjust="qfq",
     ):
-        """获取指定股票的历史日线行情。"""
+        """获取沪深股票日线；adjust 支持 qfq、hfq、none。"""
+        provider_code = self._normalize_provider_code(code)
+        start = self._normalize_date(start_date, "start_date")
+        end = (
+            date.today().isoformat()
+            if end_date is None
+            else self._normalize_date(end_date, "end_date")
+        )
+        if start > end:
+            raise ValueError("开始日期不能晚于结束日期")
+        if adjust not in {"qfq", "hfq", "none"}:
+            raise ValueError("adjust 仅支持 qfq、hfq、none")
 
-        try:
-            code = str(code).zfill(6)
-
-            if end_date is None:
-                end_date = date.today().strftime("%Y%m%d")
-
-            df = ak.stock_zh_a_hist_em(
-                symbol=code,
-                period="daily",
-                start_date=start_date,
-                end_date=end_date,
-                adjust=adjust,
+        with BaostockProvider() as provider:
+            frame = provider.get_daily_history(
+                provider_code,
+                start,
+                end,
+                adjust_type=adjust,
             )
 
-            if df is None or df.empty:
-                raise ValueError(
-                    f"{code}没有返回历史行情"
-                )
-
-            df = df.rename(
-                columns={
-                    "日期": "trade_date",
-                    "开盘": "open",
-                    "收盘": "close",
-                    "最高": "high",
-                    "最低": "low",
-                    "成交量": "volume",
-                    "成交额": "amount",
-                }
+        if frame is None or frame.empty:
+            raise ValueError(
+                f"{provider_code} 没有返回历史行情"
             )
 
-            required = [
-                "trade_date",
-                "open",
-                "high",
-                "low",
-                "close",
-                "volume",
-                "amount",
-            ]
-
-            missing = [
-                col for col in required
-                if col not in df.columns
-            ]
-
-            if missing:
-                raise ValueError(
-                    f"行情缺少字段：{missing}"
-                )
-
-            df = df[required].copy()
-
-            df["trade_date"] = pd.to_datetime(
-                df["trade_date"], errors="coerce"
-            ).dt.date
-
-            numeric_cols = [
-                "open", "high", "low",
-                "close", "volume", "amount",
-            ]
-
-            for col in numeric_cols:
-                df[col] = pd.to_numeric(
-                    df[col], errors="coerce"
-                )
-
-            df = df.dropna(
-                subset=[
-                    "trade_date", "open",
-                    "high", "low", "close"
-                ]
+        required = [
+            "trade_date", "open", "high", "low",
+            "close", "volume", "amount",
+        ]
+        missing = set(required) - set(frame.columns)
+        if missing:
+            raise ValueError(
+                f"Baostock 行情缺少字段：{sorted(missing)}"
             )
-
-            # 排除明显异常价格
-            df = df[
-                (df["open"] > 0)
-                & (df["high"] > 0)
-                & (df["low"] > 0)
-                & (df["close"] > 0)
-            ]
-
-            return df.sort_values(
-                "trade_date"
-            ).reset_index(drop=True)
-
-        except Exception as e:
-            raise RuntimeError(
-                f"获取股票 {code} 历史行情失败：{e}"
-            ) from e
+        return (
+            frame[required]
+            .sort_values("trade_date")
+            .reset_index(drop=True)
+        )
 
 
-# 创建数据接口实例
+# 保留旧实例名称，实际数据源统一使用 Baostock。
 data_provider = AShareDataProvider()
