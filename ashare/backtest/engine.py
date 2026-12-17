@@ -40,6 +40,9 @@ from ashare.backtest.multi_strategy import (
     build_strategy_equity_summary,
 )
 
+# Increment when execution/accounting semantics change incompatibly with saved run state.
+ENGINE_SEMANTICS_VERSION = 2
+
 
 def _infer_board(code, metadata):
     board = str(metadata.get("board") or "").strip()
@@ -465,6 +468,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             ],
         }
     input_fingerprint = fingerprint_payload({
+        "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
         "config": asdict(config), "multi_strategy": multi_manifest,
         "signal_data": _frame_fingerprint(signal_data),
         "execution_data": _frame_fingerprint(execution_data),
