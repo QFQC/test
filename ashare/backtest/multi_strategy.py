@@ -255,8 +255,11 @@ def _normalize_entitlement_quantities(values: Mapping[str, int]) -> dict[str, in
             raise ValueError("权益归属策略名称必须是非空字符串")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
             raise ValueError("权益数量必须是非负整数")
+        normalized_name = name.strip()
+        if normalized_name in result:
+            raise ValueError(f"权益归属策略名称规范化后重复：{normalized_name}")
         if quantity:
-            result[name.strip()] = quantity
+            result[normalized_name] = quantity
     return result
 
 
@@ -292,13 +295,15 @@ class StrategySleeveLedger:
         if not allocations:
             raise ValueError("strategy_allocations 不能为空")
         cleaned = {}
+        seen_names = set()
         for name, weight in allocations.items():
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("策略分配权重必须是有限非负数，且策略名不能为空")
             value = _require_ledger_real(weight, "策略分配权重")
             normalized_name = name.strip()
-            if normalized_name in cleaned:
+            if normalized_name in seen_names:
                 raise ValueError(f"策略名称规范化后重复：{normalized_name}")
+            seen_names.add(normalized_name)
             if value > 0:
                 cleaned[normalized_name] = value
         total = sum(cleaned.values())
@@ -714,6 +719,8 @@ class StrategySleeveLedger:
         book = self._positions.get(key, {})
         old_total = sum(p.quantity for p in book.values())
         if qty == 0:
+            if sellable != 0 or cost > 1e-8:
+                raise ValueError("零持仓时可卖数量和成本必须为零")
             self._positions.pop(key, None)
             return
         if old_total <= 0:
@@ -768,8 +775,17 @@ class StrategySleeveLedger:
         _require_ledger_real(fractional_cash, "fractional_cash")
         if source_key == target_key:
             raise ValueError("换股前后证券代码不能相同")
-        if isinstance(target_total_quantity, bool) or not isinstance(target_total_quantity, int):
+        if (isinstance(target_total_quantity, bool)
+                or not isinstance(target_total_quantity, int)
+                or target_total_quantity < 0):
             raise ValueError("target_total_quantity 必须是非负整数")
+        if target_sellable_quantity is not None and (
+            isinstance(target_sellable_quantity, bool)
+            or not isinstance(target_sellable_quantity, int)
+            or target_sellable_quantity < 0
+            or target_sellable_quantity > target_total_quantity
+        ):
+            raise ValueError("target_sellable_quantity 必须在 [0, target_total_quantity] 范围内")
         source_book = self._positions.get(source_key, {})
         if not source_book:
             if target_total_quantity > 0:
@@ -786,13 +802,7 @@ class StrategySleeveLedger:
                 target_qty, int(source_sellable * ratio)
             )
         else:
-            if isinstance(target_sellable_quantity, bool):
-                raise ValueError("target_sellable_quantity 必须是非负整数")
-            if not isinstance(target_sellable_quantity, int):
-                raise ValueError("target_sellable_quantity 必须是非负整数")
             target_sellable = target_sellable_quantity
-            if target_sellable < 0 or target_sellable > target_qty:
-                raise ValueError("target_sellable_quantity 必须在 [0, target_total_quantity] 范围内")
         self._positions.pop(source_key, None)
         raw = {name: pos.quantity * ratio for name, pos in source_book.items()}
         assigned = {name: int(value) for name, value in raw.items()}

@@ -111,3 +111,38 @@ def test_restore_rejects_non_string_strategy_cash_key_without_mutation():
     with pytest.raises(BacktestError):
         ledger.restore_state(before | {"cash_by_strategy": {1: 1000.0}})
     assert ledger.export_state() == before
+
+
+def test_allocation_rejects_duplicate_names_after_normalization():
+    with pytest.raises(ValueError, match="重复"):
+        StrategySleeveLedger._normalize_allocations({"alpha": 0, " alpha ": 1})
+
+
+def test_entitlement_quantities_reject_duplicate_normalized_strategy_names():
+    ledger = _ledger()
+    with pytest.raises(ValueError, match="重复"):
+        ledger.register_cash_receivable(
+            "event-1", 10, {"alpha": 50, " alpha ": 50}, date(2025, 1, 5)
+        )
+    assert ledger.dividend_receivables_by_event == {}
+
+
+def test_share_exchange_rejects_negative_target_quantity_without_source_position():
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(ValueError):
+        ledger.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, -1, 0.0, date(2025, 1, 2)
+        )
+    assert ledger.export_state() == before
+
+
+def test_share_exchange_rejects_sellable_quantity_without_source_position():
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(ValueError):
+        ledger.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 0, 0.0, date(2025, 1, 2),
+            target_sellable_quantity=1,
+        )
+    assert ledger.export_state() == before
