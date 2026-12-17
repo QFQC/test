@@ -1,6 +1,7 @@
 """Command line interface for the A-share backtest service."""
 from __future__ import annotations
 import argparse
+import os
 import json
 import sys
 from .service import run_backtest_service
@@ -20,7 +21,7 @@ def build_parser():
     parser.add_argument("--resume-from", help="从指定检查点续跑（输入数据必须完全一致）")
     parser.add_argument("--checkpoint-every", type=int, default=1, help="每 N 个交易日保存一次检查点")
     parser.add_argument("--run-id", help="检查点任务标识；续跑时需保持一致")
-    parser.add_argument("--task-store", help="可选的 JSON 任务注册目录；不设置则不登记任务")
+    parser.add_argument("--task-store", default=os.getenv("STOCK1_TASK_STORE_DIR"), help="JSON 任务注册目录；默认读取 STOCK1_TASK_STORE_DIR")
     parser.add_argument("--experiment-id", help="将本次回测归入指定实验")
     parser.add_argument("--tags", help="逗号分隔的任务标签")
     parser.add_argument("--notes", default="", help="任务备注")

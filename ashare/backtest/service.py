@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,8 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
                  checkpoint_path=None, resume_from=None, checkpoint_every=1,
                  run_id=None, task_store_dir=None, experiment_id=None,
                  tags=None, notes="", runner_kwargs=None, task_config=None):
+    if task_store_dir is None:
+        task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR") or None
     registry = BacktestRunRegistry(task_store_dir) if task_store_dir is not None else None
     resolved_run_id = run_id
     if resume_from is not None:
