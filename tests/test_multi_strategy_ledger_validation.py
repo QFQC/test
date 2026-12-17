@@ -572,3 +572,65 @@ def test_restore_normalizes_tiny_negative_rounding_residue_to_zero():
     ledger.restore_state(state)
 
     assert ledger.cash_by_strategy["alpha"] == 0.0
+
+
+
+def test_restore_rejects_realized_attribution_for_unknown_strategy():
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "realized": [{
+            "strategy_name": "ghost",
+            "trade_date": "2025-01-03",
+            "quantity": 100,
+            "cost_basis": 1000.0,
+            "net_proceeds": 1100.0,
+            "realized_pnl": 100.0,
+        }],
+    }
+
+    with pytest.raises(BacktestError, match="未知策略"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize("quantity", [True, 1.5, -1])
+def test_restore_rejects_invalid_realized_fill_quantities(quantity):
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "realized": [{
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-03",
+            "quantity": quantity,
+            "cost_basis": 1000.0,
+            "net_proceeds": 1100.0,
+            "realized_pnl": 100.0,
+        }],
+    }
+
+    with pytest.raises(BacktestError, match="成交归因数量无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+def test_restore_rejects_invalid_realized_fill_date():
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "realized": [{
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-03garbage",
+            "quantity": 100,
+            "cost_basis": 1000.0,
+            "net_proceeds": 1100.0,
+            "realized_pnl": 100.0,
+        }],
+    }
+
+    with pytest.raises(BacktestError, match="成交归因日期无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
