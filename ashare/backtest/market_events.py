@@ -85,11 +85,13 @@ def load_corporate_actions(path, codes, start_date, end_date):
             frame[col] = default
     _normalize_codes(frame)
     date_cols = ("record_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date")
-    raw_share_ex_date = frame["share_ex_date"].copy()
+    raw_date_values = {col: frame[col].copy() for col in date_cols}
     for col in date_cols:
         frame[col] = pd.to_datetime(frame[col], errors="coerce")
-    if (raw_share_ex_date.notna() & frame.share_ex_date.isna()).any():
-        raise BacktestError("公司行为 share_ex_date 存在无效日期")
+        raw = raw_date_values[col]
+        supplied = raw.notna() & raw.astype("string").str.strip().ne("")
+        if (supplied & frame[col].isna()).any():
+            raise BacktestError(f"公司行为 {col} 存在无效日期")
     numeric_cols = ("cash_per_share", "share_ratio", "cash_tax_rate", "rights_ratio", "rights_price", "split_ratio")
     for col in numeric_cols:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
