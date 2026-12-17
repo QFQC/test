@@ -529,7 +529,7 @@ def test_cash_income_reversal_cannot_overdraw_strategy_cash():
 
 
 def test_forced_cash_settlement_closes_t_plus_one_locked_sleeves_atomically():
-    ledger = StrategySleeveLedger(1000.0, {"alpha": 1.0, "beta": 1.0})
+    ledger = StrategySleeveLedger(2000.0, {"alpha": 1.0, "beta": 1.0})
     assigned = ledger.register_buy_fill(
         "sh600000", 100, 1000.0, {"alpha": 1, "beta": 1},
         date(2026, 1, 5),
