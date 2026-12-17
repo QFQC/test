@@ -66,3 +66,24 @@ def test_fundamental_factor_accepts_previously_published_report():
     result = calculate_factors(frame, factors=["roe"], normalize=False)
     assert result.loc[0, "roe"] == pytest.approx(12.5)
     assert result.loc[0, "roe_raw"] == pytest.approx(12.5)
+
+
+def test_indicator_calculation_groups_by_code_and_restores_input_order():
+    from ashare.analysis.indicator_service import calculate_indicators
+
+    frame = pd.DataFrame([
+        {"code": "A", "trade_date": date(2026, 12, 16), "open": 2, "high": 2, "low": 2, "close": 2, "volume": 100},
+        {"code": "B", "trade_date": date(2026, 12, 15), "open": 10, "high": 10, "low": 10, "close": 10, "volume": 100},
+        {"code": "A", "trade_date": date(2026, 12, 15), "open": 1, "high": 1, "low": 1, "close": 1, "volume": 100},
+        {"code": "B", "trade_date": date(2026, 12, 16), "open": 20, "high": 20, "low": 20, "close": 20, "volume": 100},
+    ])
+    result = calculate_indicators(
+        frame,
+        indicators=["ma"],
+        params={"ma": {"periods": (2,)}},
+    )
+    assert result["code"].tolist() == ["A", "B", "A", "B"]
+    assert result.loc[0, "ma_2"] == pytest.approx(1.5)
+    assert pd.isna(result.loc[1, "ma_2"])
+    assert pd.isna(result.loc[2, "ma_2"])
+    assert result.loc[3, "ma_2"] == pytest.approx(15.0)
