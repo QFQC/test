@@ -494,3 +494,36 @@ def test_broker_rejects_sell_fill_when_fees_exceed_gross_proceeds():
     assert broker.portfolio.cash == before_cash
     assert broker.portfolio.positions["sh600000"].quantity == 100
     assert broker.fills == []
+
+
+
+def test_broker_snapshot_rejects_out_of_order_fills_for_same_order():
+    config = BacktestConfig(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        strategy_name="test",
+        initial_cash=100_000,
+        commission_rate=0,
+        min_commission=0,
+        stamp_duty_rate=0,
+        transfer_fee_rate=0,
+        slippage_rate=0,
+        max_participation_rate=0.1,
+    )
+    broker = SimulatedBroker(config, Portfolio(config.initial_cash), {})
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 2000
+    )
+    bar = {
+        "open": 10.0, "high": 10.0, "low": 10.0,
+        "volume": 10_000, "_no_price_limit": True,
+    }
+    assert broker.execute_order(order, bar, date(2025, 1, 2)) is not None
+    assert broker.execute_order(order, bar, date(2025, 1, 3)) is not None
+
+    state = broker.export_state()
+    state["fills"].reverse()
+
+    restored = SimulatedBroker(config, Portfolio(config.initial_cash), {})
+    with pytest.raises(ValueError, match="成交日期顺序倒置"):
+        restored.restore_state(state)

@@ -226,7 +226,21 @@ class SimulatedBroker:
             if abs(fill.net_cash_change - expected_cash_change) > 0.02:
                 raise ValueError("Broker 快照成交净现金变动与成交金额/费用不一致")
             fills.append(fill)
-            total = fill_totals.setdefault(fill.order_id, {"quantity": 0, "gross": 0.0, "commission": 0.0, "stamp": 0.0, "transfer": 0.0})
+            total = fill_totals.setdefault(
+                fill.order_id,
+                {
+                    "quantity": 0, "gross": 0.0, "commission": 0.0,
+                    "stamp": 0.0, "transfer": 0.0, "last_trade_date": None,
+                },
+            )
+            if (
+                total["last_trade_date"] is not None
+                and fill.trade_date < total["last_trade_date"]
+            ):
+                raise ValueError(
+                    f"Broker 快照订单 {fill.order_id} 成交日期顺序倒置"
+                )
+            total["last_trade_date"] = fill.trade_date
             total["quantity"] += fill.quantity
             total["gross"] += fill.gross_amount
             total["commission"] += fill.commission
