@@ -1,0 +1,30 @@
+# Python runtime artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environments and editor state
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+
+# Local databases and database sidecars (never commit production data)
+data/*.db
+data/*.db-*
+*.sqlite
+*.sqlite3
+
+# Local backups, temporary patch extraction and generated patch archives
+_backup_*/
+_patch_*/
+*_patch.zip
+*.bak
+*.log
