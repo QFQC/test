@@ -1509,6 +1509,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         warnings=warnings,
         metadata={
             "run_id": resolved_run_id,
+            "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
             "ending_cash": float(portfolio.cash),
             "ending_dividend_receivables": float(portfolio.total_dividend_receivables),
