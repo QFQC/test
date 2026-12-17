@@ -84,3 +84,27 @@ def test_backtest_price_limit_uses_daily_st_snapshot_when_no_status_csv():
     last_day = (start + timedelta(days=5))
     assert decorated[last_day]["sh600000"]["upper_limit"] == 10.5
     assert decorated[last_day]["sh600000"]["lower_limit"] == 9.5
+
+
+
+def test_backtest_loader_rejects_non_finite_valuation_snapshot_values():
+    trade_date = date(2026, 12, 16)
+    session = SessionLocal()
+    try:
+        session.add(_daily_bar(
+            trade_date, "none", 10.5, pe_ttm=float("inf"), is_st=0
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    import pytest
+
+    with pytest.raises(ValueError, match="无穷值"):
+        load_backtest_data(
+            trade_date,
+            trade_date,
+            ["sh600000"],
+            source="baostock",
+            adjust_type="none",
+        )
