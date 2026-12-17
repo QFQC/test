@@ -17,10 +17,17 @@ venv/
 .idea/
 
 # Local databases and database sidecars (never commit production data)
-data/*.db
-data/*.db-*
+*.db
+*.db-*
 *.sqlite
 *.sqlite3
+*.sqlite-*
+
+# Local runtime output and build directories
+logs/
+reports/
+backtest_tasks/
+_build_*/
 
 # Local backups, temporary patch extraction and generated patch archives
 _backup_*/
