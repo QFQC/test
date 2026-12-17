@@ -768,15 +768,15 @@ class StrategySleeveLedger:
         _require_ledger_real(fractional_cash, "fractional_cash")
         if source_key == target_key:
             raise ValueError("换股前后证券代码不能相同")
+        if isinstance(target_total_quantity, bool) or not isinstance(target_total_quantity, int):
+            raise ValueError("target_total_quantity 必须是非负整数")
         source_book = self._positions.get(source_key, {})
         if not source_book:
-            if int(target_total_quantity) > 0:
+            if target_total_quantity > 0:
                 raise BacktestError(f"{source_key} 换股后缺少策略虚拟持仓")
             return
         old_total_qty = sum(p.quantity for p in source_book.values())
         exact_total = old_total_qty * ratio
-        if isinstance(target_total_quantity, bool) or not isinstance(target_total_quantity, int):
-            raise ValueError("target_total_quantity 必须是非负整数")
         target_qty = target_total_quantity
         if target_qty < 0 or target_qty > int(exact_total + 1e-8):
             raise BacktestError("换股后的目标持仓数量与换股比例不一致")
@@ -793,6 +793,7 @@ class StrategySleeveLedger:
             target_sellable = target_sellable_quantity
             if target_sellable < 0 or target_sellable > target_qty:
                 raise ValueError("target_sellable_quantity 必须在 [0, target_total_quantity] 范围内")
+        self._positions.pop(source_key, None)
         raw = {name: pos.quantity * ratio for name, pos in source_book.items()}
         assigned = {name: int(value) for name, value in raw.items()}
         remainder = target_qty - sum(assigned.values())
@@ -821,7 +822,7 @@ class StrategySleeveLedger:
         total_cost = sum(p.cost_basis for p in source_book.values())
         fractional = max(0.0, exact_total - target_qty)
         fractional_cost_total = total_cost * fractional / exact_total if exact_total > 0 else 0.0
-        cash_total = float(fractional_cash)
+        cash_total = _require_ledger_real(fractional_cash, "fractional_cash")
         target_book = self._positions.setdefault(target_key, {})
         names = sorted(source_book)
         raw_fraction_parts = {
@@ -904,6 +905,17 @@ class StrategySleeveLedger:
         """Restore a ledger checkpoint after strict structural and numeric validation."""
         if not isinstance(state, Mapping) or state.get("schema_version") != 1:
             raise BacktestError("策略账本快照版本无效或不受支持")
+        def snapshot_real(value: Any, field_name: str, *, allow_negative: bool = False) -> float:
+            try:
+                return _require_ledger_real(value, field_name, allow_negative=allow_negative)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise BacktestError(f"策略账本快照数值字段无效：{field_name}") from exc
+
+        def snapshot_name(value: Any, field_name: str) -> str:
+            if not isinstance(value, str) or not value.strip():
+                raise BacktestError(f"策略账本快照字段无效：{field_name}")
+            return value.strip()
+
         cash_raw = state.get("cash_by_strategy")
         positions_raw = state.get("positions")
         realized_raw = state.get("realized")
@@ -911,21 +923,20 @@ class StrategySleeveLedger:
             raise BacktestError("策略账本快照结构不完整")
         cash = {}
         for name, amount in cash_raw.items():
-            key = str(name).strip()
-            value = float(amount)
-            if not key or not isfinite(value):
-                raise BacktestError("策略账本快照现金字段无效")
-            cash[key] = value
+            key = snapshot_name(name, "strategy_name")
+            if key in cash:
+                raise BacktestError(f"策略账本快照策略名称重复：{key}")
+            cash[key] = snapshot_real(amount, "cash", allow_negative=True)
         positions = {}
         seen = set()
         for row in positions_raw:
             if not isinstance(row, Mapping):
                 raise BacktestError("策略账本快照持仓记录格式无效")
-            code = str(row.get("code", "")).strip()
-            name = str(row.get("strategy_name", "")).strip()
+            code = snapshot_name(row.get("code"), "code")
+            name = snapshot_name(row.get("strategy_name"), "strategy_name")
             quantity = row.get("quantity")
             sellable = row.get("sellable_quantity")
-            cost = float(row.get("cost_basis"))
+            cost = snapshot_real(row.get("cost_basis"), "cost_basis")
             if (not code or not name or isinstance(quantity, bool) or not isinstance(quantity, int)
                     or isinstance(sellable, bool) or not isinstance(sellable, int)
                     or quantity <= 0 or sellable < 0 or sellable > quantity
@@ -942,27 +953,31 @@ class StrategySleeveLedger:
                 raise BacktestError(f"策略账本快照持仓策略缺少现金账户：{name}")
         realized = []
         for row in realized_raw:
-            if not isinstance(row, Mapping) or not str(row.get("strategy_name", "")).strip():
+            if not isinstance(row, Mapping):
                 raise BacktestError("策略账本快照成交归因记录无效")
+            snapshot_name(row.get("strategy_name"), "strategy_name")
             copied = dict(row)
             for field_name in ("quantity", "cost_basis", "net_proceeds", "realized_pnl"):
-                if field_name in copied and not isfinite(float(copied[field_name])):
-                    raise BacktestError(f"策略账本快照归因字段无效：{field_name}")
+                if field_name in copied:
+                    snapshot_real(
+                        copied[field_name], field_name,
+                        allow_negative=field_name in ("net_proceeds", "realized_pnl"),
+                    )
             realized.append(copied)
         raw_receivables = state.get("dividend_receivables_by_event", {})
         if not isinstance(raw_receivables, Mapping):
             raise BacktestError("策略股利应收快照格式无效")
         receivables = {}
         for event_id, allocations in raw_receivables.items():
-            key = str(event_id).strip()
-            if not key or not isinstance(allocations, Mapping):
+            key = snapshot_name(event_id, "dividend_event_id")
+            if key in receivables or not isinstance(allocations, Mapping):
                 raise BacktestError("策略股利应收事件编号/分配记录无效")
             clean = {}
             for name, amount in allocations.items():
-                strategy = str(name).strip()
-                value = float(amount)
-                if not strategy or strategy not in cash or not isfinite(value) or value < 0:
-                    raise BacktestError("策略股利应收分配包含无效策略或金额")
+                strategy = snapshot_name(name, "strategy_name")
+                value = snapshot_real(amount, "dividend_receivable")
+                if strategy not in cash or strategy in clean:
+                    raise BacktestError("策略股利应收分配包含无效或重复策略")
                 clean[strategy] = value
             receivables[key] = clean
         raw_pay_dates = state.get("dividend_receivable_pay_dates", {})
@@ -970,12 +985,14 @@ class StrategySleeveLedger:
             raise BacktestError("策略股利应收派息日期快照格式无效")
         pay_dates = {}
         for event_id, raw_date in raw_pay_dates.items():
-            key = str(event_id).strip()
+            key = snapshot_name(event_id, "dividend_event_id")
+            if not isinstance(raw_date, str):
+                raise BacktestError("策略股利应收派息日期必须是 ISO 日期字符串")
             try:
-                parsed = date.fromisoformat(str(raw_date))
-            except (TypeError, ValueError) as exc:
+                parsed = date.fromisoformat(raw_date)
+            except ValueError as exc:
                 raise BacktestError("策略股利应收派息日期无效") from exc
-            if not key or key in pay_dates:
+            if parsed.isoformat() != raw_date or key in pay_dates:
                 raise BacktestError("策略股利应收派息日期事件编号无效或重复")
             pay_dates[key] = parsed
         if set(pay_dates) != set(receivables):
