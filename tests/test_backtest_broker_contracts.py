@@ -298,3 +298,45 @@ def test_broker_rejects_datetime_trade_date_before_mutating_order():
         )
     assert order.attempt_count == 0
     assert broker.fills == []
+
+
+
+def test_slippage_adjusted_buy_fill_is_capped_at_observed_session_high():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.005, "low": 9.995,
+            "volume": 100_000, "_no_price_limit": True,
+        },
+        date(2025, 1, 2),
+    )
+    assert fill is not None
+    assert fill.price == pytest.approx(10.005)
+
+
+def test_slippage_adjusted_sell_fill_is_floored_at_observed_session_low():
+    from ashare.backtest.models import Position
+
+    broker = _broker()
+    broker.portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+        buy_date=date(2025, 1, 1),
+    )
+    order = broker.submit_market_order(
+        "sh600000", "sell", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.005, "low": 9.995,
+            "volume": 100_000, "_no_price_limit": True,
+        },
+        date(2025, 1, 2),
+    )
+    assert fill is not None
+    assert fill.price == pytest.approx(9.995)

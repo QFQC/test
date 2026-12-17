@@ -373,6 +373,8 @@ class SimulatedBroker:
 
         slippage = float(self.config.slippage_rate)
         price = open_price * (1 + slippage if order.side == "buy" else 1 - slippage)
+        # Daily OHLC cannot support fills outside the observed session range.
+        price = min(price, high) if order.side == "buy" else max(price, low)
         # Slippage must not create a fill outside a verified daily price band.
         if not bar.get("_no_price_limit", False):
             if order.side == "buy" and upper is not None:
