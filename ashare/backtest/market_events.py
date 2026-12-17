@@ -1,4 +1,5 @@
 """Point-in-time security status and corporate-action CSV loaders."""
+from datetime import date
 from pathlib import Path
 import json
 import math
