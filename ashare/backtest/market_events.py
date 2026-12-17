@@ -132,6 +132,7 @@ def load_corporate_actions(path, codes, start_date, end_date):
         ids = frame.event_id.dropna().astype(str).str.strip()
         if ids.eq("").any() or ids.duplicated().any():
             raise BacktestError("公司行为 event_id 不得为空或重复")
+        frame.loc[frame.event_id.notna(), "event_id"] = ids.values
     frame = frame[frame.code.isin(codes)].copy()
     relevant_dates = ["record_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
     relevant = pd.Series(False, index=frame.index)
@@ -153,11 +154,14 @@ def load_corporate_actions(path, codes, start_date, end_date):
         frame.loc[frame.event_id.isna(), "event_id"] = frame.loc[frame.event_id.isna()].apply(
             lambda r: "|".join([
                 str(r.code), str(r.record_date.date()),
-                str(r.cash_pay_date.date()) if pd.notna(r.cash_pay_date) else "",
-                str(r.share_credit_date.date()) if pd.notna(r.share_credit_date) else "",
-                str(r.share_ex_date.date()) if pd.notna(r.share_ex_date) else "",
+                *(str(r[col].date()) if pd.notna(r[col]) else "" for col in (
+                    "cash_pay_date", "share_credit_date", "share_ex_date",
+                    "rights_pay_date", "rights_credit_date", "split_effective_date",
+                )),
             ]), axis=1
         )
+    if frame.event_id.astype("string").duplicated().any():
+        raise BacktestError("公司行为 event_id 在自动生成后发生冲突，请为事件提供唯一 event_id")
     return frame.sort_values(["record_date", "code", "event_id"]).reset_index(drop=True)
 
 
