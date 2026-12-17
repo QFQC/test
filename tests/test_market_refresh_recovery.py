@@ -217,6 +217,77 @@ def test_daily_stage_reuses_completed_child_without_creating_duplicate():
     }
 
 
+def test_daily_stage_resumes_failed_child_using_original_id(monkeypatch):
+    parent_id, child_id = _create_parent_and_state(child_status="failed")
+    session = SessionLocal()
+    try:
+        state = rebuild_state(read_events(session, parent_id))
+    finally:
+        session.close()
+
+    resumed = []
+
+    def fake_resume(task_id):
+        resumed.append(task_id)
+        return {"task_id": task_id, "status": "completed"}
+
+    monkeypatch.setattr(
+        "ashare.data.collection_service.resume_collect_task",
+        fake_resume,
+    )
+
+    plan, result, errors = _execute_daily_stage(
+        parent_id,
+        "parent-worker",
+        1,
+        OPTIONS,
+        state,
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("persisted plan must be reused")
+        ),
+        lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("existing child must not be recreated")
+        ),
+    )
+    assert resumed == [child_id]
+    assert errors == []
+    assert result["child_results"][0]["task_id"] == child_id
+
+
+def test_failed_and_partial_child_tasks_can_be_claimed_for_retry():
+    from ashare.data.collection_service import _claim_resume_task
+
+    for initial_status in ("failed", "partial"):
+        session = SessionLocal()
+        try:
+            task = CollectTask(
+                task_type="daily_bars",
+                source="baostock",
+                status=initial_status,
+                lease_version=1,
+            )
+            session.add(task)
+            session.commit()
+            task_id = task.id
+        finally:
+            session.close()
+
+        assert _claim_resume_task(
+            task_id, worker_id=f"retry-{initial_status}"
+        ) is True
+
+        session = SessionLocal()
+        try:
+            task = session.get(CollectTask, task_id)
+            assert task.status == "resuming"
+            assert task.worker_id == f"retry-{initial_status}"
+            assert task.lease_version == 2
+            session.delete(task)
+            session.commit()
+        finally:
+            session.close()
+
+
 def test_daily_stage_refuses_to_race_an_active_child():
     parent_id, child_id = _create_parent_and_state(
         child_status="running",
