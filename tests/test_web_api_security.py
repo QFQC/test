@@ -355,3 +355,51 @@ def test_valuation_coverage_rejects_reversed_date_range():
             end_date=date(2026, 12, 15),
         )
     assert error.value.status_code == 422
+
+
+
+def test_every_business_api_route_declares_api_key_dependency():
+    """Fail closed if a future /api/v1 route is added without authentication."""
+    from fastapi.routing import APIRoute
+
+    business_routes = [
+        route
+        for route in web.app.routes
+        if isinstance(route, APIRoute)
+        and route.path.startswith("/api/v1/")
+    ]
+
+    assert business_routes, "business API route inventory must not be empty"
+
+    def dependency_calls(dependant):
+        calls = set()
+        for dependency in dependant.dependencies:
+            calls.add(dependency.call)
+            calls.update(dependency_calls(dependency))
+        return calls
+
+    unprotected = [
+        route.path
+        for route in business_routes
+        if web.require_api_key not in dependency_calls(route.dependant)
+    ]
+
+    assert unprotected == []
+
+
+def test_only_explicit_health_and_dashboard_routes_are_public():
+    """Keep public unauthenticated routes intentionally small and reviewable."""
+    from fastapi.routing import APIRoute
+
+    public_routes = {
+        route.path
+        for route in web.app.routes
+        if isinstance(route, APIRoute)
+        and route.path not in {"/api/docs", "/api/redoc", "/openapi.json"}
+        and web.require_api_key not in {
+            dependency.call
+            for dependency in route.dependant.dependencies
+        }
+    }
+
+    assert public_routes == {"/health/live", "/health/ready", "/"}
