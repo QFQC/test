@@ -4,7 +4,21 @@ from datetime import date, datetime
 import pandas as pd
 
 from ashare.data.baostock_provider import BaostockProvider
-from ashare.data.stock_service import normalize_stock_code
+
+
+def normalize_stock_code(value):
+    if not isinstance(value, str):
+        raise ValueError(f"股票代码必须是字符串：{value!r}")
+    code = value.strip().lower()
+    if code.startswith(("sh.", "sz.", "bj.")):
+        code = code.replace(".", "", 1)
+    if (
+        len(code) != 8
+        or code[:2] not in {"sh", "sz", "bj"}
+        or not code[2:].isdigit()
+    ):
+        raise ValueError(f"不支持的股票代码格式：{value!r}")
+    return code
 
 
 class AShareDataProvider:
