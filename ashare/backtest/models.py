@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from math import isfinite
+from numbers import Real
 from typing import Optional
 
 
@@ -70,17 +71,19 @@ class BacktestConfig:
             raise ValueError("strategy_params 必须是字典")
         if not isinstance(self.source, str) or not self.source.strip():
             raise ValueError("source 必须是非空字符串")
-        if self.signal_adjust_type not in ("none", "qfq", "hfq"):
-            raise ValueError("signal_adjust_type 仅支持 none/qfq/hfq")
+        for field_name in ("signal_adjust_type", "execution_adjust_type"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or value not in ("none", "qfq", "hfq"):
+                raise ValueError(f"{field_name} 仅支持 none/qfq/hfq")
         for field_name in ("codes", "stock_pool"):
             values = getattr(self, field_name)
             if values is None:
                 continue
             if not isinstance(values, list) or not values:
                 raise ValueError(f"{field_name} 必须是非空字符串列表")
-            normalized = [str(value).strip() for value in values]
-            if any(not value for value in normalized):
-                raise ValueError(f"{field_name} 不得包含空代码")
+            if any(not isinstance(value, str) or not value.strip() for value in values):
+                raise ValueError(f"{field_name} 必须只包含非空字符串代码")
+            normalized = [value.strip() for value in values]
             if len(normalized) != len(set(normalized)):
                 raise ValueError(f"{field_name} 不得包含重复代码")
             setattr(self, field_name, normalized)
@@ -94,42 +97,46 @@ class BacktestConfig:
             raise ValueError(
                 "启用 corporate_action_strict 时必须配置 corporate_actions_path"
             )
-        if not isfinite(float(self.initial_cash)) or self.initial_cash <= 0:
-            raise ValueError("initial_cash 必须是有限正数")
-        for name in ("max_position", "max_single_weight"):
-            value = getattr(self, name)
-            if not isfinite(float(value)) or not 0 < value <= 1:
-                raise ValueError(f"{name} 必须在 (0, 1] 范围内")
+        # Normalize configurable numeric values once; reject bools and strings.
+        def _finite_number(name, value, *, minimum=None, maximum=None,
+                           min_inclusive=True, max_inclusive=True):
+            if isinstance(value, bool) or not isinstance(value, Real):
+                raise ValueError(f"{name} 必须是数值")
+            normalized = float(value)
+            if not isfinite(normalized):
+                raise ValueError(f"{name} 必须是有限数值")
+            if minimum is not None and (
+                normalized < minimum if min_inclusive else normalized <= minimum
+            ):
+                raise ValueError(f"{name} 超出允许范围")
+            if maximum is not None and (
+                normalized > maximum if max_inclusive else normalized >= maximum
+            ):
+                raise ValueError(f"{name} 超出允许范围")
+            setattr(self, name, normalized)
+            return normalized
+
+        _finite_number("initial_cash", self.initial_cash, minimum=0, min_inclusive=False)
+        for name in ("max_position", "max_single_weight", "max_industry_weight",
+                     "risk_budget_per_position", "max_participation_rate"):
+            _finite_number(name, getattr(self, name), minimum=0, maximum=1,
+                           min_inclusive=False)
         if self.max_single_weight > self.max_position:
             raise ValueError("max_single_weight 不能大于 max_position")
-        if not isfinite(float(self.max_industry_weight)) or not 0 < self.max_industry_weight <= 1:
-            raise ValueError("max_industry_weight 必须在 (0, 1] 范围内")
         if self.position_sizing_mode not in ("equal_weight", "risk_budget"):
             raise ValueError("position_sizing_mode 仅支持 equal_weight/risk_budget")
-        if not isfinite(float(self.risk_budget_per_position)) or not 0 < self.risk_budget_per_position <= 1:
-            raise ValueError("risk_budget_per_position 必须在 (0, 1] 范围内")
         if not isinstance(self.volatility_lookback, int) or isinstance(self.volatility_lookback, bool) or self.volatility_lookback < 5:
             raise ValueError("volatility_lookback 必须是至少 5 的整数")
         if not isinstance(self.lot_size, int) or isinstance(self.lot_size, bool) or self.lot_size <= 0:
             raise ValueError("lot_size 必须是正整数")
-        if self.execution_adjust_type not in ("none", "qfq", "hfq"):
-            raise ValueError("execution_adjust_type 仅支持 none/qfq/hfq")
         for name in ("commission_rate", "min_commission", "stamp_duty_rate",
                      "transfer_fee_rate", "slippage_rate"):
-            value = getattr(self, name)
-            if not isfinite(float(value)) or value < 0:
-                raise ValueError(f"{name} 必须是有限非负数")
-        if (
-            not isfinite(float(self.max_participation_rate))
-            or not 0 < self.max_participation_rate <= 1
-        ):
-            raise ValueError("max_participation_rate 必须在 (0, 1] 范围内")
+            _finite_number(name, getattr(self, name), minimum=0)
         for name in ("stop_loss_pct", "take_profit_pct", "trailing_stop_pct"):
             value = getattr(self, name)
-            if value is not None and (
-                not isfinite(float(value)) or not 0 < value < 1
-            ):
-                raise ValueError(f"{name} 必须在 (0, 1) 范围内")
+            if value is not None:
+                _finite_number(name, value, minimum=0, maximum=1,
+                               min_inclusive=False, max_inclusive=False)
         if (
             not isinstance(self.min_listing_days, int)
             or isinstance(self.min_listing_days, bool)

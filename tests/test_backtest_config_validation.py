@@ -78,3 +78,49 @@ def test_optimizer_cli_defaults_to_the_documented_backtest_config():
 
     args = optimizer_cli.build_parser().parse_args(["--search-space", "space.json"])
     assert args.config == "config/backtest.example.yaml"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("initial_cash", True), ("initial_cash", "100000"),
+    ("initial_cash", float("nan")), ("initial_cash", float("inf")),
+    ("max_position", False), ("max_single_weight", "0.1"),
+    ("max_industry_weight", float("nan")),
+    ("risk_budget_per_position", float("inf")),
+    ("commission_rate", True), ("min_commission", float("nan")),
+    ("stamp_duty_rate", -0.1), ("transfer_fee_rate", "0.001"),
+    ("slippage_rate", float("inf")), ("max_participation_rate", 0),
+    ("stop_loss_pct", True), ("take_profit_pct", float("nan")),
+    ("trailing_stop_pct", 1.0),
+])
+def test_backtest_config_rejects_invalid_numeric_values(field, value):
+    with pytest.raises(ValueError):
+        _config(**{field: value})
+
+
+def test_backtest_config_normalizes_numeric_values_to_float():
+    config = _config(
+        initial_cash=100000, max_position=0.8, max_single_weight=0.1,
+        max_industry_weight=0.4, risk_budget_per_position=0.02,
+        commission_rate=0, min_commission=5, stamp_duty_rate=0.0005,
+        transfer_fee_rate=0.00001, slippage_rate=0.001,
+        max_participation_rate=0.1, stop_loss_pct=0.08,
+    )
+    for name in (
+        "initial_cash", "max_position", "max_single_weight",
+        "max_industry_weight", "risk_budget_per_position",
+        "commission_rate", "min_commission", "stamp_duty_rate",
+        "transfer_fee_rate", "slippage_rate", "max_participation_rate",
+        "stop_loss_pct",
+    ):
+        assert isinstance(getattr(config, name), float)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("codes", [None]), ("codes", [float("nan")]),
+    ("stock_pool", [1]), ("stock_pool", [""]),
+    ("signal_adjust_type", None), ("signal_adjust_type", 1),
+    ("execution_adjust_type", None), ("execution_adjust_type", "RAW"),
+])
+def test_backtest_config_rejects_invalid_identity_and_adjustment_types(field, value):
+    with pytest.raises(ValueError):
+        _config(**{field: value})
