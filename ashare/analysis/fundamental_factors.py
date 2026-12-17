@@ -43,11 +43,12 @@ def _prepare_fundamental_data(data):
     if df["report_publish_date"].isna().any():
         raise ValueError("基本面数据公告日期存在空值或无效日期")
 
-    # 只允许使用交易日当天及以前已公开的财务数据。
-    future = df["report_publish_date"] > df["trade_date"]
+    # 回测信号在 T 日收盘生成；只有日期、没有公告时刻时，
+    # T 日发布的公告无法证明在收盘前可用，因此必须早于因子交易日。
+    future = df["report_publish_date"] >= df["trade_date"]
     if future.any():
         raise ValueError(
-            "发现公告日期晚于交易日期的基本面数据，存在未来函数风险"
+            "发现公告日期不早于因子交易日的基本面数据，无法确认收盘前可用，存在未来函数风险"
         )
 
     return df
