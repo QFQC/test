@@ -298,3 +298,28 @@ def test_backup_database_and_manifest_permissions_are_owner_only_on_posix(tmp_pa
     assert stat.S_IMODE(backup.stat().st_mode) == 0o600
     manifest = backup.with_name(backup.name + ".sha256")
     assert stat.S_IMODE(manifest.stat().st_mode) == 0o600
+
+
+
+def test_restore_rejects_symlinked_backup_manifest(tmp_path):
+    import os
+
+    if not hasattr(os, "symlink"):
+        pytest.skip("symbolic links are unavailable")
+
+    source = tmp_path / "source.db"
+    make_database(source, 100)
+    backup = backup_database(source)
+    manifest = backup.with_name(backup.name + ".sha256")
+    original = manifest.read_text(encoding="ascii")
+    external = tmp_path / "external.sha256"
+    external.write_text(original, encoding="ascii")
+    manifest.unlink()
+
+    try:
+        manifest.symlink_to(external)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic link creation is not permitted")
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        verify_backup_manifest(backup)

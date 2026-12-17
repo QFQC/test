@@ -141,8 +141,11 @@ def verify_backup_manifest(backup_path: str | Path) -> dict | None:
     manifest = backup.with_name(backup.name + ".sha256")
     if not manifest.exists():
         return None
-    if not manifest.is_file():
-        raise RuntimeError(f"备份校验清单不是普通文件：{manifest}")
+    # Do not follow a manifest symlink outside the backup directory. A backup
+    # manifest is an integrity boundary and must be an ordinary file adjacent
+    # to the exact backup artifact.
+    if manifest.is_symlink() or not manifest.is_file():
+        raise RuntimeError(f"备份校验清单必须是普通文件，不能是符号链接：{manifest}")
 
     try:
         content = manifest.read_text(encoding="ascii").strip()
