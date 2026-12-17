@@ -1,5 +1,6 @@
 from datetime import date
 from pathlib import Path
+import math
 import sqlite3
 import pandas as pd
 
@@ -117,11 +118,18 @@ def load_backtest_data(start_date, end_date, codes=None,
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
         for col in ("open", "high", "low", "close", "volume", "amount", *optional):
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        for col in optional:
+            values = frame[col].dropna()
+            if not values.map(lambda value: math.isfinite(float(value))).all():
+                raise ValueError(f"行情可选字段 {col} 包含无穷值")
         for col in ("tradestatus", "is_st"):
             if col in frame.columns:
                 values = frame[col].dropna()
                 if not values.isin([0, 1]).all():
                     raise ValueError(f"行情字段 {col} 仅允许 0 或 1")
+        for col in ("preclose", "turn"):
+            if col in frame.columns and (frame[col].dropna() < 0).any():
+                raise ValueError(f"行情字段 {col} 不能为负数")
         if frame["trade_date"].isna().any():
             raise ValueError("行情存在无效交易日期")
         if frame.duplicated(["code", "trade_date", "source", "adjust_type"]).any():
