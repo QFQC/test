@@ -6,9 +6,11 @@ on:
       - development
     paths:
       - "ashare/**/*.py"
+      - "ashare/*.py"
       - "tests/**/*.py"
       - "*.py"
       - "config/**/*.yaml"
+      - "config/*.yaml"
       - ".github/workflows/project-ci.yml"
   workflow_dispatch:
 
