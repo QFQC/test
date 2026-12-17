@@ -21,3 +21,16 @@ _patch_*
 *.bak
 *.zip
 external-backups
+tests
+README_V6.txt
+README_V7.txt
+apply_backtest_v6.py
+apply_backtest_v7.py
+build_backtest_v18_7.py
+build_backtest_v19_0.py
+build_market_refresh_v19_1.py
+baostock_sample_check.py
+inspect_*.py
+test_*.py
+v*_report.txt
+db_report.txt
