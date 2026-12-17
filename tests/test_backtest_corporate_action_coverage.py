@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import date
 
@@ -14,6 +15,7 @@ def _write_manifest(csv_path, **overrides):
         "coverage_start": "2026-01-01",
         "coverage_end": "2026-12-31",
         "coverage_complete": True,
+        "csv_sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest(),
         "covered_codes": ["sh600000", "sz000001"],
     }
     manifest.update(overrides)
