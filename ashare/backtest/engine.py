@@ -24,6 +24,7 @@ from ashare.backtest.portfolio_analytics import (
 from ashare.backtest.risk_manager import RiskManager, RiskPolicy
 from ashare.backtest.performance import calculate_performance
 from ashare.backtest.benchmark import compare_benchmark
+from ashare.backtest.commission import load_historical_fee_schedules
 from ashare.backtest.market_events import (
     load_security_status, load_corporate_actions, load_delisting_settlements,
     validate_corporate_action_coverage, resolve_cash_ex_date,
@@ -42,7 +43,7 @@ from ashare.backtest.multi_strategy import (
 )
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 3
+ENGINE_SEMANTICS_VERSION = 4
 
 
 def _infer_board(code, metadata):
@@ -412,6 +413,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     historical_limit_rules = load_historical_limit_rules(
         config.historical_limit_rules_path, history_start, config.end_date
     )
+    historical_fee_schedules = load_historical_fee_schedules(
+        config.historical_fee_schedule_path, config.start_date, config.end_date
+    )
     validate_event_calendar_dates(
         calendar, config.start_date, config.end_date,
         corporate_actions=corporate_actions,
@@ -490,6 +494,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         "security_reorganizations": _frame_fingerprint(security_reorganizations),
         "historical_price_limits": _frame_fingerprint(historical_price_limits),
         "historical_limit_rules": _frame_fingerprint(historical_limit_rules),
+        "historical_fee_schedules": _frame_fingerprint(historical_fee_schedules),
         "factor_data": ({name: _frame_fingerprint(frame) for name, frame in factor_data_by_strategy.items()}
                         if factor_data_by_strategy is not None else _frame_fingerprint(factor_data)),
         "industry_data": _frame_fingerprint(industry_data),
@@ -521,7 +526,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     initial_strategy_cash = (
         sleeve_ledger.cash_snapshot() if sleeve_ledger is not None else {}
     )
-    broker = SimulatedBroker(config, portfolio, metadata)
+    broker = SimulatedBroker(config, portfolio, metadata, historical_fee_schedules)
     risk_manager = RiskManager(RiskPolicy(
         stop_loss_pct=config.stop_loss_pct,
         take_profit_pct=config.take_profit_pct,
@@ -1532,6 +1537,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "historical_price_limit_rows": 0 if historical_price_limits is None else len(historical_price_limits),
             "historical_limit_rules_path": config.historical_limit_rules_path,
             "historical_limit_rule_rows": 0 if historical_limit_rules is None else len(historical_limit_rules),
+            "historical_fee_schedule_path": config.historical_fee_schedule_path,
+            "historical_fee_schedule_rows": 0 if historical_fee_schedules is None else len(historical_fee_schedules),
             "verified_limit_bars": verified_limit_bars,
             "unverified_limit_bars": len(limit_bars) - verified_limit_bars,
             "stale_price_warning_sessions": config.stale_price_warning_sessions,
