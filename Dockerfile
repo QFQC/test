@@ -8,8 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system --gid 10001 stock1 && \
-    useradd --system --uid 10001 --gid 10001 --home-dir /app stock1 && \
+RUN groupadd --gid 10001 stock1 && \
+    useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app --shell /usr/sbin/nologin stock1 && \
     mkdir -p /app/data && chown -R 10001:10001 /app
 
 COPY requirements.txt ./
