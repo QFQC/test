@@ -281,3 +281,34 @@ def test_paired_account_and_risk_mutation_publish_together():
     assert portfolio.cash == 50.0
     assert sleeves.cash_by_strategy == {"alpha": 50.0}
     assert risk.high_watermarks == {"sh600000": 6.0}
+
+
+
+def test_transaction_refreshes_sleeve_cash_after_partial_buy_fill():
+    from datetime import date
+    from ashare.backtest.multi_strategy import StrategySleeveLedger
+
+    broker, order, bar = _execution_broker()
+    broker.portfolio.cash = 9_000.0
+    order.quantity = 1_000
+    order.strategy_allocations = {"alpha": 0.5, "beta": 0.5}
+    ledger = StrategySleeveLedger(
+        9_000.0, {"alpha": 0.5, "beta": 0.5}
+    )
+
+    first = _execute_order_transactionally(
+        broker, order, bar, date(2026, 1, 6), ledger, None
+    )
+    second = _execute_order_transactionally(
+        broker, order, bar, date(2026, 1, 6), ledger, None
+    )
+
+    assert first is not None
+    assert first.quantity == 800
+    assert second is None
+    assert order.status == "partially_filled"
+    assert ledger.cash_by_strategy["alpha"] >= 0
+    assert ledger.cash_by_strategy["beta"] >= 0
+    assert sum(ledger.cash_by_strategy.values()) == pytest.approx(
+        broker.portfolio.cash
+    )
