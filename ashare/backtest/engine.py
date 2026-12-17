@@ -821,8 +821,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             entitlement.get("sleeve_quantities", {}),
                         )
                         pos = portfolio.positions[code]
+                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
                         sleeve_ledger.reconcile_position(
-                            code, pos.quantity, pos.average_cost * pos.quantity, day,
+                            code, economic_quantity, pos.average_cost * economic_quantity, day,
                             "rights_credit", sellable_quantity=pos.sellable_quantity,
                         )
                     entitlement["rights_credited"] = True
@@ -839,8 +840,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         risk_manager.high_watermarks.pop(code, None)
                     if sleeve_ledger is not None and code in portfolio.positions:
                         pos = portfolio.positions[code]
+                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
                         sleeve_ledger.reconcile_position(
-                            code, pos.quantity, pos.average_cost * pos.quantity, day,
+                            code, economic_quantity, pos.average_cost * economic_quantity, day,
                             "split", sellable_quantity=pos.sellable_quantity,
                         )
                     elif sleeve_ledger is not None:

@@ -82,8 +82,11 @@ def load_corporate_actions(path, codes, start_date, end_date):
             frame[col] = default
     _normalize_codes(frame)
     date_cols = ("record_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date")
+    raw_share_ex_date = frame["share_ex_date"].copy()
     for col in date_cols:
         frame[col] = pd.to_datetime(frame[col], errors="coerce")
+    if (raw_share_ex_date.notna() & frame.share_ex_date.isna()).any():
+        raise BacktestError("公司行为 share_ex_date 存在无效日期")
     numeric_cols = ("cash_per_share", "share_ratio", "cash_tax_rate", "rights_ratio", "rights_price", "split_ratio")
     for col in numeric_cols:
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
@@ -148,7 +151,12 @@ def load_corporate_actions(path, codes, start_date, end_date):
         raise BacktestError("公司行为文件存在重复事件")
     if frame.event_id.isna().any():
         frame.loc[frame.event_id.isna(), "event_id"] = frame.loc[frame.event_id.isna()].apply(
-            lambda r: "|".join([str(r.code), str(r.record_date.date()), str(r.cash_pay_date.date()) if pd.notna(r.cash_pay_date) else "", str(r.share_credit_date.date()) if pd.notna(r.share_credit_date) else ""]), axis=1
+            lambda r: "|".join([
+                str(r.code), str(r.record_date.date()),
+                str(r.cash_pay_date.date()) if pd.notna(r.cash_pay_date) else "",
+                str(r.share_credit_date.date()) if pd.notna(r.share_credit_date) else "",
+                str(r.share_ex_date.date()) if pd.notna(r.share_ex_date) else "",
+            ]), axis=1
         )
     return frame.sort_values(["record_date", "code", "event_id"]).reset_index(drop=True)
 
