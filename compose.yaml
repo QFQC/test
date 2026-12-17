@@ -23,6 +23,7 @@ services:
       - "127.0.0.1:${STOCK1_PORT:-8000}:8000"
     volumes:
       - stock1-data:/app/data
+      - ${STOCK1_BACKUP_HOST_DIR:-./external-backups}:/external-backups:ro
     read_only: true
     tmpfs:
       - /tmp

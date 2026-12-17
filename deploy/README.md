@@ -46,11 +46,11 @@ docker compose exec stock1 python database_admin.py backup --database data/ashar
 
 When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
 
-For a restore, stop the service first, preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm` (the backup file must be available inside the container's data volume):
+For a restore, stop the service first, preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The host-mounted export directory is available read-only at `/external-backups` inside the one-off container:
 
 ```powershell
 docker compose stop stock1
-docker compose run --rm --no-deps stock1 python database_admin.py restore --backup data/backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
+docker compose run --rm --no-deps stock1 python database_admin.py restore --backup /external-backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
 docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
 docker compose up -d
 ```
@@ -60,7 +60,7 @@ Never restore while another process is connected to the database. Follow with in
 ## Security boundaries
 
 - The HTTP API provides read-only data queries and stateless factor/strategy research calculations. It does not write market data, expose brokerage credentials, place orders, or perform live trading.
-- All data endpoints require `X-API-Key`; health probes disclose only service/database readiness.
+- All data endpoints require `X-API-Key`; the application refuses to start if the key is missing or shorter than 32 bytes. Health probes disclose only service/database readiness.
 - The container runs as an unprivileged user, drops Linux capabilities, and uses a read-only root filesystem.
 - Keep `.env`, database files, backups and task-registry data out of Git.
 - Before production use, test the actual host's persistent-volume permissions, backup export, restore procedure, TLS proxy and monitoring.
