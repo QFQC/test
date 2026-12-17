@@ -2,10 +2,13 @@
 from sqlalchemy import inspect, text
 
 from ashare.database import engine
+from upgrade_db import backup_database
 
 
 def upgrade():
     """为采集任务增加执行权和心跳字段，不修改已有业务数据。"""
+    backup_path = backup_database()
+    print("迁移前备份：", backup_path)
 
     with engine.begin() as connection:
         # 读取当前字段，确保脚本可以重复执行
