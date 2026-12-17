@@ -184,43 +184,11 @@ def rebuild_state(events):
             plan = payload.get("plan")
             if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
                 raise MarketRefreshEventError("日线计划事件格式无效")
-            if state["plan"] is not None and state["plan"] != plan:
-                raise MarketRefreshEventError("父任务事件中存在互相冲突的日线计划")
-            state["plan"] = plan
-        elif kind == "child_task_created":
-            child_id = payload.get("child_task_id")
-            group_index = payload.get("group_index")
-            if child_id is None or not isinstance(group_index, int) or group_index < 1:
-                raise MarketRefreshEventError("子任务关联事件缺少有效 child_task_id/group_index")
-            if child_id in child_ids:
-                raise MarketRefreshEventError(f"父任务重复关联子任务：{child_id}")
-            if group_index in group_indexes:
-                raise MarketRefreshEventError(f"父任务分组重复创建子任务：group_index={group_index}")
-            if not isinstance(payload.get("codes"), list) or not payload["codes"]:
-                raise MarketRefreshEventError(f"子任务关联事件缺少 codes：{child_id}")
-            child_ids.add(child_id)
-            group_indexes.add(group_index)
-            state["child_tasks"].append(child_id)
-            state["child_task_records"].append({
-                "child_task_id": child_id,
-                "group_index": group_index,
-                "start_date": payload.get("start_date"),
-                "end_date": payload.get("end_date"),
-                "codes": payload["codes"],
-            })
-        elif kind == "parent_status":
-            status = payload.get("status")
-            if status not in known_statuses:
-                raise MarketRefreshEventError(f"父任务状态事件包含未知状态：{status!r}")
-            state["status"] = status
-        elif kind == "plan_created":
-            plan = payload.get("plan")
-            if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
-                raise MarketRefreshEventError("日线计划事件格式无效")
             for index, group in enumerate(plan["groups"], start=1):
                 if (
                     not isinstance(group, dict)
                     or not isinstance(group.get("codes"), list)
+                    or not group["codes"]
                     or any(not isinstance(code, str) or not code for code in group["codes"])
                     or not isinstance(group.get("start_date"), str)
                     or not isinstance(group.get("end_date"), str)
@@ -236,7 +204,48 @@ def rebuild_state(events):
             if state["plan"] is not None and state["plan"] != plan:
                 raise MarketRefreshEventError("父任务事件中存在互相冲突的日线计划")
             state["plan"] = plan
-
+        elif kind == "child_task_created":
+            child_id = payload.get("child_task_id")
+            group_index = payload.get("group_index")
+            if (
+                isinstance(child_id, bool) or not isinstance(child_id, int) or child_id < 1
+                or isinstance(group_index, bool) or not isinstance(group_index, int) or group_index < 1
+            ):
+                raise MarketRefreshEventError("子任务关联事件缺少有效 child_task_id/group_index")
+            if child_id in child_ids:
+                raise MarketRefreshEventError(f"父任务重复关联子任务：{child_id}")
+            if group_index in group_indexes:
+                raise MarketRefreshEventError(f"父任务分组重复创建子任务：group_index={group_index}")
+            codes = payload.get("codes")
+            if (
+                not isinstance(codes, list)
+                or not codes
+                or any(not isinstance(code, str) or not code for code in codes)
+                or len(codes) != len(set(codes))
+            ):
+                raise MarketRefreshEventError(f"子任务关联事件缺少有效 codes：{child_id}")
+            for field in ("start_date", "end_date"):
+                if not isinstance(payload.get(field), str):
+                    raise MarketRefreshEventError(f"子任务关联事件缺少有效 {field}：{child_id}")
+                try:
+                    date.fromisoformat(payload[field])
+                except ValueError as exc:
+                    raise MarketRefreshEventError(f"子任务关联事件日期无效：{child_id}") from exc
+            child_ids.add(child_id)
+            group_indexes.add(group_index)
+            state["child_tasks"].append(child_id)
+            state["child_task_records"].append({
+                "child_task_id": child_id,
+                "group_index": group_index,
+                "start_date": payload.get("start_date"),
+                "end_date": payload.get("end_date"),
+                "codes": payload["codes"],
+            })
+        elif kind == "parent_status":
+            status = payload.get("status")
+            if status not in known_statuses:
+                raise MarketRefreshEventError(f"父任务状态事件包含未知状态：{status!r}")
+            state["status"] = status
     if not created_seen:
         raise MarketRefreshEventError("父任务事件流缺少 created 事件")
 
