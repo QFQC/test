@@ -65,7 +65,10 @@ def _execute_order_transactionally(
 ):
     """Stage broker, physical portfolio and strategy-sleeve fill mutations together."""
     staged_broker = copy(broker)
-    staged_portfolio = deepcopy(broker.portfolio)
+    staged_portfolio = copy(broker.portfolio)
+    staged_portfolio.positions = deepcopy(broker.portfolio.positions)
+    staged_portfolio.realized_trades = list(broker.portfolio.realized_trades)
+    staged_portfolio.dividend_receivables = dict(broker.portfolio.dividend_receivables)
     staged_broker.portfolio = staged_portfolio
     order_index = next(
         (index for index, candidate in enumerate(broker.orders) if candidate is order),
@@ -85,7 +88,12 @@ def _execute_order_transactionally(
     # Existing fills are immutable accounting records; only the staged list is appended.
     staged_broker.fills = list(broker.fills)
     fill = staged_broker.execute_order(staged_order, bar, trade_date)
-    staged_ledger = deepcopy(sleeve_ledger) if sleeve_ledger is not None else None
+    staged_ledger = None
+    if sleeve_ledger is not None:
+        staged_ledger = copy(sleeve_ledger)
+        staged_ledger._positions = deepcopy(sleeve_ledger._positions)
+        staged_ledger.realized = list(sleeve_ledger.realized)
+        staged_ledger.cash_by_strategy = dict(sleeve_ledger.cash_by_strategy)
     if fill is not None and staged_ledger is not None:
         if fill.side == "buy":
             allocations = getattr(staged_order, "strategy_allocations", None)
