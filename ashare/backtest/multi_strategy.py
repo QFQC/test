@@ -654,7 +654,10 @@ class StrategySleeveLedger:
         for index, name in enumerate(names):
             part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
             allocated += part
-            available = self.cash_by_strategy.get(name, 0.0)
+            available = _require_ledger_real(
+                self.cash_by_strategy.get(name, 0.0),
+                f"策略 {name} 可用现金",
+            )
             if part > available + 1e-8:
                 raise BacktestError(
                     f"策略 {name} 配股缴款资金不足：需要 {part:.2f}，"
