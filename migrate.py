@@ -55,8 +55,12 @@ def _checksum(files: tuple[str, ...]) -> str:
 def _apply_stock_schema(database: Path) -> Path | None:
     import upgrade_stock_schema as migration
 
+    original = migration.get_database_path
     migration.get_database_path = lambda: database
-    return migration.upgrade()
+    try:
+        return migration.upgrade()
+    finally:
+        migration.get_database_path = original
 
 
 def _apply_base_schema(database: Path) -> Path | None:
@@ -78,18 +82,30 @@ def _apply_task_items(database: Path) -> Path | None:
     import upgrade_task_items as migration
     import upgrade_db as base
 
+    original_backup = migration.backup_database
+    original_engine = migration.get_migration_engine
     migration.backup_database = lambda: base.backup_database(database)
     migration.get_migration_engine = lambda: base.get_migration_engine(database)
-    return migration.upgrade()
+    try:
+        return migration.upgrade()
+    finally:
+        migration.backup_database = original_backup
+        migration.get_migration_engine = original_engine
 
 
 def _apply_task_lease(database: Path) -> Path | None:
     import upgrade_task_lease as migration
     import upgrade_db as base
 
+    original_backup = migration.backup_database
+    original_engine = migration.get_migration_engine
     migration.backup_database = lambda: base.backup_database(database)
     migration.get_migration_engine = lambda: base.get_migration_engine(database)
-    return migration.upgrade()
+    try:
+        return migration.upgrade()
+    finally:
+        migration.backup_database = original_backup
+        migration.get_migration_engine = original_engine
 
 
 def _apply_collect_log_index(database: Path) -> Path | None:
