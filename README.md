@@ -197,7 +197,7 @@ python run_backtest.py --help
 - 历史行业分类
 - 历史因子快照
 
-这些文件必须具有正确的历史时点口径。缺失或覆盖不足时，系统会警告或按保守规则拒绝成交；不能把当前证券状态、当前行业分类或当前财报数据直接当作历史事实。因子公告日校验是必要条件，但不能替代上游数据的时点去重和修订处理。
+这些文件必须具有正确的历史时点口径。缺失或覆盖不足时，系统会警告或按保守规则拒绝成交；不能把当前证券状态、当前行业分类或当前财报数据直接当作历史事实。因子公告日校验是必要条件，但不能替代上游数据的时点去重和修订处理。 历史因子快照还会校验已知数值字段的格式、无穷大、因子数量非负整数和覆盖率 [0,1]；缺失因子值仍允许存在，以便由策略按实际覆盖率处理。
 
 `corporate_action_strict` 默认为 `false`。显式设为 `true` 时，除必须配置并存在 `corporate_actions_path` 外，还必须提供相邻覆盖清单 `<corporate_actions_path>.manifest.json`。清单格式见 `docs/corporate-actions-manifest.example.json`，需声明 `schema_version=1`、`source`、`coverage_start`、`coverage_end`、`coverage_complete=true`、`csv_sha256`（对应 CSV 文件的 SHA-256）和 `covered_codes`（可用 `*` 声明全证券范围）。系统会校验清单覆盖整个回测区间及全部回测证券、CSV 校验和匹配，并把清单声明纳入输入指纹。该清单是数据提供方的完整性声明；系统无法仅凭清单独立证明上游事件真实、准确或无遗漏。
 
