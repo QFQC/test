@@ -1,0 +1,142 @@
+# Stock1 A 股量化研究系统
+
+本仓库是 A 股量化研究与回测项目，开发主线为 `development`。系统将行情采集、数据质量、策略分析、历史回测、参数优化和任务登记分层实现。
+
+## 主要模块
+
+| 模块 | 路径 | 作用 |
+|---|---|---|
+| 数据采集 | `ashare/data/` | Baostock 行情、股票主数据、交易日历、采集任务和续采 |
+| 数据库模型 | `ashare/database.py` | SQLite 表结构和 Session |
+| 策略 | `ashare/strategies/` | 短线、中线和多因子策略 |
+| 因子与指标 | `ashare/analysis/` | 因子、技术指标和注册服务 |
+| 回测 | `ashare/backtest/` | T+1 撮合、费用、风险、公司行为、检查点和报告 |
+| 自动化测试 | `tests/` | 隔离数据库回归测试 |
+| CI | `.github/workflows/` | 语法、回归测试和补丁构建 |
+
+## 环境
+
+- Python 3.13
+- SQLite
+- Windows PowerShell 可作为本地开发终端
+
+安装当前基础运行/测试依赖：
+
+```powershell
+python -m pip install --upgrade pip
+python -m pip install pandas numpy sqlalchemy pyyaml baostock pytest
+```
+
+建议使用虚拟环境。不要把 `.venv/`、`__pycache__/`、本地数据库、备份和临时补丁目录提交到 Git。
+
+## 数据库位置
+
+默认数据库配置位于 `config/config.yaml`：
+
+```yaml
+database:
+  type: sqlite
+  path: data/ashare.db
+```
+
+正式行情库为本机的 `data/ashare.db`。数据库初始化模块 `ashare.database` 在导入时会调用初始化逻辑，因此：
+
+- 只做静态源码检查时，不要导入 `ashare.database`。
+- 回测行情读取通过 SQLite `mode=ro` 只读连接，不执行 ORM 初始化。
+- 采集服务会向配置的数据库写入数据。
+- 数据库升级脚本属于显式维护操作，执行前必须备份并核对目标数据库。
+- 不要在开发阶段执行生产数据库迁移、真实行情采集或真实回测。
+
+## 市场数据刷新
+
+V19.1 提供父任务编排入口，依次处理股票主数据、交易日历、日线计划/采集、数据质量、行情完整性和任务汇总。父任务事件记录保存在 `collect_logs`，日线采集继续复用原子任务、租约和断点续采。
+
+查看命令：
+
+```powershell
+python -m ashare.data.market_refresh_cli --help
+python -m ashare.data.market_refresh_cli detail TASK_ID
+```
+
+以下命令会连接配置数据库、登录 Baostock 并写入数据，只能在确认数据库路径、网络条件和备份后由操作者主动执行：
+
+```powershell
+python -m ashare.data.market_refresh_cli create --scope all --mode incremental
+python -m ashare.data.market_refresh_cli resume TASK_ID
+```
+
+范围支持 `all`、`pool`、`codes`；模式支持 `incremental`、`history`。历史补齐需要显式提供起始日期。恢复时系统会校验原计划和子任务关联，不会凭空猜测或重复创建已关联的子任务。
+
+## 回测
+
+回测入口：
+
+```powershell
+python run_backtest.py --help
+```
+
+可复制 `config/backtest.example.yaml` 并按研究需求修改。回测配置与系统数据库路径分开：行情数据库路径仍从 `config/config.yaml` 的 `database.path` 读取。
+
+默认执行行情口径为未复权 `none`；使用复权价格近似成交必须显式启用 `allow_adjusted_execution`。回测采用 T 日收盘生成信号、下一交易日开盘尝试成交的时序；撮合使用日线 OHLCV 和参与率近似，不等同于逐笔委托簿或真实成交回放。
+
+回测会尝试读取可选的历史数据文件：
+
+- 历史证券状态（停牌、退市、ST）
+- 公司行为（现金分红、送转、配股、拆并股）
+- 退市现金结算
+- 证券换股变更
+- 逐日历史涨跌停价或生效日期规则
+- 历史行业分类
+- 历史因子快照
+
+这些文件必须具有正确的历史时点口径。缺失或覆盖不足时，系统会警告或按保守规则拒绝成交；不能把当前证券状态、当前行业分类或当前财报数据直接当作历史事实。因子公告日校验是必要条件，但不能替代上游数据的时点去重和修订处理。
+
+示例：
+
+```powershell
+python run_backtest.py --config config/backtest.example.yaml --output reports
+```
+
+该命令读取行情数据库，不写行情数据库；但会在指定输出目录写回测报告、检查点或任务注册文件（取决于参数）。
+
+## 参数优化与任务登记
+
+参数优化入口：
+
+```powershell
+python run_backtest_optimization.py --help
+```
+
+支持网格搜索、样本外 holdout 和 walk-forward。参数搜索空间使用 JSON 文件。优化会重复执行回测，属于计算任务，不应在只做静态开发检查时启动。
+
+回测任务注册表使用文件系统 JSON，不依赖行情数据库：
+
+```powershell
+python -m ashare.backtest.registry_cli --store .\backtest_tasks list
+python -m ashare.backtest.registry_cli --store .\backtest_tasks audit
+```
+
+## 自动化测试
+
+测试使用临时 SQLite 数据库，不应连接正式行情库。运行：
+
+```powershell
+python -m compileall -q ashare
+pytest -q tests
+```
+
+GitHub Actions 的 `Stock1 project-wide isolated CI` 会执行源码编译和 `pytest -q tests`。CI 不运行真实行情采集、生产数据库迁移或回测。
+
+## 重要维护约定
+
+1. 日线行情唯一键为 `code + trade_date + adjust_type + source`。
+2. 行情写入必须在调用方事务中完成；调用方提供 Session 时，存储函数不擅自提交。
+3. 采集任务通过 worker ID、递增租约版本和心跳避免旧执行器继续写入。
+4. 回测数据库连接必须保持只读。
+5. 数据源、复权口径、历史状态、涨跌停规则和公司行为必须在报告中可追溯。
+6. 不把真实数据库、备份、日志、虚拟环境和构建产物提交到源码仓库。
+7. 新功能先补隔离测试，再合并到 `development`；最终统一做全项目回归和安全边界检查。
+
+## 当前版本边界
+
+系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
