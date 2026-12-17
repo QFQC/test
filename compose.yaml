@@ -5,6 +5,11 @@ services:
       dockerfile: Dockerfile
     image: stock1:local
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
       STOCK1_API_HOST: 0.0.0.0
       STOCK1_API_PORT: 8000
@@ -45,6 +50,11 @@ services:
       - scheduler
     command: ["python", "-m", "ashare.scheduler"]
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
       STOCK1_SCHEDULER_ENABLED: "true"
       STOCK1_LOG_LEVEL: ${STOCK1_LOG_LEVEL:-INFO}
