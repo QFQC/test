@@ -8,6 +8,7 @@ The existing single-strategy run_backtest engine is not replaced by this module.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from copy import deepcopy
 from datetime import date, datetime
 from math import isfinite
 from numbers import Real
@@ -401,6 +402,21 @@ class StrategySleeveLedger:
         return sum(quantity for name, quantity in quantities.items() if name in selected)
 
     def register_sell_fill(self, code: str, quantity: int, net_proceeds: float,
+                           trade_date: date, *,
+                           strategy_names: Iterable[str] | None = None,
+                           total_cost_basis: float | None = None) -> list[dict]:
+        """Apply a sell fill atomically across sleeve ownership and cash."""
+        staged = deepcopy(self)
+        records = staged._register_sell_fill_inplace(
+            code, quantity, net_proceeds, trade_date,
+            strategy_names=strategy_names,
+            total_cost_basis=total_cost_basis,
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+        return records
+
+    def _register_sell_fill_inplace(self, code: str, quantity: int, net_proceeds: float,
                            trade_date: date, *,
                            strategy_names: Iterable[str] | None = None,
                            total_cost_basis: float | None = None) -> list[dict]:
