@@ -1,3 +1,4 @@
+from datetime import date
 from numbers import Integral
 from math import isfinite
 
