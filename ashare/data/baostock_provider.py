@@ -277,6 +277,8 @@ class BaostockProvider:
         last_error = None
         for attempt in range(1, max_attempts + 1):
             try:
+                if not self.logged_in:
+                    self.login()
                 result = query_callable()
                 if result is None:
                     raise RuntimeError(
