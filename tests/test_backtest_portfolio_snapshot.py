@@ -128,3 +128,33 @@ def test_portfolio_restore_requires_canonical_iso_dividend_pay_date(pay_date):
     with pytest.raises(ValueError, match="日期"):
         portfolio.restore_state(state)
     assert portfolio.export_state() == before
+
+
+
+def test_share_ratio_adjustment_rejects_fractional_entitlement_without_mutation():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="零碎权益"):
+        portfolio.apply_share_ratio_adjustment(
+            "sh600000", 0.333, date(2025, 1, 6)
+        )
+    assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("ratio", [True, float("nan"), float("inf"), 0, -1, "2"])
+def test_share_ratio_adjustment_rejects_invalid_ratio_without_mutation(ratio):
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="比例"):
+        portfolio.apply_share_ratio_adjustment(
+            "sh600000", ratio, date(2025, 1, 6)
+        )
+    assert portfolio.export_state() == before

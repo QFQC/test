@@ -349,33 +349,72 @@ class Portfolio:
         return int(quantity)
 
     def apply_share_ratio_adjustment(self, code: str, ratio: float, trade_date):
-        """Apply split (>1) or consolidation (<1) to current position, preserving cost basis."""
+        """Apply an integral split/consolidation while preserving every share entitlement."""
+        from math import isfinite
+        from numbers import Real
+
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("证券代码必须是非空字符串")
+        code = code.strip()
+        if type(trade_date) is not date:
+            raise ValueError("拆并股生效日期必须是纯 date")
+        if isinstance(ratio, bool) or not isinstance(ratio, Real):
+            raise ValueError("拆并股比例必须是有限正数")
+        ratio = float(ratio)
+        if not isfinite(ratio) or ratio <= 0:
+            raise ValueError("拆并股比例必须是有限正数")
         pos = self.positions.get(code)
-        if pos is None or ratio <= 0 or ratio == 1:
+        if pos is None or ratio == 1:
             return {"old_quantity": 0, "new_quantity": 0, "fractional_shares": 0.0}
+
         old_qty = pos.quantity
         old_pending = pos.pending_bonus_quantity
         old_economic_quantity = old_qty + old_pending
-        exact_economic_quantity = old_economic_quantity * float(ratio)
-        new_economic_quantity = int(exact_economic_quantity)  # fractional entitlement is reported, never silently paid in cash
+        exact_economic_quantity = old_economic_quantity * ratio
+        new_economic_quantity = round(exact_economic_quantity)
         fractional = exact_economic_quantity - new_economic_quantity
-        old_total_cost = pos.average_cost * old_economic_quantity
-        new_pending = int(old_pending * float(ratio))
+        if abs(fractional) > 1e-8:
+            raise ValueError(
+                f"{code} 拆并股产生 {fractional:.8f} 股零碎权益；"
+                "必须先提供明确的零碎股现金补偿规则，拒绝静默丢失权益"
+            )
+
+        exact_pending = old_pending * ratio
+        new_pending = round(exact_pending)
+        if abs(exact_pending - new_pending) > 1e-8:
+            raise ValueError(
+                f"{code} 待到账送转股换算产生零碎权益；"
+                "必须先提供明确的零碎股处理规则"
+            )
         new_qty = new_economic_quantity - new_pending
+        exact_sellable = pos.sellable_quantity * ratio
+        new_sellable = round(exact_sellable)
+        if abs(exact_sellable - new_sellable) > 1e-8:
+            raise ValueError(
+                f"{code} 可卖持仓换算产生零碎股份；拒绝在未明确 T+1 归属时舍入"
+            )
+
+        old_total_cost = pos.average_cost * old_economic_quantity
+        new_average_cost = (
+            old_total_cost / new_economic_quantity if new_economic_quantity else 0.0
+        )
+        new_last_price = pos.last_price / ratio if pos.last_price > 0 else pos.last_price
+        new_market_value = new_economic_quantity * new_last_price
+
+        # All calculations and fractional-entitlement checks finish before mutation.
         pos.quantity = new_qty
         pos.pending_bonus_quantity = new_pending
-        pos.sellable_quantity = min(new_qty, int(pos.sellable_quantity * float(ratio)))
-        pos.average_cost = old_total_cost / new_economic_quantity if new_economic_quantity else 0.0
-        if pos.last_price > 0:
-            pos.last_price = pos.last_price / float(ratio)
-        pos.market_value = new_economic_quantity * pos.last_price
+        pos.sellable_quantity = new_sellable
+        pos.average_cost = new_average_cost
+        pos.last_price = new_last_price
+        pos.market_value = new_market_value
         if new_economic_quantity == 0:
             self.positions.pop(code, None)
         return {
             "old_quantity": old_qty, "new_quantity": new_qty,
             "old_pending_bonus_quantity": old_pending,
             "new_pending_bonus_quantity": new_pending,
-            "fractional_shares": fractional,
+            "fractional_shares": 0.0,
         }
 
     def apply_delisting_cash_settlement(self, code: str, cash_per_share: float, trade_date):
