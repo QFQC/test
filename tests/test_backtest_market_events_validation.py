@@ -73,7 +73,7 @@ def test_explicit_event_ids_are_trimmed_before_audit_output(tmp_path):
 
 def test_generated_event_id_collision_with_explicit_id_is_rejected(tmp_path):
     path = tmp_path / "corporate_actions.csv"
-    generated = "sh600000|2026-12-14||||||"
+    generated = "sh600000|2026-12-14|||||||"
     pd.DataFrame([
         _base_event(),
         _base_event(code="sz000001", event_id=generated),
