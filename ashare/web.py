@@ -6,16 +6,21 @@ routes require STOCK1_API_KEY; liveness/readiness probes remain unauthenticated.
 from __future__ import annotations
 
 import hmac
+import json
+import math
 from contextlib import asynccontextmanager
 import os
 import re
 import time
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
+from pydantic import BaseModel, Field
+import pandas as pd
 from fastapi.responses import HTMLResponse, Response
 from starlette.requests import Request
 from sqlalchemy import text
@@ -30,6 +35,35 @@ from ashare.database import (
 )
 from ashare.data.market_query_service import get_daily_bars, get_daily_bar_coverage
 from ashare.observability import configure_logging, request_id_context
+
+
+class FactorCalculationRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    codes: list[str] = Field(min_length=1, max_length=50)
+    factors: list[str] = Field(min_length=1, max_length=20)
+    signal_date: date
+    lookback_days: int = Field(default=365, ge=60, le=730)
+    source: str = Field(default="baostock", min_length=1, max_length=30)
+    adjust_type: Literal["qfq", "hfq", "none"] = "qfq"
+
+
+class StrategyRunRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    strategy_name: str = Field(min_length=1, max_length=80)
+    signal_date: date
+    execute_date: date | None = None
+    codes: list[str] = Field(min_length=1, max_length=50)
+    factors: list[str] = Field(default_factory=list, max_length=20)
+    params: dict[str, Any] = Field(default_factory=dict)
+    lookback_days: int = Field(default=365, ge=60, le=730)
+    source: str = Field(default="baostock", min_length=1, max_length=30)
+    adjust_type: Literal["qfq", "hfq", "none"] = "qfq"
+    apply_risk_filter: bool = True
+    min_listing_days: int = Field(default=60, ge=0, le=3650)
+    max_position: float = Field(default=1.0, gt=0, le=1)
+    max_single_weight: float = Field(default=0.10, gt=0, le=1)
 
 
 logger = configure_logging()
@@ -125,6 +159,123 @@ def require_api_key(
         supplied_key.encode("utf-8"), configured_key.encode("utf-8")
     ):
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+def _json_safe(value):
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, (date,)):
+        return value.isoformat()
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(item) for item in value]
+    if hasattr(value, "item"):
+        try:
+            return _json_safe(value.item())
+        except (TypeError, ValueError):
+            pass
+    return str(value)
+
+
+def _load_market_frame(codes, signal_date, lookback_days, source, adjust_type):
+    from ashare.data.stock_service import normalize_stock_code
+
+    normalized = list(dict.fromkeys(normalize_stock_code(code) for code in codes))
+    start_date = signal_date - timedelta(days=lookback_days)
+    market_data = get_daily_bars(
+        normalized,
+        start_date=start_date,
+        end_date=signal_date,
+        source=source,
+        adjust_type=adjust_type,
+        as_dataframe=True,
+    )
+    if market_data.empty:
+        raise HTTPException(status_code=404, detail="No market data found for the requested codes/date range.")
+
+    session = SessionLocal()
+    try:
+        rows = session.query(
+            Stock.code,
+            Stock.name,
+            Stock.industry,
+            Stock.board,
+            Stock.listing_date,
+            Stock.listing_status,
+        ).filter(Stock.code.in_(normalized)).all()
+    finally:
+        session.close()
+
+    master = pd.DataFrame([
+        {
+            "code": row.code,
+            "name": row.name,
+            "industry": row.industry,
+            "board": row.board,
+            "listing_date": row.listing_date,
+            "listing_status": row.listing_status,
+            "is_st": str(row.name or "").strip().upper().startswith(("ST", "*ST", "S*ST")),
+        }
+        for row in rows
+    ])
+    if not master.empty:
+        market_data = market_data.merge(master, on="code", how="left")
+    else:
+        market_data["name"] = None
+        market_data["industry"] = None
+        market_data["board"] = None
+        market_data["listing_date"] = None
+        market_data["listing_status"] = None
+        market_data["is_st"] = None
+
+    return normalized, market_data
+
+
+def _calculate_factor_frame(market_data, factors):
+    from ashare.analysis.factor_registry import factor_registry
+    from ashare.analysis.factor_service import calculate_factors
+    import ashare.analysis.fundamental_factors  # noqa: F401
+    import ashare.analysis.technical_factors  # noqa: F401
+
+    if not factors:
+        return None
+    if len(set(factors)) != len(factors):
+        raise HTTPException(status_code=422, detail="Duplicate factor names are not allowed.")
+
+    missing = {}
+    for name in factors:
+        try:
+            definition = factor_registry.get(name).definition
+        except KeyError as exc:
+            raise HTTPException(status_code=422, detail=f"Unknown factor: {name}") from exc
+        absent = sorted(set(definition.requires) - set(market_data.columns))
+        if absent:
+            missing[name] = absent
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "Required factor input fields are unavailable.", "missing_fields": missing},
+        )
+    try:
+        return calculate_factors(market_data, factors, normalize=False)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _market_coverage(market_data, codes):
+    latest = (
+        market_data.groupby("code")["trade_date"].max().to_dict()
+        if not market_data.empty else {}
+    )
+    return {
+        code: latest[code].isoformat() if code in latest and hasattr(latest[code], "isoformat") else (
+            str(latest[code]) if code in latest else None
+        )
+        for code in codes
+    }
 
 
 @app.get("/health/live", tags=["health"])
@@ -236,6 +387,95 @@ def daily_bars(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"code": code, "count": len(rows), "items": rows}
+
+
+@app.post("/api/v1/analysis/factors/calculate", dependencies=[Depends(require_api_key)])
+def calculate_factor_api(request: FactorCalculationRequest):
+    normalized, market_data = _load_market_frame(
+        request.codes,
+        request.signal_date,
+        request.lookback_days,
+        request.source,
+        request.adjust_type,
+    )
+    result = _calculate_factor_frame(market_data, request.factors)
+    latest = (
+        result.sort_values(["code", "trade_date"], kind="stable")
+        .groupby("code", sort=False)
+        .tail(1)
+        .copy()
+    )
+    items = json.loads(
+        latest.to_json(orient="records", date_format="iso")
+    )
+    return {
+        "signal_date": request.signal_date.isoformat(),
+        "factors": request.factors,
+        "normalized": False,
+        "data_coverage": _market_coverage(market_data, normalized),
+        "items": items,
+    }
+
+
+@app.post("/api/v1/strategies/run", dependencies=[Depends(require_api_key)])
+def run_strategy_api(request: StrategyRunRequest):
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+    from ashare.strategies.strategy_context import StrategyContext
+    from ashare.strategies.strategy_service import run_strategy
+
+    if not strategy_registry.contains(request.strategy_name):
+        raise HTTPException(status_code=404, detail=f"Unknown strategy: {request.strategy_name}")
+
+    normalized, market_data = _load_market_frame(
+        request.codes,
+        request.signal_date,
+        request.lookback_days,
+        request.source,
+        request.adjust_type,
+    )
+    if request.apply_risk_filter:
+        missing_master = [
+            code for code in normalized
+            if code not in set(market_data.loc[market_data["listing_status"].notna(), "code"])
+        ]
+        if missing_master:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "Stock master data is required for risk filtering.", "missing_codes": missing_master},
+            )
+
+    factor_data = _calculate_factor_frame(market_data, request.factors) if request.factors else None
+    context = StrategyContext(
+        signal_date=request.signal_date,
+        execute_date=request.execute_date,
+        market_data=market_data,
+        factor_data=factor_data,
+        stock_pool=normalized,
+        metadata={
+            "source": request.source,
+            "adjust_type": request.adjust_type,
+            "lookback_days": request.lookback_days,
+        },
+    )
+    try:
+        result = run_strategy(
+            name=request.strategy_name,
+            context=context,
+            params=request.params,
+            apply_risk_filter=request.apply_risk_filter,
+            min_listing_days=request.min_listing_days,
+            max_position=request.max_position,
+            max_single_weight=request.max_single_weight,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "result": _json_safe(result.to_dict()),
+        "data_coverage": _market_coverage(market_data, normalized),
+        "execution_notice": "Research signal output only. No orders are submitted.",
+    }
 
 
 @app.get("/api/v1/data-sources", dependencies=[Depends(require_api_key)])
