@@ -1,14 +1,7 @@
 name: Build Stock1 V19.1 patch
 
 on:
-  push:
-    branches:
-      - development
-    paths:
-      - "build_market_refresh_v19_1.py"
-      - "ashare/data/collection_service.py"
-      - "ashare/data/market_refresh_*.py"
-      - ".github/workflows/build-market-refresh-v19-1.yml"
+  # Artifact packaging remains available on demand, not on each development push.
   workflow_dispatch:
 
 permissions:

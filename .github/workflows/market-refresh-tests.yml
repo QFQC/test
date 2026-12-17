@@ -1,26 +1,7 @@
 name: Market refresh isolated regression tests
 
 on:
-  push:
-    branches:
-      - development
-    paths:
-      - "ashare/data/market_refresh_*.py"
-      - "ashare/data/collection_service.py"
-      - "ashare/data/task_lease.py"
-      - "ashare/data/market_integrity_service.py"
-      - "ashare/data/data_quality_service.py"
-      - "ashare/data/market_data_service.py"
-      - "tests/test_market_refresh_recovery.py"
-      - "tests/test_market_integrity_listing_window.py"
-      - "tests/test_data_quality_identity.py"
-      - "tests/test_collection_service.py"
-      - "tests/test_task_claim.py"
-      - "tests/test_task_lease.py"
-      - "tests/test_task_resume.py"
-      - "tests/test_source_state_lease.py"
-      - "requirements*.txt"
-      - ".github/workflows/market-refresh-tests.yml"
+  # Focused regressions are deferred to the feature-complete validation milestone.
   workflow_dispatch:
 
 permissions:

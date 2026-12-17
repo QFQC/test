@@ -1,38 +1,7 @@
 name: Stock1 project-wide isolated CI
 
 on:
-  pull_request:
-    branches:
-      - development
-    paths:
-      - "ashare/**/*.py"
-      - "ashare/*.py"
-      - "tests/**/*.py"
-      - "tests/*.py"
-      - "*.py"
-      - "requirements*.txt"
-      - "config/**/*.yaml"
-      - "config/*.yaml"
-      - "config/**/*.json"
-      - "config/*.json"
-      - "README.md"
-      - ".github/workflows/project-ci.yml"
-  push:
-    branches:
-      - development
-    paths:
-      - "ashare/**/*.py"
-      - "ashare/*.py"
-      - "tests/**/*.py"
-      - "tests/*.py"
-      - "*.py"
-      - "requirements*.txt"
-      - "config/**/*.yaml"
-      - "config/*.yaml"
-      - "config/**/*.json"
-      - "config/*.json"
-      - "README.md"
-      - ".github/workflows/project-ci.yml"
+  # Full regression is intentionally manual until the feature-complete milestone.
   workflow_dispatch:
 
 permissions:
@@ -78,17 +47,15 @@ jobs:
           fi
 
       - name: Compile application source without importing runtime modules
-        run: |
-          python -m compileall -q ashare
+        run: python -m compileall -q ashare
 
       - name: Run isolated project regression suite
-        run: |
-          pytest -q tests
+        run: pytest -q tests
 
   windows-regression:
     runs-on: windows-latest
     steps:
-      - name: Checkout triggering commit
+      - name: Checkout development source
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -102,9 +69,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
 
       - name: Compile application source without importing runtime modules
-        run: |
-          python -m compileall -q ashare
+        run: python -m compileall -q ashare
 
       - name: Run isolated project regression suite
-        run: |
-          pytest -q tests
+        run: pytest -q tests

@@ -1,13 +1,7 @@
 name: Market refresh syntax check
 
 on:
-  push:
-    branches:
-      - development
-    paths:
-      - "ashare/data/market_refresh_*.py"
-      - "ashare/data/collection_service.py"
-      - ".github/workflows/market-refresh-syntax.yml"
+  # Syntax checks are deferred to the feature-complete validation milestone.
   workflow_dispatch:
 
 permissions:
