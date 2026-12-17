@@ -1,0 +1,45 @@
+# Stock1 Docker deployment
+
+## First deployment
+
+1. Install Docker Engine/Desktop with the Compose plugin.
+2. Copy `.env.example` to `.env`; set `STOCK1_API_KEY` to a unique random secret (at least 32 random bytes). Restrict access to the file.
+3. Review `config/config.yaml`; the configured SQLite path must remain under the persistent `/app/data` volume (default: `data/ashare.db`).
+4. Build and start:
+
+   ```powershell
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs --tail 100 stock1
+   ```
+
+5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
+
+The published port is bound to loopback only. For remote access, place a TLS reverse proxy in front of it and add network access controls; do not expose the service directly to the public internet.
+
+## Operations
+
+- Health: `http://127.0.0.1:8000/health/live` and `/health/ready`.
+- Restart: `docker compose restart stock1`.
+- Upgrade: back up the data volume, update the source, then `docker compose up -d --build`.
+- Logs: `docker compose logs -f stock1`.
+
+## SQLite backup and restore
+
+Create an online backup while the service is running:
+
+```powershell
+docker compose exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
+```
+
+Copy the resulting backup out of the volume to independent storage. A backup stored only in the same Docker volume is not disaster recovery.
+
+For a restore, stop the service first, preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. Never restore while another process is connected to the database. Follow with integrity and foreign-key verification before restarting.
+
+## Security boundaries
+
+- The HTTP API is read-only. It does not expose brokerage credentials, order placement, or live trading.
+- All data endpoints require `X-API-Key`; health probes disclose only service/database readiness.
+- The container runs as an unprivileged user, drops Linux capabilities, and uses a read-only root filesystem.
+- Keep `.env`, database files, backups and task-registry data out of Git.
+- Before production use, test the actual host's persistent-volume permissions, backup export, restore procedure, TLS proxy and monitoring.

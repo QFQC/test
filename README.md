@@ -49,6 +49,10 @@ python -m ashare.web
 - 回测任务目录通过 `STOCK1_TASK_STORE_DIR` 指定。
 - 不提供实盘交易、券商账户或数据库写入接口。远程部署必须放在 TLS 反向代理和网络访问控制之后，并妥善管理密钥。
 
+## Docker 部署
+
+仓库提供 `Dockerfile`、`compose.yaml` 和 `.env.example`。首次部署步骤、持久化目录、健康检查、备份恢复和安全边界见 `deploy/README.md`。默认只绑定本机回环地址，远程访问必须通过 TLS 反向代理和访问控制。
+
 ## 数据库位置与维护
 
 默认数据库配置位于 `config/config.yaml`：

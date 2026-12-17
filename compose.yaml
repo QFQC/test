@@ -1,0 +1,36 @@
+services:
+  stock1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: stock1:local
+    restart: unless-stopped
+    environment:
+      STOCK1_API_HOST: 0.0.0.0
+      STOCK1_API_PORT: 8000
+      STOCK1_API_KEY: ${STOCK1_API_KEY:?Set STOCK1_API_KEY in .env}
+      STOCK1_TASK_STORE_DIR: /app/data/backtest_tasks
+    ports:
+      - "127.0.0.1:${STOCK1_PORT:-8000}:8000"
+    volumes:
+      - stock1-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).read()"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  stock1-data:

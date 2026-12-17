@@ -17,7 +17,6 @@ from sqlalchemy import text
 
 from ashare.database import (
     CollectTask,
-    DailyBar,
     SessionLocal,
     Stock,
     engine,
@@ -232,8 +231,25 @@ def list_backtest_runs(
     registry.runs_dir = runs_dir
     registry.experiments_dir = root / "experiments"
     registry.optimization_batches_dir = root / "optimization_batches"
-    rows = registry.list_runs(status=status)
-    return {"items": rows[:limit], "configured": True}
+    rows = registry.list_runs(status=status)[:limit]
+    items = []
+    for row in rows:
+        result = row.get("result") if isinstance(row.get("result"), dict) else {}
+        config = row.get("config") if isinstance(row.get("config"), dict) else {}
+        items.append({
+            "run_id": row.get("run_id"),
+            "status": row.get("status"),
+            "created_at": row.get("created_at"),
+            "started_at": row.get("started_at"),
+            "finished_at": row.get("finished_at"),
+            "strategy_name": config.get("strategy_name"),
+            "total_return": result.get("total_return"),
+            "annualized_return": result.get("annualized_return"),
+            "max_drawdown": result.get("max_drawdown"),
+            "sharpe_ratio": result.get("sharpe_ratio"),
+            "trade_count": result.get("trade_count"),
+        })
+    return {"items": items, "configured": True}
 
 
 DASHBOARD_HTML = """<!doctype html>
