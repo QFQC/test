@@ -70,6 +70,14 @@ class SimulatedBroker:
         from math import isfinite
         if not isinstance(state, dict) or state.get("schema_version") != 1:
             raise ValueError("Broker 快照版本无效或不受支持")
+
+        def snapshot_number(name, value, *, minimum=None):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"Broker 快照数值字段无效：{name}")
+            normalized = float(value)
+            if not isfinite(normalized) or (minimum is not None and normalized < minimum):
+                raise ValueError(f"Broker 快照数值字段无效：{name}")
+            return normalized
         order_rows, fill_rows = state.get("orders"), state.get("fills")
         next_id = state.get("next_order_id")
         if (not isinstance(order_rows, list) or not isinstance(fill_rows, list)
@@ -109,7 +117,7 @@ class SimulatedBroker:
                 try:
                     restored_fee_schedule = fee_schedule_to_dict(FeeSchedule(
                         **{
-                            name: float(raw_fee_schedule[name])
+                            name: snapshot_number(name, raw_fee_schedule[name], minimum=0)
                             for name in required_fee_fields
                         }
                     ))
@@ -128,10 +136,10 @@ class SimulatedBroker:
                 reason=str(row.get("reason", "")), status=row.get("status", "pending"),
                 reject_reason=row.get("reject_reason"), filled_quantity=filled,
                 attempt_count=attempts,
-                gross_filled_amount=float(row.get("gross_filled_amount", 0.0)),
-                commission_paid=float(row.get("commission_paid", 0.0)),
-                stamp_duty_paid=float(row.get("stamp_duty_paid", 0.0)),
-                transfer_fee_paid=float(row.get("transfer_fee_paid", 0.0)),
+                gross_filled_amount=snapshot_number("gross_filled_amount", row.get("gross_filled_amount", 0.0), minimum=0),
+                commission_paid=snapshot_number("commission_paid", row.get("commission_paid", 0.0), minimum=0),
+                stamp_duty_paid=snapshot_number("stamp_duty_paid", row.get("stamp_duty_paid", 0.0), minimum=0),
+                transfer_fee_paid=snapshot_number("transfer_fee_paid", row.get("transfer_fee_paid", 0.0), minimum=0),
                 fee_schedule=restored_fee_schedule,
                 fee_schedule_source=restored_fee_source,
             )
@@ -147,8 +155,8 @@ class SimulatedBroker:
                     raise ValueError("Broker 快照策略资金归属格式无效")
                 normalized = {}
                 for name, weight in allocations.items():
-                    value = float(weight)
-                    if not str(name).strip() or not isfinite(value) or value < 0:
+                    value = snapshot_number("strategy_allocation", weight, minimum=0)
+                    if not isinstance(name, str) or not name.strip():
                         raise ValueError("Broker 快照策略资金归属包含无效值")
                     normalized[str(name)] = value
                 if abs(sum(normalized.values()) - 1.0) > 1e-6:
@@ -171,10 +179,10 @@ class SimulatedBroker:
             fill = Fill(
                 order_id=int(row["order_id"]), code=str(row["code"]), side=row["side"],
                 trade_date=date.fromisoformat(row["trade_date"]), quantity=quantity,
-                price=float(row["price"]), gross_amount=float(row["gross_amount"]),
-                commission=float(row["commission"]), stamp_duty=float(row["stamp_duty"]),
-                transfer_fee=float(row["transfer_fee"]), slippage=float(row["slippage"]),
-                net_cash_change=float(row["net_cash_change"]),
+                price=snapshot_number("fill.price", row["price"], minimum=0), gross_amount=snapshot_number("fill.gross_amount", row["gross_amount"], minimum=0),
+                commission=snapshot_number("fill.commission", row["commission"], minimum=0), stamp_duty=snapshot_number("fill.stamp_duty", row["stamp_duty"], minimum=0),
+                transfer_fee=snapshot_number("fill.transfer_fee", row["transfer_fee"], minimum=0), slippage=snapshot_number("fill.slippage", row["slippage"], minimum=0),
+                net_cash_change=snapshot_number("fill.net_cash_change", row["net_cash_change"]),
             )
             numeric = (fill.price, fill.gross_amount, fill.commission, fill.stamp_duty,
                        fill.transfer_fee, fill.slippage, fill.net_cash_change)

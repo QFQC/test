@@ -150,3 +150,22 @@ def test_partial_order_locks_historical_fee_schedule_at_first_successful_fill():
     restored.restore_state(broker.export_state())
     assert restored.orders[0].fee_schedule["commission_rate"] == pytest.approx(0.001)
     assert restored.orders[0].fee_schedule_source == "historical_fee_schedule"
+
+
+@pytest.mark.parametrize("field", ["gross_filled_amount", "commission_paid", "stamp_duty_paid", "transfer_fee_paid"])
+def test_broker_snapshot_rejects_boolean_order_amounts(field):
+    broker = _broker()
+    broker.submit_market_order("sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100)
+    state = broker.export_state()
+    state["orders"][0][field] = True
+    with pytest.raises(ValueError, match="数值字段无效"):
+        _broker().restore_state(state)
+
+
+def test_broker_snapshot_rejects_boolean_historical_fee_values():
+    broker = _broker()
+    order = broker.submit_market_order("sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100)
+    order.fee_schedule = {"commission_rate": True, "min_commission": 0.0, "stamp_duty_rate": 0.0005, "transfer_fee_rate": 0.0}
+    order.fee_schedule_source = "test"
+    with pytest.raises(ValueError, match="数值字段无效"):
+        _broker().restore_state(broker.export_state())
