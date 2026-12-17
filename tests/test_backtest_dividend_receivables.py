@@ -3,7 +3,7 @@ from datetime import date, datetime
 import pytest
 
 from ashare.backtest.portfolio import Portfolio
-from ashare.backtest.models import Position
+from ashare.backtest.models import BacktestError, Position
 from ashare.backtest.checkpoint import _assert_positions, _assert_receivables
 from ashare.backtest.multi_strategy import StrategySleeveLedger
 
@@ -184,5 +184,5 @@ def test_checkpoint_reconciliation_checks_dividend_receivables():
         initial_cash=1000, strategy_weights={"alpha": 1.0}
     )
     mismatched.register_cash_receivable("div-001", 44, {"alpha": 100})
-    with pytest.raises(Exception, match="股利应收账本不一致"):
+    with pytest.raises(BacktestError, match="股利应收账本不一致"):
         _assert_receivables(portfolio, mismatched)
