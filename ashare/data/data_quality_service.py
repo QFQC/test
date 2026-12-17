@@ -91,6 +91,25 @@ def _check_one_row(row, duplicate=False):
         if value is not None and value < 0:
             issues.append(f"{column} 不能为负数")
 
+    optional_values = {
+        column: _finite_number(row.get(column))
+        for column in ("preclose", "turn", "pct_chg", "tradestatus")
+        if column in row
+    }
+    for column in ("preclose", "turn"):
+        value = optional_values.get(column)
+        if value is not None and value < 0:
+            issues.append(f"{column} 不能为负数")
+    trading_status = optional_values.get("tradestatus")
+    if trading_status is not None:
+        if trading_status not in (0, 1):
+            issues.append("tradestatus 仅允许 0 或 1")
+        elif trading_status == 0 and (
+            (values.get("volume") or 0) > 0
+            or (values.get("amount") or 0) > 0
+        ):
+            issues.append("停牌日成交量和成交额必须为 0")
+
     if duplicate:
         issues.append("股票代码与交易日期存在重复记录")
 
@@ -116,6 +135,8 @@ def check_daily_bars(
     - OHLC 价格关系
     - 价格正数约束
     - 成交量、成交额非负
+    - 前收盘价、换手率非负
+    - 停牌状态与成交量/成交额一致性
 
     不修改 daily_bars 原始行情数据。
     """
