@@ -135,7 +135,7 @@ python migrate.py --database .\data\ashare.db apply
 
 ## 市场数据刷新
 
-V19.1 提供父任务编排入口，依次处理股票主数据、交易日历、日线计划/采集、数据质量、行情完整性和任务汇总。父任务事件记录保存在 `collect_logs`，日线采集继续复用原子任务、租约和断点续采。当前 Baostock 行情适配范围为沪深市场；北京市场股票会在计划中标记为不支持并跳过，不会回退调用东方财富历史行情接口。
+V19.1 提供父任务编排入口，依次处理股票主数据、交易日历、日线计划/采集、数据质量、行情完整性和任务汇总。父任务事件记录保存在 `collect_logs`，日线采集继续复用原子任务、租约和断点续采。当前 Baostock 行情适配范围为沪深市场；北京市场股票会在计划中标记为不支持并跳过，不会回退调用东方财富历史行情接口。Baostock 登录与查询请求支持有上限的指数退避重试；分页完整性异常仍会直接失败，不会把不完整结果当成成功。重试次数和基础等待秒数分别由 `STOCK1_PROVIDER_MAX_ATTEMPTS`（1–5）与 `STOCK1_PROVIDER_RETRY_BASE_SECONDS`（0.1–10）控制。
 
 查看命令：
 
@@ -241,7 +241,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
