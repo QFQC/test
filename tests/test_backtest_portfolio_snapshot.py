@@ -1,5 +1,8 @@
+from datetime import date
+
 import pytest
 
+from ashare.backtest.models import Position
 from ashare.backtest.portfolio import Portfolio
 
 

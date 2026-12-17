@@ -381,10 +381,16 @@ class Portfolio:
         pos = self.positions.get(code)
         if pos is None or pos.pending_bonus_quantity < quantity:
             raise ValueError(f"{code} 待到账送转股数量不足，拒绝重复或越权到账")
-        pos.pending_bonus_quantity -= quantity
-        pos.quantity += quantity
-        pos.sellable_quantity += quantity
-        pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
+        new_pending = pos.pending_bonus_quantity - quantity
+        new_quantity = pos.quantity + quantity
+        new_sellable = pos.sellable_quantity + quantity
+        new_market_value = (new_quantity + new_pending) * pos.last_price
+        if not isfinite(new_market_value):
+            raise ValueError("送转股到账后持仓市值超出有限数值范围")
+        pos.pending_bonus_quantity = new_pending
+        pos.quantity = new_quantity
+        pos.sellable_quantity = new_sellable
+        pos.market_value = new_market_value
         return quantity
 
     def apply_rights_subscription(self, code: str, eligible_quantity: int, rights_ratio: float,
