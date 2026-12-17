@@ -169,3 +169,58 @@ def test_broker_snapshot_rejects_boolean_historical_fee_values():
     order.fee_schedule_source = "test"
     with pytest.raises(ValueError, match="数值字段无效"):
         _broker().restore_state(broker.export_state())
+
+
+
+@pytest.mark.parametrize(
+    ("filled", "status"),
+    [
+        (0, "partially_filled"),
+        (100, "partially_filled"),
+        (100, "filled"),
+        (0, "filled"),
+        (0, "pending"),
+    ],
+)
+def test_broker_snapshot_enforces_order_status_fill_quantity_invariants(filled, status):
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 200,
+    )
+    state = broker.export_state()
+    state["orders"][0]["filled_quantity"] = filled
+    state["orders"][0]["status"] = status
+    with pytest.raises(ValueError, match="状态与累计成交数量"):
+        _broker().restore_state(state)
+
+
+def test_broker_snapshot_rejects_boolean_or_invalid_fill_order_id():
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    state = broker.export_state()
+    state["fills"] = [{
+        "order_id": True, "code": "sh600000", "side": "buy",
+        "trade_date": "2025-01-02", "quantity": 100, "price": 10.0,
+        "gross_amount": 1000.0, "commission": 0.0, "stamp_duty": 0.0,
+        "transfer_fee": 0.0, "slippage": 0.0, "net_cash_change": -1000.0,
+    }]
+    with pytest.raises(ValueError, match="有效对应订单"):
+        _broker().restore_state(state)
+
+
+def test_broker_snapshot_rejects_non_string_fill_security_code():
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    state = broker.export_state()
+    state["fills"] = [{
+        "order_id": 1, "code": None, "side": "buy",
+        "trade_date": "2025-01-02", "quantity": 100, "price": 10.0,
+        "gross_amount": 1000.0, "commission": 0.0, "stamp_duty": 0.0,
+        "transfer_fee": 0.0, "slippage": 0.0, "net_cash_change": -1000.0,
+    }]
+    with pytest.raises(ValueError, match="证券代码无效"):
+        _broker().restore_state(state)
