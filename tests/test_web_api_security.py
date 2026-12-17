@@ -71,6 +71,7 @@ def test_liveness_and_dashboard_are_available_without_business_api_key(
     assert dashboard.status_code == 200
     assert "A股量化研究控制台" in dashboard.text
     assert "不提供券商连接或实盘交易" in dashboard.text
+    assert "运行环境 / 存储" in dashboard.text
 
 
 def test_json_safe_normalizes_non_finite_values():
