@@ -286,3 +286,50 @@ def test_factor_catalog_includes_point_in_time_market_valuation_factors():
         "market_pcf_ncf_ttm",
         "market_is_st",
     }.issubset(names)
+
+
+
+def test_valuation_coverage_reports_only_unadjusted_snapshot_dates():
+    from datetime import date
+
+    session = SessionLocal()
+    try:
+        session.add_all([
+            web.DailyBar(
+                code="sh600000", trade_date=date(2026, 12, 15),
+                open=10, high=11, low=9, close=10, volume=100, amount=1000,
+                source="baostock", adjust_type="none",
+            ),
+            web.DailyBar(
+                code="sz000001", trade_date=date(2026, 12, 15),
+                open=20, high=21, low=19, close=20, volume=200, amount=4000,
+                source="baostock", adjust_type="none",
+            ),
+            web.DailyBar(
+                code="sh600000", trade_date=date(2026, 12, 16),
+                open=10, high=11, low=9, close=10, volume=100, amount=1000,
+                source="baostock", adjust_type="qfq",
+            ),
+        ])
+        session.commit()
+    finally:
+        session.close()
+
+    result = web.valuation_snapshot_coverage(limit=10)
+
+    assert result["days_available"] == 1
+    assert result["latest_returned_date"] == "2026-12-15"
+    assert result["items"] == [
+        {"trade_date": "2026-12-15", "row_count": 2}
+    ]
+
+
+def test_valuation_coverage_rejects_reversed_date_range():
+    from datetime import date
+
+    with pytest.raises(web.HTTPException) as error:
+        web.valuation_snapshot_coverage(
+            start_date=date(2026, 12, 16),
+            end_date=date(2026, 12, 15),
+        )
+    assert error.value.status_code == 422
