@@ -167,6 +167,11 @@ class DailyBar(Base):
     turn: Mapped[float | None] = mapped_column(Float, nullable=True)
     tradestatus: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pct_chg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pe_ttm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pb_mrq: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ps_ttm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pcf_ncf_ttm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_st: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source: Mapped[str] = mapped_column(
         String(30), nullable=False, default="unknown"
     )
@@ -595,6 +600,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0004_collect_task_lease",
             "0005_collect_log_lookup",
             "0006_daily_bar_market_fields",
+            "0007_daily_valuation_fields",
         }
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:

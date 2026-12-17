@@ -117,6 +117,12 @@ def _apply_daily_bar_market_fields(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_daily_valuation_fields(database: Path) -> Path | None:
+    import upgrade_daily_valuation_fields as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -153,6 +159,12 @@ MIGRATIONS = (
         "日线交易状态、前收盘价、换手率与涨跌幅字段",
         ("upgrade_daily_bar_market_fields.py",),
         _apply_daily_bar_market_fields,
+    ),
+    Migration(
+        "0007_daily_valuation_fields",
+        "日线估值指标与点时 ST 标记",
+        ("upgrade_daily_valuation_fields.py",),
+        _apply_daily_valuation_fields,
     ),
 )
 
