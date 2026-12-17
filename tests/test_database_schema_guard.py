@@ -16,6 +16,7 @@ REQUIRED_VERSIONS = (
     "0004_collect_task_lease",
     "0005_collect_log_lookup",
     "0006_daily_bar_market_fields",
+    "0007_daily_valuation_fields",
 )
 
 
