@@ -299,3 +299,44 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
     assert credit_day_b["quantity"] == 165
     assert credit_day_b["pending_bonus_quantity"] == 0
     assert credit_day_b["sellable_quantity"] == 165
+
+
+
+def test_share_exchange_rejects_source_with_pending_bonus_without_mutation():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.apply_bonus_shares(
+        "sh600000", 100, 0.5, date(2025, 1, 3), sellable=False
+    )
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="尚未到账"):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 0.0, date(2025, 1, 6)
+        )
+    assert portfolio.export_state() == before
+
+
+def test_share_exchange_preserves_target_pending_bonus_valuation():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.positions["sh600001"] = Position(
+        code="sh600001", quantity=50, sellable_quantity=50,
+        pending_bonus_quantity=10, average_cost=8.0, last_price=8.0,
+        market_value=480.0,
+    )
+    result = portfolio.apply_share_exchange(
+        "sh600000", "sh600001", 1.0, 0.0, date(2025, 1, 6)
+    )
+    target = portfolio.positions["sh600001"]
+    assert result["target_quantity"] == 100
+    assert target.quantity == 150
+    assert target.pending_bonus_quantity == 10
+    assert target.sellable_quantity == 150
+    assert target.average_cost == pytest.approx((50 * 8.0 + 100 * 10.0) / 160)
+    assert target.market_value == pytest.approx(160 * 8.0)

@@ -373,27 +373,67 @@ class Portfolio:
 
     def apply_share_exchange(self, source_code: str, target_code: str, exchange_ratio: float,
                              fractional_cash_price: float, trade_date):
-        """Convert an entire source position into target shares on an effective date.
+        """Convert a complete, settled source position into target shares.
 
-        Only share-only exchanges are supported. Fractional target shares are paid
-        in cash at the explicitly supplied fractional_cash_price.
+        Pending bonus entitlements are deliberately rejected: their legal
+        conversion terms cannot be inferred from a share-only exchange ratio.
         """
+        from math import isfinite
+        from numbers import Real
+
+        if not isinstance(source_code, str) or not source_code.strip():
+            raise ValueError("source_code 必须是非空字符串")
+        if not isinstance(target_code, str) or not target_code.strip():
+            raise ValueError("target_code 必须是非空字符串")
+        source_code, target_code = source_code.strip(), target_code.strip()
         if source_code == target_code:
             raise ValueError("证券变更的 source_code 与 target_code 不能相同")
-        if exchange_ratio <= 0 or fractional_cash_price < 0:
-            raise ValueError("换股比例必须为正数，零碎股现金价格不能为负数")
+        if type(trade_date) is not date:
+            raise ValueError("换股生效日期必须是纯 date")
+        if isinstance(exchange_ratio, bool) or not isinstance(exchange_ratio, Real):
+            raise ValueError("换股比例必须是有限正数")
+        if isinstance(fractional_cash_price, bool) or not isinstance(fractional_cash_price, Real):
+            raise ValueError("零碎股现金价格必须是有限非负数")
+        exchange_ratio = float(exchange_ratio)
+        fractional_cash_price = float(fractional_cash_price)
+        if not isfinite(exchange_ratio) or exchange_ratio <= 0:
+            raise ValueError("换股比例必须是有限正数")
+        if not isfinite(fractional_cash_price) or fractional_cash_price < 0:
+            raise ValueError("零碎股现金价格必须是有限非负数")
+
         source = self.positions.get(source_code)
         if source is None:
-            return {"source_quantity": 0, "target_quantity": 0, "fractional_shares": 0.0, "fractional_cash": 0.0}
+            return {
+                "source_quantity": 0, "target_quantity": 0,
+                "fractional_shares": 0.0, "fractional_cash": 0.0,
+            }
+        if source.pending_bonus_quantity:
+            raise ValueError(
+                f"{source_code} 存在尚未到账的送转股权益，拒绝在权益未结清时换股"
+            )
 
         old_qty = int(source.quantity)
-        exact_target_qty = old_qty * float(exchange_ratio)
+        exact_target_qty = old_qty * exchange_ratio
         target_qty = int(exact_target_qty)
         fractional = exact_target_qty - target_qty
         total_cost = float(source.average_cost) * old_qty
-        fractional_cash = fractional * float(fractional_cash_price)
-        fractional_cost = (total_cost * fractional / exact_target_qty) if exact_target_qty > 0 else 0.0
+        fractional_cash = fractional * fractional_cash_price
+        fractional_cost = (
+            total_cost * fractional / exact_target_qty
+            if exact_target_qty > 0 else 0.0
+        )
         transferred_cost = max(0.0, total_cost - fractional_cost)
+
+        # Validate the target-side state before mutating cash or either position.
+        existing_target = self.positions.get(target_code)
+        target_economic_quantity = (
+            existing_target.quantity + existing_target.pending_bonus_quantity
+            if existing_target is not None else 0
+        )
+        target_total_quantity = target_economic_quantity + target_qty
+        target_had_position = target_economic_quantity > 0
+        source_sellable = int(source.sellable_quantity)
+        converted_sellable = min(target_qty, int(source_sellable * exchange_ratio))
 
         if fractional > 1e-10:
             self.cash += fractional_cash
@@ -409,20 +449,26 @@ class Portfolio:
 
         self.positions.pop(source_code, None)
         if target_qty > 0:
-            target = self.positions.setdefault(target_code, Position(code=target_code))
-            old_target_qty = target.quantity
-            combined_qty = old_target_qty + target_qty
-            combined_cost = target.average_cost * old_target_qty + transferred_cost
-            target.average_cost = combined_cost / combined_qty if combined_qty else 0.0
-            target.quantity = combined_qty
-            target.sellable_quantity += int(source.sellable_quantity * exchange_ratio)
-            if target.buy_date is None or (source.buy_date is not None and source.buy_date < target.buy_date):
+            target = existing_target or Position(code=target_code)
+            combined_cost = target.average_cost * target_economic_quantity + transferred_cost
+            target.average_cost = (
+                combined_cost / target_total_quantity if target_total_quantity else 0.0
+            )
+            target.quantity += target_qty
+            target.sellable_quantity += converted_sellable
+            if target.buy_date is None or (
+                source.buy_date is not None and source.buy_date < target.buy_date
+            ):
                 target.buy_date = source.buy_date
-            target.last_price = (float(source.last_price) / exchange_ratio) if source.last_price > 0 else target.last_price
-            target.last_price_date = source.last_price_date or target.last_price_date
-            target.stale_sessions = max(target.stale_sessions, source.stale_sessions)
-            target.valuation_status = "corporate_action_estimate"
-            target.market_value = target.quantity * target.last_price
+            if not target_had_position and source.last_price > 0:
+                target.last_price = source.last_price / exchange_ratio
+                target.last_price_date = source.last_price_date
+                target.stale_sessions = source.stale_sessions
+                target.valuation_status = "corporate_action_estimate"
+            target.market_value = (
+                target.quantity + target.pending_bonus_quantity
+            ) * target.last_price
+            self.positions[target_code] = target
 
         target_position = self.positions.get(target_code)
         target_sellable_quantity = (
@@ -434,3 +480,4 @@ class Portfolio:
             "fractional_shares": fractional, "fractional_cash": fractional_cash,
             "transferred_cost_basis": transferred_cost,
         }
+
