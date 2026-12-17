@@ -689,13 +689,61 @@ class BacktestRunRegistry:
                 issue("error", "batch_missing_experiment",
                       batch_id=bid, experiment_id=eid)
 
-            if not isinstance(payload.get("result"), dict):
+            batch_result = payload.get("result")
+            if not isinstance(batch_result, dict):
                 issue("error", "missing_batch_result", batch_id=bid)
+                batch_result = None
+            else:
+                try:
+                    actual_fingerprint = fingerprint_payload(batch_result)
+                except Exception as exc:
+                    issue("error", "invalid_batch_result_fingerprint",
+                          batch_id=bid, message=f"{type(exc).__name__}: {exc}")
+                else:
+                    if batch.get("registration_status") == "completed" and (
+                        batch.get("result_fingerprint") != actual_fingerprint
+                    ):
+                        issue("error", "batch_result_fingerprint_mismatch",
+                              batch_id=bid)
 
             records = batch.get("trial_records")
             if not isinstance(records, list):
                 issue("error", "invalid_batch_trial_records", batch_id=bid)
                 continue
+
+            expected_trial_count = None
+            if batch_result is not None:
+                if batch.get("method") == "grid_search":
+                    search_rows = batch_result.get("results")
+                    if isinstance(search_rows, list):
+                        expected_trial_count = len(search_rows)
+                elif batch.get("method") == "holdout":
+                    search = batch_result.get("optimization")
+                    search_rows = search.get("results") if isinstance(search, dict) else None
+                    if isinstance(search_rows, list):
+                        expected_trial_count = len(search_rows) + 1
+                elif batch.get("method") == "walk_forward":
+                    folds = batch_result.get("folds")
+                    if isinstance(folds, list):
+                        expected_trial_count = 0
+                        for fold in folds:
+                            if not isinstance(fold, dict):
+                                expected_trial_count = None
+                                break
+                            search = fold.get("optimization")
+                            search_rows = search.get("results") if isinstance(search, dict) else []
+                            if not isinstance(search_rows, list):
+                                expected_trial_count = None
+                                break
+                            expected_trial_count += len(search_rows)
+                            if fold.get("status") in {"ok", "failed"}:
+                                expected_trial_count += 1
+            if (batch.get("registration_status") == "completed"
+                    and expected_trial_count is not None
+                    and len(records) != expected_trial_count):
+                issue("error", "batch_trial_count_mismatch",
+                      batch_id=bid, expected=expected_trial_count,
+                      actual=len(records))
 
             seen = set()
             for trial in records:
@@ -722,6 +770,17 @@ class BacktestRunRegistry:
                 if not isinstance(metadata, dict) or metadata.get("batch_id") != bid:
                     issue("error", "trial_batch_link_mismatch",
                           batch_id=bid, run_id=rid)
+                else:
+                    for field, expected in (
+                        ("trial", trial.get("trial")),
+                        ("fold", trial.get("fold")),
+                        ("record_type", trial.get("kind")),
+                        ("trial_status", trial.get("status")),
+                    ):
+                        if metadata.get(field) != expected:
+                            issue("error", "trial_metadata_mismatch",
+                                  batch_id=bid, run_id=rid, field=field,
+                                  expected=expected, actual=metadata.get(field))
 
                 if run.get("experiment_id") != eid:
                     issue("error", "trial_experiment_link_mismatch",
@@ -733,10 +792,13 @@ class BacktestRunRegistry:
                     issue("error", "trial_run_status_mismatch",
                           batch_id=bid, run_id=rid,
                           trial_status=trial_status, run_status=run_status)
-                elif trial_status in {"ok", "completed"} and run_status != "completed":
+                elif trial_status in {"ok", "completed", "filtered_min_trades", "invalid_objective"} and run_status != "completed":
                     issue("error", "trial_run_status_mismatch",
                           batch_id=bid, run_id=rid,
                           trial_status=trial_status, run_status=run_status)
+                elif trial_status not in {"ok", "completed", "filtered_min_trades", "invalid_objective", "failed"}:
+                    issue("error", "invalid_batch_trial_status",
+                          batch_id=bid, run_id=rid, trial_status=trial_status)
 
         errors = sum(x["severity"] == "error" for x in issues)
         warnings = sum(x["severity"] == "warning" for x in issues)
