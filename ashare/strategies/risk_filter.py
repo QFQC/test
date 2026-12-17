@@ -53,7 +53,7 @@ def check_tradeability(
         upper_limit / lower_limit
         listing_date
 
-    缺少字段不等于通过所有风险检查，会在 checks 中标记。
+    缺少点时 ST 或交易状态会直接拒绝；其他不可用检查会在 checks 中标记。
     """
     reasons = []
     checks = {}
