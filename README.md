@@ -156,6 +156,16 @@ python -m ashare.data.market_refresh_cli resume TASK_ID
 
 每次增量刷新还会通过 Baostock 全市场日线快照采集对应结束交易日的 `pe_ttm`、`pb_mrq`、`ps_ttm`、`pcf_ncf_ttm` 和历史 `is_st` 标记，单独保存为 `adjust_type=none` 的点时记录；读取前复权/后复权日线时，会按股票代码和交易日关联这些估值字段。新增因子 `market_pe_ttm`、`market_pb_mrq`、`market_ps_ttm`、`market_pcf_ncf_ttm` 和 `market_is_st` 使用交易日快照，不依赖财报公告日期。当前自动刷新只采集每次任务的结束交易日；更早历史日期尚未自动回填，回测使用这些因子前必须先确认对应日期的快照覆盖。
 
+如需为历史回测补齐估值快照，可按已同步的交易日历逐日回填。每个交易日单独提交，重复执行会按唯一键幂等更新；中断后可重新执行相同日期区间（已完成日期会被安全覆盖，不会产生重复行）。该操作会发起较多 Baostock 请求，应先估算交易日数量并设置合适的请求间隔：
+
+```powershell
+# 只读预览交易日数量与区间
+python -m ashare.data.valuation_snapshot_cli plan --start-date 2020-01-01 --end-date 2026-12-16
+
+# 逐交易日采集；默认每个日期之间等待 0.5 秒
+python -m ashare.data.valuation_snapshot_cli run --start-date 2020-01-01 --end-date 2026-12-16 --delay-seconds 0.5
+```
+
 ## 回测
 
 回测入口：
