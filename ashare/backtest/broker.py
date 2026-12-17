@@ -102,11 +102,27 @@ class SimulatedBroker:
             if row.get("side") not in ("buy", "sell") or row.get("status") not in ("pending", "partially_filled", "filled", "cancelled", "rejected", "expired"):
                 raise ValueError("Broker 快照订单方向/状态无效")
             ids.add(oid)
-            code = str(row.get("code", "")).strip()
+            raw_code = row.get("code")
+            if not isinstance(raw_code, str):
+                raise ValueError("Broker 快照订单证券代码必须是字符串")
+            code = raw_code.strip()
             attempts = row.get("attempt_count", 0)
             if (not code or isinstance(attempts, bool) or not isinstance(attempts, int)
                     or attempts < 0):
                 raise ValueError("Broker 快照订单代码/撮合次数无效")
+            try:
+                signal_date = date.fromisoformat(row["signal_date"])
+                execute_date = date.fromisoformat(row["execute_date"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("Broker 快照订单信号日期/执行日期无效") from exc
+            if execute_date <= signal_date:
+                raise ValueError("Broker 快照订单执行日期必须晚于信号日期")
+            reason = row.get("reason", "")
+            if not isinstance(reason, str):
+                raise ValueError("Broker 快照订单原因必须是字符串")
+            reject_reason = row.get("reject_reason")
+            if reject_reason is not None and not isinstance(reject_reason, str):
+                raise ValueError("Broker 快照订单拒绝原因必须是字符串")
             raw_fee_schedule = row.get("fee_schedule")
             raw_fee_source = row.get("fee_schedule_source")
             if raw_fee_schedule is not None:
@@ -138,10 +154,10 @@ class SimulatedBroker:
                 restored_fee_source = None
             order = Order(
                 order_id=oid, code=code, side=row["side"],
-                signal_date=date.fromisoformat(row["signal_date"]),
-                execute_date=date.fromisoformat(row["execute_date"]), quantity=qty,
-                reason=str(row.get("reason", "")), status=row.get("status", "pending"),
-                reject_reason=row.get("reject_reason"), filled_quantity=filled,
+                signal_date=signal_date,
+                execute_date=execute_date, quantity=qty,
+                reason=reason, status=row.get("status", "pending"),
+                reject_reason=reject_reason, filled_quantity=filled,
                 attempt_count=attempts,
                 gross_filled_amount=snapshot_number("gross_filled_amount", row.get("gross_filled_amount", 0.0), minimum=0),
                 commission_paid=snapshot_number("commission_paid", row.get("commission_paid", 0.0), minimum=0),
@@ -155,7 +171,8 @@ class SimulatedBroker:
                 if not isfinite(value) or value < -1e-8:
                     raise ValueError(f"Broker 快照订单费用/金额无效：{field}")
             if (
-                (order.status == "filled" and filled != qty)
+                (order.status == "rejected" and filled != 0)
+                or (order.status == "filled" and filled != qty)
                 or (order.status == "partially_filled" and not 0 < filled < qty)
                 or (order.status == "pending" and filled != 0)
                 or (filled == qty and order.status != "filled")
