@@ -49,7 +49,7 @@ python -m ashare.web
 默认仅监听 `127.0.0.1:8000`。浏览器打开 `http://127.0.0.1:8000/`，输入至少 32 字节的随机 API Key 后查看股票主数据、采集任务、策略与因子目录，并进行因子计算和策略信号研究。API 文档位于 `/api/docs`。
 
 - `/health/live` 和 `/health/ready` 提供存活/就绪探针。
-- `/api/v1/stocks`、`/api/v1/data-sources`、`/api/v1/data-quality`、`/api/v1/market/daily-bars`、`/api/v1/market/coverage`、`/api/v1/analysis/factors/calculate`、`/api/v1/strategies/run`、`/api/v1/collect/tasks`、`/api/v1/collect/tasks/{task_id}`、`/api/v1/strategies`、`/api/v1/factors`、`/api/v1/backtests/runs`、`/api/v1/backtests/experiments` 和 `/api/v1/backtests/optimization-batches` 均为只读查询或无状态研究计算接口，要求 `X-API-Key`。就绪探针同时检查 SQLite 外键约束和 busy timeout；受 API Key 保护的 `/metrics` 提供 Prometheus 请求计数和耗时指标。
+- `/api/v1/stocks`、`/api/v1/data-sources`、`/api/v1/data-quality`、`/api/v1/market/latest-date`、`/api/v1/market/daily-bars`、`/api/v1/market/coverage`、`/api/v1/analysis/factors/calculate`、`/api/v1/strategies/run`、`/api/v1/collect/tasks`、`/api/v1/collect/tasks/{task_id}`、`/api/v1/strategies`、`/api/v1/factors`、`/api/v1/backtests/runs`、`/api/v1/backtests/experiments` 和 `/api/v1/backtests/optimization-batches` 均为只读查询或无状态研究计算接口，要求 `X-API-Key`。就绪探针同时检查 SQLite 外键约束和 busy timeout；受 API Key 保护的 `/metrics` 提供 Prometheus 请求计数和耗时指标。
 - `STOCK1_API_KEY` 必须配置至少 32 字节的随机密钥；未配置或密钥过短时应用启动失败，不开放匿名业务接口。
 - 回测任务目录通过 `STOCK1_TASK_STORE_DIR` 指定。
 - 策略信号和因子计算接口只进行研究计算，不提交订单、不连接券商，也不写入行情数据库。策略信号接口仅接受最新可用行情日期，历史策略评估必须使用回测引擎，避免当前股票主数据造成前视偏差。远程部署必须放在 TLS 反向代理和网络访问控制之后，并妥善管理密钥。
