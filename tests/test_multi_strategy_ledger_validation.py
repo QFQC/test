@@ -656,3 +656,17 @@ def test_restore_accepts_cash_dividend_attributed_to_record_date_shares():
 
     assert ledger.realized[0]["event_type"] == "cash_dividend"
     assert ledger.realized[0]["quantity"] == 100
+
+
+@pytest.mark.parametrize("ratio", [1e-12, 1e308])
+def test_share_ratio_rejects_underflow_or_overflow_without_mutation(ratio):
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="归零|有限数值范围"):
+        ledger.apply_share_ratio("sh600000", ratio)
+
+    assert ledger.export_state() == before
