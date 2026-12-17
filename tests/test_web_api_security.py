@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -142,3 +143,54 @@ def test_api_rejects_oversized_and_invalid_content_length(monkeypatch):
 
     assert oversized.status_code == 413
     assert invalid.status_code == 400
+
+
+
+def test_factor_api_excludes_stale_symbols(monkeypatch):
+    signal_date = pd.Timestamp("2026-12-16").date()
+    market = pd.DataFrame([
+        {"code": "sh600000", "trade_date": signal_date, "close": 10.0},
+        {"code": "sz000001", "trade_date": pd.Timestamp("2026-12-15").date(), "close": 20.0},
+    ])
+    monkeypatch.setattr(
+        web,
+        "_load_market_frame",
+        lambda *args: (["sh600000", "sz000001"], market.copy()),
+    )
+    monkeypatch.setattr(
+        web,
+        "_calculate_factor_frame",
+        lambda frame, factors: frame.assign(momentum_20=1.5),
+    )
+
+    response = web.calculate_factor_api(web.FactorCalculationRequest(
+        codes=["sh600000", "sz000001"],
+        factors=["momentum_20"],
+        signal_date=signal_date,
+    ))
+
+    assert [item["code"] for item in response["items"]] == ["sh600000"]
+    assert response["excluded_stale_codes"] == ["sz000001"]
+    assert response["data_coverage"] == {"sh600000": "2026-12-16"}
+
+
+def test_factor_api_rejects_when_all_symbols_are_stale(monkeypatch):
+    signal_date = pd.Timestamp("2026-12-16").date()
+    market = pd.DataFrame([
+        {"code": "sh600000", "trade_date": pd.Timestamp("2026-12-15").date(), "close": 10.0},
+    ])
+    monkeypatch.setattr(
+        web,
+        "_load_market_frame",
+        lambda *args: (["sh600000"], market.copy()),
+    )
+
+    with pytest.raises(web.HTTPException) as error:
+        web.calculate_factor_api(web.FactorCalculationRequest(
+            codes=["sh600000"],
+            factors=["momentum_20"],
+            signal_date=signal_date,
+        ))
+
+    assert error.value.status_code == 422
+    assert error.value.detail["stale_or_missing_codes"] == ["sh600000"]
