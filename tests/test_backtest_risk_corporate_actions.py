@@ -17,7 +17,7 @@ def test_bonus_share_adjustment_rescales_trailing_high_watermark():
     manager.adjust_price_scale("sh600000", 0.5)
     position.average_cost = 5.0
     exits = manager.evaluate_close(
-        {"sh600000": position}, {"sh600000": 6.1}, None
+        {"sh600000": position}, {"sh600000": 5.5}, None
     )
 
     assert manager.high_watermarks["sh600000"] == pytest.approx(6.0)
@@ -36,7 +36,7 @@ def test_split_adjustment_does_not_create_false_trailing_stop():
     manager.adjust_price_scale("sh600000", 0.5)
     position.average_cost = 10.0
     exits = manager.evaluate_close(
-        {"sh600000": position}, {"sh600000": 12.2}, None
+        {"sh600000": position}, {"sh600000": 11.0}, None
     )
 
     assert manager.high_watermarks["sh600000"] == pytest.approx(12.0)
