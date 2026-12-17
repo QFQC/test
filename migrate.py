@@ -1,0 +1,278 @@
+"""Versioned, explicit SQLite schema migration runner.
+
+The runner never initializes application ORM metadata and never creates a
+missing database. Each legacy migration keeps its own verified pre-migration
+backup; successful steps are recorded with a SHA-256 checksum.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parent
+REGISTRY_TABLE = "schema_migrations"
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: str
+    description: str
+    checksum_files: tuple[str, ...]
+    apply: Callable[[Path], None]
+
+
+def resolve_database_path(raw_path: str) -> Path:
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{path}")
+    return path
+
+
+def _checksum(files: tuple[str, ...]) -> str:
+    digest = hashlib.sha256()
+    for filename in files:
+        path = ROOT / filename
+        if not path.is_file():
+            raise FileNotFoundError(f"迁移脚本不存在：{path}")
+        digest.update(filename.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _apply_stock_schema(database: Path) -> None:
+    import upgrade_stock_schema as migration
+
+    migration.get_database_path = lambda: database
+    migration.upgrade()
+
+
+def _apply_base_schema(database: Path) -> None:
+    import upgrade_db as migration
+
+    backup = migration.backup_database(database)
+    engine = migration.get_migration_engine(database)
+    try:
+        with engine.begin() as connection:
+            migration.upgrade_daily_bars(connection)
+            migration.create_tables(connection)
+            migration.create_indexes(connection)
+    finally:
+        engine.dispose()
+
+
+def _apply_task_items(database: Path) -> None:
+    import upgrade_task_items as migration
+    import upgrade_db as base
+
+    migration.backup_database = lambda: base.backup_database(database)
+    migration.get_migration_engine = lambda: base.get_migration_engine(database)
+    migration.upgrade()
+
+
+def _apply_task_lease(database: Path) -> None:
+    import upgrade_task_lease as migration
+    import upgrade_db as base
+
+    migration.backup_database = lambda: base.backup_database(database)
+    migration.get_migration_engine = lambda: base.get_migration_engine(database)
+    migration.upgrade()
+
+
+def _apply_collect_log_index(database: Path) -> None:
+    import upgrade_collect_log_index as migration
+
+    migration.upgrade(database)
+
+
+MIGRATIONS = (
+    Migration(
+        "0001_stock_master",
+        "股票主数据扩展与股票池",
+        ("upgrade_stock_schema.py",),
+        _apply_stock_schema,
+    ),
+    Migration(
+        "0002_market_data_base",
+        "日线数据字段与数据采集基础表",
+        ("upgrade_db.py",),
+        _apply_base_schema,
+    ),
+    Migration(
+        "0003_collect_task_items",
+        "采集任务明细表",
+        ("upgrade_task_items.py",),
+        _apply_task_items,
+    ),
+    Migration(
+        "0004_collect_task_lease",
+        "采集任务租约与心跳字段",
+        ("upgrade_task_lease.py",),
+        _apply_task_lease,
+    ),
+    Migration(
+        "0005_collect_log_lookup",
+        "采集日志任务查询索引",
+        ("upgrade_collect_log_index.py",),
+        _apply_collect_log_index,
+    ),
+)
+
+
+def _connect(database: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(str(database), timeout=30)
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=30000")
+    return connection
+
+
+def _ensure_registry(database: Path) -> None:
+    connection = _connect(database)
+    try:
+        connection.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {REGISTRY_TABLE} (
+                version TEXT PRIMARY KEY,
+                description TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at TEXT NOT NULL,
+                backup_path TEXT
+            )
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def migration_status(database: Path) -> list[dict]:
+    _ensure_registry(database)
+    connection = _connect(database)
+    try:
+        applied = {
+            row[0]: {
+                "checksum": row[1],
+                "applied_at": row[2],
+                "backup_path": row[3],
+            }
+            for row in connection.execute(
+                f"SELECT version, checksum, applied_at, backup_path "
+                f"FROM {REGISTRY_TABLE}"
+            )
+        }
+    finally:
+        connection.close()
+
+    known_versions = {migration.version for migration in MIGRATIONS}
+    unknown = sorted(set(applied) - known_versions)
+    if unknown:
+        raise RuntimeError(f"数据库包含当前代码未知的迁移版本：{unknown}")
+
+    results = []
+    for migration in MIGRATIONS:
+        current_checksum = _checksum(migration.checksum_files)
+        record = applied.get(migration.version)
+        if record is None:
+            status = "pending"
+        elif record["checksum"] != current_checksum:
+            status = "checksum_mismatch"
+        else:
+            status = "applied"
+        results.append({
+            "version": migration.version,
+            "description": migration.description,
+            "status": status,
+            "applied_at": record["applied_at"] if record else None,
+            "backup_path": record["backup_path"] if record else None,
+        })
+    return results
+
+
+def apply_migrations(database: Path) -> list[str]:
+    _ensure_registry(database)
+    results = migration_status(database)
+    mismatches = [row["version"] for row in results if row["status"] == "checksum_mismatch"]
+    if mismatches:
+        raise RuntimeError(
+            f"已应用迁移的脚本校验和发生变化，拒绝继续：{mismatches}"
+        )
+
+    applied_now = []
+    for migration, state in zip(MIGRATIONS, results):
+        if state["status"] == "applied":
+            continue
+
+        # Every migration is deliberately invoked only after the user passes
+        # --apply. Legacy scripts create and verify their own recovery point.
+        migration.apply(database)
+        checksum = _checksum(migration.checksum_files)
+        connection = _connect(database)
+        try:
+            connection.execute(
+                f"""
+                INSERT INTO {REGISTRY_TABLE}
+                    (version, description, checksum, applied_at, backup_path)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    migration.version,
+                    migration.description,
+                    checksum,
+                    datetime.now(timezone.utc).isoformat(),
+                    None,
+                ),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        applied_now.append(migration.version)
+    return applied_now
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="SQLite 版本化数据库迁移管理")
+    parser.add_argument("--database", required=True, help="必须显式指定现有 SQLite 数据库")
+    parser.add_argument("command", choices=("status", "plan", "apply"))
+    args = parser.parse_args()
+
+    database = resolve_database_path(args.database)
+    states = migration_status(database)
+    if args.command == "status":
+        for row in states:
+            print(f"{row['version']}  {row['status']:<17}  {row['description']}")
+        return 0
+
+    if args.command == "plan":
+        pending = [row for row in states if row["status"] == "pending"]
+        print(f"数据库：{database}")
+        print(f"待执行迁移：{len(pending)}")
+        for row in pending:
+            print(f"  {row['version']}  {row['description']}")
+        if any(row["status"] == "checksum_mismatch" for row in states):
+            raise RuntimeError("迁移校验和不一致，请先人工审查")
+        return 0
+
+    completed = apply_migrations(database)
+    print("本次执行迁移：", completed or "无，数据库已是最新版本")
+    for row in migration_status(database):
+        print(f"{row['version']}  {row['status']:<17}  {row['description']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
