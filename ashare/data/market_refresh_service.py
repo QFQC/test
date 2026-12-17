@@ -58,6 +58,13 @@ def _snapshot_options(options):
     if options is not None and not isinstance(options, dict):
         raise ValueError("刷新参数必须是字典")
     value = dict(options or {})
+    allowed_keys = {
+        "scope", "pool_id", "codes", "mode", "active_only",
+        "calendar_start_date", "calendar_end_date", "start_date", "end_date",
+    }
+    unknown_keys = sorted(set(value) - allowed_keys)
+    if unknown_keys:
+        raise ValueError(f"刷新参数包含未知字段：{unknown_keys}")
     value.setdefault("scope", "all")
     value.setdefault("mode", "incremental")
     value.setdefault("active_only", True)
