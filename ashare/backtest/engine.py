@@ -26,7 +26,7 @@ from ashare.backtest.performance import calculate_performance
 from ashare.backtest.benchmark import compare_benchmark
 from ashare.backtest.market_events import (
     load_security_status, load_corporate_actions, load_delisting_settlements,
-    resolve_share_ex_date, status_on_day,
+    validate_corporate_action_coverage, resolve_share_ex_date, status_on_day,
 )
 from ashare.backtest.historical_rules import (
     load_historical_price_limits, load_historical_limit_rules,
@@ -358,6 +358,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     corporate_actions = load_corporate_actions(
         config.corporate_actions_path, codes, history_start, config.end_date
     )
+    corporate_action_coverage = None
+    if config.corporate_action_strict:
+        corporate_action_coverage = validate_corporate_action_coverage(
+            config.corporate_actions_path, codes,
+            config.start_date, config.end_date,
+        )
     delisting_settlements = load_delisting_settlements(
         config.delisting_settlements_path, codes, config.start_date, config.end_date
     )
@@ -442,6 +448,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         "stock_metadata": metadata,
         "status_data": _frame_fingerprint(status_data),
         "corporate_actions": _frame_fingerprint(corporate_actions),
+        "corporate_action_coverage": corporate_action_coverage,
         "delisting_settlements": _frame_fingerprint(delisting_settlements),
         "security_reorganizations": _frame_fingerprint(security_reorganizations),
         "historical_price_limits": _frame_fingerprint(historical_price_limits),
@@ -508,6 +515,11 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         warnings.append("未提供历史证券状态文件：退市事件/证券状态变更历史不可验证；回测优先使用日线快照中的历史 ST 与交易状态，缺失时按 unknown 阻止成交。")
     if corporate_actions is None:
         warnings.append("未提供公司行为文件：现金分红、送转股等未计入净值，遇到相关历史区间时回测收益可能失真。")
+    elif config.corporate_action_strict:
+        warnings.append(
+            "公司行为严格模式已验证覆盖清单声明的证券和日期范围；"
+            "清单是数据提供方完整性声明，不构成对上游事件事实准确性的独立证明。"
+        )
     if industry_data is None:
         warnings.append("未提供行业分类文件：行业暴露统一计入“未分类”，行业集中度约束无法生效。")
     elif industry_data.attrs.get("static_mapping"):
