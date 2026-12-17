@@ -9,6 +9,7 @@ import pandas as pd
 from ashare.backtest.commission import (
     FeeSchedule, load_historical_fee_schedules, resolve_historical_fee_schedule,
 )
+from ashare.backtest.models import BacktestError
 
 
 def test_buy_and_sell_fees_apply_stamp_duty_only_to_sell():
@@ -95,7 +96,7 @@ def test_historical_fee_schedule_rejects_overlapping_periods(tmp_path):
         _historical_fee_row(effective_from="2024-06-30"),
     ]).to_csv(path, index=False)
 
-    with pytest.raises(Exception, match="有效期存在重叠"):
+    with pytest.raises(BacktestError, match="有效期存在重叠"):
         load_historical_fee_schedules(
             path, date(2024, 1, 1), date(2024, 12, 31)
         )
@@ -111,5 +112,5 @@ def test_historical_fee_schedule_gaps_fail_closed(tmp_path):
     schedules = load_historical_fee_schedules(
         path, date(2024, 1, 1), date(2024, 12, 31)
     )
-    with pytest.raises(Exception, match="未唯一覆盖成交日期"):
+    with pytest.raises(BacktestError, match="未唯一覆盖成交日期"):
         resolve_historical_fee_schedule(date(2024, 7, 1), schedules)
