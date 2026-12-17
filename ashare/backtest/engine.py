@@ -137,10 +137,21 @@ def _decorate_execution_bars(execution_data, metadata, calendar=None, status_dat
                 limits.verified and limits.upper is None and limits.lower is None
             )
             item["_limit_reason"] = limits.reason
-            item["security_status"] = (
-                historical_status["status"] if historical_status
-                else ("unknown" if status_data is not None else "active")
-            )
+            if historical_status is not None:
+                security_status = historical_status["status"]
+            elif status_data is not None:
+                security_status = "unknown"
+            else:
+                tradestatus = row.get("tradestatus")
+                if pd.isna(tradestatus):
+                    security_status = "unknown"
+                elif float(tradestatus) == 0:
+                    security_status = "suspended"
+                elif float(tradestatus) == 1:
+                    security_status = "active"
+                else:
+                    security_status = "unknown"
+            item["security_status"] = security_status
             rows[code] = item
         decorated[day] = rows
     return decorated
