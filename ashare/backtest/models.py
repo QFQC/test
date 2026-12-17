@@ -55,10 +55,36 @@ class BacktestConfig:
     volatility_lookback: int = 20
 
     def __post_init__(self):
+        if not isinstance(self.start_date, date) or not isinstance(self.end_date, date):
+            raise ValueError("start_date/end_date 必须是 date 或 datetime")
         if self.start_date > self.end_date:
             raise ValueError("start_date 不能晚于 end_date")
         if not isinstance(self.strategy_name, str) or not self.strategy_name.strip():
             raise ValueError("strategy_name 不能为空")
+        if not isinstance(self.strategy_params, dict):
+            raise ValueError("strategy_params 必须是字典")
+        if not isinstance(self.source, str) or not self.source.strip():
+            raise ValueError("source 必须是非空字符串")
+        if self.signal_adjust_type not in ("none", "qfq", "hfq"):
+            raise ValueError("signal_adjust_type 仅支持 none/qfq/hfq")
+        for field_name in ("codes", "stock_pool"):
+            values = getattr(self, field_name)
+            if values is None:
+                continue
+            if not isinstance(values, list) or not values:
+                raise ValueError(f"{field_name} 必须是非空字符串列表")
+            normalized = [str(value).strip() for value in values]
+            if any(not value for value in normalized):
+                raise ValueError(f"{field_name} 不得包含空代码")
+            if len(normalized) != len(set(normalized)):
+                raise ValueError(f"{field_name} 不得包含重复代码")
+            setattr(self, field_name, normalized)
+        for field_name in (
+            "allow_adjusted_execution", "allow_unverified_limit_fill",
+            "cancel_unfilled_orders_daily", "corporate_action_strict",
+        ):
+            if not isinstance(getattr(self, field_name), bool):
+                raise ValueError(f"{field_name} 必须是布尔值")
         if not isfinite(float(self.initial_cash)) or self.initial_cash <= 0:
             raise ValueError("initial_cash 必须是有限正数")
         for name in ("max_position", "max_single_weight"):
