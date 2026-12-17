@@ -292,7 +292,7 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name):
             raise BacktestError(f"历史因子 {column} 包含非数值内容")
         finite = numeric.dropna().map(lambda value: pd.notna(value) and abs(float(value)) != float("inf"))
         if not finite.all():
-            raise BacktestError(f"历史因子 {column} 包含 NaN/Infinity 以外的无效数值")
+            raise BacktestError(f"历史因子 {column} 包含无穷大数值")
         frame[column] = numeric
     if "factor_count" in frame.columns:
         values = frame["factor_count"].dropna()
