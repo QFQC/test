@@ -1,0 +1,138 @@
+"""Market refresh parent-task event journal.
+
+Events are stored in CollectLog.message as versioned JSON.  The caller owns
+the SQLAlchemy transaction and must validate the parent lease in that same
+transaction before calling append_event().
+"""
+import json
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from ashare.database import CollectLog
+
+EVENT_SCHEMA_VERSION = 1
+EVENT_SOURCE = "market_refresh"
+
+
+class MarketRefreshEventError(RuntimeError):
+    """The persisted parent-task event stream is invalid."""
+
+
+def _decode(message):
+    try:
+        value = json.loads(message)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    if value.get("event_schema_version") != EVENT_SCHEMA_VERSION:
+        return None
+    if value.get("event_type") is None or value.get("sequence") is None:
+        return None
+    return value
+
+
+def read_events(session, task_id):
+    """Read this parent's journal in database order and verify sequence."""
+    logs = session.scalars(
+        select(CollectLog)
+        .where(
+            CollectLog.task_id == task_id,
+            CollectLog.source == EVENT_SOURCE,
+        )
+        .order_by(CollectLog.id)
+    ).all()
+
+    events = []
+    for log in logs:
+        event = _decode(log.message)
+        if event is not None:
+            events.append(event)
+
+    for expected, event in enumerate(events, start=1):
+        if event["sequence"] != expected:
+            raise MarketRefreshEventError(
+                f"父任务事件序号不连续：期望 {expected}，"
+                f"实际 {event['sequence']}"
+            )
+    return events
+
+
+def append_event(
+    session,
+    task_id,
+    event_type,
+    payload=None,
+    level="INFO",
+):
+    """Append one event. Must be called inside caller's transaction."""
+    if not event_type or not isinstance(event_type, str):
+        raise ValueError("event_type 必须是非空字符串")
+
+    events = read_events(session, task_id)
+    sequence = len(events) + 1
+    event = {
+        "event_schema_version": EVENT_SCHEMA_VERSION,
+        "sequence": sequence,
+        "event_type": event_type,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "payload": payload or {},
+    }
+    message = json.dumps(
+        event,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    )
+    session.add(
+        CollectLog(
+            task_id=task_id,
+            level=level,
+            source=EVENT_SOURCE,
+            code=None,
+            message=message,
+        )
+    )
+    session.flush()
+    return event
+
+
+def rebuild_state(events):
+    """Rebuild the durable state from the journal; never infer child tasks."""
+    state = {
+        "status": "pending",
+        "stage": None,
+        "options": None,
+        "plan": None,
+        "child_tasks": [],
+        "stage_results": {},
+        "last_error": None,
+    }
+
+    for event in events:
+        kind = event["event_type"]
+        payload = event.get("payload") or {}
+
+        if kind == "created":
+            state["options"] = payload.get("options")
+        elif kind == "stage_started":
+            state["stage"] = payload.get("stage")
+            state["status"] = "running"
+        elif kind == "plan_created":
+            state["plan"] = payload.get("plan")
+        elif kind == "child_task_created":
+            child_id = payload.get("child_task_id")
+            if child_id is None:
+                raise MarketRefreshEventError("子任务关联事件缺少 child_task_id")
+            if child_id not in state["child_tasks"]:
+                state["child_tasks"].append(child_id)
+        elif kind == "stage_finished":
+            stage = payload.get("stage")
+            if stage:
+                state["stage_results"][stage] = payload.get("result")
+        elif kind == "stage_failed":
+            state["last_error"] = payload.get("error")
+        elif kind == "parent_status":
+            state["status"] = payload.get("status", state["status"])
+    return state
