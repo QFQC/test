@@ -37,7 +37,7 @@
 5. **Research and backtesting**
    - Test factor registry, factor input validation, strategy signal generation, risk filters, and no-look-ahead restrictions.
    - Reject malformed/non-finite historical factor numerics and out-of-range factor coverage/count fields while preserving explicitly missing factor values.
-   - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume.
+   - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume, including pending bonus shares and unpaid dividend receivables across physical/sleeve ledgers.
    - Test historical limit-rule precedence (exact daily prices, ST-specific rules, wildcard rules), IPO no-limit windows, overlapping periods, and fail-closed gaps.
    - Verify corporate-action, delisting-settlement, and share-exchange event dates are valid exchange sessions; reject non-session dates rather than silently skipping events.
    - Reject every non-empty malformed corporate-action date field, including optional cash/share/rights/split dates, rather than coercing bad values into absent events.
