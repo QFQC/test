@@ -224,3 +224,52 @@ def test_create_market_refresh_rejects_overlapping_active_parent():
         assert detail["status"] == "running"
     finally:
         _cleanup(created["task_id"])
+
+
+
+def test_resume_closes_abandoned_stage_before_replaying(monkeypatch):
+    created = _create_parent()
+    task_id = created["task_id"]
+    try:
+        session = SessionLocal()
+        try:
+            task = session.get(CollectTask, task_id)
+            task.status = "interrupted"
+            task.worker_id = None
+            task.heartbeat_at = None
+            from ashare.data.market_refresh_events import append_event
+            append_event(
+                session, task_id, "stage_started",
+                {"stage": "stock_basic"},
+            )
+            session.commit()
+        finally:
+            session.close()
+
+        captured = {}
+
+        def fake_run(parent_id, worker_id, lease_version):
+            session = SessionLocal()
+            try:
+                events = service.read_events(session, parent_id)
+                state = service.rebuild_state(events)
+                captured["events"] = events
+                captured["state"] = state
+            finally:
+                session.close()
+            return {"task_id": parent_id, "status": "completed"}
+
+        monkeypatch.setattr(service, "run_market_refresh", fake_run)
+        result = service.resume_market_refresh(task_id)
+
+        assert result["status"] == "completed"
+        assert captured["state"]["stage_status"]["stock_basic"] == "failed"
+        assert captured["state"]["stage"] == "stock_basic"
+        assert [event["event_type"] for event in captured["events"]][-2:] == [
+            "stage_failed", "parent_status",
+        ]
+        assert captured["events"][-2]["payload"]["error"] == (
+            "previous worker interrupted before stage completion"
+        )
+    finally:
+        _cleanup(task_id)
