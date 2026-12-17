@@ -15,13 +15,43 @@ from pathlib import Path
 
 from sqlalchemy import inspect, text
 
-from ashare.database import engine
 
 
-def backup_database():
-    """升级前备份数据库。"""
+def resolve_database_path():
+    """Resolve the configured SQLite file without importing the ORM initializer."""
+    from ashare.config import load_config
 
-    db_path = Path(engine.url.database)
+    config = load_config()
+    raw_path = (config.get("database") or {}).get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("系统配置缺少有效 database.path")
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parent / path
+    return path.resolve()
+
+
+def get_migration_engine(db_path=None):
+    """Create a SQLAlchemy engine only for an existing database; never create one."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import URL
+
+    path = Path(db_path).expanduser().resolve() if db_path is not None else resolve_database_path()
+    if not path.is_file():
+        raise FileNotFoundError(f"数据库文件不存在，拒绝自动创建：{path}")
+    return create_engine(
+        URL.create("sqlite", database=str(path)),
+        connect_args={"timeout": 30},
+    )
+
+
+def backup_database(db_path=None):
+    """Create and verify a WAL-safe backup before any schema connection is opened."""
+
+    db_path = (
+        Path(db_path).expanduser().resolve()
+        if db_path is not None else resolve_database_path()
+    )
 
     if not db_path.exists():
         raise FileNotFoundError(
@@ -39,7 +69,7 @@ def backup_database():
         f"ashare_before_upgrade_{timestamp}.db"
     )
 
-    source = sqlite3.connect(str(db_path))
+    source = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
     destination = sqlite3.connect(str(backup_path))
     try:
         # SQLite's online backup API includes committed WAL content;
@@ -269,17 +299,15 @@ def main():
     print("A股量化数据库升级")
     print("=" * 55)
 
-    # 第一步：先备份
-    backup_path = backup_database()
+    # Resolve and back up the existing file before opening a migration engine.
+    db_path = resolve_database_path()
+    backup_path = backup_database(db_path)
+    migration_engine = get_migration_engine(db_path)
 
     try:
-        # 第二步：事务升级
-        with engine.begin() as conn:
-
+        with migration_engine.begin() as conn:
             upgrade_daily_bars(conn)
-
             create_tables(conn)
-
             create_indexes(conn)
 
         print("\n数据库升级成功！")
@@ -290,6 +318,8 @@ def main():
         print("原因：", e)
         print("请保留备份文件，不要删除原数据库。")
         raise
+    finally:
+        migration_engine.dispose()
 
 
 if __name__ == "__main__":

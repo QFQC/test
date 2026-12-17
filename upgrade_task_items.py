@@ -2,8 +2,7 @@
 
 from sqlalchemy import inspect, text
 
-from ashare.database import engine
-from upgrade_db import backup_database
+from upgrade_db import backup_database, get_migration_engine
 
 
 def validate_preserved_counts(before, after):
@@ -13,9 +12,7 @@ def validate_preserved_counts(before, after):
         )
 
 
-def upgrade():
-    """安全地新增采集任务明细表，不修改已有表。"""
-    backup_path = backup_database()
+def _upgrade_with_engine(engine, backup_path):
     print("迁移前备份：", backup_path)
 
     create_table_sql = """
@@ -99,6 +96,17 @@ def upgrade():
     print("原采集任务数：", after_counts["collect_tasks"])
     print("原行情记录数：", after_counts["daily_bars"])
     print("\n升级成功！原有数据数量前后保持一致。")
+
+
+def upgrade():
+    """Back up first, then open a non-initializing migration engine."""
+    backup_path = backup_database()
+    migration_engine = get_migration_engine()
+    try:
+        _upgrade_with_engine(migration_engine, backup_path)
+        return backup_path
+    finally:
+        migration_engine.dispose()
 
 
 if __name__ == "__main__":
