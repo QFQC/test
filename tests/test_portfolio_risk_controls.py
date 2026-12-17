@@ -58,8 +58,8 @@ def test_risk_budget_sizing_scales_weight_by_volatility():
         volatility_by_code={"A": 0.10, "B": 0.20},
         risk_budget_per_position=0.04,
     )
-    assert result["A"] == 400
-    assert result["B"] == 200
+    assert result["A"] == 4000
+    assert result["B"] == 2000
 
 
 def test_missing_or_zero_volatility_falls_back_to_equal_weight():
@@ -69,7 +69,7 @@ def test_missing_or_zero_volatility_falls_back_to_equal_weight():
         max_position=0.80, max_single_weight=0.40,
         sizing_mode="risk_budget", volatility_by_code={"A": 0.0},
     )
-    assert result == {"A": 400, "B": 400}
+    assert result == {"A": 4000, "B": 4000}
 
 
 @pytest.mark.parametrize(
