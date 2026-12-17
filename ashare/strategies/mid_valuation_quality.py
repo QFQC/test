@@ -49,6 +49,13 @@ class ValuationQualityStrategy(BaseStrategy):
             {"ma": {"periods": (20, 60)}},
         )
         latest = latest_rows(market).copy()
+        latest = latest[
+            pd.to_datetime(latest["trade_date"]).dt.date == context.signal_date
+        ].copy()
+        if latest.empty:
+            raise ValueError(
+                "信号日期没有最新交易日行情；拒绝使用过期行情生成估值策略信号"
+            )
         if (
             latest["pe_ttm"].notna().sum() == 0
             or latest["pb_mrq"].notna().sum() == 0
