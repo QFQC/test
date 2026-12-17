@@ -26,7 +26,8 @@ from ashare.backtest.performance import calculate_performance
 from ashare.backtest.benchmark import compare_benchmark
 from ashare.backtest.market_events import (
     load_security_status, load_corporate_actions, load_delisting_settlements,
-    validate_corporate_action_coverage, resolve_share_ex_date, status_on_day,
+    validate_corporate_action_coverage, resolve_cash_ex_date,
+    resolve_share_ex_date, status_on_day,
 )
 from ashare.backtest.historical_rules import (
     load_historical_price_limits, load_historical_limit_rules,
@@ -828,6 +829,40 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 cash_date = event.cash_pay_date.date() if pd.notna(event.cash_pay_date) else None
                 share_date = event.share_credit_date.date() if pd.notna(event.share_credit_date) else None
                 share_ex_date = resolve_share_ex_date(event, calendar)
+                cash_ex_date = resolve_cash_ex_date(event, calendar)
+                if (
+                    cash_ex_date == day
+                    and float(event.cash_per_share) > 0
+                    and not entitlement.get("cash_accrued", False)
+                ):
+                    eligible_quantity = int(entitlement["quantity"])
+                    if eligible_quantity > 0:
+                        event_id = str(event.event_id)
+                        receivable_amount = portfolio.accrue_cash_dividend(
+                            event_id, code, eligible_quantity,
+                            float(event.cash_per_share), float(event.cash_tax_rate),
+                            event.cash_pay_date.date(),
+                        )
+                        if sleeve_ledger is not None and receivable_amount > 0:
+                            sleeve_allocations = sleeve_ledger.register_cash_receivable(
+                                event_id, receivable_amount,
+                                entitlement.get("sleeve_quantities", {}),
+                            )
+                            if abs(sum(sleeve_allocations.values()) - receivable_amount) > 0.01:
+                                raise BacktestError(
+                                    f"{code} 股利应收无法完整分配到策略袖套"
+                                )
+                        action_log.append({
+                            "event_id": event_id, "code": code,
+                            "date": day.isoformat(), "type": "cash_dividend_receivable",
+                            "quantity": eligible_quantity,
+                            "gross_amount": eligible_quantity * float(event.cash_per_share),
+                            "tax_amount": eligible_quantity * float(event.cash_per_share) * float(event.cash_tax_rate),
+                            "net_amount": receivable_amount,
+                            "cash_ex_date": day.isoformat(),
+                            "cash_pay_date": event.cash_pay_date.date().isoformat(),
+                        })
+                    entitlement["cash_accrued"] = True
                 if (share_ex_date == day and float(event.share_ratio) > 0
                         and not entitlement.get("shares_ex_adjusted", False)):
                     before_position = portfolio.positions.get(code)
@@ -1071,6 +1106,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         "average_cost": pos.average_cost if pos is not None else 0.0,
                         "sleeve_quantities": sleeve_quantities,
                         "cash_paid": False,
+                        "cash_accrued": False,
                         "shares_credited": False,
                         "shares_ex_adjusted": False,
                         "bonus_shares_quantity": 0,
@@ -1079,31 +1115,6 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         "split_applied": False,
                         "rights_quantity": 0,
                     }
-                    if float(event.cash_per_share) > 0 and eligible_quantity > 0:
-                        event_id = str(event.event_id)
-                        receivable_amount = portfolio.accrue_cash_dividend(
-                            event_id, str(event.code), int(eligible_quantity),
-                            float(event.cash_per_share), float(event.cash_tax_rate),
-                            event.cash_pay_date.date(),
-                        )
-                        if sleeve_ledger is not None and receivable_amount > 0:
-                            sleeve_allocations = sleeve_ledger.register_cash_receivable(
-                                event_id, receivable_amount, sleeve_quantities
-                            )
-                            if abs(sum(sleeve_allocations.values()) - receivable_amount) > 0.01:
-                                raise BacktestError(
-                                    f"{event.code} 股利应收无法完整分配到策略袖套"
-                                )
-                        action_log.append({
-                            "event_id": event_id, "code": str(event.code),
-                            "date": day.isoformat(), "type": "cash_dividend_receivable",
-                            "quantity": int(eligible_quantity),
-                            "gross_amount": int(eligible_quantity) * float(event.cash_per_share),
-                            "tax_amount": int(eligible_quantity) * float(event.cash_per_share) * float(event.cash_tax_rate),
-                            "net_amount": receivable_amount,
-                            "cash_pay_date": event.cash_pay_date.date().isoformat(),
-                        })
-
         prices = {code: float(bar["close"]) for code, bar in day_exec.items()}
         day_statuses = {}
         for code in portfolio.positions:
