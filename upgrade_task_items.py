@@ -3,6 +3,7 @@
 from sqlalchemy import inspect, text
 
 from ashare.database import engine
+from upgrade_db import backup_database
 
 
 def validate_preserved_counts(before, after):
@@ -14,6 +15,8 @@ def validate_preserved_counts(before, after):
 
 def upgrade():
     """安全地新增采集任务明细表，不修改已有表。"""
+    backup_path = backup_database()
+    print("迁移前备份：", backup_path)
 
     create_table_sql = """
     CREATE TABLE IF NOT EXISTS collect_task_items (
