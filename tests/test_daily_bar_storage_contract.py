@@ -12,7 +12,7 @@ def _frame(close=10.2):
         "code": "sh600000",
         "trade_date": date(2026, 12, 16),
         "open": 10.0,
-        "high": 10.5,
+        "high": max(10.5, close + 0.2),
         "low": 9.8,
         "close": close,
         "volume": 10000.0,
