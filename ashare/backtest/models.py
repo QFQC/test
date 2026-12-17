@@ -170,6 +170,7 @@ class Order:
     stamp_duty_paid: float = 0.0
     transfer_fee_paid: float = 0.0
     fee_schedule: Optional[dict] = None
+    fee_schedule_source: Optional[str] = None
 
     @property
     def remaining_quantity(self) -> int:
