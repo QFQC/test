@@ -76,6 +76,11 @@ class _FakeSleeveLedger:
         if self.fail:
             raise ValueError("sleeve fill allocation failed")
 
+    def register_sell_fill(self, code, quantity, proceeds, trade_date, **kwargs):
+        self.registered.append((code, quantity, proceeds, trade_date, kwargs))
+        if self.fail:
+            raise ValueError("sleeve sell allocation failed")
+
 
 def _execution_broker():
     from datetime import date
@@ -139,3 +144,73 @@ def test_broker_fill_and_sleeve_allocation_commit_together():
     assert broker.portfolio.positions["sh600000"].quantity == 100
     assert len(ledger.registered) == 1
     assert ledger.registered[0][1] == 100
+
+
+
+def _execution_sell_broker():
+    from datetime import date
+    from ashare.backtest.broker import SimulatedBroker
+    from ashare.backtest.models import BacktestConfig, Position
+    from ashare.backtest.portfolio import Portfolio
+
+    config = BacktestConfig(
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+        strategy_name="atomic-sell",
+        initial_cash=10_000.0,
+        slippage_rate=0.0,
+        max_participation_rate=1.0,
+        min_commission=0.0,
+        stamp_duty_rate=0.0,
+        transfer_fee_rate=0.0,
+    )
+    portfolio = Portfolio(config.initial_cash)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+        buy_date=date(2026, 1, 5),
+    )
+    broker = SimulatedBroker(config, portfolio, {})
+    order = broker.submit_market_order(
+        "sh600000", "sell", date(2026, 1, 5), date(2026, 1, 6), 100
+    )
+    bar = {
+        "open": 11.0, "high": 11.0, "low": 11.0,
+        "volume": 100_000, "_no_price_limit": True,
+    }
+    return broker, order, bar
+
+
+def test_sell_fill_and_sleeve_failure_roll_back_physical_account():
+    from datetime import date
+    broker, order, bar = _execution_sell_broker()
+    ledger = _FakeSleeveLedger(fail=True)
+    before = broker.portfolio.export_state()
+
+    with pytest.raises(ValueError, match="sleeve sell allocation failed"):
+        _execute_order_transactionally(
+            broker, order, bar, date(2026, 1, 6), ledger, 1_000.0
+        )
+
+    assert broker.portfolio.export_state() == before
+    assert order.filled_quantity == 0
+    assert broker.fills == []
+    assert ledger.registered == []
+
+
+def test_sell_fill_and_sleeve_allocation_commit_together():
+    from datetime import date
+    broker, order, bar = _execution_sell_broker()
+    ledger = _FakeSleeveLedger()
+
+    fill = _execute_order_transactionally(
+        broker, order, bar, date(2026, 1, 6), ledger, 1_000.0
+    )
+
+    assert fill is not None
+    assert order.status == "filled"
+    assert order.filled_quantity == 100
+    assert broker.portfolio.positions == {}
+    assert len(broker.portfolio.realized_trades) == 1
+    assert len(broker.fills) == 1
+    assert len(ledger.registered) == 1
