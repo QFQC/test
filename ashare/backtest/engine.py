@@ -1,4 +1,5 @@
 from datetime import timedelta
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 import pandas as pd
@@ -788,17 +789,26 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         f"证券变更 {event.event_id} 与原证券未结公司行为权益冲突：{unresolved}；"
                         "请先提供完成结算后的事件序列，系统拒绝猜测权益归属。"
                     )
-                migrated = portfolio.apply_share_exchange(
+                staged_portfolio = deepcopy(portfolio)
+                migrated = staged_portfolio.apply_share_exchange(
                     source_code, target_code, float(event.exchange_ratio),
                     float(event.fractional_cash_price), day,
                 )
+                staged_ledger = None
                 if sleeve_ledger is not None:
-                    sleeve_ledger.apply_share_exchange(
+                    staged_ledger = deepcopy(sleeve_ledger)
+                    staged_ledger.apply_share_exchange(
                         source_code, target_code, float(event.exchange_ratio),
                         int(migrated["target_quantity"]),
                         float(migrated["fractional_cash"]), day,
                         target_sellable_quantity=int(migrated.get("target_sellable_quantity", 0)),
                     )
+                # Publish both ledgers only after both previews have succeeded.
+                portfolio.__dict__.clear()
+                portfolio.__dict__.update(staged_portfolio.__dict__)
+                if staged_ledger is not None:
+                    sleeve_ledger.__dict__.clear()
+                    sleeve_ledger.__dict__.update(staged_ledger.__dict__)
                 for queued in pending:
                     if queued.code == source_code and queued.remaining_quantity > 0:
                         queued.status = "cancelled"
@@ -1022,22 +1032,35 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             f"{code} 拆并股与未到账送转权益重叠：{unresolved_bonus}；"
                             "请提供合并后的公司行为序列，系统拒绝猜测股份比例。"
                         )
-                    adjusted = portfolio.apply_share_ratio_adjustment(code, float(event.split_ratio), day)
+                    staged_portfolio = deepcopy(portfolio)
+                    adjusted = staged_portfolio.apply_share_ratio_adjustment(
+                        code, float(event.split_ratio), day
+                    )
+                    staged_ledger = None
+                    if sleeve_ledger is not None:
+                        staged_ledger = deepcopy(sleeve_ledger)
+                        if code in staged_portfolio.positions:
+                            pos = staged_portfolio.positions[code]
+                            economic_quantity = pos.quantity + pos.pending_bonus_quantity
+                            staged_ledger.reconcile_position(
+                                code, economic_quantity,
+                                pos.average_cost * economic_quantity, day,
+                                "split", sellable_quantity=pos.sellable_quantity,
+                            )
+                        else:
+                            staged_ledger.reconcile_position(code, 0, 0.0, day, "split")
+                    # Physical and virtual books are committed as one logical unit.
+                    portfolio.__dict__.clear()
+                    portfolio.__dict__.update(staged_portfolio.__dict__)
+                    if staged_ledger is not None:
+                        sleeve_ledger.__dict__.clear()
+                        sleeve_ledger.__dict__.update(staged_ledger.__dict__)
                     if adjusted["old_quantity"] > 0 and adjusted["new_quantity"] > 0:
                         risk_manager.adjust_price_scale(
                             code, 1.0 / float(event.split_ratio)
                         )
                     else:
                         risk_manager.high_watermarks.pop(code, None)
-                    if sleeve_ledger is not None and code in portfolio.positions:
-                        pos = portfolio.positions[code]
-                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
-                        sleeve_ledger.reconcile_position(
-                            code, economic_quantity, pos.average_cost * economic_quantity, day,
-                            "split", sellable_quantity=pos.sellable_quantity,
-                        )
-                    elif sleeve_ledger is not None:
-                        sleeve_ledger.reconcile_position(code, 0, 0.0, day, "split")
                     entitlement["split_applied"] = True
                     action_log.append({"code": code, "date": day.isoformat(), "type": "split_or_consolidation", **adjusted})
 
