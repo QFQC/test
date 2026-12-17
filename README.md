@@ -204,7 +204,7 @@ python run_backtest.py --help
 PowerShell 可用以下命令计算 CSV 摘要，并将输出的 64 位十六进制值填入清单的 `csv_sha256`：
 
 ```powershell
-(Get-FileHash .\\data\\corporate_actions.csv -Algorithm SHA256).Hash.ToLowerInvariant()
+(Get-FileHash .\data\corporate_actions.csv -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
 
