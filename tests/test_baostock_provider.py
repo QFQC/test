@@ -572,7 +572,7 @@ def test_all_market_snapshot_uses_supported_sdk_api_and_normalizes_fields(
         "1000", "10500", "3", "1.2", "1", "5", "10", "1.5",
         "2", "0.5", "0",
     ]]
-    result = FakeResult([values[0]], page_size=2000)
+    result = FakeResult(values, page_size=2000)
     result.fields = fields
     calls = []
 
