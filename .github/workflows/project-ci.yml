@@ -42,7 +42,7 @@ jobs:
         if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
         run: |
           added_files="$(git diff --diff-filter=A --name-only "${{ github.event.before }}" "${{ github.sha }}")"
-          if printf '%s\n' "$added_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/)|[.](db|sqlite|sqlite3|bak|pyc|zip)$'; then
+          if printf '%s\n' "$added_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
             echo "New database, backup, bytecode, or patch artifacts are not allowed."
             exit 1
           fi
