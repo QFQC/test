@@ -214,7 +214,170 @@ def _record_stage(task_id, worker_id, lease_version, stage, event_type, payload)
         session.close()
 
 
-def _run_stages(task_id, worker_id, lease_version, options):
+
+def _load_parent_state(task_id):
+    session = SessionLocal()
+    try:
+        return rebuild_state(read_events(session, task_id))
+    finally:
+        session.close()
+
+
+def _execute_daily_stage(
+    task_id, worker_id, lease_version, options, state,
+    plan_daily_bar_update, collect_daily_bars,
+):
+    """Resume daily groups from durable child links without creating duplicates."""
+    from datetime import date, timedelta
+    from sqlalchemy import select
+    from ashare.database import CollectTaskItem
+    from ashare.data.collection_service import resume_collect_task
+
+    plan = state.get("plan")
+    if plan is None:
+        plan = plan_daily_bar_update(
+            scope=options["scope"],
+            pool_id=options.get("pool_id"),
+            codes=options.get("codes"),
+            mode=options["mode"],
+            start_date=options.get("start_date"),
+            end_date=options.get("end_date"),
+            active_only=options["active_only"],
+        )
+        _parent_event(
+            task_id, worker_id, lease_version,
+            "plan_created", {"plan": plan},
+        )
+
+    records = {
+        record["group_index"]: record
+        for record in state.get("child_task_records", [])
+    }
+    child_results = []
+    child_errors = []
+
+    for group_index, group in enumerate(plan["groups"], start=1):
+        codes = group.get("codes") or []
+        if not codes:
+            continue
+
+        record = records.get(group_index)
+        if record is None:
+            def on_child_created(child_task, child_session):
+                validate_task_lease(
+                    child_session, task_id, worker_id, lease_version
+                )
+                append_event(
+                    child_session, task_id, "child_task_created",
+                    {
+                        "child_task_id": child_task.id,
+                        "group_index": group_index,
+                        "start_date": group["start_date"],
+                        "end_date": group["end_date"],
+                        "codes": codes,
+                    },
+                )
+
+            try:
+                result = collect_daily_bars(
+                    codes=codes,
+                    start_date=group["start_date"],
+                    end_date=group["end_date"],
+                    task_created_callback=on_child_created,
+                )
+                child_results.append(result)
+                if result.get("status") != "completed":
+                    child_errors.append({
+                        "group": group_index,
+                        "task_id": result.get("task_id"),
+                        "status": result.get("status"),
+                    })
+            except Exception as exc:
+                child_errors.append({
+                    "group": group_index, "error": str(exc)
+                })
+            continue
+
+        child_id = record["child_task_id"]
+        session = SessionLocal()
+        try:
+            child = session.get(CollectTask, child_id)
+            if child is None:
+                raise RuntimeError(
+                    f"父任务关联的子任务不存在：child_task_id={child_id}"
+                )
+            if (
+                child.task_type != "daily_bars"
+                or child.source != SOURCE
+                or child.start_date != date.fromisoformat(group["start_date"])
+                or child.end_date != date.fromisoformat(group["end_date"])
+            ):
+                raise RuntimeError(
+                    f"子任务元数据与持久化计划不一致：child_task_id={child_id}"
+                )
+            item_codes = session.scalars(
+                select(CollectTaskItem.code)
+                .where(CollectTaskItem.task_id == child_id)
+                .order_by(CollectTaskItem.code)
+            ).all()
+            if sorted(item_codes) != sorted(codes):
+                raise RuntimeError(
+                    f"子任务股票列表与持久化计划不一致：child_task_id={child_id}"
+                )
+            child_status = child.status
+            heartbeat_at = child.heartbeat_at
+        finally:
+            session.close()
+
+        if child_status == "completed":
+            child_results.append({
+                "task_id": child_id, "status": "completed",
+                "reused": True,
+            })
+            continue
+
+        if child_status in ("running", "resuming"):
+            stale_before = now_shanghai_naive() - timedelta(seconds=STALE_SECONDS)
+            if heartbeat_at is not None and heartbeat_at > stale_before:
+                raise RuntimeError(
+                    f"日线子任务仍由活动执行器持有，拒绝并发恢复：child_task_id={child_id}"
+                )
+
+        if child_status not in (
+            "interrupted", "failed", "partial", "running", "resuming"
+        ):
+            raise RuntimeError(
+                f"子任务状态无法安全恢复：child_task_id={child_id}, status={child_status}"
+            )
+
+        # Existing resume API preserves the child ID and completed item rows.
+        result = resume_collect_task(child_id)
+        child_results.append(result)
+        if result.get("status") != "completed":
+            child_errors.append({
+                "group": group_index,
+                "task_id": child_id,
+                "status": result.get("status"),
+                "errors": result.get("error_messages", []),
+            })
+
+    daily_result = {
+        "planned_count": plan.get("planned_count", 0),
+        "skipped_count": plan.get("skipped_count", 0),
+        "child_task_count": len(child_results),
+        "child_results": child_results,
+        "errors": child_errors,
+        "skipped": plan.get("skipped", []),
+    }
+    _record_stage(
+        task_id, worker_id, lease_version,
+        "daily_bars", "stage_finished",
+        {"result": daily_result},
+    )
+    return plan, daily_result, child_errors
+
+
+def _run_stages(task_id, worker_id, lease_version, options, state=None):
     """Execute stages sequentially. Child tasks remain independently leased."""
     from ashare.data.baostock_provider import BaostockProvider
     from ashare.data.stock_service import sync_stock_basic
@@ -305,64 +468,16 @@ def _run_stages(task_id, worker_id, lease_version, options):
         "end_date": calendar_result["end_date"].isoformat(),
     }
 
-    # Stage 3: create and execute the existing daily_bars child tasks.
+    # Stage 3: reuse the persisted plan and reconcile exact linked child tasks.
     start("daily_bars")
-    plan = plan_daily_bar_update(
-        scope=options["scope"],
-        pool_id=options.get("pool_id"),
-        codes=options.get("codes"),
-        mode=options["mode"],
-        start_date=options.get("start_date"),
-        end_date=options.get("end_date"),
-        active_only=options["active_only"],
+    plan, daily_result, child_errors = _execute_daily_stage(
+        task_id, worker_id, lease_version, options, state,
+        plan_daily_bar_update, collect_daily_bars,
     )
-    _parent_event(task_id, worker_id, lease_version, "plan_created", {"plan": plan})
-    child_results = []
-    child_errors = []
-    for group_index, group in enumerate(plan["groups"], start=1):
-        def on_child_created(child_task, child_session):
-            validate_task_lease(
-                child_session, task_id, worker_id, lease_version
-            )
-            append_event(
-                child_session, task_id, "child_task_created",
-                {
-                    "child_task_id": child_task.id,
-                    "group_index": group_index,
-                    "start_date": group["start_date"],
-                    "end_date": group["end_date"],
-                    "codes": group["codes"],
-                },
-            )
-
-        try:
-            child_result = collect_daily_bars(
-                codes=group["codes"],
-                start_date=group["start_date"],
-                end_date=group["end_date"],
-                task_created_callback=on_child_created,
-            )
-            child_results.append(child_result)
-            if child_result["status"] not in ("completed", "no_data"):
-                child_errors.append({
-                    "group": group_index,
-                    "task_id": child_result["task_id"],
-                    "status": child_result["status"],
-                })
-        except Exception as exc:
-            child_errors.append({"group": group_index, "error": str(exc)})
-    daily_result = {
-        "planned_count": plan["planned_count"],
-        "skipped_count": plan["skipped_count"],
-        "child_task_count": len(child_results),
-        "child_results": child_results,
-        "errors": child_errors,
-        "skipped": plan["skipped"],
-    }
-    finish("daily_bars", daily_result)
-    if child_errors or plan["skipped"]:
+    stage_results["daily_bars"] = daily_result
+    if child_errors or plan.get("skipped"):
         warnings.append("日线采集存在失败分组或跳过股票")
-    if plan["planned_count"] == 0:
+    if plan.get("planned_count", 0) == 0:
         warnings.append("本次日线计划为空，没有可执行的采集分组")
 
     # Stage 4: read-only quality audit over the planned symbols and date range.
@@ -478,7 +593,7 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
     heartbeat = TaskLeaseHeartbeat(task_id, worker_id, lease_version)
     try:
         with heartbeat:
-            result = _run_stages(task_id, worker_id, lease_version, options)
+            result = _run_stages(task_id, worker_id, lease_version, options, state=state)
             heartbeat.raise_if_lost()
             _set_status(
                 task_id, worker_id, lease_version,
