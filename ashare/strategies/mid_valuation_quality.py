@@ -49,6 +49,15 @@ class ValuationQualityStrategy(BaseStrategy):
             {"ma": {"periods": (20, 60)}},
         )
         latest = latest_rows(market).copy()
+        if (
+            latest["pe_ttm"].notna().sum() == 0
+            or latest["pb_mrq"].notna().sum() == 0
+            or latest["is_st"].notna().sum() == 0
+        ):
+            raise ValueError(
+                "当前信号日没有可用的点时估值/ST快照；"
+                "请先执行历史估值快照回填或完成当日市场刷新"
+            )
         for column in (
             "pe_ttm", "pb_mrq", "is_st", "tradestatus",
             "close", "ma_20", "ma_60", "amount",
