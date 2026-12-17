@@ -111,6 +111,11 @@ def require_api_key(
             status_code=503,
             detail="API is disabled: configure STOCK1_API_KEY before use.",
         )
+    if len(configured_key.encode("utf-8")) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="STOCK1_API_KEY must contain at least 32 bytes.",
+        )
     if not supplied_key or not hmac.compare_digest(supplied_key, configured_key):
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
