@@ -60,6 +60,54 @@ def _publish_staged_account_state(portfolio, sleeve_ledger, portfolio_action, sl
     return outcome
 
 
+def _execute_order_transactionally(
+    broker, order, bar, trade_date, sleeve_ledger, pre_fill_cost_basis,
+):
+    """Stage broker, physical portfolio and strategy-sleeve fill mutations together."""
+    staged_broker = deepcopy(broker)
+    staged_portfolio = staged_broker.portfolio
+    staged_order = next(
+        (candidate for candidate in staged_broker.orders
+         if candidate.order_id == order.order_id),
+        None,
+    )
+    if staged_order is None:
+        raise BacktestError(f"Broker 订单 {order.order_id} 不在活动订单账本中")
+    fill = staged_broker.execute_order(staged_order, bar, trade_date)
+    staged_ledger = deepcopy(sleeve_ledger) if sleeve_ledger is not None else None
+    if fill is not None and staged_ledger is not None:
+        if fill.side == "buy":
+            allocations = getattr(staged_order, "strategy_allocations", None)
+            if not allocations:
+                raise BacktestError(
+                    f"多策略买入订单 {staged_order.order_id} 缺少策略资金归属"
+                )
+            staged_ledger.register_buy_fill(
+                fill.code, int(fill.quantity),
+                float(fill.gross_amount + fill.commission + fill.transfer_fee),
+                allocations, trade_date,
+            )
+        else:
+            staged_ledger.register_sell_fill(
+                fill.code, int(fill.quantity),
+                float(fill.gross_amount - fill.commission - fill.stamp_duty - fill.transfer_fee),
+                trade_date,
+                strategy_names=getattr(staged_order, "strategy_sell_names", None),
+                total_cost_basis=pre_fill_cost_basis,
+            )
+    # No original object is touched until all three staged operations succeed.
+    portfolio = broker.portfolio
+    portfolio.__dict__.clear()
+    portfolio.__dict__.update(staged_portfolio.__dict__)
+    order.__dict__.clear()
+    order.__dict__.update(staged_order.__dict__)
+    broker.fills = staged_broker.fills
+    if staged_ledger is not None:
+        sleeve_ledger.__dict__.clear()
+        sleeve_ledger.__dict__.update(staged_ledger.__dict__)
+    return fill
+
+
 # Increment when execution/accounting semantics change incompatibly with saved run state.
 ENGINE_SEMANTICS_VERSION = 5
 
@@ -1158,27 +1206,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 * int(pre_fill_position.quantity + pre_fill_position.pending_bonus_quantity)
                 if pre_fill_position is not None else None
             )
-            fill = broker.execute_order(order, order_bar, day)
-            if sleeve_ledger is not None and fill is not None:
-                if fill.side == "buy":
-                    allocations = getattr(order, "strategy_allocations", None)
-                    if not allocations:
-                        raise BacktestError(
-                            f"多策略买入订单 {order.order_id} 缺少策略资金归属"
-                        )
-                    sleeve_ledger.register_buy_fill(
-                        fill.code, int(fill.quantity),
-                        float(fill.gross_amount + fill.commission + fill.transfer_fee),
-                        allocations, day,
-                    )
-                else:
-                    sleeve_ledger.register_sell_fill(
-                        fill.code, int(fill.quantity),
-                        float(fill.gross_amount - fill.commission - fill.stamp_duty - fill.transfer_fee),
-                        day,
-                        strategy_names=getattr(order, "strategy_sell_names", None),
-                        total_cost_basis=pre_fill_cost_basis,
-                    )
+            fill = _execute_order_transactionally(
+                broker, order, order_bar, day, sleeve_ledger,
+                pre_fill_cost_basis,
+            )
             if order.remaining_quantity > 0:
                 if order_bar is not None and order_bar.get("security_status") == "delisted":
                     order.status = "cancelled"
