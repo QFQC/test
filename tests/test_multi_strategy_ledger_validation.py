@@ -525,3 +525,28 @@ def test_cash_income_reversal_cannot_overdraw_strategy_cash():
         )
 
     assert ledger.export_state() == before
+
+
+
+def test_forced_cash_settlement_closes_t_plus_one_locked_sleeves_atomically():
+    ledger = StrategySleeveLedger(1000.0, {"alpha": 1.0, "beta": 1.0})
+    assigned = ledger.register_buy_fill(
+        "sh600000", 100, 1000.0, {"alpha": 1, "beta": 1},
+        date(2026, 1, 5),
+    )
+    assert assigned == {"alpha": 50, "beta": 50}
+    assert ledger.sellable_quantity("sh600000") == 0
+
+    records = ledger.register_forced_cash_settlement(
+        "sh600000", 100, 900.0, date(2026, 1, 6),
+        total_cost_basis=1000.0,
+    )
+
+    assert ledger.snapshot() == []
+    assert ledger.cash_snapshot() == {
+        "alpha": pytest.approx(950.0),
+        "beta": pytest.approx(950.0),
+    }
+    assert sum(row["net_proceeds"] for row in records) == pytest.approx(900.0)
+    assert sum(row["cost_basis"] for row in records) == pytest.approx(1000.0)
+    assert sum(row["realized_pnl"] for row in records) == pytest.approx(-100.0)
