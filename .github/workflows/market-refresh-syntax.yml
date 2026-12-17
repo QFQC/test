@@ -1,0 +1,36 @@
+name: Market refresh syntax check
+
+on:
+  push:
+    branches:
+      - development
+    paths:
+      - "ashare/data/market_refresh_*.py"
+      - "ashare/data/collection_service.py"
+      - ".github/workflows/market-refresh-syntax.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout development source
+        uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Compile changed modules without importing the application
+        run: |
+          python -m py_compile \
+            ashare/data/market_refresh_events.py \
+            ashare/data/market_refresh_service.py \
+            ashare/data/market_refresh_cli.py \
+            ashare/data/collection_service.py
