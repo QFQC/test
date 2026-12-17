@@ -45,6 +45,9 @@ def test_risk_filter_marks_missing_fields_as_unchecked():
     assert result["checks"]["listing_status"] is False
     assert result["checks"]["risk_warning"] is False
     assert result["checks"]["trading_status"] is False
+    assert result["eligible"] is False
+    assert "缺少有效点时 ST/风险警示状态数据" in result["reasons"]
+    assert "缺少有效交易状态数据" in result["reasons"]
     assert result["checks"]["upper_limit"] is False
     assert result["checks"]["lower_limit"] is False
     assert result["checks"]["listing_age"] is False
