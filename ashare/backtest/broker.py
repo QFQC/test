@@ -208,6 +208,16 @@ class SimulatedBroker:
                     or fill.price <= 0 or fill.gross_amount <= 0
                     or min(fill.commission, fill.stamp_duty, fill.transfer_fee, fill.slippage) < -1e-8):
                 raise ValueError("Broker 快照成交价格/费用/方向无效")
+            expected_gross = fill.price * fill.quantity
+            if abs(fill.gross_amount - expected_gross) > max(0.02, expected_gross * 1e-9):
+                raise ValueError("Broker 快照成交金额与成交价格/数量不一致")
+            fees_total = fill.commission + fill.stamp_duty + fill.transfer_fee
+            expected_cash_change = (
+                -(fill.gross_amount + fees_total)
+                if fill.side == "buy" else fill.gross_amount - fees_total
+            )
+            if abs(fill.net_cash_change - expected_cash_change) > 0.02:
+                raise ValueError("Broker 快照成交净现金变动与成交金额/费用不一致")
             fills.append(fill)
             total = fill_totals.setdefault(fill.order_id, {"quantity": 0, "gross": 0.0, "commission": 0.0, "stamp": 0.0, "transfer": 0.0})
             total["quantity"] += fill.quantity
