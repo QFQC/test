@@ -195,3 +195,105 @@ def test_pending_sell_orders_expand_when_bonus_shares_become_tradable():
     ) == 1
     assert order.quantity == 170
     assert order.remaining_quantity == 150
+
+
+def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch):
+    from types import SimpleNamespace
+
+    import ashare.backtest.engine as engine
+    from ashare.backtest.models import BacktestConfig
+
+    dates = [
+        date(2025, 1, 1), date(2025, 1, 2), date(2025, 1, 3),
+        date(2025, 1, 6), date(2025, 1, 10),
+    ]
+    bars = pd.DataFrame([
+        {
+            "code": "sh600000",
+            "trade_date": pd.Timestamp(day),
+            "open": price, "high": price + 0.05, "low": price - 0.05,
+            "close": price, "volume": 100_000,
+            "upper_limit": None, "lower_limit": None,
+        }
+        for day, price in zip(dates, [10.0, 10.0, 6.67, 6.8, 6.8])
+    ])
+    actions = pd.DataFrame([{
+        "code": "sh600000",
+        "record_date": pd.Timestamp("2025-01-02"),
+        "cash_pay_date": pd.NaT,
+        "share_credit_date": pd.Timestamp("2025-01-10"),
+        "share_ex_date": pd.Timestamp("2025-01-03"),
+        "cash_per_share": 0.0,
+        "cash_tax_rate": 0.0,
+        "share_ratio": 0.5,
+        "rights_ratio": 0.0,
+        "rights_price": 0.0,
+        "rights_pay_date": pd.NaT,
+        "rights_credit_date": pd.NaT,
+        "rights_subscribe": False,
+        "split_ratio": 1.0,
+        "split_effective_date": pd.NaT,
+        "event_id": "bonus-2025-01",
+    }])
+
+    monkeypatch.setattr(engine, "load_backtest_data", lambda *args, **kwargs: bars.copy())
+    monkeypatch.setattr(engine, "load_calendar", lambda *args, **kwargs: dates)
+    monkeypatch.setattr(
+        engine, "load_stock_metadata",
+        lambda codes: {"sh600000": {"listing_date": "2020-01-01"}},
+    )
+    monkeypatch.setattr(engine, "load_security_status", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "load_corporate_actions", lambda *args, **kwargs: actions.copy())
+    monkeypatch.setattr(engine, "load_delisting_settlements", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "load_security_reorganizations", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "load_historical_price_limits", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "load_historical_limit_rules", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "load_industry_map", lambda *args, **kwargs: None)
+
+    def fake_strategy(name, context, *, params, apply_risk_filter):
+        if context.signal_date == dates[0]:
+            signals = [SimpleNamespace(
+                code="sh600000", action="buy", target_weight=0.1,
+                signal_date=dates[0], execute_date=dates[1], reason="test entry",
+            )]
+        else:
+            signals = []
+        return SimpleNamespace(signals=signals)
+
+    monkeypatch.setattr(engine, "run_strategy", fake_strategy)
+
+    config = BacktestConfig(
+        start_date=dates[0],
+        end_date=dates[-1],
+        strategy_name="test_strategy",
+        initial_cash=10_000.0,
+        signal_adjust_type="none",
+        execution_adjust_type="none",
+        allow_unverified_limit_fill=True,
+        min_listing_days=0,
+        commission_rate=0.0,
+        min_commission=0.0,
+        stamp_duty_rate=0.0,
+        transfer_fee_rate=0.0,
+        slippage_rate=0.0,
+        max_participation_rate=1.0,
+        max_position=1.0,
+        max_single_weight=0.1,
+        stop_loss_pct=None,
+        take_profit_pct=None,
+        trailing_stop_pct=None,
+        corporate_actions_path="mocked-actions.csv",
+    )
+
+    result = engine.run_backtest(config)
+    ex_day = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-03")
+    credit_day = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-10")
+
+    assert ex_day["quantity"] == 100
+    assert ex_day["pending_bonus_quantity"] == 50
+    assert ex_day["sellable_quantity"] == 100
+    assert ex_day["market_value"] == pytest.approx(100 * 6.67 + 50 * 6.67)
+
+    assert credit_day["quantity"] == 150
+    assert credit_day["pending_bonus_quantity"] == 0
+    assert credit_day["sellable_quantity"] == 150
