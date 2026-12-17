@@ -578,9 +578,26 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "Database migrations have not been initialized; missing tables: "
                 + ", ".join(missing)
             )
-        migration_count = connection.exec_driver_sql(
-            "SELECT COUNT(*) FROM schema_migrations"
-        ).scalar_one()
+        applied_versions = {
+            row[0]
+            for row in connection.exec_driver_sql(
+                "SELECT version FROM schema_migrations"
+            ).fetchall()
+        }
+        required_versions = {
+            "0001_stock_master",
+            "0002_market_data_base",
+            "0003_collect_task_items",
+            "0004_collect_task_lease",
+            "0005_collect_log_lookup",
+        }
+        missing_versions = sorted(required_versions - applied_versions)
+        if missing_versions:
+            raise RuntimeError(
+                "Database schema migrations are incomplete: "
+                + ", ".join(missing_versions)
+            )
+        migration_count = len(applied_versions)
         bootstrap_path = connection.exec_driver_sql(
             "SELECT backup_path FROM schema_migration_bootstrap WHERE id=1"
         ).scalar_one_or_none()
