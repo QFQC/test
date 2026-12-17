@@ -44,6 +44,11 @@ def test_reverse_proxy_enforces_tls_security_and_request_limits():
 
     for directive in (
         "ssl_protocols TLSv1.2 TLSv1.3",
+        "ssl_session_tickets off",
+        "client_body_timeout 10s",
+        "client_header_timeout 10s",
+        "proxy_set_header X-Forwarded-For $remote_addr",
+        "proxy_hide_header X-Powered-By",
         "Strict-Transport-Security",
         "X-Content-Type-Options",
         "X-Frame-Options",
