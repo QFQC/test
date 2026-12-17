@@ -253,9 +253,13 @@ def run_robustness_scenarios(
         if isinstance(candidates, (str, bytes, Mapping)) or not isinstance(candidates, Sequence) or not candidates:
             raise ValueError(f"参数 {name!r} 必须提供非空候选值序列")
         for value in candidates:
+            if isinstance(value, Decimal):
+                if not value.is_finite():
+                    raise ValueError(f"参数 {name!r} 包含 NaN/Inf")
+                raise ValueError(f"参数 {name!r} 的 Decimal 场景值不受支持，请使用 int/float")
             if isinstance(value, (dict, list, tuple, set, complex)):
                 raise ValueError(f"参数 {name!r} 的场景值必须是实数或其他标量")
-            if isinstance(value, (Real, Decimal)):
+            if isinstance(value, Real):
                 try:
                     finite = math.isfinite(float(value))
                 except (TypeError, ValueError, OverflowError) as exc:
