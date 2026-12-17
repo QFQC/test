@@ -1,5 +1,6 @@
 
 import threading
+from math import isfinite
 
 from sqlalchemy import update
 
@@ -94,10 +95,24 @@ class TaskLeaseHeartbeat:
         interval=HEARTBEAT_INTERVAL_SECONDS,
         max_failures=MAX_HEARTBEAT_FAILURES,
     ):
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, (int, float))
+            or not isfinite(interval)
+            or interval <= 0
+        ):
+            raise ValueError("心跳间隔必须是有限正数")
+        if (
+            isinstance(max_failures, bool)
+            or not isinstance(max_failures, int)
+            or max_failures <= 0
+        ):
+            raise ValueError("连续心跳失败次数必须是正整数")
+
         self.task_id = task_id
         self.worker_id = worker_id
         self.lease_version = lease_version
-        self.interval = interval
+        self.interval = float(interval)
         self.max_failures = max_failures
 
         self._stop_event = threading.Event()
@@ -180,10 +195,13 @@ class TaskLeaseHeartbeat:
     def __exit__(self, exc_type, exc_value, traceback):
         stopped = self.stop()
 
-        # 如果原本没有异常，但心跳线程未能退出，
-        # 则将其作为租约安全异常抛出。
-        if not stopped and exc_type is None:
+        # 如果原本已有异常，保留原始异常，不用租约异常覆盖根因。
+        if exc_type is not None:
+            return False
+
+        if not stopped:
             raise TaskLeaseLostError(self._error_message)
 
-        # 如果原本已有异常，保留原始异常，不用停止异常覆盖它。
+        # 关闭线程后再检查一次，捕获最后一次业务操作期间发生的租约丢失。
+        self.raise_if_lost()
         return False
