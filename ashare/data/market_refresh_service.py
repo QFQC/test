@@ -488,34 +488,38 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
 
     # Stage 4: read-only quality audit over the planned symbols and date range.
     start("data_quality")
-    codes = sorted({
-        code.replace(".", "")
-        for group in plan["groups"]
-        for code in group["codes"]
-    })
     quality_rows = []
-    if codes:
+    quality_scopes = [
+        (
+            [code.replace(".", "") for code in group["codes"]],
+            date.fromisoformat(group["start_date"]),
+            date.fromisoformat(group["end_date"]),
+        )
+        for group in plan["groups"] if group.get("codes")
+    ]
+    if quality_scopes:
         session = SessionLocal()
         try:
-            rows = session.query(DailyBar).filter(
-                DailyBar.code.in_(codes),
-                DailyBar.trade_date >= date.fromisoformat(plan["start_date"]),
-                DailyBar.trade_date <= date.fromisoformat(plan["end_date"]),
-                DailyBar.source == SOURCE,
-                DailyBar.adjust_type == "qfq",
-            ).order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id).all()
-            quality_rows = [{
-                "code": row.code,
-                "trade_date": row.trade_date,
-                "open": row.open,
-                "high": row.high,
-                "low": row.low,
-                "close": row.close,
-                "volume": row.volume,
-                "amount": row.amount,
-                "source": row.source,
-                "adjust_type": row.adjust_type,
-            } for row in rows]
+            for codes, quality_start, quality_end in quality_scopes:
+                rows = session.query(DailyBar).filter(
+                    DailyBar.code.in_(codes),
+                    DailyBar.trade_date >= quality_start,
+                    DailyBar.trade_date <= quality_end,
+                    DailyBar.source == SOURCE,
+                    DailyBar.adjust_type == "qfq",
+                ).order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id).all()
+                quality_rows.extend({
+                    "code": row.code,
+                    "trade_date": row.trade_date,
+                    "open": row.open,
+                    "high": row.high,
+                    "low": row.low,
+                    "close": row.close,
+                    "volume": row.volume,
+                    "amount": row.amount,
+                    "source": row.source,
+                    "adjust_type": row.adjust_type,
+                } for row in rows)
         finally:
             session.close()
     quality = check_daily_bars(pd.DataFrame(quality_rows), persist=False)
