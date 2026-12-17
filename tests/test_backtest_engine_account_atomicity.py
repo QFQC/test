@@ -232,3 +232,52 @@ def test_fill_updates_canonical_order_when_caller_passes_detached_identity():
     assert canonical_order.filled_quantity == 100
     assert detached_order is not canonical_order
     assert not hasattr(detached_order, "filled_quantity")
+
+
+def test_paired_account_and_risk_mutation_roll_back_together():
+    portfolio = SimpleNamespace(cash=100.0)
+    sleeves = SimpleNamespace(cash_by_strategy={"alpha": 100.0})
+    risk = SimpleNamespace(high_watermarks={"sh600000": 12.0})
+
+    def fail_risk_update(staged_risk, amount, staged_portfolio):
+        staged_risk.high_watermarks["sh600000"] = 6.0
+        raise ValueError("risk watermark overflow")
+
+    with pytest.raises(ValueError, match="risk watermark overflow"):
+        _publish_staged_account_state(
+            portfolio,
+            sleeves,
+            lambda staged: setattr(staged, "cash", 50.0) or 50.0,
+            lambda ledger, amount, staged: ledger.cash_by_strategy.__setitem__(
+                "alpha", 50.0
+            ),
+            risk_manager=risk,
+            risk_action=fail_risk_update,
+        )
+
+    assert portfolio.cash == 100.0
+    assert sleeves.cash_by_strategy == {"alpha": 100.0}
+    assert risk.high_watermarks == {"sh600000": 12.0}
+
+
+def test_paired_account_and_risk_mutation_publish_together():
+    portfolio = SimpleNamespace(cash=100.0)
+    sleeves = SimpleNamespace(cash_by_strategy={"alpha": 100.0})
+    risk = SimpleNamespace(high_watermarks={"sh600000": 12.0})
+
+    _publish_staged_account_state(
+        portfolio,
+        sleeves,
+        lambda staged: setattr(staged, "cash", 50.0) or 50.0,
+        lambda ledger, amount, staged: ledger.cash_by_strategy.__setitem__(
+            "alpha", 50.0
+        ),
+        risk_manager=risk,
+        risk_action=lambda staged_risk, amount, staged: (
+            staged_risk.high_watermarks.__setitem__("sh600000", 6.0)
+        ),
+    )
+
+    assert portfolio.cash == 50.0
+    assert sleeves.cash_by_strategy == {"alpha": 50.0}
+    assert risk.high_watermarks == {"sh600000": 6.0}
