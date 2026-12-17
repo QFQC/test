@@ -90,6 +90,8 @@ def _build_industry_map(industry_df):
 
     for row in industry_df.to_dict(orient="records"):
         code = normalize_stock_code(row["code"])
+        if code in result:
+            raise ValueError(f"行业数据存在重复股票代码：{code}")
 
         industry = row["industry"]
         classification = row["industryClassification"]
@@ -156,7 +158,7 @@ def _prepare_stock_records(basic_df, industry_df=None):
             raise ValueError(f"股票名称为空：{code}")
 
         status = row["status"]
-        if pd.isna(status) or int(status) not in (0, 1):
+        if pd.isna(status) or float(status) not in (0.0, 1.0):
             raise ValueError(
                 f"股票上市状态无效：{code}，{status!r}"
             )
