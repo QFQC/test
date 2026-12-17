@@ -59,7 +59,7 @@ Never restore while another process is connected to the database. Follow with in
 
 ## Security boundaries
 
-- The HTTP API is read-only. It does not expose brokerage credentials, order placement, or live trading.
+- The HTTP API provides read-only data queries and stateless factor/strategy research calculations. It does not write market data, expose brokerage credentials, place orders, or perform live trading.
 - All data endpoints require `X-API-Key`; health probes disclose only service/database readiness.
 - The container runs as an unprivileged user, drops Linux capabilities, and uses a read-only root filesystem.
 - Keep `.env`, database files, backups and task-registry data out of Git.
