@@ -1,5 +1,6 @@
 """Point-in-time security status and corporate-action CSV loaders."""
 from pathlib import Path
+import json
 import math
 import pandas as pd
 from .models import BacktestError
@@ -164,6 +165,70 @@ def load_corporate_actions(path, codes, start_date, end_date):
         raise BacktestError("公司行为 event_id 在自动生成后发生冲突，请为事件提供唯一 event_id")
     return frame.sort_values(["record_date", "code", "event_id"]).reset_index(drop=True)
 
+
+
+def validate_corporate_action_coverage(path, codes, start_date, end_date):
+    """Validate an explicit source attestation for strict corporate-action mode.
+
+    The adjacent manifest is named '<csv-path>.manifest.json'. It declares
+    complete coverage; this validates the declaration and scope, not the
+    upstream provider's factual accuracy.
+    """
+    if not path:
+        raise BacktestError("严格公司行为模式必须配置 corporate_actions_path")
+    source = Path(path).expanduser()
+    manifest_path = Path(str(source) + ".manifest.json")
+    if not manifest_path.is_file():
+        raise BacktestError(
+            f"严格公司行为模式缺少覆盖清单：{manifest_path}"
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise BacktestError(f"读取公司行为覆盖清单失败：{exc}") from exc
+    if not isinstance(manifest, dict):
+        raise BacktestError("公司行为覆盖清单必须是 JSON 对象")
+    if manifest.get("schema_version") != 1:
+        raise BacktestError("公司行为覆盖清单 schema_version 必须为 1")
+    if manifest.get("coverage_complete") is not True:
+        raise BacktestError("公司行为覆盖清单必须明确声明 coverage_complete=true")
+    provider = manifest.get("source")
+    if not isinstance(provider, str) or not provider.strip():
+        raise BacktestError("公司行为覆盖清单 source 必须是非空字符串")
+    try:
+        covered_start = date.fromisoformat(str(manifest["coverage_start"]))
+        covered_end = date.fromisoformat(str(manifest["coverage_end"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise BacktestError("公司行为覆盖清单 coverage_start/coverage_end 必须为 ISO 日期") from exc
+    if covered_start > covered_end:
+        raise BacktestError("公司行为覆盖清单 coverage_start 不能晚于 coverage_end")
+    if covered_start > start_date or covered_end < end_date:
+        raise BacktestError(
+            f"公司行为覆盖清单范围 {covered_start} 至 {covered_end} "
+            f"未覆盖回测区间 {start_date} 至 {end_date}"
+        )
+    covered_codes = manifest.get("covered_codes")
+    if not isinstance(covered_codes, list) or not covered_codes:
+        raise BacktestError("公司行为覆盖清单 covered_codes 必须是非空数组")
+    normalized_codes = {str(code).strip() for code in covered_codes}
+    if any(not code for code in normalized_codes):
+        raise BacktestError("公司行为覆盖清单 covered_codes 不得包含空代码")
+    requested_codes = {str(code).strip() for code in codes}
+    if "*" not in normalized_codes:
+        missing_codes = requested_codes - normalized_codes
+        if missing_codes:
+            raise BacktestError(
+                "公司行为覆盖清单未声明以下回测证券："
+                + ", ".join(sorted(missing_codes))
+            )
+    return {
+        "schema_version": 1,
+        "source": provider.strip(),
+        "coverage_start": covered_start.isoformat(),
+        "coverage_end": covered_end.isoformat(),
+        "coverage_complete": True,
+        "covered_codes": sorted(normalized_codes),
+    }
 
 def resolve_share_ex_date(event, calendar):
     """Use an explicit ex-date, or infer the next exchange session after record date."""
