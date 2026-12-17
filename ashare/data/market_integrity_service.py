@@ -232,14 +232,6 @@ def check_daily_bar_integrity(
             )
 
             actual_dates = set(date_counts)
-            missing_dates = (
-                sorted(set(expected_dates) - actual_dates)
-                if calendar_available else []
-            )
-            non_trading_dates = (
-                sorted(actual_dates - set(expected_dates))
-                if calendar_available else []
-            )
 
             latest_date = max(actual_dates) if actual_dates else None
             first_date = min(actual_dates) if actual_dates else None
