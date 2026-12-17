@@ -336,3 +336,34 @@ def test_scheduler_lock_file_is_owner_only_on_posix(monkeypatch, tmp_path):
         assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
     finally:
         scheduler._release_scheduler_lock(stream)
+
+
+
+def test_exported_backup_and_manifest_permissions_are_owner_only_on_posix(
+    monkeypatch, tmp_path
+):
+    import stat
+
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not enforced on Windows")
+
+    _, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup = backup_dir / "ashare_backup_20261217_020000_000005.db"
+    backup.write_bytes(b"verified sqlite backup")
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: backup
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    scheduler.run_database_backup_job()
+
+    exported = export_dir / backup.name
+    manifest = exported.with_name(exported.name + ".sha256")
+    assert stat.S_IMODE(exported.stat().st_mode) == 0o600
+    assert stat.S_IMODE(manifest.stat().st_mode) == 0o600
