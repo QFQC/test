@@ -370,11 +370,18 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.once == "market-refresh":
-        run_market_refresh_job()
-        return 0
-    if args.once == "backup":
-        run_database_backup_job()
+    if args.once in {"market-refresh", "backup"}:
+        # One-shot maintenance commands must share the same process lock as the
+        # long-running scheduler; otherwise an operator can accidentally launch
+        # a second refresh/backup while the scheduled instance is active.
+        lock_stream = _acquire_scheduler_lock()
+        try:
+            if args.once == "market-refresh":
+                run_market_refresh_job()
+            else:
+                run_database_backup_job()
+        finally:
+            _release_scheduler_lock(lock_stream)
         return 0
 
     if os.getenv("STOCK1_SCHEDULER_ENABLED", "false").strip().lower() not in {
