@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_MISSED
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from ashare.config import PROJECT_ROOT, get_config_value
 from ashare.database import assert_schema_migrated, now_shanghai_naive
@@ -309,6 +310,9 @@ def build_scheduler() -> BlockingScheduler:
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
     backup_hour = _bounded_int("STOCK1_BACKUP_HOUR", 2, 0, 23)
     backup_minute = _bounded_int("STOCK1_BACKUP_MINUTE", 30, 0, 59)
+    recovery_interval = _bounded_int(
+        "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
+    )
 
     scheduler = BlockingScheduler(timezone=TZ)
     scheduler.add_listener(_job_listener, EVENT_JOB_ERROR | EVENT_JOB_MISSED)
@@ -325,6 +329,16 @@ def build_scheduler() -> BlockingScheduler:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        recover_stale_market_refreshes,
+        IntervalTrigger(seconds=recovery_interval, timezone=TZ),
+        id="recover_stale_market_refreshes",
+        name="恢复中断的全市场刷新任务",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=recovery_interval,
         replace_existing=True,
     )
     scheduler.add_job(
