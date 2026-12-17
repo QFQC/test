@@ -559,6 +559,69 @@ class BaostockProvider:
 
         return df
 
+    def get_daily_market_snapshot(self, trade_date):
+        """Fetch a point-in-time all-market daily snapshot from Baostock."""
+        from datetime import date, datetime
+
+        query = getattr(self.bs, "query_daily_history_k_AStock", None)
+        if not callable(query):
+            raise RuntimeError(
+                "当前 Baostock SDK 不支持 query_daily_history_k_AStock；请升级 SDK。"
+            )
+        if isinstance(trade_date, datetime):
+            trade_date = trade_date.date()
+        elif isinstance(trade_date, str):
+            trade_date = datetime.strptime(trade_date.strip(), "%Y-%m-%d").date()
+        if not isinstance(trade_date, date):
+            raise ValueError("trade_date 必须是 date 或 YYYY-MM-DD")
+
+        result = query(date=trade_date.strftime("%Y-%m-%d"))
+        frame = self._query_dataframe(result, f"全市场估值快照 {trade_date}")
+        output_columns = [
+            "code", "trade_date", "open", "high", "low", "close",
+            "volume", "amount", "preclose", "turn", "tradestatus", "pct_chg",
+            "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
+            "source", "adjust_type",
+        ]
+        if frame.empty:
+            return pd.DataFrame(columns=output_columns)
+
+        required = {"date", "code", "open", "high", "low", "close", "volume", "amount"}
+        missing = sorted(required - set(frame.columns))
+        if missing:
+            raise ValueError(f"Baostock 全市场快照缺少字段：{missing}")
+
+        frame = frame.rename(columns={
+            "pctChg": "pct_chg",
+            "peTTM": "pe_ttm",
+            "pbMRQ": "pb_mrq",
+            "psTTM": "ps_ttm",
+            "pcfNcfTTM": "pcf_ncf_ttm",
+            "isST": "is_st",
+        })
+        frame["code"] = (
+            frame["code"].astype(str).str.lower().str.replace(".", "", regex=False)
+        )
+        frame["trade_date"] = pd.to_datetime(frame["date"], errors="raise").dt.date
+        numeric_columns = [
+            "open", "high", "low", "close", "volume", "amount", "preclose",
+            "turn", "tradestatus", "pct_chg", "pe_ttm", "pb_mrq",
+            "ps_ttm", "pcf_ncf_ttm", "is_st",
+        ]
+        for column in numeric_columns:
+            if column not in frame.columns:
+                frame[column] = None
+                continue
+            raw = frame[column]
+            parsed = pd.to_numeric(raw, errors="coerce")
+            invalid = raw.notna() & raw.astype(str).str.strip().ne("") & parsed.isna()
+            if invalid.any():
+                raise ValueError(f"Baostock 全市场快照字段 {column} 包含非数字内容")
+            frame[column] = parsed
+        frame["source"] = self.SOURCE
+        frame["adjust_type"] = "none"
+        return frame[output_columns].copy()
+
     def __enter__(self):
         """
         获取进程级 Baostock 会话锁。
