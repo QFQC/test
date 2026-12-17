@@ -184,9 +184,12 @@ class Portfolio:
     ) -> float:
         """Recognize a record-date dividend right as a non-cash asset."""
         key = str(event_id).strip()
+        security_code = str(code).strip()
         gross_rate, tax = float(cash_per_share), float(tax_rate)
         if not key or key in self.dividend_receivables:
             raise ValueError("现金分红应收事件编号不能为空且不得重复")
+        if not security_code or not hasattr(pay_date, "isoformat"):
+            raise ValueError("现金分红应收证券代码/派息日期无效")
         if (
             isinstance(eligible_quantity, bool) or not isinstance(eligible_quantity, int)
             or eligible_quantity < 0 or not isfinite(gross_rate) or gross_rate < 0
@@ -197,7 +200,7 @@ class Portfolio:
         if not isfinite(amount) or amount < 0:
             raise ValueError("现金分红应收金额无效")
         self.dividend_receivables[key] = {
-            "code": str(code), "amount": amount,
+            "code": security_code, "amount": amount,
             "pay_date": pay_date.isoformat(),
         }
         return amount
