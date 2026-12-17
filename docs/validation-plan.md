@@ -37,6 +37,7 @@
 5. **Research and backtesting**
    - Test factor registry, factor input validation, strategy signal generation, risk filters, and no-look-ahead restrictions.
    - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume.
+   - Verify corporate-action, delisting-settlement, and share-exchange event dates are valid exchange sessions; reject non-session dates rather than silently skipping events.
    - Test optimization registration, experiment association, and result integrity.
 
 6. **API and dashboard**
