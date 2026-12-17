@@ -119,7 +119,11 @@ class Portfolio:
         """Restore physical account state after validating all records."""
         from datetime import date
         from math import isfinite
-        if not isinstance(state, dict) or state.get("schema_version") != 1:
+        if (
+            not isinstance(state, dict)
+            or isinstance(state.get("schema_version"), bool)
+            or state.get("schema_version") != 1
+        ):
             raise ValueError("Portfolio 快照版本无效或不受支持")
         def snapshot_number(name, value, *, minimum=None):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -141,7 +145,10 @@ class Portfolio:
         for row in rows:
             if not isinstance(row, dict):
                 raise ValueError("Portfolio 持仓记录格式无效")
-            code = str(row.get("code", "")).strip()
+            raw_code = row.get("code")
+            if not isinstance(raw_code, str) or not raw_code.strip():
+                raise ValueError("Portfolio 快照证券代码必须是非空字符串")
+            code = raw_code.strip()
             qty, sellable = row.get("quantity"), row.get("sellable_quantity")
             pending_bonus = row.get("pending_bonus_quantity", 0)
             cost = snapshot_number("average_cost", row.get("average_cost"), minimum=0)
@@ -157,8 +164,22 @@ class Portfolio:
                     or stale_sessions < 0
                     or not isinstance(valuation_status, str) or not valuation_status.strip()):
                 raise ValueError("Portfolio 快照持仓数量/价格/成本无效")
-            buy_date = date.fromisoformat(row["buy_date"]) if row.get("buy_date") else None
-            price_date = date.fromisoformat(row["last_price_date"]) if row.get("last_price_date") else None
+            def snapshot_date(field_name):
+                raw_date = row.get(field_name)
+                if raw_date is None:
+                    return None
+                if not isinstance(raw_date, str):
+                    raise ValueError(f"Portfolio 快照日期字段无效：{field_name}")
+                try:
+                    parsed = date.fromisoformat(raw_date)
+                except ValueError as exc:
+                    raise ValueError(f"Portfolio 快照日期字段无效：{field_name}") from exc
+                if parsed.isoformat() != raw_date:
+                    raise ValueError(f"Portfolio 快照日期字段必须为 ISO 日期：{field_name}")
+                return parsed
+
+            buy_date = snapshot_date("buy_date")
+            price_date = snapshot_date("last_price_date")
             restored[code] = Position(
                 code=code, quantity=qty, sellable_quantity=sellable,
                 average_cost=cost, last_price=last, market_value=market_value,
@@ -174,14 +195,25 @@ class Portfolio:
             raise ValueError("Portfolio 股利应收账款快照格式无效")
         receivables = {}
         for event_id, row in raw_receivables.items():
-            key = str(event_id).strip()
-            if not key or not isinstance(row, dict):
+            if not isinstance(event_id, str) or not event_id.strip() or not isinstance(row, dict):
                 raise ValueError("Portfolio 股利应收账款事件编号/记录无效")
-            code = str(row.get("code", "")).strip()
+            key = event_id.strip()
+            if key in receivables:
+                raise ValueError("Portfolio 股利应收账款事件编号规范化后重复")
+            raw_code = row.get("code")
+            if not isinstance(raw_code, str) or not raw_code.strip():
+                raise ValueError("Portfolio 股利应收账款证券代码无效")
+            code = raw_code.strip()
             amount = snapshot_number("dividend_receivable.amount", row.get("amount", 0.0), minimum=0)
-            pay_date = date.fromisoformat(str(row.get("pay_date", "")))
-            if not code:
-                raise ValueError("Portfolio 股利应收账款证券/金额无效")
+            raw_pay_date = row.get("pay_date")
+            if not isinstance(raw_pay_date, str):
+                raise ValueError("Portfolio 股利应收账款派息日期必须是 ISO 日期字符串")
+            try:
+                pay_date = date.fromisoformat(raw_pay_date)
+            except ValueError as exc:
+                raise ValueError("Portfolio 股利应收账款派息日期无效") from exc
+            if pay_date.isoformat() != raw_pay_date:
+                raise ValueError("Portfolio 股利应收账款派息日期必须是 ISO 日期字符串")
             receivables[key] = {
                 "code": code, "amount": amount, "pay_date": pay_date.isoformat()
             }

@@ -75,3 +75,56 @@ def test_portfolio_restore_accepts_valid_snapshot():
     assert portfolio.cash == 5000.0
     assert portfolio.positions["sh.600000"].quantity == 100
     assert portfolio.dividend_receivables["event-1"]["amount"] == 12.5
+
+
+
+def test_portfolio_restore_rejects_boolean_schema_version_without_mutation():
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="版本"):
+        portfolio.restore_state(before | {"schema_version": True})
+    assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("code", [600000, None, " "])
+def test_portfolio_restore_rejects_non_string_security_identity(code):
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    state = before | {
+        "positions": [{
+            "code": code, "quantity": 100, "sellable_quantity": 0,
+            "average_cost": 10.0, "last_price": 10.0, "market_value": 1_000.0,
+            "pending_bonus_quantity": 0, "stale_sessions": 0,
+            "valuation_status": "fresh",
+        }]
+    }
+    with pytest.raises(ValueError, match="证券代码"):
+        portfolio.restore_state(state)
+    assert portfolio.export_state() == before
+
+
+def test_portfolio_restore_rejects_non_string_dividend_event_identity():
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    state = before | {
+        "dividend_receivables": {
+            1: {"code": "sh600000", "amount": 10.0, "pay_date": "2025-01-10"}
+        }
+    }
+    with pytest.raises(ValueError, match="事件编号"):
+        portfolio.restore_state(state)
+    assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("pay_date", ["20250110", "2025-1-10", 20250110])
+def test_portfolio_restore_requires_canonical_iso_dividend_pay_date(pay_date):
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    state = before | {
+        "dividend_receivables": {
+            "event-1": {"code": "sh600000", "amount": 10.0, "pay_date": pay_date}
+        }
+    }
+    with pytest.raises(ValueError, match="日期"):
+        portfolio.restore_state(state)
+    assert portfolio.export_state() == before
