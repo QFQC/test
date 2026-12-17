@@ -74,6 +74,7 @@ def load_corporate_actions(path, codes, start_date, end_date):
         "rights_price": 0.0,
         "rights_pay_date": None,
         "rights_credit_date": None,
+        "cash_ex_date": None,
         "rights_subscribe": True,
         "split_ratio": 1.0,
         "split_effective_date": None,
@@ -84,7 +85,7 @@ def load_corporate_actions(path, codes, start_date, end_date):
         if col not in frame.columns:
             frame[col] = default
     _normalize_codes(frame)
-    date_cols = ("record_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date")
+    date_cols = ("record_date", "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date")
     raw_date_values = {col: frame[col].copy() for col in date_cols}
     for col in date_cols:
         frame[col] = pd.to_datetime(frame[col], errors="coerce")
@@ -115,8 +116,13 @@ def load_corporate_actions(path, codes, start_date, end_date):
         raise BacktestError("share_ex_date 必须晚于 record_date")
     if (has_bonus_ex_date & (frame.share_credit_date < frame.share_ex_date)).any():
         raise BacktestError("share_credit_date 不得早于 share_ex_date")
+    has_cash_ex_date = (frame.cash_per_share > 0) & frame.cash_ex_date.notna()
+    if (has_cash_ex_date & (frame.cash_ex_date <= frame.record_date)).any():
+        raise BacktestError("cash_ex_date 必须晚于 record_date")
     if ((frame.cash_per_share > 0) & (frame.cash_pay_date <= frame.record_date)).any():
         raise BacktestError("cash_pay_date 必须晚于 record_date")
+    if (has_cash_ex_date & (frame.cash_pay_date <= frame.cash_ex_date)).any():
+        raise BacktestError("cash_pay_date 必须晚于 cash_ex_date")
     if ((frame.share_ratio > 0) & (frame.share_credit_date <= frame.record_date)).any():
         raise BacktestError("share_credit_date 必须晚于 record_date")
     has_rights = frame.rights_ratio > 0
@@ -152,7 +158,7 @@ def load_corporate_actions(path, codes, start_date, end_date):
         (frame.split_effective_date.notna() & (frame.split_effective_date.dt.date >= start_date))
     )
     frame = frame[relevant].copy()
-    duplicate_key = ["code", "record_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
+    duplicate_key = ["code", "record_date", "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
     if frame.duplicated(duplicate_key).any():
         raise BacktestError("公司行为文件存在重复事件")
     if frame.event_id.isna().any():
@@ -160,7 +166,7 @@ def load_corporate_actions(path, codes, start_date, end_date):
             lambda r: "|".join([
                 str(r.code), str(r.record_date.date()),
                 *(str(r[col].date()) if pd.notna(r[col]) else "" for col in (
-                    "cash_pay_date", "share_credit_date", "share_ex_date",
+                    "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date",
                     "rights_pay_date", "rights_credit_date", "split_effective_date",
                 )),
             ]), axis=1
@@ -245,6 +251,15 @@ def validate_corporate_action_coverage(path, codes, start_date, end_date):
         "csv_sha256": actual_sha256,
         "covered_codes": sorted(normalized_codes),
     }
+
+def resolve_cash_ex_date(event, calendar):
+    """Use an explicit cash ex-date, or the next exchange session after record date."""
+    explicit = getattr(event, "cash_ex_date", None)
+    if pd.notna(explicit):
+        return explicit.date()
+    record_date = event.record_date.date()
+    return next((day for day in calendar if day > record_date), None)
+
 
 def resolve_share_ex_date(event, calendar):
     """Use an explicit ex-date, or infer the next exchange session after record date."""
