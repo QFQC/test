@@ -100,6 +100,16 @@ def _execute_order_transactionally(
     staged_order = deepcopy(order)
     staged_broker.orders = list(broker.orders)
     staged_broker.orders[order_index] = staged_order
+    # Refresh virtual cash headroom for every execution attempt. Partial fills
+    # consume sleeve cash, so a persisted order must never reuse stale limits.
+    if (
+        staged_order.side == "buy"
+        and sleeve_ledger is not None
+        and hasattr(sleeve_ledger, "cash_by_strategy")
+    ):
+        staged_order._strategy_cash_available = dict(
+            sleeve_ledger.cash_by_strategy
+        )
     # Existing fills are immutable accounting records; only the staged list is appended.
     staged_broker.fills = list(broker.fills)
     fill = staged_broker.execute_order(staged_order, bar, trade_date)
@@ -143,7 +153,7 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 15
+ENGINE_SEMANTICS_VERSION = 16
 
 
 def _infer_board(code, metadata):
