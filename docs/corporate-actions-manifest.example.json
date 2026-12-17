@@ -4,6 +4,7 @@
   "coverage_start": "2010-01-01",
   "coverage_end": "2026-12-31",
   "coverage_complete": false,
+  "csv_sha256": "REPLACE_WITH_SHA256_OF_THE_EXACT_CSV_FILE",
   "covered_codes": [
     "*"
   ]
