@@ -13,6 +13,8 @@ concurrency:
 
 jobs:
   compile-and-test:
+    if: github.ref == 'refs/heads/development'
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Checkout development source
@@ -53,6 +55,8 @@ jobs:
         run: pytest -q tests
 
   windows-regression:
+    if: github.ref == 'refs/heads/development'
+    timeout-minutes: 60
     runs-on: windows-latest
     steps:
       - name: Checkout development source
@@ -76,6 +80,8 @@ jobs:
         run: pytest -q tests
 
   deployment-build:
+    if: github.ref == 'refs/heads/development'
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - name: Checkout development source
