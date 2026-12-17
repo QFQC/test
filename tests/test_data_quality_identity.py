@@ -106,15 +106,12 @@ def test_quality_rejects_malformed_trade_date_suffix_instead_of_truncating():
 def test_quality_accepts_complete_iso_date_and_timestamp_strings():
     frame = pd.DataFrame([
         {**_row(), "trade_date": "2026-12-16"},
-        {**_row(), "trade_date": "2026-12-16T15:00:00"},
+        {**_row(), "code": "sh600001", "trade_date": "2026-12-16T15:00:00"},
     ])
 
     result = check_daily_bars(frame, persist=False)
 
     assert result["total"] == 2
-    assert result["failed"] == 2
+    assert result["passed"] == 2
+    assert result["failed"] == 0
     assert all(item["trade_date"] == date(2026, 12, 16) for item in result["results"])
-    assert all(
-        "股票代码与交易日期存在重复记录" in item["issues"]
-        for item in result["results"]
-    )
