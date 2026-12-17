@@ -1014,6 +1014,9 @@ def build_strategy_equity_summary(daily_equity: Iterable[Mapping[str, Any]],
             "total_return": final / initial - 1.0 if initial > 0 else None,
             "max_drawdown": max_drawdown,
             "final_cash": float(rows[-1]["cash"]) if rows else initial,
+            "final_dividend_receivables": (
+                float(rows[-1].get("dividend_receivables", 0.0)) if rows else 0.0
+            ),
             "final_market_value": float(rows[-1]["market_value"]) if rows else 0.0,
         })
     return result
