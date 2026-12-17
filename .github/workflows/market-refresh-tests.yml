@@ -1,0 +1,39 @@
+name: Market refresh isolated regression tests
+
+on:
+  push:
+    branches:
+      - development
+    paths:
+      - "ashare/data/market_refresh_*.py"
+      - "ashare/data/collection_service.py"
+      - "ashare/data/task_lease.py"
+      - "tests/**"
+      - ".github/workflows/market-refresh-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout development source
+        uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest sqlalchemy pandas pyyaml baostock
+
+      - name: Run isolated regression suite
+        run: |
+          pytest -q tests
