@@ -498,7 +498,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "多策略卖出信号及组合风控卖出均按当前虚拟持仓比例分摊；冲突策略决定同一证券最终方向。"
         )
     if status_data is None:
-        warnings.append("未提供历史证券状态文件：历史 ST/停牌/退市状态不可验证；主板缺少历史 ST 状态时将无法推断涨跌停价并拒绝成交。")
+        warnings.append("未提供历史证券状态文件：退市事件/证券状态变更历史不可验证；回测优先使用日线快照中的历史 ST 与交易状态，缺失时按 unknown 阻止成交。")
     if corporate_actions is None:
         warnings.append("未提供公司行为文件：现金分红、送转股等未计入净值，遇到相关历史区间时回测收益可能失真。")
     if industry_data is None:
