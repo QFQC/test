@@ -175,13 +175,14 @@ def run_database_backup_job() -> dict:
                 raise RuntimeError("Backup export checksum does not match the verified local backup.")
             manifest = exported_backup.with_name(exported_backup.name + ".sha256")
             temporary_manifest = manifest.with_name(manifest.name + ".tmp")
-            with temporary_manifest.open("w", encoding="ascii", newline="\\n") as stream:
-                stream.write(f"{exported_sha256}  {exported_backup.name}\\n")
+            with temporary_manifest.open("w", encoding="ascii", newline="\n") as stream:
+                stream.write(f"{exported_sha256}  {exported_backup.name}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             temporary_manifest.replace(manifest)
         except Exception:
             exported_backup.unlink(missing_ok=True)
+            temporary_manifest.unlink(missing_ok=True)
             raise
 
     cutoff = time.time() - retention_days * 86400
