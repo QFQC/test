@@ -6,6 +6,7 @@ from ashare.backtest.models import BacktestError
 from ashare.backtest.engine import (
     _execute_order_transactionally,
     _publish_staged_account_state,
+    _assert_multi_strategy_cash_reconciliation,
 )
 
 
@@ -312,3 +313,28 @@ def test_transaction_refreshes_sleeve_cash_after_partial_buy_fill():
     assert sum(ledger.cash_by_strategy.values()) == pytest.approx(
         broker.portfolio.cash
     )
+
+
+
+def test_daily_sleeve_cash_reconciliation_rejects_negative_strategy_cash():
+    portfolio = SimpleNamespace(cash=100.0)
+    sleeves = SimpleNamespace(
+        cash_by_strategy={"alpha": -1.0, "beta": 101.0}
+    )
+
+    with pytest.raises(BacktestError, match="虚拟现金为负数"):
+        _assert_multi_strategy_cash_reconciliation(
+            portfolio, sleeves, "2026-01-06"
+        )
+
+
+def test_daily_sleeve_cash_reconciliation_rejects_non_finite_cash():
+    portfolio = SimpleNamespace(cash=100.0)
+    sleeves = SimpleNamespace(
+        cash_by_strategy={"alpha": float("nan"), "beta": 100.0}
+    )
+
+    with pytest.raises(BacktestError, match="非有限值"):
+        _assert_multi_strategy_cash_reconciliation(
+            portfolio, sleeves, "2026-01-06"
+        )
