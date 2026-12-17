@@ -7,8 +7,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from itertools import product
 import math
+from numbers import Real
 import statistics
 from typing import Any, Mapping, Sequence
 
@@ -42,10 +44,15 @@ def _normalize_space(parameter_space: Mapping[str, Sequence[Any]]) -> dict[str, 
         if not candidates:
             raise ValueError(f"参数 {key!r} 的候选值不能为空")
         for value in candidates:
-            if isinstance(value, float) and not math.isfinite(value):
-                raise ValueError(f"参数 {key!r} 包含 NaN/Inf")
-            if isinstance(value, (dict, list, set, tuple)):
-                raise ValueError(f"参数 {key!r} 的候选值必须是标量")
+            if isinstance(value, (dict, list, set, tuple, complex)):
+                raise ValueError(f"参数 {key!r} 的候选值必须是实数或其他标量")
+            if isinstance(value, (Real, Decimal)):
+                try:
+                    finite = math.isfinite(float(value))
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(f"参数 {key!r} 包含无效数值") from exc
+                if not finite:
+                    raise ValueError(f"参数 {key!r} 包含 NaN/Inf")
         normalized[key] = candidates
     return normalized
 
@@ -87,7 +94,7 @@ def _finite_metric(metrics: Mapping[str, Any], objective: str):
         return None
     try:
         value = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return value if math.isfinite(value) else None
 
