@@ -43,6 +43,7 @@
    - Reject every non-empty malformed corporate-action date field, including optional cash/share/rights/split dates, rather than coercing bad values into absent events.
    - Verify strict corporate-action mode requires a source coverage manifest, matching CSV SHA-256, complete date range, and all requested securities; record that provider completeness remains an external attestation.
    - Test optimization registration, experiment association, and result integrity.
+   - Test effective-dated industry membership, transition boundaries, overlap rejection, and explicit warnings for static mappings.
 
 6. **API and dashboard**
    - Test API-key startup guard and unauthorized requests.
