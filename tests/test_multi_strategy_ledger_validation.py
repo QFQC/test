@@ -550,3 +550,25 @@ def test_forced_cash_settlement_closes_t_plus_one_locked_sleeves_atomically():
     assert sum(row["net_proceeds"] for row in records) == pytest.approx(900.0)
     assert sum(row["cost_basis"] for row in records) == pytest.approx(1000.0)
     assert sum(row["realized_pnl"] for row in records) == pytest.approx(-100.0)
+
+
+
+@pytest.mark.parametrize("cash", [-0.01, -1000.0, float("-inf")])
+def test_restore_rejects_negative_strategy_cash_without_mutating_ledger(cash):
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {"cash_by_strategy": {"alpha": cash}}
+
+    with pytest.raises(BacktestError, match="现金不能为负数|数值字段无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+def test_restore_normalizes_tiny_negative_rounding_residue_to_zero():
+    ledger = _ledger()
+    state = ledger.export_state() | {"cash_by_strategy": {"alpha": -1e-9}}
+
+    ledger.restore_state(state)
+
+    assert ledger.cash_by_strategy["alpha"] == 0.0
