@@ -38,12 +38,11 @@ jobs:
             exit 1
           fi
 
-      - name: Reject newly added local databases and backup artifacts
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+      - name: Reject tracked local databases and backup artifacts
         run: |
-          added_files="$(git diff --diff-filter=A --name-only "${{ github.event.before }}" "${{ github.sha }}")"
-          if printf '%s\n' "$added_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
-            echo "New database, backup, bytecode, or patch artifacts are not allowed."
+          tracked_files="$(git ls-files)"
+          if printf '%s\n' "$tracked_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
+            echo "Tracked database, backup, bytecode, or patch artifacts are not allowed."
             exit 1
           fi
 
