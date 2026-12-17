@@ -1,4 +1,4 @@
-""""Command line interface for the A-share backtest service."""
+"""Command line interface for the A-share backtest service."""
 from __future__ import annotations
 import argparse
 import json
