@@ -512,3 +512,16 @@ def test_buy_fill_rejects_insufficient_strategy_cash_without_mutation():
         )
 
     assert ledger.export_state() == before
+
+
+
+def test_cash_income_reversal_cannot_overdraw_strategy_cash():
+    ledger = _ledger()
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="现金收入冲正资金不足"):
+        ledger.register_cash_income(
+            "sh600000", -1000.01, {"alpha": 100}, date(2025, 1, 3)
+        )
+
+    assert ledger.export_state() == before
