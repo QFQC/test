@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_production_image_uses_documented_non_root_uid():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    assert "groupadd --system --gid 10001 stock1" in dockerfile
-    assert "useradd --system --uid 10001 --gid 10001" in dockerfile
+    assert "groupadd --gid 10001 stock1" in dockerfile
+    assert "useradd --uid 10001 --gid 10001 --no-create-home" in dockerfile
     assert "USER stock1" in dockerfile
 
 
