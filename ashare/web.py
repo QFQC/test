@@ -136,6 +136,14 @@ async def request_logging_middleware(request: Request, call_next):
                     )
                     status_code = response.status_code
                     response.headers["X-Request-ID"] = request_id
+                    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+                    response.headers.setdefault("X-Frame-Options", "DENY")
+                    response.headers.setdefault("Referrer-Policy", "no-referrer")
+                    response.headers.setdefault(
+                        "Content-Security-Policy",
+                        "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                    )
+                    response.headers["Cache-Control"] = "no-store"
                     return response
                 if content_length < 0 or content_length > MAX_API_CONTENT_LENGTH:
                     response = JSONResponse(
@@ -144,6 +152,14 @@ async def request_logging_middleware(request: Request, call_next):
                     )
                     status_code = response.status_code
                     response.headers["X-Request-ID"] = request_id
+                    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+                    response.headers.setdefault("X-Frame-Options", "DENY")
+                    response.headers.setdefault("Referrer-Policy", "no-referrer")
+                    response.headers.setdefault(
+                        "Content-Security-Policy",
+                        "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                    )
+                    response.headers["Cache-Control"] = "no-store"
                     return response
 
             received_bytes = 0
