@@ -9,6 +9,7 @@ on:
       - "ashare/data/collection_service.py"
       - "ashare/data/task_lease.py"
       - "tests/**"
+      - "requirements*.txt"
       - ".github/workflows/market-refresh-tests.yml"
   workflow_dispatch:
 
