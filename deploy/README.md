@@ -60,6 +60,7 @@ Never restore while another process is connected to the database. Follow with in
 
 - The HTTP API provides read-only data queries and stateless factor/strategy research calculations. It does not write market data, expose brokerage credentials, place orders, or perform live trading.
 - All data endpoints require `X-API-Key`; the application refuses to start if the key is missing or shorter than 32 bytes.
+- API request bodies are capped at 256 KiB using both `Content-Length` prechecks and streamed-byte accounting, including chunked requests.
 - Production startup also requires all current versioned migrations and the registered bootstrap recovery point; the container does not create tables implicitly.
 - Health probes disclose only service/database readiness.
 - The container runs as an unprivileged user, drops Linux capabilities, and uses a read-only root filesystem.
