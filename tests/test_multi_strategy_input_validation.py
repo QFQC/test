@@ -46,3 +46,12 @@ def test_strategy_budget_respects_equity_and_cash_cap():
     )
     assert [item.budget for item in result] == pytest.approx([150.0, 450.0])
     assert sum(item.budget for item in result) == pytest.approx(600.0)
+
+
+def test_strategy_budget_normalizes_extreme_finite_weights_without_overflow():
+    result = allocate_strategy_budgets(
+        1000.0, 800.0,
+        [StrategySpec("a", weight=1e308), StrategySpec("b", weight=1e308)],
+    )
+    assert [item.budget for item in result] == pytest.approx([400.0, 400.0])
+    assert sum(item.weight for item in result) == pytest.approx(1.0)
