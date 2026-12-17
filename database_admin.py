@@ -92,7 +92,7 @@ def backup_database(
         with temporary.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         manifest_temporary.write_text(
-            f"{digest}  {destination.name}\\n", encoding="ascii"
+            f"{digest}  {destination.name}\n", encoding="ascii"
         )
         temporary.replace(destination)
         manifest_temporary.replace(manifest)
