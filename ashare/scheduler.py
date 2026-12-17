@@ -273,6 +273,10 @@ def _acquire_scheduler_lock():
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     stream = lock_path.open("a+b")
     try:
+        if os.name != "nt":
+            # Lock files can live beside private task/database state; keep
+            # their metadata owner-readable/writable only.
+            os.fchmod(stream.fileno(), 0o600)
         if os.name == "nt":
             import msvcrt
 
