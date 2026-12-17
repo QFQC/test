@@ -420,3 +420,25 @@ def test_share_exchange_honors_reported_target_total_and_allocates_aggregate_fra
     assert len(fractional_rows) == 1
     assert fractional_rows[0]["quantity"] == pytest.approx(1.0)
     assert fractional_rows[0]["net_proceeds"] == pytest.approx(100.0)
+
+
+
+def test_forced_cash_settlement_failure_preserves_original_sellable_quantities():
+    from datetime import date
+    from ashare.backtest.multi_strategy import StrategySleeveLedger
+
+    ledger = StrategySleeveLedger(1_000.0, {"alpha": 1.0})
+    ledger.register_buy_fill(
+        "sh600000", 100, 1_000.0, {"alpha": 1.0}, date(2026, 1, 5)
+    )
+    before_positions = ledger.snapshot()
+    before_cash = ledger.cash_snapshot()
+
+    with pytest.raises(Exception):
+        ledger.register_forced_cash_settlement(
+            "sh600000", 101, 1_000.0, date(2026, 1, 6),
+            total_cost_basis=1_000.0,
+        )
+
+    assert ledger.snapshot() == before_positions
+    assert ledger.cash_snapshot() == before_cash
