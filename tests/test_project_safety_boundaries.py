@@ -36,13 +36,12 @@ def test_backtest_loader_connection_rejects_writes(tmp_path, monkeypatch):
 
 def test_forbidden_eastmoney_history_endpoint_is_absent_from_runtime():
     root = Path(__file__).resolve().parents[1]
-    runtime_roots = (root / "ashare" / "data", root / "ashare" / "backtest")
+    runtime_root = root / "ashare"
     offenders = []
-    for folder in runtime_roots:
-        for path in folder.rglob("*.py"):
-            source = path.read_text(encoding="utf-8-sig")
-            if "stock_zh_a_hist_em" in source:
-                offenders.append(path.relative_to(root).as_posix())
+    for path in runtime_root.rglob("*.py"):
+        source = path.read_text(encoding="utf-8-sig")
+        if "stock_zh_a_hist_em" in source or "import akshare" in source:
+            offenders.append(path.relative_to(root).as_posix())
     assert offenders == []
 
 
