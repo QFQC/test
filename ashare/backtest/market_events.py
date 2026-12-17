@@ -1,0 +1,181 @@
+"""Point-in-time security status and corporate-action CSV loaders."""
+from pathlib import Path
+import math
+import pandas as pd
+from .models import BacktestError
+
+
+def _read_csv(path, label):
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise BacktestError(f"找不到{label}文件：{p}")
+    try:
+        return pd.read_csv(p, dtype={"code": "string"})
+    except Exception as exc:
+        raise BacktestError(f"读取{label}文件失败：{exc}") from exc
+
+
+def _normalize_codes(frame, field="code"):
+    frame[field] = frame[field].astype("string").str.strip()
+    if frame[field].isna().any() or frame[field].eq("").any():
+        raise BacktestError(f"{field} 存在空值")
+
+
+def load_security_status(path, codes, start_date, end_date):
+    if not path:
+        return None
+    frame = _read_csv(path, "历史证券状态")
+    required = {"code", "effective_from", "effective_to", "status", "is_st"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise BacktestError(f"历史证券状态文件缺少字段：{sorted(missing)}")
+    _normalize_codes(frame)
+    for col in ("effective_from", "effective_to"):
+        frame[col] = pd.to_datetime(frame[col], errors="coerce")
+        if frame[col].isna().any():
+            raise BacktestError(f"历史证券状态 {col} 存在无效日期")
+    frame["status"] = frame.status.astype("string").str.strip().str.lower()
+    if not frame.status.isin(["active", "suspended", "delisted"]).all():
+        raise BacktestError("历史证券状态 status 仅支持 active/suspended/delisted")
+    flags = frame.is_st.astype("string").str.strip().str.lower()
+    if not flags.isin(["true", "false", "1", "0", "yes", "no"]).all():
+        raise BacktestError("历史证券状态 is_st 必须为布尔值或 0/1")
+    frame["is_st"] = flags.isin(["true", "1", "yes"])
+    if (frame.effective_from > frame.effective_to).any():
+        raise BacktestError("历史证券状态 effective_from 不能晚于 effective_to")
+    frame = frame[frame.code.isin(codes)].copy()
+    frame = frame[(frame.effective_to.dt.date >= start_date) & (frame.effective_from.dt.date <= end_date)]
+    frame = frame.sort_values(["code", "effective_from", "effective_to"]).reset_index(drop=True)
+    for code, group in frame.groupby("code"):
+        previous_end = None
+        for row in group.itertuples():
+            start, end = row.effective_from.date(), row.effective_to.date()
+            if previous_end is not None and start <= previous_end:
+                raise BacktestError(f"历史证券状态区间重叠：{code}")
+            previous_end = end
+    return frame
+
+
+def load_corporate_actions(path, codes, start_date, end_date):
+    if not path:
+        return None
+    frame = _read_csv(path, "公司行为")
+    required = {"code", "record_date", "cash_pay_date", "share_credit_date", "cash_per_share", "share_ratio"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise BacktestError(f"公司行为文件缺少字段：{sorted(missing)}")
+    # V12 optional fields: withholding tax, rights issue, and split/consolidation.
+    optional_defaults = {
+        "cash_tax_rate": 0.0,
+        "rights_ratio": 0.0,
+        "rights_price": 0.0,
+        "rights_pay_date": None,
+        "rights_credit_date": None,
+        "rights_subscribe": True,
+        "split_ratio": 1.0,
+        "split_effective_date": None,
+        "event_id": None,
+    }
+    for col, default in optional_defaults.items():
+        if col not in frame.columns:
+            frame[col] = default
+    _normalize_codes(frame)
+    date_cols = ("record_date", "cash_pay_date", "share_credit_date", "rights_pay_date", "rights_credit_date", "split_effective_date")
+    for col in date_cols:
+        frame[col] = pd.to_datetime(frame[col], errors="coerce")
+    numeric_cols = ("cash_per_share", "share_ratio", "cash_tax_rate", "rights_ratio", "rights_price", "split_ratio")
+    for col in numeric_cols:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+        if frame[col].isna().any() or not frame[col].map(lambda x: math.isfinite(float(x))).all():
+            raise BacktestError(f"公司行为 {col} 必须是有限数值")
+    for col in ("cash_per_share", "share_ratio", "rights_ratio", "rights_price"):
+        if (frame[col] < 0).any():
+            raise BacktestError(f"公司行为 {col} 不能为负数")
+    if ((frame.cash_tax_rate < 0) | (frame.cash_tax_rate > 1)).any():
+        raise BacktestError("cash_tax_rate 必须在 [0, 1] 范围内")
+    if (frame.split_ratio <= 0).any():
+        raise BacktestError("split_ratio 必须大于零；1 表示无拆并股")
+    if frame.record_date.isna().any():
+        raise BacktestError("公司行为 record_date 不能为空且必须有效")
+    if ((frame.cash_per_share > 0) & frame.cash_pay_date.isna()).any():
+        raise BacktestError("现金分红大于零时必须提供 cash_pay_date")
+    if ((frame.share_ratio > 0) & frame.share_credit_date.isna()).any():
+        raise BacktestError("送转比例大于零时必须提供 share_credit_date")
+    if ((frame.cash_per_share > 0) & (frame.cash_pay_date <= frame.record_date)).any():
+        raise BacktestError("cash_pay_date 必须晚于 record_date")
+    if ((frame.share_ratio > 0) & (frame.share_credit_date <= frame.record_date)).any():
+        raise BacktestError("share_credit_date 必须晚于 record_date")
+    has_rights = frame.rights_ratio > 0
+    if (has_rights & ((frame.rights_price <= 0) | frame.rights_pay_date.isna() | frame.rights_credit_date.isna())).any():
+        raise BacktestError("配股必须提供正 rights_price、rights_pay_date 和 rights_credit_date")
+    if (has_rights & ((frame.rights_pay_date <= frame.record_date) | (frame.rights_credit_date < frame.rights_pay_date))).any():
+        raise BacktestError("配股缴款日必须晚于登记日，到账日不得早于缴款日")
+    has_split = frame.split_ratio != 1.0
+    if (has_split & frame.split_effective_date.isna()).any():
+        raise BacktestError("拆股/合股 split_ratio 不等于 1 时必须提供 split_effective_date")
+    if (has_split & (frame.split_effective_date <= frame.record_date)).any():
+        raise BacktestError("split_effective_date 必须晚于 record_date")
+    flags = frame.rights_subscribe.astype("string").str.strip().str.lower()
+    if not flags.isin(["true", "false", "1", "0", "yes", "no"]).all():
+        raise BacktestError("rights_subscribe 必须为布尔值或 0/1")
+    frame["rights_subscribe"] = flags.isin(["true", "1", "yes"])
+    if frame.event_id.notna().any():
+        ids = frame.event_id.dropna().astype(str).str.strip()
+        if ids.eq("").any() or ids.duplicated().any():
+            raise BacktestError("公司行为 event_id 不得为空或重复")
+    frame = frame[frame.code.isin(codes)].copy()
+    relevant_dates = ["record_date", "cash_pay_date", "share_credit_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
+    relevant = pd.Series(False, index=frame.index)
+    for col in relevant_dates:
+        relevant |= frame[col].notna() & (frame[col].dt.date >= start_date) & (frame[col].dt.date <= end_date)
+    # Keep pre-start record dates whose settlement/effective date falls in range.
+    relevant |= (frame.record_date.dt.date <= end_date) & (
+        (frame.cash_pay_date.notna() & (frame.cash_pay_date.dt.date >= start_date)) |
+        (frame.share_credit_date.notna() & (frame.share_credit_date.dt.date >= start_date)) |
+        (frame.rights_pay_date.notna() & (frame.rights_pay_date.dt.date >= start_date)) |
+        (frame.rights_credit_date.notna() & (frame.rights_credit_date.dt.date >= start_date)) |
+        (frame.split_effective_date.notna() & (frame.split_effective_date.dt.date >= start_date))
+    )
+    frame = frame[relevant].copy()
+    duplicate_key = ["code", "record_date", "cash_pay_date", "share_credit_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
+    if frame.duplicated(duplicate_key).any():
+        raise BacktestError("公司行为文件存在重复事件")
+    if frame.event_id.isna().any():
+        frame.loc[frame.event_id.isna(), "event_id"] = frame.loc[frame.event_id.isna()].apply(
+            lambda r: "|".join([str(r.code), str(r.record_date.date()), str(r.cash_pay_date.date()) if pd.notna(r.cash_pay_date) else "", str(r.share_credit_date.date()) if pd.notna(r.share_credit_date) else ""]), axis=1
+        )
+    return frame.sort_values(["record_date", "code", "event_id"]).reset_index(drop=True)
+
+
+def load_delisting_settlements(path, codes, start_date, end_date):
+    if not path:
+        return None
+    frame = _read_csv(path, "退市现金结算")
+    required = {"code", "settlement_date", "cash_per_share"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise BacktestError(f"退市现金结算文件缺少字段：{sorted(missing)}")
+    _normalize_codes(frame)
+    frame["settlement_date"] = pd.to_datetime(frame.settlement_date, errors="coerce")
+    frame["cash_per_share"] = pd.to_numeric(frame.cash_per_share, errors="coerce")
+    if frame.settlement_date.isna().any():
+        raise BacktestError("退市结算 settlement_date 存在无效日期")
+    if frame.cash_per_share.isna().any() or not frame.cash_per_share.map(lambda x: math.isfinite(float(x))).all():
+        raise BacktestError("退市结算 cash_per_share 必须是有限数值")
+    if (frame.cash_per_share < 0).any():
+        raise BacktestError("退市结算 cash_per_share 不能为负数")
+    frame = frame[frame.code.isin(codes)].copy()
+    frame = frame[(frame.settlement_date.dt.date >= start_date) & (frame.settlement_date.dt.date <= end_date)]
+    if frame.duplicated(["code", "settlement_date"]).any():
+        raise BacktestError("退市现金结算文件存在重复 code + settlement_date")
+    return frame.sort_values(["settlement_date", "code"]).reset_index(drop=True)
+
+
+def status_on_day(status_frame, code, day):
+    if status_frame is None:
+        return None
+    rows = status_frame[(status_frame.code == code) & (status_frame.effective_from.dt.date <= day) & (status_frame.effective_to.dt.date >= day)]
+    if rows.empty:
+        return None
+    row = rows.iloc[0]
+    return {"status": str(row.status), "is_st": bool(row.is_st)}

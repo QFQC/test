@@ -1,0 +1,162 @@
+﻿import pandas as pd
+
+
+DEFAULT_MIN_LISTING_DAYS = 60
+
+
+def _truthy(value):
+    if pd.isna(value):
+        return False
+
+    if isinstance(value, str):
+        return value.strip().lower() in (
+            "1", "true", "yes", "y", "是", "停牌"
+        )
+
+    return bool(value)
+
+
+def _number(value):
+    try:
+        result = float(value)
+        if pd.isna(result):
+            return None
+        return result
+    except (TypeError, ValueError):
+        return None
+
+
+def check_tradeability(
+    row,
+    min_listing_days=DEFAULT_MIN_LISTING_DAYS,
+    signal_date=None,
+):
+    """
+    检查单只股票是否满足基本交易条件。
+
+    可识别字段：
+        listing_status
+        is_st / risk_warning
+        tradestatus / is_trading / paused
+        close / high / low
+        upper_limit / lower_limit
+        listing_date
+
+    缺少字段不等于通过所有风险检查，会在 checks 中标记。
+    """
+    reasons = []
+    checks = {}
+
+    listing_status = row.get("listing_status")
+    if listing_status is not None:
+        checks["listing_status"] = True
+        if str(listing_status).lower() != "listed":
+            reasons.append("非正常上市状态")
+    else:
+        checks["listing_status"] = False
+
+    st_value = row.get("is_st", row.get("risk_warning"))
+    if st_value is not None:
+        checks["risk_warning"] = True
+        if _truthy(st_value):
+            reasons.append("风险警示股票")
+    else:
+        checks["risk_warning"] = False
+
+    if "tradestatus" in row.index:
+        checks["trading_status"] = True
+        if _number(row.get("tradestatus")) == 0:
+            reasons.append("停牌或非交易状态")
+    elif "paused" in row.index:
+        checks["trading_status"] = True
+        if _truthy(row.get("paused")):
+            reasons.append("停牌")
+    elif "is_trading" in row.index:
+        checks["trading_status"] = True
+        if not _truthy(row.get("is_trading")):
+            reasons.append("非交易状态")
+    else:
+        checks["trading_status"] = False
+
+    upper_limit = _number(row.get("upper_limit"))
+    lower_limit = _number(row.get("lower_limit"))
+    close = _number(row.get("close"))
+
+    if upper_limit is not None and close is not None:
+        checks["upper_limit"] = True
+        if close >= upper_limit:
+            reasons.append("收盘价触及涨停价")
+    else:
+        checks["upper_limit"] = False
+
+    if lower_limit is not None and close is not None:
+        checks["lower_limit"] = True
+        if close <= lower_limit:
+            reasons.append("收盘价触及跌停价")
+    else:
+        checks["lower_limit"] = False
+
+    listing_date = row.get("listing_date")
+
+    if listing_date is not None and signal_date is not None:
+        listing_date = pd.to_datetime(
+            listing_date, errors="coerce"
+        )
+        if pd.notna(listing_date):
+            checks["listing_age"] = True
+            days = (
+                pd.Timestamp(signal_date) - listing_date
+            ).days
+
+            if days < min_listing_days:
+                reasons.append("上市时间不足")
+        else:
+            checks["listing_age"] = False
+    else:
+        checks["listing_age"] = False
+
+    return {
+        "eligible": not reasons,
+        "reasons": reasons,
+        "checks": checks,
+    }
+
+
+def filter_tradeable_stocks(
+    data,
+    min_listing_days=DEFAULT_MIN_LISTING_DAYS,
+    signal_date=None,
+):
+    """批量过滤，并返回通过数据和被拒绝明细。"""
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data 必须是 DataFrame")
+
+    if data.empty:
+        return data.copy(), []
+
+    if "code" not in data.columns:
+        raise ValueError("行情数据缺少 code")
+
+    if min_listing_days < 0:
+        raise ValueError("min_listing_days 不能小于 0")
+
+    accepted_indices = []
+    rejected = []
+
+    for index, row in data.iterrows():
+        result = check_tradeability(
+            row,
+            min_listing_days=min_listing_days,
+            signal_date=signal_date,
+        )
+
+        if result["eligible"]:
+            accepted_indices.append(index)
+        else:
+            rejected.append({
+                "code": row["code"],
+                "reasons": result["reasons"],
+                "checks": result["checks"],
+            })
+
+    return data.loc[accepted_indices].copy(), rejected

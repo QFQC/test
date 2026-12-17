@@ -1,0 +1,26 @@
+def target_quantities(signals, equity, prices, cash, max_position=0.95,
+                      max_single_weight=0.10, lot_size=100):
+    """根据目标权重或等权目标生成买入股数，按 A 股整手向下取整。"""
+    buys = [s for s in signals if s.action == "buy"]
+    if not buys:
+        return {}
+    equal = min(max_single_weight, max_position / len(buys))
+    weights = {}
+    for signal in buys:
+        weight = signal.target_weight if signal.target_weight is not None else equal
+        weights[signal.code] = min(float(weight), max_single_weight)
+    total = sum(weights.values())
+    if total > max_position:
+        weights = {k: v * max_position / total for k, v in weights.items()}
+    result = {}
+    remaining_cash = cash
+    for code, weight in sorted(weights.items()):
+        price = prices.get(code)
+        if price is None or price <= 0:
+            continue
+        budget = min(equity * weight, remaining_cash)
+        qty = int(budget / price) // lot_size * lot_size
+        if qty > 0:
+            result[code] = qty
+            remaining_cash -= qty * price
+    return result

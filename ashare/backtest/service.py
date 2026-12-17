@@ -1,0 +1,153 @@
+"""Application services for managed single- and multi-strategy backtests."""
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+from typing import Any
+
+from .config_loader import load_backtest_config
+from .engine import run_backtest, run_multi_strategy_backtest
+from .models import BacktestConfig, BacktestError
+from .report import export_result_bundle
+from .run_registry import BacktestRunRegistry, summarize_result
+
+
+def _resolve_config(config, config_path, overrides):
+    if (config is None) == (config_path is None):
+        raise ValueError("config 与 config_path 必须且只能提供一个")
+    if config_path is not None:
+        config = load_backtest_config(config_path, overrides=overrides)
+    elif overrides:
+        raise ValueError("直接传入 BacktestConfig 时不接受 overrides")
+    if not isinstance(config, BacktestConfig):
+        raise TypeError("config 必须是 BacktestConfig")
+    return config
+
+
+def _checkpoint_run_id(path):
+    try:
+        payload = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+        value = payload.get("run_id") if isinstance(payload, dict) else None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BacktestError(f"无法读取续跑检查点任务标识：{path}") from exc
+    if not isinstance(value, str) or not value.strip():
+        raise BacktestError("续跑检查点缺少有效 run_id")
+    return value
+
+
+def _run_managed(config, runner, *, config_path=None, output_dir=None,
+                 checkpoint_path=None, resume_from=None, checkpoint_every=1,
+                 run_id=None, task_store_dir=None, experiment_id=None,
+                 tags=None, notes="", runner_kwargs=None, task_config=None):
+    registry = BacktestRunRegistry(task_store_dir) if task_store_dir is not None else None
+    resolved_run_id = run_id
+    if resume_from is not None:
+        checkpoint_id = _checkpoint_run_id(resume_from)
+        if resolved_run_id is not None and resolved_run_id != checkpoint_id:
+            raise BacktestError("指定 run_id 与检查点 run_id 不一致")
+        resolved_run_id = checkpoint_id
+    elif registry is not None and resolved_run_id is None:
+        resolved_run_id = uuid.uuid4().hex
+
+    if registry is not None:
+        if resume_from is not None:
+            record = registry.get_run(resolved_run_id)
+            if experiment_id and record.get("experiment_id") != experiment_id:
+                raise BacktestError("续跑任务所属实验与指定 experiment_id 不一致")
+            saved_fp = record.get("config_fingerprint")
+            from .run_registry import config_snapshot
+            if saved_fp != config_snapshot(task_config if task_config is not None else config)["sha256"]:
+                raise BacktestError("续跑配置与任务注册记录不一致")
+            record = registry.start_resume(resolved_run_id, checkpoint_path=resume_from)
+        else:
+            record = registry.create_run(
+                run_id=resolved_run_id, config=(task_config if task_config is not None else config), config_path=config_path,
+                experiment_id=experiment_id, tags=tags, notes=notes,
+                checkpoint_path=checkpoint_path, output_dir=output_dir,
+            )
+
+    try:
+        result = runner(
+            config, checkpoint_path=checkpoint_path, resume_from=resume_from,
+            checkpoint_every=checkpoint_every, run_id=resolved_run_id,
+            **(runner_kwargs or {}),
+        )
+        if output_dir is not None:
+            export_result_bundle(result, output_dir)
+            result.metadata["report_directory"] = str(Path(output_dir).expanduser().resolve())
+        if registry is not None:
+            result.metadata["task_store_directory"] = str(registry.root)
+            result.metadata["experiment_id"] = experiment_id or record.get("experiment_id")
+            result.metadata["run_id"] = resolved_run_id
+            registry.update_run(
+                resolved_run_id, status="completed", result=summarize_result(result),
+                output_dir=output_dir,
+            )
+        return result
+    except Exception as exc:
+        if registry is not None:
+            try:
+                registry.update_run(resolved_run_id, status="failed",
+                                    error=f"{type(exc).__name__}: {exc}")
+            except Exception:
+                # Preserve the original backtest exception; registry failure is
+                # recoverable from the last atomic task record.
+                pass
+        raise
+
+
+def run_backtest_service(config: BacktestConfig | None = None, *, config_path: str | Path | None = None,
+                         overrides: dict[str, Any] | None = None, output_dir: str | Path | None = None,
+                         checkpoint_path: str | Path | None = None,
+                         resume_from: str | Path | None = None,
+                         checkpoint_every: int = 1, run_id: str | None = None,
+                         task_store_dir: str | Path | None = None,
+                         experiment_id: str | None = None, tags=None, notes: str = ""):
+    """Validate, run, and optionally register/export a single-strategy backtest."""
+    config = _resolve_config(config, config_path, overrides)
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+    if not strategy_registry.contains(config.strategy_name):
+        raise BacktestError(f"未知策略：{config.strategy_name!r}")
+    return _run_managed(
+        config, run_backtest, config_path=config_path, output_dir=output_dir,
+        checkpoint_path=checkpoint_path, resume_from=resume_from,
+        checkpoint_every=checkpoint_every, run_id=run_id,
+        task_store_dir=task_store_dir, experiment_id=experiment_id,
+        tags=tags, notes=notes,
+    )
+
+
+def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_config, *,
+                                         output_dir=None, checkpoint_path=None,
+                                         resume_from=None, checkpoint_every=1,
+                                         run_id=None, task_store_dir=None,
+                                         experiment_id=None, tags=None, notes=""):
+    """Managed service entry point for a shared-account multi-strategy run."""
+    if not isinstance(config, BacktestConfig):
+        raise TypeError("config 必须是 BacktestConfig")
+    from .multi_strategy import MultiStrategyConfig
+    if not isinstance(multi_strategy_config, MultiStrategyConfig):
+        raise TypeError("multi_strategy_config 必须是 MultiStrategyConfig")
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+    unknown = [spec.name for spec in multi_strategy_config.strategies
+               if not strategy_registry.contains(spec.name)]
+    if unknown:
+        raise BacktestError(f"未知策略：{unknown}")
+    return _run_managed(
+        config, run_multi_strategy_backtest, output_dir=output_dir,
+        checkpoint_path=checkpoint_path, resume_from=resume_from,
+        checkpoint_every=checkpoint_every, run_id=run_id,
+        task_store_dir=task_store_dir, experiment_id=experiment_id,
+        tags=tags, notes=notes,
+        runner_kwargs={"multi_strategy_config": multi_strategy_config},
+        task_config={"backtest": config, "multi_strategy": {
+            "allocation_mode": multi_strategy_config.allocation_mode,
+            "conflict_policy": multi_strategy_config.conflict_policy,
+            "strategies": [{"name": spec.name, "weight": spec.weight,
+                            "params": spec.params, "stock_pool": spec.stock_pool}
+                           for spec in multi_strategy_config.strategies],
+        }},
+    )

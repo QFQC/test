@@ -1,0 +1,295 @@
+import json
+import math
+from datetime import date, datetime
+
+import pandas as pd
+from sqlalchemy import select
+
+from ashare.database import (
+    DataQuality,
+    get_session,
+    now_shanghai_naive,
+)
+
+
+REQUIRED_COLUMNS = {
+    "code",
+    "trade_date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+    "source",
+    "adjust_type",
+}
+
+PRICE_COLUMNS = ("open", "high", "low", "close")
+NUMERIC_COLUMNS = (
+    "open", "high", "low", "close", "volume", "amount"
+)
+
+
+def _parse_trade_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value).strip()[:10])
+
+
+def _finite_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+
+    if not math.isfinite(number):
+        return None
+
+    return number
+
+
+def _check_one_row(row, duplicate=False):
+    issues = []
+
+    code = str(row.get("code", "")).strip()
+    source = str(row.get("source", "")).strip()
+    adjust_type = str(row.get("adjust_type", "")).strip()
+
+    if not code:
+        issues.append("股票代码为空")
+    if not source:
+        issues.append("数据源为空")
+    if not adjust_type:
+        issues.append("复权类型为空")
+
+    values = {}
+    for column in NUMERIC_COLUMNS:
+        value = _finite_number(row.get(column))
+        values[column] = value
+        if value is None:
+            issues.append(f"{column} 缺失或不是有效有限数值")
+
+    if all(values.get(column) is not None for column in PRICE_COLUMNS):
+        open_price = values["open"]
+        high = values["high"]
+        low = values["low"]
+        close = values["close"]
+
+        if min(open_price, high, low, close) <= 0:
+            issues.append("OHLC 价格必须大于 0")
+
+        if high < max(open_price, low, close):
+            issues.append("最高价低于开盘价、最低价或收盘价")
+        if low > min(open_price, high, close):
+            issues.append("最低价高于开盘价、最高价或收盘价")
+
+    for column in ("volume", "amount"):
+        value = values.get(column)
+        if value is not None and value < 0:
+            issues.append(f"{column} 不能为负数")
+
+    if duplicate:
+        issues.append("股票代码与交易日期存在重复记录")
+
+    return {
+        "quality_status": "failed" if issues else "passed",
+        "issues": issues,
+        "values": values,
+    }
+
+
+def check_daily_bars(
+    data,
+    persist=True,
+    session=None,
+):
+    """
+    检查日线行情数据。
+
+    检查项目：
+    - 必需字段
+    - 空值和无穷值
+    - 重复股票/日期
+    - OHLC 价格关系
+    - 价格正数约束
+    - 成交量、成交额非负
+
+    不修改 daily_bars 原始行情数据。
+    """
+
+    if data is None:
+        raise ValueError("行情数据不能为 None")
+
+    if not isinstance(data, pd.DataFrame):
+        data = pd.DataFrame(data)
+
+    if data.empty:
+        return {
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "results": [],
+        }
+
+    missing = REQUIRED_COLUMNS - set(data.columns)
+    if missing:
+        raise ValueError(
+            f"行情数据缺少必需字段：{sorted(missing)}"
+        )
+
+    frame = data.copy()
+
+    date_keys = []
+    for value in frame["trade_date"]:
+        try:
+            date_keys.append(
+                _parse_trade_date(value)
+                if pd.notna(value) else None
+            )
+        except (TypeError, ValueError):
+            date_keys.append(None)
+
+    duplicate_keys = set()
+    seen_keys = set()
+
+    for code, trade_date in zip(frame["code"], date_keys):
+        if trade_date is None:
+            continue
+
+        key = (str(code).strip(), trade_date)
+        if key in seen_keys:
+            duplicate_keys.add(key)
+        seen_keys.add(key)
+
+    results = []
+    for position, (index, row) in enumerate(frame.iterrows()):
+        item = row.to_dict()
+        trade_date = date_keys[position]
+
+        if trade_date is None:
+            results.append({
+                "index": index,
+                "code": str(row.get("code", "")),
+                "trade_date": None,
+                "quality_status": "failed",
+                "issues": ["交易日期格式无效"],
+                "persisted": False,
+            })
+            continue
+
+        duplicate_key = (
+            str(row.get("code", "")).strip(),
+            trade_date,
+        )
+
+        check = _check_one_row(
+            item,
+            duplicate=duplicate_key in duplicate_keys,
+        )
+
+        result = {
+            "index": index,
+            "code": str(row["code"]).strip(),
+            "trade_date": trade_date,
+            "source": str(row["source"]).strip(),
+            "adjust_type": str(row["adjust_type"]).strip(),
+            "quality_status": check["quality_status"],
+            "issues": check["issues"],
+            "persisted": False,
+        }
+        results.append(result)
+
+    if persist:
+        own_session = session is None
+        if own_session:
+            session = get_session()
+
+        try:
+            def save_results():
+                checked_at = now_shanghai_naive()
+
+                for result in results:
+                    if result["trade_date"] is None:
+                        continue
+                    if not result["code"] or not result["source"]:
+                        continue
+                    if not result["adjust_type"]:
+                        continue
+
+                    key = {
+                        "code": result["code"],
+                        "trade_date": result["trade_date"],
+                        "source": result["source"],
+                        "adjust_type": result["adjust_type"],
+                    }
+
+                    existing = session.scalar(
+                        select(DataQuality).where(
+                            DataQuality.code == key["code"],
+                            DataQuality.trade_date == key["trade_date"],
+                            DataQuality.source == key["source"],
+                            DataQuality.adjust_type == key["adjust_type"],
+                        ).limit(1)
+                    )
+
+                    checks = {
+                        "required_fields": True,
+                        "numeric_fields": True,
+                        "ohlc_relationship": True,
+                        "non_negative_volume_amount": True,
+                    }
+
+                    if result["issues"]:
+                        for issue in result["issues"]:
+                            if "缺失" in issue or "不是有效" in issue:
+                                checks["numeric_fields"] = False
+                            elif "OHLC" in issue or "价格" in issue:
+                                checks["ohlc_relationship"] = False
+                            elif "成交量" in issue or "成交额" in issue:
+                                checks["non_negative_volume_amount"] = False
+                            else:
+                                checks["required_fields"] = False
+
+                    values = {
+                        **key,
+                        "quality_status": result["quality_status"],
+                        "checks_json": json.dumps(
+                            checks, ensure_ascii=False
+                        ),
+                        "issues_json": json.dumps(
+                            result["issues"], ensure_ascii=False
+                        ),
+                        "checked_at": checked_at,
+                    }
+
+                    if existing is None:
+                        session.add(DataQuality(**values))
+                    else:
+                        for field, value in values.items():
+                            setattr(existing, field, value)
+
+                    result["persisted"] = True
+
+            if own_session:
+                with session.begin():
+                    save_results()
+            else:
+                save_results()
+        finally:
+            if own_session:
+                session.close()
+
+    passed = sum(
+        result["quality_status"] == "passed"
+        for result in results
+    )
+
+    return {
+        "total": len(results),
+        "passed": passed,
+        "failed": len(results) - passed,
+        "results": results,
+    }

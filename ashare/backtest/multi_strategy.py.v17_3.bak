@@ -1,0 +1,808 @@
+"""Multi-strategy portfolio primitives for a shared A-share account.
+
+This module is deliberately independent of database access and market-data loading.
+It provides validated strategy specifications, deterministic signal conflict
+resolution, shared-capital budgeting, and virtual strategy-sleeve attribution.
+The existing single-strategy run_backtest engine is not replaced by this module.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from math import isfinite
+from typing import Any, Iterable, Mapping
+
+from .models import BacktestError
+
+
+@dataclass(frozen=True)
+class StrategySpec:
+    name: str
+    weight: float = 1.0
+    params: Mapping[str, Any] = field(default_factory=dict)
+    stock_pool: tuple[str, ...] | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("策略名称不能为空")
+        if isinstance(self.weight, bool):
+            raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数")
+        try:
+            weight = float(self.weight)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数") from exc
+        if not isfinite(weight) or weight <= 0:
+            raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数")
+        object.__setattr__(self, "weight", weight)
+        if not isinstance(self.params, Mapping):
+            raise TypeError(f"策略 {self.name} 的 params 必须是映射")
+        if self.stock_pool is not None:
+            pool = tuple(str(code).strip() for code in self.stock_pool)
+            if not pool or any(not code for code in pool) or len(set(pool)) != len(pool):
+                raise ValueError(f"策略 {self.name} 的 stock_pool 必须非空且不能重复/含空值")
+            object.__setattr__(self, "stock_pool", pool)
+
+
+@dataclass(frozen=True)
+class MergedSignal:
+    code: str
+    action: str
+    signal_date: date
+    execute_date: date
+    target_weight: float | None
+    reason: str
+    contributors: tuple[str, ...]
+    strategy_allocations: Mapping[str, float]
+
+
+@dataclass(frozen=True)
+class StrategyBudget:
+    strategy_name: str
+    weight: float
+    budget: float
+
+
+@dataclass
+class _SleevePosition:
+    quantity: int = 0
+    sellable_quantity: int = 0
+    cost_basis: float = 0.0
+
+
+class MultiStrategyConfig:
+    """Validated multi-strategy configuration independent of BacktestConfig."""
+    def __init__(self, strategies: Iterable[StrategySpec], *,
+                 conflict_policy: str = "sell_wins",
+                 allocation_mode: str = "fixed_weight"):
+        specs = tuple(strategies)
+        if len(specs) < 2:
+            raise ValueError("多策略组合至少需要两个策略")
+        if any(not isinstance(item, StrategySpec) for item in specs):
+            raise TypeError("strategies 中的元素必须是 StrategySpec")
+        names = [item.name for item in specs]
+        if len(set(names)) != len(names):
+            raise ValueError("多策略名称不能重复")
+        if conflict_policy not in ("sell_wins", "buy_wins", "weighted_vote"):
+            raise ValueError("conflict_policy 仅支持 sell_wins/buy_wins/weighted_vote")
+        if allocation_mode not in ("fixed_weight", "equal_weight"):
+            raise ValueError("allocation_mode 仅支持 fixed_weight/equal_weight")
+        self.strategies = specs
+        self.conflict_policy = conflict_policy
+        self.allocation_mode = allocation_mode
+
+
+def allocate_strategy_budgets(total_equity: float, available_cash: float,
+                              strategies: Iterable[StrategySpec], *,
+                              allocation_mode: str = "fixed_weight") -> list[StrategyBudget]:
+    """Allocate a single shared cash budget into virtual strategy sleeves.
+
+    The returned budgets are accounting limits, not cash accounts. Their sum
+    never exceeds available_cash or total_equity.
+    """
+    equity, cash = float(total_equity), float(available_cash)
+    if not isfinite(equity) or equity < 0 or not isfinite(cash) or cash < 0:
+        raise ValueError("total_equity 和 available_cash 必须是有限非负数")
+    if allocation_mode not in ("fixed_weight", "equal_weight"):
+        raise ValueError("allocation_mode 仅支持 fixed_weight/equal_weight")
+    specs = tuple(strategies)
+    if not specs or any(not isinstance(x, StrategySpec) for x in specs):
+        raise ValueError("strategies 必须包含至少一个 StrategySpec")
+    weights = ([1.0] * len(specs) if allocation_mode == "equal_weight"
+               else [float(x.weight) for x in specs])
+    weight_sum = sum(weights)
+    investable = min(equity, cash)
+    return [StrategyBudget(x.name, w / weight_sum, investable * w / weight_sum)
+            for x, w in zip(specs, weights)]
+
+
+def resolve_signal_conflicts(signals_by_strategy: Mapping[str, Iterable[Any]],
+                             strategies: Iterable[StrategySpec], *,
+                             conflict_policy: str = "sell_wins") -> list[MergedSignal]:
+    """Merge same-code signals deterministically before shared-account orders.
+
+    Signal objects must expose code/action/signal_date/execute_date and may expose
+    target_weight/reason. Duplicate code+strategy signals are rejected to avoid
+    silently double-counting one strategy's vote.
+    """
+    if conflict_policy not in ("sell_wins", "buy_wins", "weighted_vote"):
+        raise ValueError("不支持的信号冲突策略")
+    specs = tuple(strategies)
+    by_name = {x.name: x for x in specs}
+    unknown = set(signals_by_strategy) - set(by_name)
+    if unknown:
+        raise BacktestError(f"信号包含未配置策略：{sorted(unknown)}")
+    grouped: dict[str, list[tuple[str, Any, float]]] = {}
+    seen = set()
+    for name, signals in signals_by_strategy.items():
+        spec = by_name[name]
+        for signal in signals:
+            code = str(signal.code).strip()
+            action = str(signal.action).lower()
+            if not code or action not in ("buy", "sell"):
+                raise BacktestError(f"策略 {name} 返回了无效信号")
+            key = (name, code)
+            if key in seen:
+                raise BacktestError(f"策略 {name} 对 {code} 返回重复信号")
+            seen.add(key)
+            grouped.setdefault(code, []).append((name, signal, float(spec.weight)))
+
+    merged = []
+    for code in sorted(grouped):
+        entries = grouped[code]
+        dates = {(x.signal_date, x.execute_date) for _, x, _ in entries}
+        if len(dates) != 1:
+            raise BacktestError(f"股票 {code} 的策略信号日期不一致")
+        actions = {str(x.action).lower() for _, x, _ in entries}
+        if len(actions) == 1:
+            action = next(iter(actions))
+            selected = entries
+        elif conflict_policy == "sell_wins":
+            action = "sell"
+            selected = [x for x in entries if str(x[1].action).lower() == action]
+        elif conflict_policy == "buy_wins":
+            action = "buy"
+            selected = [x for x in entries if str(x[1].action).lower() == action]
+        else:
+            votes = {a: sum(w for _, sig, w in entries if str(sig.action).lower() == a)
+                     for a in ("buy", "sell")}
+            if votes["buy"] == votes["sell"]:
+                continue
+            action = "buy" if votes["buy"] > votes["sell"] else "sell"
+            selected = [x for x in entries if str(x[1].action).lower() == action]
+        total = sum(w for _, _, w in selected)
+        allocations = {name: weight / total for name, _, weight in selected}
+        targets = [(float(sig.target_weight), weight) for _, sig, weight in selected
+                   if getattr(sig, "target_weight", None) is not None]
+        target = (sum(v * w for v, w in targets) / sum(w for _, w in targets)
+                  if targets and action == "buy" else None)
+        reason = "; ".join(f"{name}:{getattr(sig, 'reason', '')}".rstrip(": ")
+                            for name, sig, _ in selected)
+        signal_date, execute_date = next(iter(dates))
+        merged.append(MergedSignal(code, action, signal_date, execute_date,
+                                   target, reason, tuple(name for name, _, _ in selected),
+                                   allocations))
+    return merged
+
+
+class StrategySleeveLedger:
+    """Virtual ownership ledger over one physical portfolio position.
+
+    Call register_buy_fill/register_sell_fill for each actual partial fill.
+    Strategy-originated sells can be restricted to the contributing sleeves;
+    portfolio risk exits and delisting settlements may sell across all sleeves.
+    One physical broker position is retained while fills remain attributable.
+    """
+    def __init__(self, initial_cash: float = 0.0,
+                 strategy_weights: Mapping[str, float] | None = None):
+        self._positions: dict[str, dict[str, _SleevePosition]] = {}
+        self.realized: list[dict] = []
+        self.cash_by_strategy: dict[str, float] = {}
+        initial = float(initial_cash)
+        if not isfinite(initial) or initial < 0:
+            raise ValueError("initial_cash 必须是有限非负数")
+        if strategy_weights:
+            weights = self._normalize_allocations(strategy_weights)
+            allocated = 0.0
+            names = sorted(weights)
+            for index, name in enumerate(names):
+                amount = initial - allocated if index == len(names) - 1 else initial * weights[name]
+                allocated += amount
+                self.cash_by_strategy[name] = amount
+
+    @staticmethod
+    def _normalize_allocations(allocations: Mapping[str, float]) -> dict[str, float]:
+        if not allocations:
+            raise ValueError("strategy_allocations 不能为空")
+        cleaned = {}
+        for name, weight in allocations.items():
+            value = float(weight)
+            if not isinstance(name, str) or not name.strip() or not isfinite(value) or value < 0:
+                raise ValueError("策略分配权重必须是有限非负数，且策略名不能为空")
+            if value > 0:
+                cleaned[name] = value
+        total = sum(cleaned.values())
+        if total <= 0:
+            raise ValueError("策略分配权重之和必须大于零")
+        return {k: v / total for k, v in cleaned.items()}
+
+    def register_buy_fill(self, code: str, quantity: int, total_cost: float,
+                          allocations: Mapping[str, float], trade_date: date) -> dict[str, int]:
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError("成交数量必须是正整数")
+        cost = float(total_cost)
+        if not isfinite(cost) or cost < 0:
+            raise ValueError("total_cost 必须是有限非负数")
+        weights = self._normalize_allocations(allocations)
+        qty = int(quantity)
+        raw = {k: qty * w for k, w in weights.items()}
+        assigned = {k: int(v) for k, v in raw.items()}
+        remainder = qty - sum(assigned.values())
+        order = sorted(weights, key=lambda k: (raw[k] - assigned[k], weights[k], k), reverse=True)
+        for name in order[:remainder]:
+            assigned[name] += 1
+        book = self._positions.setdefault(str(code), {})
+        allocated_cost = 0.0
+        names = [n for n, q in assigned.items() if q]
+        for index, name in enumerate(names):
+            part_qty = assigned[name]
+            part_cost = cost - allocated_cost if index == len(names) - 1 else cost * part_qty / qty
+            allocated_cost += part_cost
+            pos = book.setdefault(name, _SleevePosition())
+            pos.quantity += part_qty
+            pos.cost_basis += part_cost
+            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) - part_cost
+        return assigned
+
+    def sellable_quantity_by_strategy(self, code: str) -> dict[str, int]:
+        """Return the currently sellable sleeve quantity for one security."""
+        book = self._positions.get(str(code), {})
+        return {
+            name: int(position.sellable_quantity)
+            for name, position in sorted(book.items())
+            if position.sellable_quantity > 0
+        }
+
+    def sellable_quantity(self, code: str,
+                          strategy_names: Iterable[str] | None = None) -> int:
+        """Return sellable quantity, optionally restricted to selected strategies."""
+        quantities = self.sellable_quantity_by_strategy(code)
+        if strategy_names is None:
+            return sum(quantities.values())
+        selected = {str(name) for name in strategy_names}
+        return sum(quantity for name, quantity in quantities.items() if name in selected)
+
+    def register_sell_fill(self, code: str, quantity: int, net_proceeds: float,
+                           trade_date: date, *,
+                           strategy_names: Iterable[str] | None = None,
+                           total_cost_basis: float | None = None) -> list[dict]:
+        """Apply an actual sell fill to selected sleeves and their cash ledgers.
+
+        ``total_cost_basis`` is the physical Portfolio's aggregate pre-fill cost
+        basis. When supplied, sleeve cost basis is first normalized to the same
+        pooled-average-cost convention used by Portfolio.apply_sell. This keeps
+        aggregate cost basis and realized P&L exactly reconcilable even when a
+        strategy liquidates only its own sleeve while other strategies keep holding.
+        """
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            raise ValueError("卖出数量必须是正整数")
+        proceeds = float(net_proceeds)
+        if not isfinite(proceeds):
+            raise ValueError("net_proceeds 必须是有限数值")
+        qty = int(quantity)
+        key = str(code)
+        book = self._positions.get(key, {})
+        selected_names = None if strategy_names is None else {str(n) for n in strategy_names}
+        eligible = {
+            name: position for name, position in book.items()
+            if position.sellable_quantity > 0
+            and (selected_names is None or name in selected_names)
+        }
+        total_qty = sum(position.sellable_quantity for position in eligible.values())
+        if qty > total_qty:
+            raise BacktestError(
+                f"策略虚拟可卖持仓不足：{code} 要卖 {qty}，指定策略仅有 {total_qty}"
+            )
+        if total_qty <= 0:
+            raise BacktestError(f"策略虚拟持仓没有可卖数量：{code}")
+
+        pooled_unit_cost = None
+        if total_cost_basis is not None:
+            physical_cost = float(total_cost_basis)
+            if not isfinite(physical_cost) or physical_cost < -1e-8:
+                raise ValueError("total_cost_basis 必须是有限非负数")
+            sleeve_quantity = sum(position.quantity for position in book.values())
+            sleeve_cost = sum(position.cost_basis for position in book.values())
+            if sleeve_quantity <= 0:
+                raise BacktestError(f"{code} 策略虚拟持仓数量为零，无法分配卖出成本")
+            if abs(sleeve_cost - physical_cost) > 0.05:
+                raise BacktestError(
+                    f"{code} 卖出前策略虚拟成本与组合成本不平："
+                    f"{sleeve_cost:.4f} != {physical_cost:.4f}"
+                )
+            # Portfolio uses one weighted-average cost for the physical position.
+            # Normalize all sleeves before allocating the selected sell quantity.
+            allocated = 0.0
+            names_all = sorted(book)
+            for index, name in enumerate(names_all):
+                position = book[name]
+                part = (
+                    physical_cost - allocated if index == len(names_all) - 1
+                    else physical_cost * position.quantity / sleeve_quantity
+                )
+                position.cost_basis = part
+                allocated += part
+            pooled_unit_cost = physical_cost / sleeve_quantity
+
+        raw = {
+            name: qty * position.sellable_quantity / total_qty
+            for name, position in eligible.items()
+        }
+        portions = {name: int(value) for name, value in raw.items()}
+        remainder = qty - sum(portions.values())
+        order = sorted(
+            raw,
+            key=lambda name: (
+                raw[name] - portions[name], eligible[name].sellable_quantity, name
+            ),
+            reverse=True,
+        )
+        for name in order[:remainder]:
+            portions[name] += 1
+
+        allocated_proceeds = 0.0
+        allocated_cost = 0.0
+        records = []
+        active = [name for name in sorted(portions) if portions[name] > 0]
+        for index, name in enumerate(active):
+            position = book[name]
+            sold = portions[name]
+            if pooled_unit_cost is None:
+                cost = position.cost_basis * sold / position.quantity
+            else:
+                cost = (
+                    pooled_unit_cost * sold if index < len(active) - 1
+                    else float(total_cost_basis) * qty / sum(p.quantity for p in book.values()) - allocated_cost
+                )
+            allocated_cost += cost
+            cash = (
+                proceeds - allocated_proceeds if index == len(active) - 1
+                else proceeds * sold / qty
+            )
+            allocated_proceeds += cash
+            pnl = cash - cost
+            position.quantity -= sold
+            position.sellable_quantity -= sold
+            position.cost_basis -= cost
+            if position.cost_basis < 0 and position.cost_basis > -1e-7:
+                position.cost_basis = 0.0
+            if position.quantity < 0 or position.sellable_quantity < 0 or position.cost_basis < -1e-6:
+                raise BacktestError(f"{code}/{name} 卖出后策略虚拟持仓账本出现负数")
+            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + cash
+            if position.quantity == 0:
+                position.cost_basis = 0.0
+            record = {
+                "code": key, "strategy_name": name,
+                "trade_date": trade_date.isoformat(), "quantity": sold,
+                "cost_basis": cost, "net_proceeds": cash,
+                "realized_pnl": pnl,
+            }
+            self.realized.append(record)
+            records.append(record)
+
+        self._positions[key] = {
+            name: position for name, position in book.items()
+            if position.quantity > 0
+        }
+        if not self._positions[key]:
+            self._positions.pop(key, None)
+        return records
+
+    def apply_share_ratio(self, code: str, ratio: float) -> None:
+        """Apply a share-only corporate action to sleeve quantities and unit costs.
+
+        Fractional quantities are rejected; cash-in-lieu must be reconciled by the
+        corporate-action layer before calling this method.
+        """
+        value = float(ratio)
+        if not isfinite(value) or value <= 0:
+            raise ValueError("ratio 必须是有限正数")
+        book = self._positions.get(str(code), {})
+        for name, pos in book.items():
+            new_qty = pos.quantity * value
+            rounded = round(new_qty)
+            if abs(new_qty - rounded) > 1e-8:
+                raise BacktestError(f"{code}/{name} 换算后产生零碎股，需先处理现金补偿")
+            pos.quantity = int(rounded)
+            if pos.quantity:
+                pos.cost_basis = pos.cost_basis
+
+
+
+    def register_rights_payment(self, amount: float,
+                                entitlement_quantities: Mapping[str, int]) -> None:
+        """Debit subscription cash from record-date strategy sleeves."""
+        cash = float(amount)
+        if not isfinite(cash) or cash < 0:
+            raise ValueError("配股缴款金额必须是有限非负数")
+        quantities = {
+            str(name): int(value)
+            for name, value in entitlement_quantities.items()
+            if int(value) > 0
+        }
+        total = sum(quantities.values())
+        if cash <= 1e-12:
+            return
+        if total <= 0:
+            raise BacktestError("配股缴款没有对应的策略记录日权益")
+        allocated = 0.0
+        names = sorted(quantities)
+        for index, name in enumerate(names):
+            part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
+            allocated += part
+            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) - part
+
+    def apply_rights_credit(self, code: str, quantity: int, total_cost: float,
+                            entitlement_quantities: Mapping[str, int]) -> None:
+        """Allocate newly credited rights shares and subscription cost to record-date sleeves."""
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+            raise ValueError("配股到账数量必须是非负整数")
+        cost = float(total_cost)
+        if not isfinite(cost) or cost < 0:
+            raise ValueError("配股成本必须是有限非负数")
+        quantities = {
+            str(name): int(value)
+            for name, value in entitlement_quantities.items()
+            if int(value) > 0
+        }
+        total_entitled = sum(quantities.values())
+        if quantity == 0:
+            return
+        if total_entitled <= 0:
+            raise BacktestError(f"{code} 配股到账但没有记录日策略权益归属")
+        raw = {name: quantity * value / total_entitled for name, value in quantities.items()}
+        assigned = {name: int(value) for name, value in raw.items()}
+        remainder = quantity - sum(assigned.values())
+        order = sorted(raw, key=lambda n: (raw[n] - assigned[n], quantities[n], n), reverse=True)
+        for name in order[:remainder]:
+            assigned[name] += 1
+        recipients = [name for name in sorted(quantities) if assigned.get(name, 0) > 0]
+        recipient_weight = sum(quantities[name] for name in recipients)
+        if not recipients or recipient_weight <= 0:
+            raise BacktestError(f"{code} 配股数量无法分配到策略虚拟持仓")
+        book = self._positions.setdefault(str(code), {})
+        allocated_cost = 0.0
+        for index, name in enumerate(recipients):
+            part_cost = (
+                cost - allocated_cost if index == len(recipients) - 1
+                else cost * quantities[name] / recipient_weight
+            )
+            allocated_cost += part_cost
+            pos = book.setdefault(name, _SleevePosition())
+            pos.quantity += assigned[name]
+            pos.sellable_quantity += assigned[name]
+            pos.cost_basis += part_cost
+
+    def register_cash_income(self, code: str, amount: float,
+                             entitlement_quantities: Mapping[str, int],
+                             trade_date: date) -> list[dict]:
+        """Attribute a cash distribution using record-date sleeve quantities."""
+        cash = float(amount)
+        if not isfinite(cash):
+            raise ValueError("现金分配金额必须是有限数值")
+        quantities = {
+            str(name): int(quantity)
+            for name, quantity in entitlement_quantities.items()
+            if int(quantity) > 0
+        }
+        total = sum(quantities.values())
+        if total <= 0 or abs(cash) <= 1e-12:
+            return []
+        records = []
+        allocated = 0.0
+        names = sorted(quantities)
+        for index, name in enumerate(names):
+            part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
+            allocated += part
+            record = {
+                "code": str(code), "strategy_name": name,
+                "trade_date": trade_date.isoformat(), "quantity": quantities[name],
+                "cost_basis": 0.0, "net_proceeds": part,
+                "realized_pnl": part, "event_type": "cash_dividend",
+            }
+            self.realized.append(record)
+            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + part
+            records.append(record)
+        return records
+
+    def reconcile_position(self, code: str, total_quantity: int, total_cost_basis: float,
+                           trade_date: date, event_type: str = "corporate_action",
+                           sellable_quantity: int | None = None) -> None:
+        """Reconcile sleeve ownership to the physical portfolio after a corporate action.
+
+        Quantities are apportioned by prior sleeve ownership using largest remainders;
+        aggregate cost basis is preserved at the physical portfolio's new total.
+        """
+        qty = int(total_quantity)
+        cost = float(total_cost_basis)
+        sellable = qty if sellable_quantity is None else int(sellable_quantity)
+        if qty < 0 or sellable < 0 or sellable > qty or not isfinite(cost) or cost < -1e-8:
+            raise ValueError("组合持仓数量/可卖数量/成本无效")
+        key = str(code)
+        book = self._positions.get(key, {})
+        old_total = sum(p.quantity for p in book.values())
+        if qty == 0:
+            self._positions.pop(key, None)
+            return
+        if old_total <= 0:
+            raise BacktestError(
+                f"{key} 公司行为后存在 {qty} 股实盘持仓，但没有对应策略虚拟持仓"
+            )
+        raw = {name: qty * pos.quantity / old_total for name, pos in book.items()}
+        assigned = {name: int(value) for name, value in raw.items()}
+        remainder = qty - sum(assigned.values())
+        order = sorted(raw, key=lambda n: (raw[n] - assigned[n], book[n].quantity, n), reverse=True)
+        for name in order[:remainder]:
+            assigned[name] += 1
+        old_cost = sum(p.cost_basis for p in book.values())
+        for name, pos in list(book.items()):
+            pos.quantity = assigned.get(name, 0)
+            pos.sellable_quantity = (
+                int(sellable * pos.quantity / qty) if qty > 0 else 0
+            )
+            if old_cost > 0:
+                pos.cost_basis = cost * pos.cost_basis / old_cost
+            else:
+                pos.cost_basis = cost * pos.quantity / qty
+            if pos.quantity <= 0:
+                book.pop(name, None)
+        if book:
+            sellable_assigned = sum(pos.sellable_quantity for pos in book.values())
+            sellable_remainder = sellable - sellable_assigned
+            for name in sorted(book, key=lambda n: (book[n].quantity - book[n].sellable_quantity, n), reverse=True):
+                if sellable_remainder <= 0:
+                    break
+                capacity = book[name].quantity - book[name].sellable_quantity
+                grant = min(capacity, sellable_remainder)
+                book[name].sellable_quantity += grant
+                sellable_remainder -= grant
+            # Assign floating-point residue deterministically to the final sleeve.
+            last = sorted(book)[-1]
+            residue = cost - sum(p.cost_basis for p in book.values())
+            book[last].cost_basis += residue
+            self._positions[key] = book
+        else:
+            raise BacktestError(f"{key} 公司行为后无法保留策略虚拟持仓归属")
+
+    def apply_share_exchange(self, source_code: str, target_code: str, exchange_ratio: float,
+                             target_total_quantity: int, fractional_cash: float,
+                             trade_date: date) -> None:
+        """Move sleeve ownership across a share-only code exchange."""
+        ratio = float(exchange_ratio)
+        if not isfinite(ratio) or ratio <= 0:
+            raise ValueError("换股比例必须是有限正数")
+        source_key, target_key = str(source_code), str(target_code)
+        source_book = self._positions.pop(source_key, {})
+        if not source_book:
+            if int(target_total_quantity) > 0:
+                raise BacktestError(f"{source_key} 换股后缺少策略虚拟持仓")
+            return
+        old_total_qty = sum(p.quantity for p in source_book.values())
+        exact_total = old_total_qty * ratio
+        target_qty = int(target_total_quantity)
+        if target_qty < 0 or target_qty > int(exact_total + 1e-8):
+            raise BacktestError("换股后的目标持仓数量与换股比例不一致")
+        raw = {name: pos.quantity * ratio for name, pos in source_book.items()}
+        assigned = {name: int(value) for name, value in raw.items()}
+        remainder = target_qty - sum(assigned.values())
+        order = sorted(raw, key=lambda n: (raw[n] - assigned[n], raw[n], n), reverse=True)
+        for name in order[:remainder]:
+            assigned[name] += 1
+        total_cost = sum(p.cost_basis for p in source_book.values())
+        fractional = max(0.0, exact_total - target_qty)
+        fractional_cost_total = total_cost * fractional / exact_total if exact_total > 0 else 0.0
+        cash_total = float(fractional_cash)
+        target_book = self._positions.setdefault(target_key, {})
+        names = sorted(source_book)
+        raw_fraction_parts = {
+            name: max(0.0, raw[name] - int(raw[name])) for name in names
+        }
+        raw_fraction_sum = sum(raw_fraction_parts.values())
+        fraction_weights = {
+            name: (
+                raw_fraction_parts[name] / raw_fraction_sum
+                if raw_fraction_sum > 1e-10 else 0.0
+            )
+            for name in names
+        }
+        positive_fraction_names = [name for name in names if fraction_weights[name] > 0]
+        for name in names:
+            pos = source_book[name]
+            fractional_weight = fraction_weights[name]
+            fractional_part = fractional * fractional_weight
+            fraction_cost = fractional_cost_total * fractional_weight
+            cash_part = cash_total * fractional_weight
+            if fractional_part > 1e-10:
+                self.realized.append({
+                    "code": source_key, "target_code": target_key,
+                    "strategy_name": name, "trade_date": trade_date.isoformat(),
+                    "quantity": fractional_part, "cost_basis": fraction_cost,
+                    "net_proceeds": cash_part, "realized_pnl": cash_part - fraction_cost,
+                    "event_type": "share_exchange_fractional_cash",
+                })
+                self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + cash_part
+            new_qty = assigned.get(name, 0)
+            transferred_cost = pos.cost_basis - fraction_cost
+            if new_qty > 0:
+                target = target_book.setdefault(name, _SleevePosition())
+                target.quantity += new_qty
+                target.sellable_quantity += new_qty
+                target.cost_basis += transferred_cost
+        if positive_fraction_names:
+            residue_cash = cash_total - sum(
+                row["net_proceeds"] for row in self.realized
+                if row.get("event_type") == "share_exchange_fractional_cash"
+                and row.get("code") == source_key and row.get("trade_date") == trade_date.isoformat()
+            )
+            if abs(residue_cash) > 1e-10:
+                for row in reversed(self.realized):
+                    if (row.get("event_type") == "share_exchange_fractional_cash"
+                            and row.get("code") == source_key
+                            and row.get("trade_date") == trade_date.isoformat()):
+                        row["net_proceeds"] += residue_cash
+                        row["realized_pnl"] += residue_cash
+                        name = row["strategy_name"]
+                        self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + residue_cash
+                        break
+        if target_book:
+            self._positions[target_key] = target_book
+
+    def roll_trade_day(self) -> None:
+        """Make all prior-session sleeve shares sellable under A-share T+1."""
+        for sleeves in self._positions.values():
+            for position in sleeves.values():
+                position.sellable_quantity = position.quantity
+
+    def cash_snapshot(self) -> dict[str, float]:
+        return dict(sorted(self.cash_by_strategy.items()))
+
+    def equity_snapshot(self, prices: Mapping[str, float], trade_date: date) -> list[dict]:
+        market_values = {name: 0.0 for name in self.cash_by_strategy}
+        for code, sleeves in self._positions.items():
+            price = prices.get(code)
+            if price is None:
+                continue
+            value = float(price)
+            if not isfinite(value) or value < 0:
+                continue
+            for name, pos in sleeves.items():
+                market_values[name] = market_values.get(name, 0.0) + pos.quantity * value
+        return [
+            {
+                "trade_date": trade_date.isoformat(),
+                "strategy_name": name,
+                "cash": cash,
+                "market_value": market_values.get(name, 0.0),
+                "equity": cash + market_values.get(name, 0.0),
+            }
+            for name, cash in sorted(self.cash_by_strategy.items())
+        ]
+
+    def snapshot(self) -> list[dict]:
+        return [{"code": code, "strategy_name": name, "quantity": pos.quantity,
+                 "sellable_quantity": pos.sellable_quantity,
+                 "cost_basis": pos.cost_basis,
+                 "average_cost": pos.cost_basis / pos.quantity if pos.quantity else 0.0}
+                for code, sleeves in sorted(self._positions.items())
+                for name, pos in sorted(sleeves.items())]
+
+
+def build_strategy_attribution(realized: Iterable[Mapping[str, Any]]) -> list[dict]:
+    """Aggregate realized sleeve fills by strategy; partial fills are supported."""
+    grouped: dict[str, dict[str, float]] = {}
+    for row in realized:
+        name = str(row.get("strategy_name", "")).strip()
+        if not name:
+            raise ValueError("归因记录缺少 strategy_name")
+        item = grouped.setdefault(name, {"trade_count": 0, "quantity": 0,
+                                         "cost_basis": 0.0, "net_proceeds": 0.0,
+                                         "realized_pnl": 0.0, "cash_income": 0.0,
+                                         "wins": 0, "losses": 0})
+        pnl = float(row["realized_pnl"])
+        is_income = row.get("event_type") == "cash_dividend"
+        if not is_income:
+            item["trade_count"] += 1
+            item["quantity"] += float(row["quantity"])
+        else:
+            item["cash_income"] += float(row["net_proceeds"])
+        item["cost_basis"] += float(row["cost_basis"])
+        item["net_proceeds"] += float(row["net_proceeds"])
+        item["realized_pnl"] += pnl
+        if not is_income:
+            item["wins"] += int(pnl > 0)
+            item["losses"] += int(pnl < 0)
+    result = []
+    for name, item in sorted(grouped.items()):
+        count = item["trade_count"]
+        result.append({"strategy_name": name, **item,
+                       "win_rate": item["wins"] / count if count else None,
+                       "return_on_cost": item["realized_pnl"] / item["cost_basis"]
+                       if item["cost_basis"] else None})
+    return result
+
+
+def allocate_capped_lots(quantity: int, allocations: Mapping[str, float],
+                         capacities: Mapping[str, int], lot_size: int = 100) -> dict[str, int]:
+    """Allocate a requested buy quantity by weights without exceeding sleeve budgets."""
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
+        raise ValueError("quantity 必须是非负整数")
+    if isinstance(lot_size, bool) or not isinstance(lot_size, int) or lot_size <= 0:
+        raise ValueError("lot_size 必须是正整数")
+    weights = StrategySleeveLedger._normalize_allocations(allocations)
+    caps = {}
+    for name in weights:
+        cap = capacities.get(name, 0)
+        if isinstance(cap, bool) or not isinstance(cap, int) or cap < 0:
+            raise ValueError(f"{name} 的 capacity 必须是非负整数")
+        caps[name] = cap // lot_size
+    requested_lots = quantity // lot_size
+    result = {name: 0 for name in weights}
+    remaining = min(requested_lots, sum(caps.values()))
+    active = {name for name, cap in caps.items() if cap > 0}
+    while remaining > 0 and active:
+        weight_sum = sum(weights[name] for name in active)
+        raw = {name: remaining * weights[name] / weight_sum for name in active}
+        progressed = 0
+        for name in sorted(active):
+            base = int(raw[name])
+            grant = min(base, caps[name] - result[name])
+            if grant > 0:
+                result[name] += grant
+                progressed += grant
+        remaining -= progressed
+        active = {name for name in active if result[name] < caps[name]}
+        if remaining <= 0 or not active:
+            break
+        order = sorted(active, key=lambda n: (raw.get(n, 0) - int(raw.get(n, 0)),
+                                               weights[n], n), reverse=True)
+        if not progressed:
+            # No full weighted allocation fits; distribute one lot at a time.
+            for name in order:
+                if remaining <= 0:
+                    break
+                if result[name] < caps[name]:
+                    result[name] += 1
+                    remaining -= 1
+        else:
+            # Recompute with the reduced remainder on the next pass.
+            continue
+    return {name: lots * lot_size for name, lots in result.items() if lots > 0}
+
+
+def build_strategy_equity_summary(daily_equity: Iterable[Mapping[str, Any]],
+                                  initial_cash_by_strategy: Mapping[str, float]) -> list[dict]:
+    """Summarize per-strategy virtual equity curves and returns."""
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for row in daily_equity:
+        grouped.setdefault(str(row["strategy_name"]), []).append(row)
+    result = []
+    for name, rows in sorted(grouped.items()):
+        rows = sorted(rows, key=lambda item: item["trade_date"])
+        initial = float(initial_cash_by_strategy.get(name, 0.0))
+        final = float(rows[-1]["equity"]) if rows else initial
+        peak = initial
+        max_drawdown = 0.0
+        for row in rows:
+            equity = float(row["equity"])
+            peak = max(peak, equity)
+            if peak > 0:
+                max_drawdown = max(max_drawdown, (peak - equity) / peak)
+        result.append({
+            "strategy_name": name,
+            "initial_capital": initial,
+            "final_equity": final,
+            "total_return": final / initial - 1.0 if initial > 0 else None,
+            "max_drawdown": max_drawdown,
+            "final_cash": float(rows[-1]["cash"]) if rows else initial,
+            "final_market_value": float(rows[-1]["market_value"]) if rows else 0.0,
+        })
+    return result

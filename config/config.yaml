@@ -1,0 +1,41 @@
+
+# A股量化系统全局配置
+
+system:
+  name: "A股专业量化研究系统"
+  version: "1.0.0"
+  timezone: "Asia/Shanghai"
+
+database:
+  type: "sqlite"
+  path: "data/ashare.db"
+
+data:
+  provider: "akshare"
+  adjustment: "qfq"
+  start_date: "20200101"
+
+strategy:
+  short_term:
+    enabled: true
+    ma_fast: 5
+    ma_slow: 20
+
+  medium_term:
+    enabled: true
+    ma_fast: 20
+    ma_slow: 60
+
+risk:
+  max_position: 0.30
+  max_single_stock: 0.10
+
+logging:
+  level: "INFO"
+  directory: "logs"
+
+backtest:
+  delisting_settlements_path: "data/delisting_settlements_path.csv"
+  historical_price_limits_path: "data/historical_price_limits.csv"
+  historical_limit_rules_path: "data/historical_limit_rules.csv"
+  security_reorganizations_path: "data/security_reorganizations.csv"

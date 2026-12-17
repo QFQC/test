@@ -1,0 +1,915 @@
+
+======================================================================
+文件：ashare\data\baostock_provider.py
+总行数：517
+======================================================================
+
+【完整源码】
+0001: 
+0002: import importlib
+0003: import socket
+0004: import threading
+0005: 
+0006: from datetime import datetime
+0007: 
+0008: import baostock as bs
+0009: import pandas as pd
+0010: 
+0011: 
+0012: # Baostock 使用进程级全局 Socket。
+0013: # 登录期间保护默认超时设置，避免多个 Provider 同时修改它。
+0014: _LOGIN_LOCK = threading.Lock()
+0015: _SESSION_LOCK = threading.Lock()
+0016: 
+0017: 
+0018: class BaostockProvider:
+0019:     """Baostock 沪深股票历史日线数据适配器。"""
+0020: 
+0021:     SOURCE = "baostock"
+0022:     ADJUST_TYPE = "qfq"
+0023: 
+0024:     SOCKET_TIMEOUT_SECONDS = 30
+0025:     DEFAULT_PAGE_SIZE = 2000
+0026: 
+0027:     FIELDS = (
+0028:         "date,code,open,high,low,close,"
+0029:         "volume,amount,adjustflag,tradestatus,pctChg"
+0030:     )
+0031: 
+0032:     NUMERIC_COLUMNS = [
+0033:         "open", "high", "low", "close",
+0034:         "volume", "amount", "pctChg"
+0035:     ]
+0036: 
+0037:     def __init__(self):
+0038:         self.logged_in = False
+0039: 
+0040:     @staticmethod
+0041:     def _get_socket_context():
+0042:         """获取 Baostock 实际使用的全局 Socket 上下文。"""
+0043: 
+0044:         socket_module = importlib.import_module(
+0045:             "baostock.util.socketutil"
+0046:         )
+0047: 
+0048:         return socket_module.context
+0049: 
+0050:     @classmethod
+0051:     def _close_connection(cls):
+0052:         """尽可能关闭连接并清理 Baostock 全局状态。"""
+0053: 
+0054:         context = cls._get_socket_context()
+0055:         current_socket = getattr(
+0056:             context, "default_socket", None
+0057:         )
+0058: 
+0059:         if current_socket is not None:
+0060:             try:
+0061:                 current_socket.close()
+0062:             except Exception:
+0063:                 pass
+0064: 
+0065:         context.default_socket = None
+0066: 
+0067:         if hasattr(context, "user_id"):
+0068:             context.user_id = None
+0069: 
+0070:     def login(self):
+0071:         """登录 Baostock，并设置实际连接的超时时间。"""
+0072: 
+0073:         if self.logged_in:
+0074:             return
+0075: 
+0076:         with _LOGIN_LOCK:
+0077:             old_timeout = socket.getdefaulttimeout()
+0078: 
+0079:             try:
+0080:                 # 新建的 Baostock Socket 将继承此超时时间。
+0081:                 socket.setdefaulttimeout(
+0082:                     self.SOCKET_TIMEOUT_SECONDS
+0083:                 )
+0084: 
+0085:                 result = bs.login()
+0086: 
+0087:             except Exception as exc:
+0088:                 self._close_connection()
+0089: 
+0090:                 raise RuntimeError(
+0091:                     f"Baostock 登录过程异常：{exc}"
+0092:                 ) from exc
+0093: 
+0094:             finally:
+0095:                 # 恢复 Python 进程原来的默认超时设置。
+0096:                 socket.setdefaulttimeout(old_timeout)
+0097: 
+0098:             if result.error_code != "0":
+0099:                 self._close_connection()
+0100: 
+0101:                 raise RuntimeError(
+0102:                     f"Baostock 登录失败："
+0103:                     f"{result.error_code} {result.error_msg}"
+0104:                 )
+0105: 
+0106:             context = self._get_socket_context()
+0107:             current_socket = getattr(
+0108:                 context, "default_socket", None
+0109:             )
+0110: 
+0111:             if current_socket is None:
+0112:                 self._close_connection()
+0113: 
+0114:                 raise RuntimeError(
+0115:                     "Baostock 登录成功，但没有取得有效 Socket"
+0116:                 )
+0117: 
+0118:             try:
+0119:                 current_socket.settimeout(
+0120:                     self.SOCKET_TIMEOUT_SECONDS
+0121:                 )
+0122:             except Exception as exc:
+0123:                 self._close_connection()
+0124: 
+0125:                 raise RuntimeError(
+0126:                     f"Baostock Socket 超时设置失败：{exc}"
+0127:                 ) from exc
+0128: 
+0129:             self.logged_in = True
+0130: 
+0131:     def logout(self):
+0132:         """退出 Baostock，并确保清理实际连接。"""
+0133: 
+0134:         logout_error = None
+0135: 
+0136:         try:
+0137:             if self.logged_in:
+0138:                 result = bs.logout()
+0139: 
+0140:                 if (
+0141:                     result is not None
+0142:                     and result.error_code != "0"
+0143:                 ):
+0144:                     logout_error = RuntimeError(
+0145:                         f"Baostock 退出失败："
+0146:                         f"{result.error_code} "
+0147:                         f"{result.error_msg}"
+0148:                     )
+0149: 
+0150:         except Exception as exc:
+0151:             logout_error = exc
+0152: 
+0153:         finally:
+0154:             self._close_connection()
+0155:             self.logged_in = False
+0156: 
+0157:         if logout_error is not None:
+0158:             raise RuntimeError(
+0159:                 f"Baostock 退出过程异常：{logout_error}"
+0160:             ) from logout_error
+0161: 
+0162:     @staticmethod
+0163:     def _get_page_number(result):
+0164:         """统一获取当前页码。"""
+0165: 
+0166:         try:
+0167:             return int(result.cur_page_num)
+0168:         except (TypeError, ValueError) as exc:
+0169:             raise RuntimeError(
+0170:                 f"Baostock 返回无效分页页码："
+0171:                 f"{result.cur_page_num!r}"
+0172:             ) from exc
+0173: 
+0174:     def _fetch_all_rows(self, result):
+0175:         """
+0176:         读取全部分页数据。
+0177: 
+0178:         特别处理：
+0179:         当前页恰好达到分页上限时，如果 next() 返回 False，
+0180:         但页码没有推进且错误码仍为 0，说明无法确认分页完整性。
+0181:         此时禁止返回部分数据。
+0182:         """
+0183: 
+0184:         rows = []
+0185: 
+0186:         try:
+0187:             page_size = int(
+0188:                 result.per_page_count
+0189:                 or self.DEFAULT_PAGE_SIZE
+0190:             )
+0191:         except (TypeError, ValueError) as exc:
+0192:             raise RuntimeError(
+0193:                 "Baostock 返回无效分页大小"
+0194:             ) from exc
+0195: 
+0196:         if page_size <= 0:
+0197:             raise RuntimeError(
+0198:                 f"Baostock 返回无效分页大小：{page_size}"
+0199:             )
+0200: 
+0201:         while True:
+0202:             old_page = self._get_page_number(result)
+0203:             old_page_size = len(result.data)
+0204: 
+0205:             has_row = result.next()
+0206: 
+0207:             if has_row:
+0208:                 new_page = self._get_page_number(result)
+0209: 
+0210:                 # 如果确实切换了页面，必须恰好递增一页。
+0211:                 if new_page != old_page:
+0212:                     if new_page != old_page + 1:
+0213:                         raise RuntimeError(
+0214:                             "Baostock 分页页码异常："
+0215:                             f"{old_page} -> {new_page}"
+0216:                         )
+0217: 
+0218:                 rows.append(result.get_row_data())
+0219:                 continue
+0220: 
+0221:             # next() 返回 False 后，检查错误码。
+0222:             if result.error_code != "0":
+0223:                 raise RuntimeError(
+0224:                     f"Baostock 分页请求失败："
+0225:                     f"{result.error_code} "
+0226:                     f"{result.error_msg}"
+0227:                 )
+0228: 
+0229:             new_page = self._get_page_number(result)
+0230: 
+0231:             # 不足一页时，ResultData.next() 正常结束，
+0232:             # 不会继续请求下一页。
+0233:             if old_page_size < page_size:
+0234:                 break
+0235: 
+0236:             # 满页后应请求下一页。
+0237:             # 如果页码没有变化，说明没有收到可确认的
+0238:             # 下一页响应，不能将当前部分数据视为完整结果。
+0239:             if new_page == old_page:
+0240:                 raise RuntimeError(
+0241:                     "Baostock 分页完整性无法确认："
+0242:                     f"第 {old_page} 页有 {old_page_size} 条记录，"
+0243:                     "但下一页请求没有成功推进页码"
+0244:                 )
+0245: 
+0246:             # 页码推进但没有数据，属于正常的空白结束页。
+0247:             if new_page == old_page + 1:
+0248:                 break
+0249: 
+0250:             raise RuntimeError(
+0251:                 "Baostock 分页结束时页码异常："
+0252:                 f"{old_page} -> {new_page}"
+0253:             )
+0254: 
+0255:         return rows
+0256: 
+0257:     def _query_dataframe(self, result, query_name):
+0258:         """将 Baostock 查询结果完整读取为 DataFrame。"""
+0259: 
+0260:         if not self.logged_in:
+0261:             raise RuntimeError("请先登录 Baostock")
+0262: 
+0263:         if result is None:
+0264:             raise RuntimeError(
+0265:                 f"Baostock {query_name} 没有返回结果对象"
+0266:             )
+0267: 
+0268:         if result.error_code != "0":
+0269:             raise RuntimeError(
+0270:                 f"Baostock {query_name} 查询失败："
+0271:                 f"{result.error_code} {result.error_msg}"
+0272:             )
+0273: 
+0274:         fields = list(result.fields or [])
+0275:         if not fields:
+0276:             raise RuntimeError(
+0277:                 f"Baostock {query_name} 未返回字段定义"
+0278:             )
+0279: 
+0280:         rows = self._fetch_all_rows(result)
+0281: 
+0282:         return pd.DataFrame(rows, columns=fields)
+0283: 
+0284:     def query_stock_basic(
+0285:         self,
+0286:         code: str = "",
+0287:         code_name: str = "",
+0288:     ) -> pd.DataFrame:
+0289:         """
+0290:         查询证券基础信息。
+0291: 
+0292:         不传参数时查询全部证券。
+0293:         Baostock 原始代码格式：sh.600000 / sz.000001。
+0294:         """
+0295: 
+0296:         if not self.logged_in:
+0297:             raise RuntimeError("请先登录 Baostock")
+0298: 
+0299:         result = bs.query_stock_basic(
+0300:             code=code,
+0301:             code_name=code_name,
+0302:         )
+0303: 
+0304:         return self._query_dataframe(
+0305:             result,
+0306:             "证券基础信息",
+0307:         )
+0308: 
+0309:     def query_stock_industry(self) -> pd.DataFrame:
+0310:         """查询 Baostock 股票行业分类。"""
+0311: 
+0312:         if not self.logged_in:
+0313:             raise RuntimeError("请先登录 Baostock")
+0314: 
+0315:         result = bs.query_stock_industry()
+0316: 
+0317:         return self._query_dataframe(
+0318:             result,
+0319:             "股票行业分类",
+0320:         )
+0321: 
+0322:     def get_daily_history(
+0323:         self,
+0324:         code: str,
+0325:         start_date: str,
+0326:         end_date: str,
+0327:     ) -> pd.DataFrame:
+0328:         """
+0329:         获取单只股票历史日线。
+0330: 
+0331:         code 示例：
+0332:             sh.600000
+0333:             sz.000001
+0334: 
+0335:         adjustflag=2：前复权。
+0336:         """
+0337: 
+0338:         if not self.logged_in:
+0339:             raise RuntimeError("请先登录 Baostock")
+0340: 
+0341:         if not code.startswith(("sh.", "sz.")):
+0342:             raise ValueError(
+0343:                 f"暂不支持的股票代码格式：{code}"
+0344:             )
+0345: 
+0346:         try:
+0347:             datetime.strptime(start_date, "%Y-%m-%d")
+0348:             datetime.strptime(end_date, "%Y-%m-%d")
+0349:         except ValueError as exc:
+0350:             raise ValueError(
+0351:                 "日期格式必须为 YYYY-MM-DD"
+0352:             ) from exc
+0353: 
+0354:         if start_date > end_date:
+0355:             raise ValueError("开始日期不能晚于结束日期")
+0356: 
+0357:         result = bs.query_history_k_data_plus(
+0358:             code,
+0359:             self.FIELDS,
+0360:             start_date=start_date,
+0361:             end_date=end_date,
+0362:             frequency="d",
+0363:             adjustflag="2",
+0364:         )
+0365: 
+0366:         if result is None:
+0367:             raise RuntimeError(
+0368:                 "Baostock 行情查询没有返回结果对象"
+0369:             )
+0370: 
+0371:         if result.error_code != "0":
+0372:             raise RuntimeError(
+0373:                 f"行情查询失败："
+0374:                 f"{result.error_code} {result.error_msg}"
+0375:             )
+0376: 
+0377:         rows = self._fetch_all_rows(result)
+0378: 
+0379:         if not rows:
+0380:             return pd.DataFrame(
+0381:                 columns=[
+0382:                     "code",
+0383:                     "trade_date",
+0384:                     "open",
+0385:                     "high",
+0386:                     "low",
+0387:                     "close",
+0388:                     "volume",
+0389:                     "amount",
+0390:                     "source",
+0391:                     "adjust_type",
+0392:                     "tradestatus",
+0393:                     "pctChg",
+0394:                 ]
+0395:             )
+0396: 
+0397:         df = pd.DataFrame(
+0398:             rows,
+0399:             columns=result.fields
+0400:         )
+0401: 
+0402:         # 标准化日期
+0403:         df["trade_date"] = pd.to_datetime(
+0404:             df["date"],
+0405:             errors="coerce"
+0406:         ).dt.date
+0407: 
+0408:         # 数值转换
+0409:         for col in self.NUMERIC_COLUMNS:
+0410:             df[col] = pd.to_numeric(
+0411:                 df[col],
+0412:                 errors="coerce"
+0413:             )
+0414: 
+0415:         # 检查日期
+0416:         if df["trade_date"].isna().any():
+0417:             raise ValueError("存在无效交易日期")
+0418: 
+0419:         if df["trade_date"].duplicated().any():
+0420:             raise ValueError("存在重复交易日期")
+0421: 
+0422:         # 检查价格
+0423:         price_columns = [
+0424:             "open", "high", "low", "close"
+0425:         ]
+0426: 
+0427:         if df[price_columns].isna().any().any():
+0428:             raise ValueError("存在空价格")
+0429: 
+0430:         if (df[price_columns] <= 0).any().any():
+0431:             raise ValueError("存在非正价格")
+0432: 
+0433:         if (df["high"] < df["low"]).any():
+0434:             raise ValueError("最高价低于最低价")
+0435: 
+0436:         if (
+0437:             (df["high"] < df["open"])
+0438:             | (df["high"] < df["close"])
+0439:             | (df["low"] > df["open"])
+0440:             | (df["low"] > df["close"])
+0441:         ).any():
+0442:             raise ValueError("K线价格关系异常")
+0443: 
+0444:         if (
+0445:             df["volume"].isna().any()
+0446:             or (df["volume"] < 0).any()
+0447:         ):
+0448:             raise ValueError("成交量数据异常")
+0449: 
+0450:         if (
+0451:             df["amount"].isna().any()
+0452:             or (df["amount"] < 0).any()
+0453:         ):
+0454:             raise ValueError("成交额数据异常")
+0455: 
+0456:         # 统一输出字段
+0457:         df["code"] = code.replace(".", "")
+0458:         df["source"] = self.SOURCE
+0459:         df["adjust_type"] = self.ADJUST_TYPE
+0460: 
+0461:         df = df[
+0462:             [
+0463:                 "code",
+0464:                 "trade_date",
+0465:                 "open",
+0466:                 "high",
+0467:                 "low",
+0468:                 "close",
+0469:                 "volume",
+0470:                 "amount",
+0471:                 "source",
+0472:                 "adjust_type",
+0473:                 "tradestatus",
+0474:                 "pctChg",
+0475:             ]
+0476:         ].copy()
+0477: 
+0478:         df = df.sort_values(
+0479:             "trade_date"
+0480:         ).reset_index(drop=True)
+0481: 
+0482:         return df
+0483: 
+0484:     def __enter__(self):
+0485:         """
+0486:         获取进程级 Baostock 会话锁。
+0487: 
+0488:         整个登录、行情查询和退出过程独占共享 Socket。
+0489:         """
+0490:         _SESSION_LOCK.acquire()
+0491: 
+0492:         try:
+0493:             self.login()
+0494:         except BaseException:
+0495:             # 登录失败或被中断时，必须释放锁。
+0496:             _SESSION_LOCK.release()
+0497:             raise
+0498: 
+0499:         return self
+0500: 
+0501:     def __exit__(self, exc_type, exc_val, exc_tb):
+0502:         """
+0503:         退出 Baostock 会话，并释放进程级锁。
+0504:         """
+0505:         try:
+0506:             self.logout()
+0507: 
+0508:         except Exception:
+0509:             # 已有原始异常时，不让退出异常覆盖它。
+0510:             if exc_type is None:
+0511:                 raise
+0512: 
+0513:         finally:
+0514:             # 无论正常退出还是异常退出，都释放锁。
+0515:             _SESSION_LOCK.release()
+0516: 
+0517:         return False
+
+【AST 结构】
+类：BaostockProvider，行号：18
+函数：__init__，行号：37，参数：self
+函数：_get_socket_context，行号：41，参数：
+函数：_close_connection，行号：51，参数：cls
+函数：login，行号：70，参数：self
+函数：logout，行号：131，参数：self
+函数：_get_page_number，行号：163，参数：result
+函数：_fetch_all_rows，行号：174，参数：self, result
+函数：_query_dataframe，行号：257，参数：self, result, query_name
+函数：query_stock_basic，行号：284，参数：self, code: str='', code_name: str=''
+函数：query_stock_industry，行号：309，参数：self
+函数：get_daily_history，行号：322，参数：self, code: str, start_date: str, end_date: str
+函数：__enter__，行号：484，参数：self
+函数：__exit__，行号：501，参数：self, exc_type, exc_val, exc_tb
+
+======================================================================
+文件：ashare\data\trade_calendar_service.py
+总行数：354
+======================================================================
+
+【完整源码】
+0001: 
+0002: from datetime import date, datetime
+0003: 
+0004: import pandas as pd
+0005: from sqlalchemy import select
+0006: from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+0007: 
+0008: from ashare.database import TradeCalendar, get_session, now_shanghai_naive
+0009: 
+0010: 
+0011: def _to_date(value):
+0012:     """将日期、datetime 或字符串转换为 date。"""
+0013:     if isinstance(value, datetime):
+0014:         return value.date()
+0015: 
+0016:     if isinstance(value, date):
+0017:         return value
+0018: 
+0019:     if value is None:
+0020:         raise ValueError("交易日期不能为空")
+0021: 
+0022:     return date.fromisoformat(str(value).strip())
+0023: 
+0024: 
+0025: def _to_is_open(value):
+0026:     """严格解析交易日标志。"""
+0027:     if isinstance(value, bool):
+0028:         return value
+0029: 
+0030:     if isinstance(value, int) and value in (0, 1):
+0031:         return bool(value)
+0032: 
+0033:     text = str(value).strip().lower()
+0034: 
+0035:     if text in ("1", "true", "yes"):
+0036:         return True
+0037: 
+0038:     if text in ("0", "false", "no"):
+0039:         return False
+0040: 
+0041:     raise ValueError(f"无效的交易日标志：{value}")
+0042: 
+0043: 
+0044: def _normalize_market(market):
+0045:     value = str(market).strip().lower()
+0046: 
+0047:     if not value:
+0048:         raise ValueError("市场标识不能为空")
+0049: 
+0050:     return value
+0051: 
+0052: 
+0053: def _normalize_calendar_records(
+0054:     records,
+0055:     market="CN",
+0056:     source="manual",
+0057: ):
+0058:     """标准化交易日历数据。"""
+0059:     if isinstance(records, pd.DataFrame):
+0060:         rows = records.to_dict(orient="records")
+0061:     elif isinstance(records, (list, tuple)):
+0062:         rows = list(records)
+0063:     else:
+0064:         raise TypeError("records 必须是 DataFrame、list 或 tuple")
+0065: 
+0066:     if not rows:
+0067:         raise ValueError("交易日历数据为空，拒绝同步")
+0068: 
+0069:     market = _normalize_market(market)
+0070:     source = str(source).strip()
+0071: 
+0072:     if not source:
+0073:         raise ValueError("数据来源不能为空")
+0074: 
+0075:     normalized = []
+0076:     seen = set()
+0077: 
+0078:     for row in rows:
+0079:         if not isinstance(row, dict):
+0080:             raise TypeError("交易日历记录必须是字典")
+0081: 
+0082:         raw_date = row.get(
+0083:             "trade_date",
+0084:             row.get("calendar_date"),
+0085:         )
+0086: 
+0087:         raw_open = row.get(
+0088:             "is_open",
+0089:             row.get("is_trading_day"),
+0090:         )
+0091: 
+0092:         trade_date = _to_date(raw_date)
+0093:         is_open = _to_is_open(raw_open)
+0094: 
+0095:         key = (market, trade_date)
+0096: 
+0097:         if key in seen:
+0098:             raise ValueError(f"交易日历存在重复日期：{trade_date}")
+0099: 
+0100:         seen.add(key)
+0101: 
+0102:         normalized.append({
+0103:             "market": market,
+0104:             "trade_date": trade_date,
+0105:             "is_open": is_open,
+0106:             "source": source,
+0107:             "updated_at": now_shanghai_naive(),
+0108:         })
+0109: 
+0110:     return normalized
+0111: 
+0112: 
+0113: def sync_trade_calendar(
+0114:     records,
+0115:     market="CN",
+0116:     source="manual",
+0117:     session=None,
+0118: ):
+0119:     """批量同步交易日历，按市场和日期进行 Upsert。"""
+0120:     rows = _normalize_calendar_records(
+0121:         records,
+0122:         market=market,
+0123:         source=source,
+0124:     )
+0125: 
+0126:     owns_session = session is None
+0127: 
+0128:     if owns_session:
+0129:         session = get_session()
+0130: 
+0131:     try:
+0132:         def write_records():
+0133:             statement = sqlite_insert(TradeCalendar).values(rows)
+0134: 
+0135:             statement = statement.on_conflict_do_update(
+0136:                 index_elements=[
+0137:                     TradeCalendar.market,
+0138:                     TradeCalendar.trade_date,
+0139:                 ],
+0140:                 set_={
+0141:                     "is_open": statement.excluded.is_open,
+0142:                     "source": statement.excluded.source,
+0143:                     "updated_at": statement.excluded.updated_at,
+0144:                 },
+0145:             )
+0146: 
+0147:             session.execute(statement)
+0148: 
+0149:         if owns_session:
+0150:             with session.begin():
+0151:                 write_records()
+0152:         else:
+0153:             write_records()
+0154: 
+0155:         return {
+0156:             "processed": len(rows),
+0157:             "market": rows[0]["market"],
+0158:             "start_date": min(
+0159:                 row["trade_date"] for row in rows
+0160:             ),
+0161:             "end_date": max(
+0162:                 row["trade_date"] for row in rows
+0163:             ),
+0164:         }
+0165: 
+0166:     finally:
+0167:         if owns_session:
+0168:             session.close()
+0169: 
+0170: 
+0171: def refresh_trade_calendar(
+0172:     start_date,
+0173:     end_date,
+0174:     market="CN",
+0175: ):
+0176:     """通过 Baostock 获取并同步交易日历。"""
+0177:     from ashare.data.baostock_provider import BaostockProvider
+0178: 
+0179:     start = _to_date(start_date)
+0180:     end = _to_date(end_date)
+0181: 
+0182:     if start > end:
+0183:         raise ValueError("开始日期不能晚于结束日期")
+0184: 
+0185:     with BaostockProvider() as provider:
+0186:         frame = provider.query_trade_dates(
+0187:             start_date=start.isoformat(),
+0188:             end_date=end.isoformat(),
+0189:         )
+0190: 
+0191:     if frame is None or frame.empty:
+0192:         raise RuntimeError("Baostock 未返回交易日历，拒绝覆盖现有数据")
+0193: 
+0194:     required = {"calendar_date", "is_trading_day"}
+0195: 
+0196:     missing = required - set(frame.columns)
+0197: 
+0198:     if missing:
+0199:         raise ValueError(
+0200:             f"Baostock 交易日历缺少字段：{sorted(missing)}"
+0201:         )
+0202: 
+0203:     return sync_trade_calendar(
+0204:         frame,
+0205:         market=market,
+0206:         source="baostock",
+0207:     )
+0208: 
+0209: 
+0210: def is_trade_day(value, market="CN", session=None):
+0211:     """查询指定日期是否为交易日。没有记录时返回 None。"""
+0212:     trade_date = _to_date(value)
+0213:     market = _normalize_market(market)
+0214: 
+0215:     owns_session = session is None
+0216: 
+0217:     if owns_session:
+0218:         session = get_session()
+0219: 
+0220:     try:
+0221:         statement = select(TradeCalendar.is_open).where(
+0222:             TradeCalendar.market == market,
+0223:             TradeCalendar.trade_date == trade_date,
+0224:         )
+0225: 
+0226:         result = session.scalar(statement)
+0227: 
+0228:         if result is None:
+0229:             return None
+0230: 
+0231:         return bool(result)
+0232: 
+0233:     finally:
+0234:         if owns_session:
+0235:             session.close()
+0236: 
+0237: 
+0238: def get_trade_days(
+0239:     start_date,
+0240:     end_date,
+0241:     market="CN",
+0242:     session=None,
+0243: ):
+0244:     """查询指定日期范围内的全部开市日期，包含起止边界。"""
+0245:     start = _to_date(start_date)
+0246:     end = _to_date(end_date)
+0247:     market = _normalize_market(market)
+0248: 
+0249:     if start > end:
+0250:         raise ValueError("开始日期不能晚于结束日期")
+0251: 
+0252:     owns_session = session is None
+0253: 
+0254:     if owns_session:
+0255:         session = get_session()
+0256: 
+0257:     try:
+0258:         statement = (
+0259:             select(TradeCalendar.trade_date)
+0260:             .where(
+0261:                 TradeCalendar.market == market,
+0262:                 TradeCalendar.trade_date >= start,
+0263:                 TradeCalendar.trade_date <= end,
+0264:                 TradeCalendar.is_open.is_(True),
+0265:             )
+0266:             .order_by(TradeCalendar.trade_date)
+0267:         )
+0268: 
+0269:         return list(session.scalars(statement).all())
+0270: 
+0271:     finally:
+0272:         if owns_session:
+0273:             session.close()
+0274: 
+0275: 
+0276: def _adjacent_trade_day(
+0277:     value,
+0278:     market,
+0279:     include_current,
+0280:     forward,
+0281:     session=None,
+0282: ):
+0283:     trade_date = _to_date(value)
+0284:     market = _normalize_market(market)
+0285: 
+0286:     owns_session = session is None
+0287: 
+0288:     if owns_session:
+0289:         session = get_session()
+0290: 
+0291:     try:
+0292:         if forward:
+0293:             operator = (
+0294:                 TradeCalendar.trade_date >= trade_date
+0295:                 if include_current
+0296:                 else TradeCalendar.trade_date > trade_date
+0297:             )
+0298:             ordering = TradeCalendar.trade_date.asc()
+0299:         else:
+0300:             operator = (
+0301:                 TradeCalendar.trade_date <= trade_date
+0302:                 if include_current
+0303:                 else TradeCalendar.trade_date < trade_date
+0304:             )
+0305:             ordering = TradeCalendar.trade_date.desc()
+0306: 
+0307:         statement = (
+0308:             select(TradeCalendar.trade_date)
+0309:             .where(
+0310:                 TradeCalendar.market == market,
+0311:                 TradeCalendar.is_open.is_(True),
+0312:                 operator,
+0313:             )
+0314:             .order_by(ordering)
+0315:             .limit(1)
+0316:         )
+0317: 
+0318:         return session.scalar(statement)
+0319: 
+0320:     finally:
+0321:         if owns_session:
+0322:             session.close()
+0323: 
+0324: 
+0325: def next_trade_day(
+0326:     value,
+0327:     market="CN",
+0328:     include_current=False,
+0329:     session=None,
+0330: ):
+0331:     """查询下一个交易日。"""
+0332:     return _adjacent_trade_day(
+0333:         value,
+0334:         market,
+0335:         include_current,
+0336:         forward=True,
+0337:         session=session,
+0338:     )
+0339: 
+0340: 
+0341: def previous_trade_day(
+0342:     value,
+0343:     market="CN",
+0344:     include_current=False,
+0345:     session=None,
+0346: ):
+0347:     """查询上一个交易日。"""
+0348:     return _adjacent_trade_day(
+0349:         value,
+0350:         market,
+0351:         include_current,
+0352:         forward=False,
+0353:         session=session,
+0354:     )
+
+【AST 结构】
+函数：_to_date，行号：11，参数：value
+函数：_to_is_open，行号：25，参数：value
+函数：_normalize_market，行号：44，参数：market
+函数：_normalize_calendar_records，行号：53，参数：records, market='CN', source='manual'
+函数：sync_trade_calendar，行号：113，参数：records, market='CN', source='manual', session=None
+函数：refresh_trade_calendar，行号：171，参数：start_date, end_date, market='CN'
+函数：is_trade_day，行号：210，参数：value, market='CN', session=None
+函数：get_trade_days，行号：238，参数：start_date, end_date, market='CN', session=None
+函数：_adjacent_trade_day，行号：276，参数：value, market, include_current, forward, session=None
+函数：next_trade_day，行号：325，参数：value, market='CN', include_current=False, session=None
+函数：previous_trade_day，行号：341，参数：value, market='CN', include_current=False, session=None
+函数：write_records，行号：132，参数：

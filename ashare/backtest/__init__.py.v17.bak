@@ -1,0 +1,28 @@
+"""A-share historical backtesting package."""
+from .models import BacktestConfig, BacktestResult, BacktestError
+from .engine import run_backtest
+from .service import run_backtest_service
+from .optimization import (
+    optimize_parameters,
+    optimize_with_holdout,
+    walk_forward_validation,
+)
+from .optimization_report import export_optimization_report
+
+__all__ = [
+    "BacktestConfig", "BacktestResult", "BacktestError", "run_backtest",
+    "run_backtest_service", "optimize_parameters", "optimize_with_holdout",
+    "walk_forward_validation", "export_optimization_report",
+    "analyze_backtest_robustness", "analyze_return_distribution",
+    "analyze_rolling_stability", "analyze_regime_performance",
+    "run_robustness_scenarios", "export_robustness_report",
+]
+from .robustness import (
+    analyze_backtest_robustness,
+    analyze_return_distribution,
+    analyze_rolling_stability,
+    analyze_regime_performance,
+    run_robustness_scenarios,
+)
+from .robustness_report import export_robustness_report
+

@@ -1,0 +1,283 @@
+from .commission import FeeSchedule
+from .models import Fill, Order
+
+
+class SimulatedBroker:
+    """Conservative daily-bar execution simulator.
+
+    Daily volume is treated as share volume. Orders are capped by a configurable
+    participation rate; this is a liquidity approximation, not order-book replay.
+    """
+
+    def __init__(self, config, portfolio, stock_metadata):
+        self.config = config
+        self.portfolio = portfolio
+        self.stock_metadata = stock_metadata
+        self.fees = FeeSchedule(
+            config.commission_rate, config.min_commission,
+            config.stamp_duty_rate, config.transfer_fee_rate,
+        )
+        self.fills = []
+        self.orders = []
+        self._next_order_id = 1
+
+    def submit_market_order(self, code, side, signal_date, execute_date,
+                            quantity, reason=""):
+        if side not in ("buy", "sell"):
+            raise ValueError("订单方向必须是 buy 或 sell")
+        if isinstance(quantity, bool) or int(quantity) <= 0:
+            raise ValueError("订单数量必须是正整数")
+        order = Order(
+            self._next_order_id, str(code), side, signal_date,
+            execute_date, int(quantity), reason,
+        )
+        self._next_order_id += 1
+        self.orders.append(order)
+        return order
+
+    def export_state(self) -> dict:
+        """Export orders, fills, and the monotonic order-id counter."""
+        from dataclasses import asdict
+        def encode_record(obj):
+            row = asdict(obj)
+            for key, value in list(row.items()):
+                if hasattr(value, "isoformat"):
+                    row[key] = value.isoformat()
+            # V17 strategy attribution is attached dynamically to Order instances.
+            if hasattr(obj, "strategy_allocations"):
+                row["strategy_allocations"] = dict(obj.strategy_allocations)
+            if hasattr(obj, "strategy_sell_names"):
+                row["strategy_sell_names"] = list(obj.strategy_sell_names)
+            return row
+        return {
+            "schema_version": 1,
+            "next_order_id": int(self._next_order_id),
+            "orders": [encode_record(order) for order in self.orders],
+            "fills": [encode_record(fill) for fill in self.fills],
+        }
+
+    def restore_state(self, state: dict) -> None:
+        """Restore broker lifecycle state without replacing its config/account refs."""
+        from datetime import date
+        from math import isfinite
+        if not isinstance(state, dict) or state.get("schema_version") != 1:
+            raise ValueError("Broker 快照版本无效或不受支持")
+        order_rows, fill_rows = state.get("orders"), state.get("fills")
+        next_id = state.get("next_order_id")
+        if (not isinstance(order_rows, list) or not isinstance(fill_rows, list)
+                or isinstance(next_id, bool) or not isinstance(next_id, int) or next_id <= 0):
+            raise ValueError("Broker 快照结构无效")
+        orders, ids = [], set()
+        for row in order_rows:
+            if not isinstance(row, dict):
+                raise ValueError("Broker 订单记录格式无效")
+            oid = row.get("order_id"); qty = row.get("quantity"); filled = row.get("filled_quantity", 0)
+            if (isinstance(oid, bool) or not isinstance(oid, int) or oid <= 0 or oid in ids
+                    or isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0
+                    or isinstance(filled, bool) or not isinstance(filled, int) or not 0 <= filled <= qty):
+                raise ValueError("Broker 快照订单编号/数量无效")
+            if row.get("side") not in ("buy", "sell") or row.get("status") not in ("pending", "partially_filled", "filled", "cancelled", "rejected"):
+                raise ValueError("Broker 快照订单方向/状态无效")
+            ids.add(oid)
+            order = Order(
+                order_id=oid, code=str(row["code"]), side=row["side"],
+                signal_date=date.fromisoformat(row["signal_date"]),
+                execute_date=date.fromisoformat(row["execute_date"]), quantity=qty,
+                reason=str(row.get("reason", "")), status=row.get("status", "pending"),
+                reject_reason=row.get("reject_reason"), filled_quantity=filled,
+                attempt_count=int(row.get("attempt_count", 0)),
+                gross_filled_amount=float(row.get("gross_filled_amount", 0.0)),
+                commission_paid=float(row.get("commission_paid", 0.0)),
+                stamp_duty_paid=float(row.get("stamp_duty_paid", 0.0)),
+                transfer_fee_paid=float(row.get("transfer_fee_paid", 0.0)),
+            )
+            for field in ("gross_filled_amount", "commission_paid", "stamp_duty_paid", "transfer_fee_paid"):
+                value = getattr(order, field)
+                if not isfinite(value) or value < -1e-8:
+                    raise ValueError(f"Broker 快照订单费用/金额无效：{field}")
+            if "strategy_allocations" in row:
+                order.strategy_allocations = dict(row["strategy_allocations"])
+            if "strategy_sell_names" in row:
+                order.strategy_sell_names = list(row["strategy_sell_names"])
+            orders.append(order)
+        fills = []
+        for row in fill_rows:
+            if not isinstance(row, dict) or row.get("order_id") not in ids:
+                raise ValueError("Broker 快照成交记录缺少对应订单")
+            fills.append(Fill(
+                order_id=int(row["order_id"]), code=str(row["code"]), side=row["side"],
+                trade_date=date.fromisoformat(row["trade_date"]), quantity=int(row["quantity"]),
+                price=float(row["price"]), gross_amount=float(row["gross_amount"]),
+                commission=float(row["commission"]), stamp_duty=float(row["stamp_duty"]),
+                transfer_fee=float(row["transfer_fee"]), slippage=float(row["slippage"]),
+                net_cash_change=float(row["net_cash_change"]),
+            ))
+        if next_id <= max(ids, default=0):
+            raise ValueError("Broker 快照 next_order_id 必须大于所有已有订单编号")
+        self.orders, self.fills, self._next_order_id = orders, fills, next_id
+
+    @staticmethod
+    def _is_locked_limit(bar, side):
+        upper, lower = bar.get("upper_limit"), bar.get("lower_limit")
+        open_price = float(bar["open"])
+        high, low = float(bar["high"]), float(bar["low"])
+        if side == "buy" and upper is not None:
+            return (
+                abs(open_price - float(upper)) < 0.005
+                and abs(high - float(upper)) < 0.005
+                and abs(low - float(upper)) < 0.005
+            )
+        if side == "sell" and lower is not None:
+            return (
+                abs(open_price - float(lower)) < 0.005
+                and abs(high - float(lower)) < 0.005
+                and abs(low - float(lower)) < 0.005
+            )
+        return False
+
+    def _defer_or_reject(self, order, reason):
+        order.reject_reason = reason
+        if order.filled_quantity:
+            order.status = "partially_filled"
+        else:
+            order.status = "rejected"
+
+    def execute_order(self, order, bar, trade_date):
+        if order.status not in ("pending", "partially_filled"):
+            return None
+        order.attempt_count += 1
+        remaining = order.remaining_quantity
+        if remaining <= 0:
+            order.status = "filled"
+            order.reject_reason = None
+            return None
+        if bar is not None and bar.get("security_status") == "suspended":
+            self._defer_or_reject(order, "历史状态标记为停牌")
+            return None
+        if bar is not None and bar.get("security_status") == "delisted":
+            self._defer_or_reject(order, "历史状态标记为退市，无法继续交易")
+            return None
+        if bar is not None and bar.get("security_status") == "unknown":
+            self._defer_or_reject(order, "缺少当日历史证券状态，按保守规则拒绝成交")
+            return None
+        if bar is None:
+            self._defer_or_reject(order, "当日无行情，可能停牌或缺失")
+            return None
+
+        try:
+            volume = float(bar["volume"])
+            open_price = float(bar["open"])
+            high, low = float(bar["high"]), float(bar["low"])
+        except (KeyError, TypeError, ValueError):
+            self._defer_or_reject(order, "行情字段缺失或格式无效")
+            return None
+        if volume <= 0:
+            self._defer_or_reject(order, "成交量为零")
+            return None
+        if not (low <= open_price <= high):
+            self._defer_or_reject(order, "开盘价不在当日价格区间")
+            return None
+
+        upper, lower = bar.get("upper_limit"), bar.get("lower_limit")
+        if not bar.get("_no_price_limit", False):
+            if upper is None or lower is None:
+                if not self.config.allow_unverified_limit_fill:
+                    self._defer_or_reject(order, "缺少可验证涨跌停价")
+                    return None
+            elif self._is_locked_limit(bar, order.side):
+                self._defer_or_reject(
+                    order,
+                    "一字涨停，保守判定不可买入" if order.side == "buy"
+                    else "一字跌停，保守判定不可卖出",
+                )
+                return None
+
+        participation = float(self.config.max_participation_rate)
+        volume_capacity = int(volume * participation)
+        volume_capacity = volume_capacity // self.config.lot_size * self.config.lot_size
+        if volume_capacity <= 0:
+            self._defer_or_reject(order, "成交量参与率对应的可成交数量不足一手")
+            return None
+
+        slippage = float(self.config.slippage_rate)
+        price = open_price * (1 + slippage if order.side == "buy" else 1 - slippage)
+        # Slippage must not create a fill outside a verified daily price band.
+        if not bar.get("_no_price_limit", False):
+            if order.side == "buy" and upper is not None:
+                price = min(price, float(upper))
+            elif order.side == "sell" and lower is not None:
+                price = max(price, float(lower))
+        quantity = min(remaining, volume_capacity)
+
+        if order.side == "buy":
+            max_lots = quantity // self.config.lot_size
+            low_lots, high_lots = 0, max_lots
+            while low_lots < high_lots:
+                mid_lots = (low_lots + high_lots + 1) // 2
+                candidate_amount = price * mid_lots * self.config.lot_size
+                cumulative_fee = self.fees.calculate(
+                    "buy", order.gross_filled_amount + candidate_amount
+                )
+                incremental_fee = (
+                    cumulative_fee["commission"] - order.commission_paid
+                    + cumulative_fee["transfer_fee"] - order.transfer_fee_paid
+                )
+                if candidate_amount + incremental_fee <= self.portfolio.cash + 1e-8:
+                    low_lots = mid_lots
+                else:
+                    high_lots = mid_lots - 1
+            quantity = low_lots * self.config.lot_size
+        else:
+            pos = self.portfolio.positions.get(order.code)
+            sellable = pos.sellable_quantity if pos else 0
+            quantity = min(quantity, sellable)
+            if (
+                pos is not None
+                and remaining == pos.quantity
+                and sellable == pos.quantity
+                and quantity == remaining
+            ):
+                pass
+            else:
+                quantity = quantity // self.config.lot_size * self.config.lot_size
+
+        if quantity <= 0:
+            self._defer_or_reject(order, "可用资金、成交量或可卖数量不足")
+            return None
+
+        amount = price * quantity
+        cumulative_amount = order.gross_filled_amount + amount
+        cumulative_fee = self.fees.calculate(order.side, cumulative_amount)
+        fee = {
+            "commission": cumulative_fee["commission"] - order.commission_paid,
+            "stamp_duty": cumulative_fee["stamp_duty"] - order.stamp_duty_paid,
+            "transfer_fee": cumulative_fee["transfer_fee"] - order.transfer_fee_paid,
+        }
+        fee["total"] = fee["commission"] + fee["stamp_duty"] + fee["transfer_fee"]
+        net = -(amount + fee["total"]) if order.side == "buy" else amount - fee["total"]
+        if order.side == "buy" and -net > self.portfolio.cash + 1e-8:
+            self._defer_or_reject(order, "扣费后现金不足")
+            return None
+
+        fill = Fill(
+            order.order_id, order.code, order.side, trade_date, quantity,
+            price, amount, fee["commission"], fee["stamp_duty"],
+            fee["transfer_fee"], abs(price - open_price) * quantity, net,
+        )
+        if order.side == "buy":
+            self.portfolio.apply_buy(fill)
+        else:
+            self.portfolio.apply_sell(fill)
+
+        order.filled_quantity += quantity
+        order.gross_filled_amount = cumulative_amount
+        order.commission_paid += fee["commission"]
+        order.stamp_duty_paid += fee["stamp_duty"]
+        order.transfer_fee_paid += fee["transfer_fee"]
+        order.reject_reason = (
+            None if order.remaining_quantity == 0
+            else f"成交量/资金限制，剩余 {order.remaining_quantity} 股"
+        )
+        order.status = "filled" if order.remaining_quantity == 0 else "partially_filled"
+        self.fills.append(fill)
+        return fill

@@ -1,0 +1,97 @@
+"""Coordinated JSON checkpoint helpers for V17 multi-strategy backtests.
+
+This captures the physical portfolio, broker order/fill ledger, virtual strategy
+ledger, and caller-supplied scheduler metadata. It is a state checkpoint API;
+resuming the full run_backtest local loop still requires the caller to restore
+market/event cursors and continue from the next session.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from math import isfinite
+from typing import Any, Mapping
+
+from .models import BacktestError
+
+SCHEMA_VERSION = 1
+
+
+def _json_safe(value: Any):
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, float) and not isfinite(value):
+            raise BacktestError("检查点不能包含 NaN/Infinity")
+        return value
+    raise BacktestError(f"检查点包含不支持的类型：{type(value).__name__}")
+
+
+def export_backtest_checkpoint(portfolio, broker, sleeve_ledger=None, *,
+                               current_date=None, scheduler_state=None) -> dict:
+    """Build one JSON-serializable checkpoint for coordinated account ledgers."""
+    if portfolio is not broker.portfolio:
+        raise BacktestError("Broker 与检查点 Portfolio 必须引用同一个物理账户")
+    state = {
+        "schema_version": SCHEMA_VERSION,
+        "current_date": current_date.isoformat() if isinstance(current_date, date) else current_date,
+        "portfolio": portfolio.export_state(),
+        "broker": broker.export_state(),
+        "sleeve_ledger": sleeve_ledger.export_state() if sleeve_ledger is not None else None,
+        "scheduler_state": _json_safe(scheduler_state or {}),
+    }
+    return state
+
+
+def restore_backtest_checkpoint(state: Mapping[str, Any], portfolio, broker,
+                                 sleeve_ledger=None) -> dict:
+    """Restore account components and reject cross-ledger inconsistencies."""
+    if not isinstance(state, Mapping) or state.get("schema_version") != SCHEMA_VERSION:
+        raise BacktestError("回测检查点版本无效或不受支持")
+    if portfolio is not broker.portfolio:
+        raise BacktestError("Broker 与恢复目标 Portfolio 必须引用同一个物理账户")
+    if not isinstance(state.get("portfolio"), Mapping) or not isinstance(state.get("broker"), Mapping):
+        raise BacktestError("回测检查点缺少 Portfolio/Broker 状态")
+    # Restore into existing objects so Broker keeps the active config and metadata.
+    portfolio.restore_state(dict(state["portfolio"]))
+    broker.restore_state(dict(state["broker"]))
+    sleeve_state = state.get("sleeve_ledger")
+    if sleeve_state is not None:
+        if sleeve_ledger is None:
+            raise BacktestError("检查点包含策略袖套，但未提供恢复目标 sleeve_ledger")
+        sleeve_ledger.restore_state(dict(sleeve_state))
+        _assert_cash(portfolio, sleeve_ledger)
+        _assert_positions(portfolio, sleeve_ledger)
+    elif sleeve_ledger is not None:
+        raise BacktestError("恢复目标启用了策略袖套，但检查点没有对应状态")
+    return {
+        "current_date": state.get("current_date"),
+        "scheduler_state": dict(state.get("scheduler_state") or {}),
+    }
+
+
+def _assert_cash(portfolio, ledger, tolerance=0.05):
+    diff = float(portfolio.cash) - sum(ledger.cash_snapshot().values())
+    if abs(diff) > tolerance:
+        raise BacktestError(f"检查点现金账本不一致：差额 {diff:.6f}")
+
+
+def _assert_positions(portfolio, ledger, tolerance=0.05):
+    physical = portfolio.positions
+    virtual = {}
+    for row in ledger.snapshot():
+        item = virtual.setdefault(row["code"], {"quantity": 0, "sellable": 0, "cost": 0.0})
+        item["quantity"] += int(row["quantity"])
+        item["sellable"] += int(row["sellable_quantity"])
+        item["cost"] += float(row["cost_basis"])
+    for code in set(physical) | set(virtual):
+        pos = physical.get(code)
+        row = virtual.get(code, {"quantity": 0, "sellable": 0, "cost": 0.0})
+        qty = pos.quantity if pos else 0
+        sellable = pos.sellable_quantity if pos else 0
+        cost = pos.average_cost * pos.quantity if pos else 0.0
+        if qty != row["quantity"] or sellable != row["sellable"] or abs(cost-row["cost"]) > tolerance:
+            raise BacktestError(f"检查点持仓账本不一致：{code}")

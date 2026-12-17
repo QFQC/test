@@ -1,0 +1,544 @@
+V19.1 数据中心源码结构报告
+项目目录：D:\workspace\code\python\stock1
+
+========== 目标目录文件清单 ==========
+
+目录：ashare\data
+  ashare\data\baostock_provider.py
+  ashare\data\collection_service.py
+  ashare\data\data_quality_service.py
+  ashare\data\market_data_service.py
+  ashare\data\market_integrity_service.py
+  ashare\data\market_query_service.py
+  ashare\data\stock_pool_service.py
+  ashare\data\stock_service.py
+  ashare\data\storage.py
+  ashare\data\task_lease.py
+  ashare\data\trade_calendar_service.py
+
+目录：ashare\services
+目录不存在
+
+目录：ashare\cli
+目录不存在
+
+========== 项目根目录 Python 入口 ==========
+  apply_backtest_v6.py
+  apply_backtest_v7.py
+  baostock_sample_check.py
+  build_backtest_v18_7.py
+  build_backtest_v19_0.py
+  inspect_db.py
+  inspect_v19_1_source.py
+  inspect_v19_source.py
+  run_backtest.py
+  run_backtest_optimization.py
+  run_sample_collection.py
+  test_baostock_provider.py
+  test_storage.py
+  test_storage_rollback.py
+  test_task_items.py
+  upgrade_collect_log_index.py
+  upgrade_db.py
+  upgrade_stock_schema.py
+  upgrade_task_items.py
+  upgrade_task_lease.py
+
+========== 模块结构详情 ==========
+============================================================================
+文件：ashare\data\baostock_provider.py
+行数：559
+============================================================================
+[模块级结构]
+类 BaostockProvider 行号=18
+  方法 __init__(self) 行号=37
+  方法 _get_socket_context() 行号=41
+  方法 _close_connection(cls) 行号=51
+  方法 login(self) 行号=70
+  方法 logout(self) 行号=131
+  方法 _get_page_number(result) 行号=163
+  方法 _fetch_all_rows(self, result) 行号=174
+  方法 _query_dataframe(self, result, query_name) 行号=257
+  方法 query_stock_basic(self, code, code_name) 行号=284
+  方法 query_stock_industry(self) 行号=309
+  方法 query_trade_dates(self, start_date, end_date) 行号=322
+  方法 get_daily_history(self, code, start_date, end_date) 行号=364
+  方法 __enter__(self) 行号=526
+  方法 __exit__(self, exc_type, exc_val, exc_tb) 行号=543
+[模块导入]
+import importlib
+import socket
+import threading
+from datetime import datetime
+import baostock
+import pandas
+[关键词命中行]
+0013: # 登录期间保护默认超时设置，避免多个 Provider 同时修改它。
+0018: class BaostockProvider:
+0284:     def query_stock_basic(
+0299:         result = bs.query_stock_basic(
+0309:     def query_stock_industry(self) -> pd.DataFrame:
+0315:         result = bs.query_stock_industry()
+0331:             calendar_date
+0364:     def get_daily_history(
+
+============================================================================
+文件：ashare\data\collection_service.py
+行数：976
+============================================================================
+[模块级结构]
+函数 _save_stock_result(task_id, code, df, worker_id, lease_version) 行号=31
+函数 _update_task_item(task_id, code, worker_id, lease_version) 行号=105
+函数 _write_log(task_id, level, code, message) 行号=143
+函数 _safe_write_log(task_id, level, code, message) 行号=168
+函数 _refresh_task_summary(task_id, worker_id, lease_version, interrupted, error_message, source_result) 行号=180
+函数 _claim_resume_task(task_id, worker_id) 行号=324
+函数 _prepare_resume_items(task_id, worker_id, lease_version) 行号=379
+函数 resume_collect_task(task_id) 行号=422
+函数 _process_task_items(task_id, codes, start_date, end_date, worker_id, lease_version) 行号=574
+函数 collect_daily_bars(codes, start_date, end_date) 行号=804
+函数 get_task_detail(task_id) 行号=933
+[模块导入]
+from datetime import date, timedelta
+import uuid
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from ashare.database import CollectTask, CollectTaskItem, CollectLog, DataSource, SessionLocal, now_shanghai_naive
+from ashare.data.baostock_provider import BaostockProvider
+from ashare.data.storage import upsert_daily_bars
+from ashare.source_manager import is_source_available, now_shanghai
+from ashare.data.task_lease import TaskLeaseLostError, TaskLeaseHeartbeat, validate_task_lease
+[关键词命中行]
+0008:     CollectTask,
+0009:     CollectTaskItem,
+0010:     CollectLog,
+0015: from ashare.data.baostock_provider import BaostockProvider
+0016: from ashare.data.storage import upsert_daily_bars
+0052:             task = session.get(CollectTask, task_id)
+0058:                 select(CollectTaskItem).where(
+0059:                     CollectTaskItem.task_id == task_id,
+0060:                     CollectTaskItem.code == code,
+0075:                 item.updated_count = 0
+0084:                     "updated": 0,
+0088:             result = upsert_daily_bars(
+0096:             item.updated_count = result["updated"]
+0105: def _update_task_item(
+0126:                 select(CollectTaskItem).where(
+0127:                     CollectTaskItem.task_id == task_id,
+0128:                     CollectTaskItem.code == code,
+0149:         log = CollectLog(
+0180: def _refresh_task_summary(
+0203:             task = session.get(CollectTask, task_id)
+0209:                 select(CollectTaskItem.status).where(
+0210:                     CollectTaskItem.task_id == task_id
+0283:                         source.updated_at = now
+0296:                         source.updated_at = now
+0301:                         CollectLog(
+0334:     from sqlalchemy import update, or_, and_
+0348:                 update(CollectTask)
+0350:                     CollectTask.id == task_id,
+0352:                         CollectTask.status == "interrupted",
+0354:                             CollectTask.status.in_(
+0358:                                 CollectTask.heartbeat_at.is_(None),
+0359:                                 CollectTask.heartbeat_at <= stale_before,
+0368:                     lease_version=CollectTask.lease_version + 1,
+0391:             task = session.get(CollectTask, task_id)
+0397:                 select(CollectTaskItem)
+0398:                 .where(CollectTaskItem.task_id == task_id)
+0399:                 .order_by(CollectTaskItem.id)
+0422: def resume_collect_task(task_id):
+0432:         task = session.get(CollectTask, task_id)
+0437:         if task.task_type != "daily_bars":
+0471:             task = session.get(CollectTask, task_id)
+0493:             summary = _refresh_task_summary(
+0529:         summary = _refresh_task_summary(
+0586:     数据源状态由 _refresh_task_summary 在租约保护事务中统一更新。
+0603:             with BaostockProvider() as provider:
+0610:                     _update_task_item(
+0623:                         df = provider.get_daily_history(
+0635:                         _update_task_item(
+0665:                         _update_task_item(
+0740:                         _update_task_item(
+0779:             # 登录失败、Provider 初始化失败或其他采集级异常。
+0804: def collect_daily_bars(codes, start_date, end_date):
+0835:             task = CollectTask(
+0836:                 task_type="daily_bars",
+0857:                 CollectTaskItem(
+0863:                     updated_count=0,
+0897:     summary = _refresh_task_summary(
+0939:         task = session.get(CollectTask, task_id)
+0945:             select(CollectLog)
+0946:             .where(CollectLog.task_id == task_id)
+0947:             .order_by(CollectLog.id)
+
+============================================================================
+文件：ashare\data\data_quality_service.py
+行数：295
+============================================================================
+[模块级结构]
+函数 _parse_trade_date(value) 行号=34
+函数 _finite_number(value) 行号=42
+函数 _check_one_row(row, duplicate) 行号=54
+函数 check_daily_bars(data, persist, session) 行号=104
+[模块导入]
+import json
+import math
+from datetime import date, datetime
+import pandas
+from sqlalchemy import select
+from ashare.database import DataQuality, get_session, now_shanghai_naive
+[关键词命中行]
+0104: def check_daily_bars(
+0120:     不修改 daily_bars 原始行情数据。
+
+============================================================================
+文件：ashare\data\market_data_service.py
+行数：527
+============================================================================
+[模块级结构]
+函数 _parse_date(value, field_name) 行号=36
+函数 _configured_start_date() 行号=62
+函数 _default_end_date() 行号=73
+函数 _to_provider_code(code) 行号=94
+函数 _resolve_codes(session, scope, pool_id, codes, active_only) 行号=110
+函数 plan_daily_bar_update(scope, pool_id, codes, mode, start_date, end_date, active_only) 行号=219
+函数 execute_daily_bar_update(plan) 行号=403
+函数 update_daily_bars(scope, pool_id, codes, mode, start_date, end_date, active_only) 行号=499
+[模块导入]
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+from sqlalchemy import func, select
+from ashare.config import get_config_value
+from ashare.database import DailyBar, Stock, get_session
+from ashare.data.stock_service import normalize_stock_code
+from ashare.data.trade_calendar_service import previous_trade_day
+[关键词命中行]
+0010: 本模块不直接请求数据源，实际采集统一委托 collection_service。
+0013: from collections import defaultdict
+0021:     DailyBar,
+0026: from ashare.data.trade_calendar_service import previous_trade_day
+0094: def _to_provider_code(code):
+0219: def plan_daily_bar_update(
+0314:                 DailyBar.code,
+0315:                 func.max(DailyBar.trade_date),
+0318:                 DailyBar.code.in_(stock_codes),
+0319:                 DailyBar.source == SOURCE,
+0320:                 DailyBar.adjust_type == "qfq",
+0322:             .group_by(DailyBar.code)
+0367:                 _to_provider_code(code)
+0403: def execute_daily_bar_update(plan):
+0427:     from ashare.data.collection_service import collect_daily_bars
+0462:                     _to_provider_code(code)
+0467:             result = collect_daily_bars(
+0499: def update_daily_bars(
+0513:     plan = plan_daily_bar_update(
+0523:     result = execute_daily_bar_update(plan)
+
+============================================================================
+文件：ashare\data\market_integrity_service.py
+行数：296
+============================================================================
+[模块级结构]
+函数 _parse_date(value, field_name) 行号=14
+函数 _normalize_codes(codes) 行号=29
+函数 _to_date(value) 行号=45
+函数 _finite(value) 行号=59
+函数 _calendar_dates(start, end, market) 行号=67
+函数 _check_bar_values(row) 行号=89
+函数 check_daily_bar_integrity(codes, start_date, end_date, source, adjust_type, market) 行号=125
+函数 check_stock_pool_integrity(pool_id, start_date, end_date, source, adjust_type, market) 行号=259
+[模块导入]
+from datetime import date, datetime
+import math
+from ashare.database import SessionLocal, DailyBar
+from ashare.data.stock_service import normalize_stock_code
+from ashare.data.trade_calendar_service import get_trade_days
+from ashare.data.stock_pool_service import get_stock_pool
+[关键词命中行]
+0004: from ashare.database import SessionLocal, DailyBar
+0006: from ashare.data.trade_calendar_service import get_trade_days
+0067: def _calendar_dates(start, end, market):
+0081:             value = value.get("trade_date") or value.get("calendar_date")
+0125: def check_daily_bar_integrity(
+0143:     本函数只读数据库，不写入 DataQuality 或 DailyBar。
+0152:     expected_dates = _calendar_dates(start, end, market)
+0153:     calendar_available = bool(expected_dates)
+0158:             session.query(DailyBar)
+0160:                 DailyBar.code.in_(normalized_codes),
+0161:                 DailyBar.trade_date >= start,
+0162:                 DailyBar.trade_date <= end,
+0163:                 DailyBar.source == source,
+0164:                 DailyBar.adjust_type == adjust_type,
+0166:             .order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id)
+0202:                 if calendar_available else []
+0206:                 if calendar_available else []
+0212:             if not calendar_available:
+0247:             "calendar_available": calendar_available,
+0286:     result = check_daily_bar_integrity(
+
+============================================================================
+文件：ashare\data\market_query_service.py
+行数：256
+============================================================================
+[模块级结构]
+函数 _parse_date(value, field_name) 行号=19
+函数 _normalize_codes(codes) 行号=34
+函数 _bar_to_dict(row) 行号=53
+函数 get_daily_bars(codes, start_date, end_date, source, adjust_type, as_dataframe) 行号=68
+函数 get_latest_daily_bar_date(code, source, adjust_type) 行号=120
+函数 get_daily_bar_coverage(codes, source, adjust_type) 行号=145
+函数 get_latest_daily_bar_dates(codes, source, adjust_type) 行号=199
+函数 get_daily_bar_count(codes, start_date, end_date, source, adjust_type) 行号=216
+[模块导入]
+from datetime import date, datetime
+import math
+import pandas
+from ashare.database import SessionLocal, DailyBar
+from ashare.data.stock_service import normalize_stock_code
+[关键词命中行]
+0006: from ashare.database import SessionLocal, DailyBar
+0068: def get_daily_bars(
+0094:         query = session.query(DailyBar).filter(
+0095:             DailyBar.code.in_(normalized_codes),
+0096:             DailyBar.source == source,
+0097:             DailyBar.adjust_type == adjust_type,
+0101:             query = query.filter(DailyBar.trade_date >= start)
+0103:             query = query.filter(DailyBar.trade_date <= end)
+0106:             DailyBar.code.asc(),
+0107:             DailyBar.trade_date.asc(),
+0120: def get_latest_daily_bar_date(
+0131:             session.query(DailyBar.trade_date)
+0133:                 DailyBar.code == normalized_code,
+0134:                 DailyBar.source == source,
+0135:                 DailyBar.adjust_type == adjust_type,
+0137:             .order_by(DailyBar.trade_date.desc())
+0145: def get_daily_bar_coverage(
+0160:                 DailyBar.code,
+0162:                 __import__("sqlalchemy").func.min(DailyBar.trade_date),
+0163:                 __import__("sqlalchemy").func.max(DailyBar.trade_date),
+0164:                 __import__("sqlalchemy").func.count(DailyBar.id),
+0167:                 DailyBar.code.in_(normalized_codes),
+0168:                 DailyBar.source == source,
+0169:                 DailyBar.adjust_type == adjust_type,
+0171:             .group_by(DailyBar.code)
+0199: def get_latest_daily_bar_dates(
+0205:     coverage = get_daily_bar_coverage(
+0216: def get_daily_bar_count(
+0236:                 DailyBar.code,
+0237:                 __import__("sqlalchemy").func.count(DailyBar.id),
+0240:                 DailyBar.code.in_(normalized_codes),
+0241:                 DailyBar.source == source,
+0242:                 DailyBar.adjust_type == adjust_type,
+0247:             query = query.filter(DailyBar.trade_date >= start)
+0249:             query = query.filter(DailyBar.trade_date <= end)
+0251:         rows = query.group_by(DailyBar.code).all()
+
+============================================================================
+文件：ashare\data\stock_pool_service.py
+行数：206
+============================================================================
+[模块级结构]
+函数 create_stock_pool(name, description, pool_type) 行号=14
+函数 add_stocks_to_pool(pool_id, codes, notes) 行号=48
+函数 remove_stocks_from_pool(pool_id, codes) 行号=110
+函数 get_stock_pool(pool_id) 行号=137
+函数 list_stock_pools() 行号=186
+[模块导入]
+from sqlalchemy import select, delete
+from sqlalchemy.exc import IntegrityError
+from ashare.database import Stock, StockPool, StockPoolItem, get_session, now_shanghai_naive
+from ashare.data.stock_service import normalize_stock_code
+[关键词命中行]
+0034:                 updated_at=now_shanghai_naive(),
+0098:             pool.updated_at = now_shanghai_naive()
+0130:             pool.updated_at = now_shanghai_naive()
+0167:             "updated_at": pool.updated_at,
+0174:                     "industry": stocks[item.code].industry,
+0201:                 "updated_at": pool.updated_at,
+
+============================================================================
+文件：ashare\data\stock_service.py
+行数：292
+============================================================================
+[模块级结构]
+函数 normalize_stock_code(value) 行号=21
+函数 _parse_date(value, field_name) 行号=42
+函数 _infer_board(code) 行号=54
+函数 _build_industry_map(industry_df) 行号=76
+函数 _prepare_stock_records(basic_df, industry_df) 行号=114
+函数 sync_stock_basic(basic_df, industry_df, session) 行号=193
+函数 refresh_stock_basic() 行号=271
+[模块导入]
+from datetime import date
+from sqlalchemy import update
+import pandas
+from sqlalchemy.dialects.sqlite import insert
+from ashare.database import Stock, get_session, now_shanghai_naive
+[关键词命中行]
+0002: from sqlalchemy import update
+0016: INDUSTRY_COLUMNS = {
+0017:     "code", "industry", "industryClassification"
+0076: def _build_industry_map(industry_df):
+0077:     if industry_df is None:
+0080:     if industry_df.empty:
+0083:     missing = INDUSTRY_COLUMNS - set(industry_df.columns)
+0091:     for row in industry_df.to_dict(orient="records"):
+0094:         industry = row["industry"]
+0095:         classification = row["industryClassification"]
+0098:             "industry": (
+0099:                 str(industry).strip()
+0100:                 if pd.notna(industry) and str(industry).strip()
+0103:             "industry_classification": (
+0114: def _prepare_stock_records(basic_df, industry_df=None):
+0141:     industry_map = _build_industry_map(industry_df)
+0145:     updated_at = now_shanghai_naive()
+0171:         industry = industry_map.get(code, {})
+0184:             "updated_at": updated_at,
+0193: def sync_stock_basic(
+0195:     industry_df=None,
+0207:         industry_df,
+0210:     industry_map = _build_industry_map(industry_df)
+0219:         statement = statement.on_conflict_do_update(
+0229:                 "updated_at": statement.excluded.updated_at,
+0236:                 for code, industry in industry_map.items():
+0238:                         update(Stock)
+0241:                             industry=industry["industry"] or "",
+0242:                             industry_classification=(
+0243:                                 industry["industry_classification"]
+0249:             for code, industry in industry_map.items():
+0251:                     update(Stock)
+0254:                         industry=industry["industry"] or "",
+0255:                         industry_classification=(
+0256:                             industry["industry_classification"]
+0271: def refresh_stock_basic():
+0278:     from ashare.data.baostock_provider import BaostockProvider
+0280:     with BaostockProvider() as provider:
+0281:         basic_df = provider.query_stock_basic()
+0284:             industry_df = provider.query_stock_industry()
+0287:             industry_df = None
+0289:     return sync_stock_basic(
+0291:         industry_df=industry_df,
+
+============================================================================
+文件：ashare\data\storage.py
+行数：244
+============================================================================
+[模块级结构]
+函数 _upsert_records(session, data, records) 行号=30
+函数 upsert_daily_bars(df, session) 行号=105
+[模块导入]
+import math
+import pandas
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+from ashare.database import DailyBar, get_session, now_shanghai_naive
+[关键词命中行]
+0010:     DailyBar,
+0043:             DailyBar.code,
+0044:             DailyBar.trade_date,
+0045:             DailyBar.adjust_type,
+0046:             DailyBar.source,
+0048:             DailyBar.code.in_(codes),
+0049:             DailyBar.trade_date >= start_date,
+0050:             DailyBar.trade_date <= end_date,
+0051:             DailyBar.source.in_(
+0054:             DailyBar.adjust_type.in_(
+0073:     updated = len(records) - inserted
+0075:     statement = sqlite_insert(DailyBar).values(records)
+0077:     statement = statement.on_conflict_do_update(
+0091:             "collected_at": statement.excluded.collected_at,
+0101:         "updated": updated,
+0105: def upsert_daily_bars(
+0122:             "updated": 0,
+0200:     collected_at = now_shanghai_naive()
+0216:             "collected_at": collected_at,
+
+============================================================================
+文件：ashare\data\task_lease.py
+行数：189
+============================================================================
+[模块级结构]
+类 TaskLeaseLostError 行号=17
+函数 validate_task_lease(session, task_id, worker_id, lease_version, allowed_statuses) 行号=21
+函数 heartbeat_task(task_id, worker_id, lease_version) 行号=58
+类 TaskLeaseHeartbeat 行号=82
+  方法 __init__(self, task_id, worker_id, lease_version, interval, max_failures) 行号=89
+  方法 start(self) 行号=108
+  方法 _run(self) 行号=121
+  方法 raise_if_lost(self) 行号=150
+  方法 stop(self) 行号=157
+  方法 __enter__(self) 行号=176
+  方法 __exit__(self, exc_type, exc_value, traceback) 行号=180
+[模块导入]
+import threading
+from sqlalchemy import update
+from ashare.database import CollectTask, now_shanghai_naive
+[关键词命中行]
+0004: from sqlalchemy import update
+0007:     CollectTask,
+0031:     条件 UPDATE 与后续业务写入处于同一个事务，
+0038:         update(CollectTask)
+0040:             CollectTask.id == task_id,
+0041:             CollectTask.worker_id == worker_id,
+0042:             CollectTask.lease_version == lease_version,
+0043:             CollectTask.status.in_(allowed_statuses),
+
+============================================================================
+文件：ashare\data\trade_calendar_service.py
+行数：354
+============================================================================
+[模块级结构]
+函数 _to_date(value) 行号=11
+函数 _to_is_open(value) 行号=25
+函数 _normalize_market(market) 行号=44
+函数 _normalize_calendar_records(records, market, source) 行号=53
+函数 sync_trade_calendar(records, market, source, session) 行号=113
+函数 refresh_trade_calendar(start_date, end_date, market) 行号=171
+函数 is_trade_day(value, market, session) 行号=210
+函数 get_trade_days(start_date, end_date, market, session) 行号=238
+函数 _adjacent_trade_day(value, market, include_current, forward, session) 行号=276
+函数 next_trade_day(value, market, include_current, session) 行号=325
+函数 previous_trade_day(value, market, include_current, session) 行号=341
+[模块导入]
+from datetime import date, datetime
+import pandas
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+from ashare.database import TradeCalendar, get_session, now_shanghai_naive
+[关键词命中行]
+0008: from ashare.database import TradeCalendar, get_session, now_shanghai_naive
+0053: def _normalize_calendar_records(
+0084:             row.get("calendar_date"),
+0107:             "updated_at": now_shanghai_naive(),
+0113: def sync_trade_calendar(
+0120:     rows = _normalize_calendar_records(
+0133:             statement = sqlite_insert(TradeCalendar).values(rows)
+0135:             statement = statement.on_conflict_do_update(
+0137:                     TradeCalendar.market,
+0138:                     TradeCalendar.trade_date,
+0143:                     "updated_at": statement.excluded.updated_at,
+0171: def refresh_trade_calendar(
+0177:     from ashare.data.baostock_provider import BaostockProvider
+0185:     with BaostockProvider() as provider:
+0186:         frame = provider.query_trade_dates(
+0194:     required = {"calendar_date", "is_trading_day"}
+0203:     return sync_trade_calendar(
+0221:         statement = select(TradeCalendar.is_open).where(
+0222:             TradeCalendar.market == market,
+0223:             TradeCalendar.trade_date == trade_date,
+0259:             select(TradeCalendar.trade_date)
+0261:                 TradeCalendar.market == market,
+0262:                 TradeCalendar.trade_date >= start,
+0263:                 TradeCalendar.trade_date <= end,
+0264:                 TradeCalendar.is_open == 1,
+0266:             .order_by(TradeCalendar.trade_date)
+0294:                 TradeCalendar.trade_date >= trade_date
+0296:                 else TradeCalendar.trade_date > trade_date
+0298:             ordering = TradeCalendar.trade_date.asc()
+0301:                 TradeCalendar.trade_date <= trade_date
+0303:                 else TradeCalendar.trade_date < trade_date
+0305:             ordering = TradeCalendar.trade_date.desc()
+0308:             select(TradeCalendar.trade_date)
+0310:                 TradeCalendar.market == market,
+0311:                 TradeCalendar.is_open == 1,

@@ -1,0 +1,2 @@
+event_id,event_type,source_code,target_code,effective_date,exchange_ratio,fractional_cash_price
+REORG001,share_exchange,sh600000,sh600001,2026-06-30,1.25,8.50

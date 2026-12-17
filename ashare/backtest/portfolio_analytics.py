@@ -1,0 +1,175 @@
+"""Portfolio exposure, concentration and realized-trade attribution utilities."""
+from __future__ import annotations
+
+from datetime import date
+import math
+from pathlib import Path
+
+import pandas as pd
+
+from .models import BacktestError
+
+
+def load_industry_map(path, codes, start_date, end_date):
+    """Load point-in-time industry membership from CSV.
+
+    Required: code, industry. Optional: effective_from, effective_to.
+    If effective dates are omitted, the mapping is treated as static and a
+    warning is emitted by the caller because historical classification drift
+    cannot be reconstructed.
+    """
+    if not path:
+        return None
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise BacktestError(f"找不到行业分类文件：{source}")
+    try:
+        frame = pd.read_csv(source, dtype={"code": "string", "industry": "string"})
+    except Exception as exc:
+        raise BacktestError(f"读取行业分类 CSV 失败：{exc}") from exc
+    required = {"code", "industry"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise BacktestError(f"行业分类文件缺少字段：{sorted(missing)}")
+    frame["code"] = frame["code"].astype("string").str.strip()
+    frame["industry"] = frame["industry"].astype("string").str.strip()
+    if frame["code"].isna().any() or frame["code"].eq("").any():
+        raise BacktestError("行业分类 code 存在空值")
+    if frame["industry"].isna().any() or frame["industry"].eq("").any():
+        raise BacktestError("行业分类 industry 存在空值")
+    has_from = "effective_from" in frame.columns
+    has_to = "effective_to" in frame.columns
+    if has_from != has_to:
+        raise BacktestError("行业分类 effective_from 与 effective_to 必须同时提供")
+    if has_from:
+        frame["effective_from"] = pd.to_datetime(frame["effective_from"], errors="coerce")
+        frame["effective_to"] = pd.to_datetime(frame["effective_to"], errors="coerce")
+        if frame["effective_from"].isna().any() or frame["effective_to"].isna().any():
+            raise BacktestError("行业分类有效期存在无效日期")
+        if (frame["effective_from"] > frame["effective_to"]).any():
+            raise BacktestError("行业分类 effective_from 不能晚于 effective_to")
+    else:
+        frame["effective_from"] = pd.Timestamp("1900-01-01")
+        frame["effective_to"] = pd.Timestamp("2999-12-31")
+        frame.attrs["static_mapping"] = True
+    frame = frame[frame["code"].isin(set(codes))].copy()
+    frame = frame[
+        (frame["effective_to"].dt.date >= start_date)
+        & (frame["effective_from"].dt.date <= end_date)
+    ].copy()
+    frame = frame.sort_values(["code", "effective_from", "effective_to"])
+    for code, group in frame.groupby("code"):
+        previous_end = None
+        for row in group.itertuples():
+            begin, finish = row.effective_from.date(), row.effective_to.date()
+            if previous_end is not None and begin <= previous_end:
+                raise BacktestError(f"行业分类有效期重叠：{code}")
+            previous_end = finish
+    return frame.reset_index(drop=True)
+
+
+def industry_on_day(frame, code, day):
+    if frame is None:
+        return "未分类"
+    rows = frame[
+        (frame["code"] == str(code))
+        & (frame["effective_from"].dt.date <= day)
+        & (frame["effective_to"].dt.date >= day)
+    ]
+    if rows.empty:
+        return "未分类"
+    return str(rows.iloc[-1]["industry"])
+
+
+def estimate_annualized_volatility(history, lookback=20):
+    """Estimate annualized close-to-close volatility using only supplied history."""
+    result = {}
+    if history is None or history.empty:
+        return result
+    for code, group in history.groupby("code"):
+        closes = pd.to_numeric(group.sort_values("trade_date")["close"], errors="coerce")
+        returns = closes.pct_change().replace([float("inf"), float("-inf")], pd.NA).dropna()
+        returns = returns.tail(lookback)
+        if len(returns) >= max(5, min(lookback, 10)):
+            value = float(returns.std(ddof=1) * math.sqrt(252))
+            if math.isfinite(value) and value > 0:
+                result[str(code)] = value
+    return result
+
+
+def build_daily_risk_snapshot(trade_date, valuation, positions, industry_lookup):
+    equity = float(valuation["equity"])
+    cash = float(valuation["cash"])
+    industry_values = {}
+    position_values = []
+    for position in positions:
+        value = max(0.0, float(position.get("market_value", 0.0)))
+        industry = industry_lookup(position["code"], trade_date)
+        industry_values[industry] = industry_values.get(industry, 0.0) + value
+        position_values.append((position["code"], value))
+    total_market_value = sum(v for _, v in position_values)
+    sector_weights = {
+        name: value / equity if equity > 0 else 0.0
+        for name, value in sorted(industry_values.items())
+    }
+    stock_weights = [
+        value / equity if equity > 0 else 0.0
+        for _, value in position_values
+    ]
+    sorted_stock_weights = sorted(stock_weights, reverse=True)
+    sector_weight_values = list(sector_weights.values())
+    return {
+        "trade_date": trade_date.isoformat(),
+        "equity": equity,
+        "cash": cash,
+        "cash_weight": cash / equity if equity > 0 else None,
+        "gross_exposure": total_market_value / equity if equity > 0 else None,
+        "position_count": len(position_values),
+        "top1_stock_weight": sorted_stock_weights[0] if sorted_stock_weights else 0.0,
+        "top5_stock_weight": sum(sorted_stock_weights[:5]),
+        "top10_stock_weight": sum(sorted_stock_weights[:10]),
+        "industry_hhi": sum(w * w for w in sector_weight_values),
+        "max_industry_weight": max(sector_weight_values, default=0.0),
+        "industry_weights": sector_weights,
+    }
+
+
+def summarize_portfolio_risk(daily_snapshots):
+    if not daily_snapshots:
+        return {}
+    latest = daily_snapshots[-1]
+    peak_exposure = max((float(x.get("gross_exposure") or 0.0) for x in daily_snapshots), default=0.0)
+    peak_industry = max((float(x.get("max_industry_weight") or 0.0) for x in daily_snapshots), default=0.0)
+    return {
+        "latest": latest,
+        "peak_gross_exposure": peak_exposure,
+        "peak_industry_weight": peak_industry,
+        "average_cash_weight": (
+            sum(float(x["cash_weight"]) for x in daily_snapshots if x.get("cash_weight") is not None)
+            / max(1, sum(1 for x in daily_snapshots if x.get("cash_weight") is not None))
+        ),
+        "method": "daily close market-value exposure; industry classification is point-in-time only when effective dates are supplied",
+    }
+
+
+def build_trade_attribution(trades, industry_lookup):
+    grouped = {}
+    for trade in trades:
+        industry = industry_lookup(trade.get("code", ""), date.fromisoformat(trade["sell_date"]))
+        item = grouped.setdefault(industry, {"industry": industry, "trade_count": 0, "realized_pnl": 0.0, "cost_basis": 0.0, "wins": 0, "losses": 0})
+        pnl = trade.get("pnl")
+        if pnl is None:
+            continue
+        item["trade_count"] += 1
+        item["realized_pnl"] += float(pnl)
+        item["cost_basis"] += float(trade.get("cost_basis") or 0.0)
+        item["wins"] += int(float(pnl) > 0)
+        item["losses"] += int(float(pnl) < 0)
+    result = []
+    for item in grouped.values():
+        item["win_rate"] = item["wins"] / item["trade_count"] if item["trade_count"] else None
+        item["realized_return_on_cost"] = (
+            item["realized_pnl"] / item["cost_basis"] if item["cost_basis"] > 0 else None
+        )
+        result.append(item)
+    return sorted(result, key=lambda x: x["realized_pnl"], reverse=True)

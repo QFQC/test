@@ -1,0 +1,191 @@
+from .commission import FeeSchedule
+from .models import Fill, Order
+
+
+class SimulatedBroker:
+    """Conservative daily-bar execution simulator.
+
+    Daily volume is treated as share volume. Orders are capped by a configurable
+    participation rate; this is a liquidity approximation, not order-book replay.
+    """
+
+    def __init__(self, config, portfolio, stock_metadata):
+        self.config = config
+        self.portfolio = portfolio
+        self.stock_metadata = stock_metadata
+        self.fees = FeeSchedule(
+            config.commission_rate, config.min_commission,
+            config.stamp_duty_rate, config.transfer_fee_rate,
+        )
+        self.fills = []
+        self.orders = []
+        self._next_order_id = 1
+
+    def submit_market_order(self, code, side, signal_date, execute_date,
+                            quantity, reason=""):
+        if side not in ("buy", "sell"):
+            raise ValueError("订单方向必须是 buy 或 sell")
+        if isinstance(quantity, bool) or int(quantity) <= 0:
+            raise ValueError("订单数量必须是正整数")
+        order = Order(
+            self._next_order_id, str(code), side, signal_date,
+            execute_date, int(quantity), reason,
+        )
+        self._next_order_id += 1
+        self.orders.append(order)
+        return order
+
+    @staticmethod
+    def _is_locked_limit(bar, side):
+        upper, lower = bar.get("upper_limit"), bar.get("lower_limit")
+        open_price = float(bar["open"])
+        high, low = float(bar["high"]), float(bar["low"])
+        # Daily OHLC can only prove a one-price locked session when H == L == limit.
+        if side == "buy" and upper is not None:
+            return (
+                abs(open_price - float(upper)) < 0.005
+                and abs(high - float(upper)) < 0.005
+                and abs(low - float(upper)) < 0.005
+            )
+        if side == "sell" and lower is not None:
+            return (
+                abs(open_price - float(lower)) < 0.005
+                and abs(high - float(lower)) < 0.005
+                and abs(low - float(lower)) < 0.005
+            )
+        return False
+
+    def _defer_or_reject(self, order, reason):
+        order.reject_reason = reason
+        if order.filled_quantity:
+            order.status = "partially_filled"
+        else:
+            order.status = "rejected"
+
+    def execute_order(self, order, bar, trade_date):
+        if order.status not in ("pending", "partially_filled"):
+            return None
+        order.attempt_count += 1
+        remaining = order.remaining_quantity
+        if remaining <= 0:
+            order.status = "filled"
+            order.reject_reason = None
+            return None
+        if bar is None:
+            self._defer_or_reject(order, "当日无行情，可能停牌或缺失")
+            return None
+
+        try:
+            volume = float(bar["volume"])
+            open_price = float(bar["open"])
+            high, low = float(bar["high"]), float(bar["low"])
+        except (KeyError, TypeError, ValueError):
+            self._defer_or_reject(order, "行情字段缺失或格式无效")
+            return None
+        if volume <= 0:
+            self._defer_or_reject(order, "成交量为零")
+            return None
+        if not (low <= open_price <= high):
+            self._defer_or_reject(order, "开盘价不在当日价格区间")
+            return None
+
+        upper, lower = bar.get("upper_limit"), bar.get("lower_limit")
+        if upper is None or lower is None:
+            if not self.config.allow_unverified_limit_fill:
+                self._defer_or_reject(order, "缺少可验证涨跌停价")
+                return None
+        elif self._is_locked_limit(bar, order.side):
+            self._defer_or_reject(
+                order,
+                "一字涨停，保守判定不可买入" if order.side == "buy"
+                else "一字跌停，保守判定不可卖出",
+            )
+            return None
+
+        participation = float(self.config.max_participation_rate)
+        volume_capacity = int(volume * participation)
+        volume_capacity = volume_capacity // self.config.lot_size * self.config.lot_size
+        if volume_capacity <= 0:
+            self._defer_or_reject(order, "成交量参与率对应的可成交数量不足一手")
+            return None
+
+        slippage = float(self.config.slippage_rate)
+        price = open_price * (1 + slippage if order.side == "buy" else 1 - slippage)
+        quantity = min(remaining, volume_capacity)
+
+        if order.side == "buy":
+            # Binary-search whole lots, including the remaining order-level minimum fee.
+            max_lots = quantity // self.config.lot_size
+            low_lots, high_lots = 0, max_lots
+            while low_lots < high_lots:
+                mid_lots = (low_lots + high_lots + 1) // 2
+                candidate_amount = price * mid_lots * self.config.lot_size
+                cumulative_fee = self.fees.calculate(
+                    "buy", order.gross_filled_amount + candidate_amount
+                )
+                incremental_fee = (
+                    cumulative_fee["commission"] - order.commission_paid
+                    + cumulative_fee["transfer_fee"] - order.transfer_fee_paid
+                )
+                if candidate_amount + incremental_fee <= self.portfolio.cash + 1e-8:
+                    low_lots = mid_lots
+                else:
+                    high_lots = mid_lots - 1
+            quantity = low_lots * self.config.lot_size
+        else:
+            pos = self.portfolio.positions.get(order.code)
+            sellable = pos.sellable_quantity if pos else 0
+            quantity = min(quantity, sellable)
+            # Permit a final odd-lot liquidation only when the entire remaining
+            # order and all currently sellable shares fit within the volume cap.
+            if (
+                pos is not None
+                and remaining == pos.quantity
+                and sellable == pos.quantity
+                and quantity == remaining
+            ):
+                pass
+            else:
+                quantity = quantity // self.config.lot_size * self.config.lot_size
+
+        if quantity <= 0:
+            self._defer_or_reject(order, "可用资金、成交量或可卖数量不足")
+            return None
+
+        amount = price * quantity
+        # Apply minimum commission once per logical order, not once per partial fill.
+        cumulative_amount = order.gross_filled_amount + amount
+        cumulative_fee = self.fees.calculate(order.side, cumulative_amount)
+        fee = {
+            "commission": cumulative_fee["commission"] - order.commission_paid,
+            "stamp_duty": cumulative_fee["stamp_duty"] - order.stamp_duty_paid,
+            "transfer_fee": cumulative_fee["transfer_fee"] - order.transfer_fee_paid,
+        }
+        fee["total"] = fee["commission"] + fee["stamp_duty"] + fee["transfer_fee"]
+        net = -(amount + fee["total"]) if order.side == "buy" else amount - fee["total"]
+        if order.side == "buy" and -net > self.portfolio.cash + 1e-8:
+            self._defer_or_reject(order, "扣费后现金不足")
+            return None
+
+        fill = Fill(
+            order.order_id, order.code, order.side, trade_date, quantity,
+            price, amount, fee["commission"], fee["stamp_duty"],
+            fee["transfer_fee"], abs(price - open_price) * quantity, net,
+        )
+        if order.side == "buy":
+            self.portfolio.apply_buy(fill)
+        else:
+            self.portfolio.apply_sell(fill)
+
+        order.filled_quantity += quantity
+        order.gross_filled_amount = cumulative_amount
+        order.commission_paid += fee["commission"]
+        order.stamp_duty_paid += fee["stamp_duty"]
+        order.transfer_fee_paid += fee["transfer_fee"]
+        order.reject_reason = (
+            None if order.remaining_quantity == 0
+            else f"成交量/资金限制，剩余 {order.remaining_quantity} 股"
+        )
+        order.status = "filled" if order.remaining_quantity == 0 else "partially_filled"
+        self.fills.append(fill)
+        return fill

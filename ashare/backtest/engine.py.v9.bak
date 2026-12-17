@@ -1,0 +1,424 @@
+from datetime import timedelta
+import pandas as pd
+
+from ashare.strategies.strategy_context import StrategyContext
+from ashare.strategies.strategy_service import run_strategy
+from ashare.backtest.data_loader import (
+    load_backtest_data, load_stock_metadata, load_calendar,
+)
+from ashare.backtest.models import BacktestResult, BacktestError
+from ashare.backtest.portfolio import Portfolio
+from ashare.backtest.broker import SimulatedBroker
+from ashare.backtest.risk import target_quantities
+from ashare.backtest.risk_manager import RiskManager, RiskPolicy
+from ashare.backtest.limit_rules import calculate_price_limit
+from ashare.backtest.performance import calculate_performance
+from ashare.backtest.benchmark import compare_benchmark
+
+
+def _infer_board(code, metadata):
+    board = str(metadata.get("board") or "").strip()
+    if board:
+        return board
+    code = str(code).lower()
+    if code.startswith("bj") or code.startswith(("4", "8", "9")):
+        return "北交所"
+    if code.startswith(("sh688", "688")):
+        return "科创板"
+    if code.startswith(("sz300", "sz301", "300", "301")):
+        return "创业板"
+    if code.startswith(("sh", "sz", "60", "00", "001", "002", "003")):
+        return "主板"
+    return None
+
+
+def _decorate_execution_bars(execution_data, metadata, calendar=None):
+    """
+    Attach limits using explicit source fields first, otherwise board rules.
+    IPO-session counting uses each security's available historical bars, not
+    the requested backtest calendar (which starts too late for older listings).
+    """
+    frame = execution_data.sort_values(["code", "trade_date"]).copy()
+    prior_close = {}
+    sessions_by_code = {}
+    for code, group in frame.groupby("code"):
+        group = group.sort_values("trade_date")
+        dates = [ts.date() for ts in group["trade_date"].drop_duplicates()]
+        sessions_by_code[code] = dates
+        previous = group["close"].shift(1)
+        for (_, row), prev in zip(group.iterrows(), previous):
+            day = row["trade_date"].date()
+            prior_close[(code, day)] = float(prev) if pd.notna(prev) else None
+
+    decorated = {}
+    for day, group in frame.groupby(frame.trade_date.dt.date):
+        rows = {}
+        for _, row in group.iterrows():
+            code = row["code"]
+            meta = metadata.get(code, {})
+            listing_date = meta.get("listing_date")
+            listing_sessions = None
+            if listing_date:
+                try:
+                    listing_date = pd.to_datetime(listing_date).date()
+                    listing_sessions = sum(
+                        1 for d in sessions_by_code.get(code, [])
+                        if listing_date <= d <= day
+                    )
+                except (TypeError, ValueError):
+                    listing_sessions = None
+
+            explicit_up = row.get("upper_limit")
+            explicit_down = row.get("lower_limit")
+            if pd.isna(explicit_up):
+                explicit_up = None
+            if pd.isna(explicit_down):
+                explicit_down = None
+            limits = calculate_price_limit(
+                previous_close=prior_close.get((code, day)),
+                board=_infer_board(code, meta),
+                is_st=bool(meta.get("is_st", False)),
+                listing_date=listing_date,
+                trade_date=day,
+                listing_trading_days=listing_sessions,
+                explicit_upper=explicit_up,
+                explicit_lower=explicit_down,
+            )
+            item = row.to_dict()
+            item["upper_limit"] = limits.upper
+            item["lower_limit"] = limits.lower
+            item["_limit_verified"] = limits.verified
+            item["_limit_reason"] = limits.reason
+            rows[code] = item
+        decorated[day] = rows
+    return decorated
+
+
+def _holding_session_counts(positions, calendar, trade_date):
+    counts = {}
+    for code, pos in positions.items():
+        if pos.buy_date is None:
+            counts[code] = 0
+        else:
+            counts[code] = sum(
+                1 for day in calendar if pos.buy_date < day <= trade_date
+            )
+    return counts
+
+
+def _load_factor_data(path, codes, start_date, end_date, strategy_name):
+    "Load precomputed, date-stamped factor snapshots from CSV; never writes to DB."
+    if not path:
+        if strategy_name in ("mid_multi_factor", "mid_fundamental_trend"):
+            raise BacktestError(
+                f"策略 {strategy_name} 需要历史因子文件，请配置 backtest.factor_data_path"
+            )
+        return None
+
+    from pathlib import Path
+
+    factor_path = Path(path).expanduser()
+    if not factor_path.is_file():
+        raise BacktestError(f"找不到历史因子文件：{factor_path}")
+
+    try:
+        frame = pd.read_csv(factor_path, dtype={"code": "string"})
+    except Exception as exc:
+        raise BacktestError(f"读取历史因子 CSV 失败：{exc}") from exc
+
+    required = {"code", "trade_date"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise BacktestError(f"历史因子文件缺少字段：{sorted(missing)}")
+
+    frame["code"] = frame["code"].astype("string").str.strip()
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+    if frame["code"].isna().any() or frame["code"].eq("").any():
+        raise BacktestError("历史因子文件包含空股票代码")
+    if frame["trade_date"].isna().any():
+        raise BacktestError("历史因子文件包含无效 trade_date")
+
+    fundamental_fields = {
+        "roe", "profit_growth", "revenue_growth", "pe_ttm", "pb", "debt_ratio"
+    }
+    has_fundamentals = bool(fundamental_fields.intersection(frame.columns))
+    if has_fundamentals and "report_publish_date" not in frame.columns:
+        raise BacktestError(
+            "历史因子包含基本面字段，但缺少 report_publish_date，拒绝使用以防未来数据泄漏"
+        )
+    if "report_publish_date" in frame.columns:
+        frame["report_publish_date"] = pd.to_datetime(
+            frame["report_publish_date"], errors="coerce"
+        )
+        if frame["report_publish_date"].isna().any():
+            raise BacktestError("历史因子文件包含无效 report_publish_date")
+        if (frame["report_publish_date"] > frame["trade_date"]).any():
+            raise BacktestError(
+                "历史因子存在公告日晚于因子交易日的记录，拒绝回测以防未来数据泄漏"
+            )
+
+    frame = frame[frame["code"].isin(codes)].copy()
+    frame = frame[
+        (frame["trade_date"].dt.date >= start_date)
+        & (frame["trade_date"].dt.date <= end_date)
+    ].copy()
+    if frame.empty:
+        raise BacktestError("历史因子文件在当前回测股票和日期范围内没有数据")
+    if frame.duplicated(["code", "trade_date"]).any():
+        duplicates = frame.loc[
+            frame.duplicated(["code", "trade_date"], keep=False),
+            ["code", "trade_date"],
+        ].head(5)
+        raise BacktestError(
+            "历史因子存在重复 code + trade_date："
+            + duplicates.to_dict("records").__repr__()
+        )
+
+    if strategy_name == "mid_multi_factor":
+        needed = {"composite_score", "factor_count", "factor_coverage"}
+        absent = needed - set(frame.columns)
+        if absent:
+            raise BacktestError(f"多因子策略缺少字段：{sorted(absent)}")
+    elif strategy_name == "mid_fundamental_trend":
+        needed = {
+            "report_publish_date", "roe", "profit_growth",
+            "revenue_growth", "pe_ttm",
+        }
+        absent = needed - set(frame.columns)
+        if absent:
+            raise BacktestError(f"基本面趋势策略缺少字段：{sorted(absent)}")
+
+    frame = frame.sort_values(["code", "trade_date"]).reset_index(drop=True)
+    return frame
+
+
+def run_backtest(config):
+    """
+    T日收盘生成信号，下一交易日开盘执行。
+    历史行情通过 SQLite mode=ro 读取，不执行 schema 初始化。
+    """
+    if config.execution_adjust_type != "none" and not config.allow_adjusted_execution:
+        raise BacktestError(
+            "真实成交默认必须使用未复权行情（adjust_type='none'）。"
+            "复权价格近似回测必须显式设置 allow_adjusted_execution=True。"
+        )
+
+    history_start = config.start_date - timedelta(days=400)
+    signal_data = load_backtest_data(
+        history_start, config.end_date, config.codes,
+        config.source, config.signal_adjust_type,
+    )
+    execution_data = load_backtest_data(
+        history_start, config.end_date, config.codes,
+        config.source, config.execution_adjust_type,
+    )
+    codes = sorted(set(signal_data["code"]) & set(execution_data["code"]))
+    if not codes:
+        raise BacktestError("信号行情与执行行情没有共同股票")
+    signal_data = signal_data[signal_data.code.isin(codes)].copy()
+    execution_data = execution_data[execution_data.code.isin(codes)].copy()
+    calendar = load_calendar(config.start_date, config.end_date)
+    metadata = load_stock_metadata(codes)
+    factor_data = _load_factor_data(
+        config.factor_data_path, codes, history_start,
+        config.end_date, config.strategy_name,
+    )
+
+    benchmark_data = None
+    if config.benchmark_code:
+        try:
+            benchmark_data = load_backtest_data(
+                config.start_date, config.end_date, [config.benchmark_code],
+                config.source, config.signal_adjust_type,
+            )
+            if benchmark_data.empty:
+                benchmark_data = None
+        except (ValueError, FileNotFoundError):
+            benchmark_data = None
+
+    import ashare.strategies  # noqa: F401 - ensure built-in strategies are registered
+
+    portfolio = Portfolio(config.initial_cash)
+    broker = SimulatedBroker(config, portfolio, metadata)
+    risk_manager = RiskManager(RiskPolicy(
+        stop_loss_pct=config.stop_loss_pct,
+        take_profit_pct=config.take_profit_pct,
+        trailing_stop_pct=config.trailing_stop_pct,
+        max_holding_days=config.max_holding_days,
+    ))
+    execution_by_date = _decorate_execution_bars(execution_data, metadata, calendar)
+    signal_dates = set(signal_data.trade_date.dt.date)
+    pending = []
+    equity_curve, daily_positions, warnings = [], [], []
+    if config.signal_adjust_type != config.execution_adjust_type:
+        warnings.append("信号与执行行情复权口径不同；未补齐公司行为数据前，价格口径可能存在偏差。")
+    if config.execution_adjust_type != "none":
+        warnings.append("本次使用复权价格近似成交，不代表真实历史成交价格。")
+    if config.max_holding_days is not None:
+        warnings.append("最大持仓期限按首次买入日后的交易日计数；加仓不会重置持仓期限。")
+
+    for i, day in enumerate(calendar):
+        day_exec = execution_by_date.get(day, {})
+        portfolio.roll_trade_day()
+
+        todays = [o for o in pending if o.execute_date == day]
+        pending = [o for o in pending if o.execute_date != day]
+        for order in todays:
+            broker.execute_order(order, day_exec.get(order.code), day)
+            if order.remaining_quantity > 0:
+                if not config.cancel_unfilled_orders_daily and i + 1 < len(calendar):
+                    order.status = "partially_filled" if order.filled_quantity else "pending"
+                    order.execute_date = calendar[i + 1]
+                    pending.append(order)
+                else:
+                    order.status = "cancelled"
+                    if not order.reject_reason:
+                        order.reject_reason = "当日未成交余量按配置取消"
+
+        prices = {code: float(bar["close"]) for code, bar in day_exec.items()}
+        valuation = portfolio.mark_to_market(prices)
+        equity_curve.append({"trade_date": day.isoformat(), **valuation})
+        daily_positions.extend(
+            {"trade_date": day.isoformat(), **p} for p in portfolio.snapshot()
+        )
+
+        if i >= len(calendar) - 1:
+            continue
+        next_day = calendar[i + 1]
+
+        pending_codes = {order.code for order in pending if order.remaining_quantity > 0}
+        holding_sessions = _holding_session_counts(
+            portfolio.positions, calendar, day
+        )
+        risk_exits = risk_manager.evaluate_close(
+            portfolio.positions, prices, day, holding_sessions
+        )
+        queued_sell_codes = set()
+        for code, reason in risk_exits.items():
+            if code in pending_codes:
+                continue
+            pos = portfolio.positions.get(code)
+            if pos and pos.quantity > 0:
+                broker.submit_market_order(
+                    code, "sell", day, next_day, pos.quantity, reason
+                )
+                queued_sell_codes.add(code)
+
+        if day not in signal_dates:
+            continue
+        history = signal_data[signal_data.trade_date.dt.date <= day].copy()
+        if history.empty:
+            continue
+        factor_history = None
+        if factor_data is not None:
+            factor_history = factor_data[
+                factor_data["trade_date"].dt.date <= day
+            ].copy()
+        context = StrategyContext(
+            signal_date=day,
+            execute_date=next_day,
+            market_data=history,
+            factor_data=factor_history,
+            stock_pool=config.stock_pool or codes,
+            metadata={"backtest": True, "factor_data_loaded": factor_data is not None},
+        )
+        result = run_strategy(
+            config.strategy_name,
+            context,
+            params=config.strategy_params,
+            apply_risk_filter=False,
+        )
+        for sig in result.signals:
+            if sig.signal_date != day or sig.execute_date != next_day:
+                raise BacktestError("策略信号日期或执行日期与回测时钟不一致")
+
+        eligible_signals = []
+        for sig in result.signals:
+            if sig.action != "buy":
+                eligible_signals.append(sig)
+                continue
+            meta = metadata.get(sig.code, {})
+            listing_date = meta.get("listing_date")
+            if not listing_date:
+                continue
+            try:
+                listing_day = pd.to_datetime(listing_date).date()
+                sessions = signal_data[
+                    (signal_data["code"] == sig.code)
+                    & (signal_data["trade_date"].dt.date >= listing_day)
+                    & (signal_data["trade_date"].dt.date <= day)
+                ]["trade_date"].dt.date.nunique()
+            except (TypeError, ValueError):
+                continue
+            if sessions >= config.min_listing_days:
+                eligible_signals.append(sig)
+
+        quantities = target_quantities(
+            eligible_signals, valuation["equity"], prices, portfolio.cash,
+            config.max_position, config.max_single_weight, config.lot_size,
+        )
+        for sig in eligible_signals:
+            if sig.code in queued_sell_codes or sig.code in pending_codes:
+                continue
+            if sig.action == "sell":
+                pos = portfolio.positions.get(sig.code)
+                if pos and pos.sellable_quantity:
+                    broker.submit_market_order(
+                        sig.code, "sell", day, next_day,
+                        pos.sellable_quantity, sig.reason,
+                    )
+            elif sig.action == "buy" and sig.code in quantities:
+                if sig.code not in portfolio.positions:
+                    broker.submit_market_order(
+                        sig.code, "buy", day, next_day,
+                        quantities[sig.code], sig.reason,
+                    )
+
+    for order in pending:
+        if order.remaining_quantity > 0:
+            order.status = "expired"
+            if not order.reject_reason:
+                order.reject_reason = "回测区间结束，订单仍有未成交余量"
+
+    if not equity_curve:
+        raise BacktestError("回测区间没有可用净值记录")
+    metrics = calculate_performance(
+        equity_curve, portfolio.realized_trades, config.initial_cash
+    )
+    benchmark_metrics = compare_benchmark(equity_curve, benchmark_data)
+    if config.benchmark_code and benchmark_metrics["benchmark_return"] is None:
+        warnings.append("基准行情不足或与策略净值日期没有足够交集，未计算基准比较指标。")
+
+    return BacktestResult(
+        strategy_name=config.strategy_name,
+        start_date=config.start_date,
+        end_date=config.end_date,
+        initial_cash=config.initial_cash,
+        final_equity=equity_curve[-1]["equity"],
+        **metrics,
+        equity_curve=equity_curve,
+        trades=portfolio.realized_trades,
+        orders=[o.__dict__.copy() for o in broker.orders],
+        daily_positions=daily_positions,
+        warnings=warnings,
+        metadata={
+            "source": config.source,
+            "signal_adjust_type": config.signal_adjust_type,
+            "execution_adjust_type": config.execution_adjust_type,
+            "benchmark_code": config.benchmark_code,
+            "factor_data_path": config.factor_data_path,
+            "factor_data_rows": 0 if factor_data is None else len(factor_data),
+            "factor_data_access": "csv read-only" if factor_data is not None else "not configured",
+            "benchmark": benchmark_metrics,
+            "calendar_sessions": len(calendar),
+            "fill_count": len(broker.fills),
+            "max_participation_rate": config.max_participation_rate,
+            "partial_fill_order_count": sum(1 for o in broker.orders if o.filled_quantity > 0 and o.remaining_quantity > 0),
+            "database_access": "sqlite read-only",
+            "note": (
+                "已加入日成交量参与率限制、部分成交和剩余订单生命周期；"
+                "仍未完整处理公司行为、退市清算、停牌复牌撮合及真实涨跌停盘口排队。"
+                "日线 OHLC 模拟不能还原逐笔成交，不可直接作为实盘绩效结论。"
+            ),
+        },
+    )
