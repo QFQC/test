@@ -26,7 +26,7 @@ REQUIRED_COLUMNS = [
     "adjust_type",
 ]
 
-OPTIONAL_COLUMNS = ["preclose", "turn", "tradestatus", "pct_chg"]
+OPTIONAL_COLUMNS = ["preclose", "turn", "tradestatus", "pct_chg", "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st"]
 
 
 def _upsert_records(
@@ -94,6 +94,11 @@ def _upsert_records(
             "turn": statement.excluded.turn,
             "tradestatus": statement.excluded.tradestatus,
             "pct_chg": statement.excluded.pct_chg,
+            "pe_ttm": statement.excluded.pe_ttm,
+            "pb_mrq": statement.excluded.pb_mrq,
+            "ps_ttm": statement.excluded.ps_ttm,
+            "pcf_ncf_ttm": statement.excluded.pcf_ncf_ttm,
+            "is_st": statement.excluded.is_st,
             "collected_at": statement.excluded.collected_at,
             "quality_status": "passed",
         },
@@ -198,8 +203,9 @@ def upsert_daily_bars(
         values = data[column].dropna()
         if not values.map(lambda x: math.isfinite(float(x))).all():
             raise ValueError(f"可选字段 {column} 存在无穷值")
-    if not data["tradestatus"].dropna().isin([0, 1]).all():
-        raise ValueError("字段 tradestatus 仅允许 0 或 1")
+    for column in ("tradestatus", "is_st"):
+        if not data[column].dropna().isin([0, 1]).all():
+            raise ValueError(f"字段 {column} 仅允许 0 或 1")
     if (data["preclose"].dropna() < 0).any():
         raise ValueError("字段 preclose 不能为负数")
     if (data["turn"].dropna() < 0).any():
@@ -246,6 +252,11 @@ def upsert_daily_bars(
             "turn": float(row["turn"]) if pd.notna(row["turn"]) else None,
             "tradestatus": int(row["tradestatus"]) if pd.notna(row["tradestatus"]) else None,
             "pct_chg": float(row["pct_chg"]) if pd.notna(row["pct_chg"]) else None,
+            "pe_ttm": float(row["pe_ttm"]) if pd.notna(row["pe_ttm"]) else None,
+            "pb_mrq": float(row["pb_mrq"]) if pd.notna(row["pb_mrq"]) else None,
+            "ps_ttm": float(row["ps_ttm"]) if pd.notna(row["ps_ttm"]) else None,
+            "pcf_ncf_ttm": float(row["pcf_ncf_ttm"]) if pd.notna(row["pcf_ncf_ttm"]) else None,
+            "is_st": int(row["is_st"]) if pd.notna(row["is_st"]) else None,
             "source": str(row["source"]),
             "adjust_type": str(row["adjust_type"]),
             "collected_at": collected_at,
