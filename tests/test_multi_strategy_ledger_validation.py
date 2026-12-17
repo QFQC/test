@@ -243,3 +243,57 @@ def test_buy_fill_failure_rolls_back_all_sleeve_state(monkeypatch):
             "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
         )
     assert ledger.export_state() == before
+
+
+
+def test_share_exchange_failure_rolls_back_all_sleeve_state(monkeypatch):
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged._positions.pop("sh600000", None)
+        staged.cash_by_strategy["alpha"] = -999999.0
+        raise RuntimeError("injected share exchange failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_apply_share_exchange_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 100, 0.0, date(2025, 1, 3)
+        )
+    assert ledger.export_state() == before
+
+
+def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 2)
+    )
+    ledger.apply_share_exchange(
+        "sh600000", "sh600001", 0.5, 50, 2.0, date(2025, 1, 3)
+    )
+    first_cash = {
+        row["strategy_name"]: row["net_proceeds"]
+        for row in ledger.realized
+        if row["event_type"] == "share_exchange_fractional_cash"
+    }
+    assert sum(first_cash.values()) == pytest.approx(2.0)
+
+    ledger.register_buy_fill(
+        "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 3)
+    )
+    realized_start = len(ledger.realized)
+    ledger.apply_share_exchange(
+        "sh600000", "sh600001", 0.5, 50, 2.0, date(2025, 1, 3)
+    )
+    second_rows = [
+        row for row in ledger.realized[realized_start:]
+        if row["event_type"] == "share_exchange_fractional_cash"
+    ]
+    assert sum(row["net_proceeds"] for row in second_rows) == pytest.approx(2.0)
+    assert all(row["net_proceeds"] >= 0 for row in second_rows)
