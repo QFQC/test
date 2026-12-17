@@ -46,7 +46,20 @@ def prepare_market_data(context):
         ["code", "trade_date"], kind="stable"
     ).reset_index(drop=True)
 
-    return data
+    # Keep each symbol's full lookback history only when its latest bar is
+    # present on the requested signal date. A suspended/missing/stale symbol
+    # must not generate a fresh signal from an older close.
+    latest_dates = data.groupby("code")["trade_date"].max()
+    fresh_codes = latest_dates[
+        latest_dates.dt.date == context.signal_date
+    ].index
+    data = data[data["code"].isin(fresh_codes)].copy()
+    if data.empty:
+        raise ValueError(
+            "信号日期没有可用的最新交易日行情；拒绝使用过期行情生成策略信号"
+        )
+
+    return data.reset_index(drop=True)
 
 
 def calculate_market_indicators(data, indicators, params=None):
