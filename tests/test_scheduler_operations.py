@@ -273,3 +273,49 @@ def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
         scheduler.main([])
 
     assert released == [lock]
+
+
+
+def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
+    lock = object()
+    released = []
+    installed_handlers = []
+    shutdown_calls = []
+
+    class FakeScheduler:
+        running = True
+
+        def get_jobs(self):
+            return []
+
+        def start(self):
+            handler = installed_handlers[-1][1]
+            handler(scheduler.signal.SIGTERM, None)
+
+        def shutdown(self, wait=True):
+            shutdown_calls.append(wait)
+            self.running = False
+
+    fake = FakeScheduler()
+    monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
+    monkeypatch.setattr(
+        scheduler, "_release_scheduler_lock",
+        lambda stream: released.append(stream),
+    )
+    monkeypatch.setattr(scheduler, "recover_stale_market_refreshes", lambda: {})
+    monkeypatch.setattr(scheduler, "build_scheduler", lambda: fake)
+    monkeypatch.setattr(
+        scheduler.signal, "getsignal", lambda signum: "previous-handler"
+    )
+    monkeypatch.setattr(
+        scheduler.signal, "signal",
+        lambda signum, handler: installed_handlers.append((signum, handler)),
+    )
+
+    assert scheduler.main([]) == 0
+    assert shutdown_calls == [True]
+    assert released == [lock]
+    assert installed_handlers[-1] == (
+        scheduler.signal.SIGTERM, "previous-handler"
+    )
