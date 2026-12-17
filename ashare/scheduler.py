@@ -125,6 +125,53 @@ def _job_listener(event) -> None:
         )
 
 
+def _acquire_scheduler_lock():
+    """Hold an OS-level lock in the shared data volume to prevent duplicate schedulers."""
+    lock_path = Path(
+        os.getenv(
+            "STOCK1_SCHEDULER_LOCK_FILE",
+            str(PROJECT_ROOT / "data" / ".scheduler.lock"),
+        )
+    ).expanduser().resolve()
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    stream = lock_path.open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            stream.seek(0, os.SEEK_END)
+            if stream.tell() == 0:
+                stream.write(b"0")
+                stream.flush()
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (OSError, BlockingIOError) as exc:
+        stream.close()
+        raise RuntimeError(
+            f"Another Stock1 scheduler already holds the lock: {lock_path}"
+        ) from exc
+    return stream
+
+
+def _release_scheduler_lock(stream) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+    finally:
+        stream.close()
+
+
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
@@ -187,6 +234,7 @@ def main(argv=None) -> int:
         logger.warning("scheduler_disabled", extra={"hint": "Set STOCK1_SCHEDULER_ENABLED=true to enable scheduled jobs."})
         return 0
 
+    lock_stream = _acquire_scheduler_lock()
     scheduler = build_scheduler()
     logger.info(
         "scheduler_started",
@@ -199,7 +247,10 @@ def main(argv=None) -> int:
         scheduler.start()
     except (KeyboardInterrupt, SystemExit):
         logger.info("scheduler_stopped")
-        scheduler.shutdown(wait=True)
+        if scheduler.running:
+            scheduler.shutdown(wait=True)
+    finally:
+        _release_scheduler_lock(lock_stream)
     return 0
 
 

@@ -8,6 +8,7 @@ services:
     environment:
       STOCK1_API_HOST: 0.0.0.0
       STOCK1_API_PORT: 8000
+      STOCK1_LOG_LEVEL: ${STOCK1_LOG_LEVEL:-INFO}
       STOCK1_API_KEY: ${STOCK1_API_KEY:?Set STOCK1_API_KEY in .env}
       STOCK1_TASK_STORE_DIR: /app/data/backtest_tasks
       STOCK1_PROVIDER_MAX_ATTEMPTS: ${STOCK1_PROVIDER_MAX_RETRIES:-3}
@@ -45,6 +46,7 @@ services:
     restart: unless-stopped
     environment:
       STOCK1_SCHEDULER_ENABLED: "true"
+      STOCK1_LOG_LEVEL: ${STOCK1_LOG_LEVEL:-INFO}
       STOCK1_TASK_STORE_DIR: /app/data/backtest_tasks
       STOCK1_PROVIDER_MAX_RETRIES: ${STOCK1_PROVIDER_MAX_RETRIES:-3}
       STOCK1_PROVIDER_RETRY_BASE_SECONDS: ${STOCK1_PROVIDER_RETRY_BASE_SECONDS:-1}

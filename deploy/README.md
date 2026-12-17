@@ -5,7 +5,7 @@
 1. Install Docker Engine/Desktop with the Compose plugin.
 2. Copy `.env.example` to `.env`; set `STOCK1_API_KEY` to a unique random secret (at least 32 random bytes). Restrict access to the file.
 3. Review `config/config.yaml`; the configured SQLite path must remain under the persistent `/app/data` volume (default: `data/ashare.db`).
-4. Build and start:
+4. Build and start once so the configured SQLite database is initialized:
 
    ```powershell
    docker compose up -d --build
@@ -13,8 +13,18 @@
    docker compose logs --tail 100 stock1
    ```
 
-5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
-6. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. Keep exactly one scheduler replica.
+5. Stop the API container and register/apply the versioned schema migrations before enabling scheduled collection:
+
+   ```powershell
+   docker compose stop stock1
+   docker compose run --rm --no-deps stock1 python migrate.py status --database data/ashare.db
+   docker compose run --rm --no-deps stock1 python migrate.py apply --database data/ashare.db
+   docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
+   docker compose up -d
+   ```
+
+6. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
+7. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance.
 
 The published port is bound to loopback only. For remote access, place a TLS reverse proxy in front of it and add network access controls; do not expose the service directly to the public internet.
 
