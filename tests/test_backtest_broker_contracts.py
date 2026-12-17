@@ -568,3 +568,46 @@ def test_broker_snapshot_rejects_rejected_order_with_fills():
 
     with pytest.raises(ValueError, match="状态与累计成交数量不一致"):
         _broker().restore_state(state)
+
+
+def test_broker_snapshot_rejects_strategy_allocations_duplicate_after_trim():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    order.strategy_allocations = {"alpha": 0.5, " alpha ": 0.5}
+
+    with pytest.raises(ValueError, match="规范化后重复"):
+        _broker().restore_state(broker.export_state())
+
+
+def test_broker_snapshot_rejects_strategy_sell_names_duplicate_after_trim():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "sell", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    order.strategy_sell_names = ["alpha", " alpha "]
+
+    with pytest.raises(ValueError, match="规范化后重复"):
+        _broker().restore_state(broker.export_state())
+
+
+def test_broker_snapshot_rejects_noncanonical_fill_date():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    state = broker.export_state()
+    state["orders"][0].update({
+        "status": "filled", "filled_quantity": 100,
+        "gross_filled_amount": 1000.0,
+    })
+    state["fills"] = [{
+        "order_id": 1, "code": "sh600000", "side": "buy",
+        "trade_date": "20250102", "quantity": 100, "price": 10.0,
+        "gross_amount": 1000.0, "commission": 0.0, "stamp_duty": 0.0,
+        "transfer_fee": 0.0, "slippage": 0.0, "net_cash_change": -1000.0,
+    }]
+
+    with pytest.raises(ValueError, match="标准 ISO 日期"):
+        _broker().restore_state(state)
