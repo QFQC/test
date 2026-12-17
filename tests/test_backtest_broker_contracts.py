@@ -457,3 +457,40 @@ def test_multi_strategy_buy_cash_cap_uses_largest_remainder_share_allocation():
     assert fill is None
     assert order.status == "rejected"
     assert broker.fills == []
+
+
+
+def test_broker_rejects_sell_fill_when_fees_exceed_gross_proceeds():
+    from ashare.backtest.commission import FeeSchedule
+    from ashare.backtest.models import Position
+
+    broker = _broker()
+    broker.fees = FeeSchedule(
+        commission_rate=0.0, min_commission=200.0,
+        stamp_duty_rate=0.0, transfer_fee_rate=0.0,
+    )
+    broker.portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=1.0, last_price=1.0, market_value=100.0,
+        buy_date=date(2025, 1, 1),
+    )
+    order = broker.submit_market_order(
+        "sh600000", "sell", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    before_cash = broker.portfolio.cash
+
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 1.0, "high": 1.0, "low": 1.0,
+            "volume": 100_000, "_no_price_limit": True,
+        },
+        date(2025, 1, 2),
+    )
+
+    assert fill is None
+    assert order.status == "rejected"
+    assert "不足以覆盖" in order.reject_reason
+    assert broker.portfolio.cash == before_cash
+    assert broker.portfolio.positions["sh600000"].quantity == 100
+    assert broker.fills == []
