@@ -3,7 +3,7 @@ from datetime import date, datetime
 import pytest
 
 from ashare.backtest.models import BacktestError
-from ashare.backtest.multi_strategy import StrategySleeveLedger
+from ashare.backtest.multi_strategy import StrategySleeveLedger, _normalize_entitlement_quantities
 
 
 def _ledger():
