@@ -165,8 +165,12 @@ def run_database_backup_job() -> dict:
         try:
             shutil.copy2(backup, exported_backup)
             verify_database(exported_backup)
+            with backup.open("rb") as stream:
+                source_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
             with exported_backup.open("rb") as stream:
                 exported_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+            if source_sha256 != exported_sha256:
+                raise RuntimeError("Backup export checksum does not match the verified local backup.")
             manifest = exported_backup.with_name(exported_backup.name + ".sha256")
             temporary_manifest = manifest.with_name(manifest.name + ".tmp")
             with temporary_manifest.open("w", encoding="ascii", newline="\\n") as stream:

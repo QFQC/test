@@ -44,7 +44,7 @@ Create an online backup while the service is running:
 docker compose exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
 ```
 
-When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. Manual backups created by the CLI remain in the data volume until copied out.
+When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
 
 For a restore, stop the service first, preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm` (the backup file must be available inside the container's data volume):
 
