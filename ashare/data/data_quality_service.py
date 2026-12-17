@@ -32,11 +32,28 @@ NUMERIC_COLUMNS = (
 
 
 def _parse_trade_date(value):
+    """Parse a date without silently accepting a malformed trailing suffix."""
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
         return value
-    return date.fromisoformat(str(value).strip()[:10])
+    if not isinstance(value, str):
+        raise TypeError("trade_date 必须是日期、日期时间或 ISO 字符串")
+
+    text = value.strip()
+    if not text:
+        raise ValueError("trade_date 不能为空")
+
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        # Provider exports may include an ISO timestamp. Parse the complete
+        # value rather than slicing its first ten characters, which would
+        # incorrectly accept values such as "2026-12-16garbage".
+        try:
+            return datetime.fromisoformat(text).date()
+        except ValueError as exc:
+            raise ValueError("trade_date 必须是有效 ISO 日期或日期时间") from exc
 
 
 def _text_value(value):
