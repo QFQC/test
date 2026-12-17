@@ -32,7 +32,7 @@ python -m pip install -r requirements-dev.txt
 
 建议使用虚拟环境。不要把 `.venv/`、`__pycache__/`、本地数据库、备份和临时补丁目录提交到 Git。
 
-## 数据库位置
+## 数据库位置与维护
 
 默认数据库配置位于 `config/config.yaml`：
 
@@ -44,13 +44,55 @@ database:
 
 正式行情库为本机的 `data/ashare.db`。数据库初始化模块 `ashare.database` 在导入时会调用初始化逻辑，因此：
 
-仓库当前仍有历史已跟踪的数据库和备份文件。`.gitignore` 只能阻止新文件被误加入，不能自动取消已有文件的跟踪，也不会清除旧提交历史。本轮没有删除这些文件或改写 Git 历史；最终同步前必须先制定本地数据库/备份保护步骤，历史清理另行确认。
-
 - 只做静态源码检查时，不要导入 `ashare.database`。
 - 回测行情读取通过 SQLite `mode=ro` 只读连接，不执行 ORM 初始化。
 - 采集服务会向配置的数据库写入数据。
 - 数据库升级脚本属于显式维护操作，执行前必须备份并核对目标数据库。
 - 不要在开发阶段执行生产数据库迁移、真实行情采集或真实回测。
+
+### 数据库完整性、备份与恢复
+
+`database_admin.py` 提供 SQLite 在线备份、完整性校验和显式恢复。备份使用 SQLite Online Backup API，完成后检查 `integrity_check` 与 `foreign_key_check`：
+
+```powershell
+# 检查数据库完整性
+python database_admin.py verify --database .\data\ashare.db
+
+# 创建时间戳备份，默认写入 data\backups
+python database_admin.py backup --database .\data\ashare.db
+
+# 指定备份目录
+python database_admin.py backup --database .\data\ashare.db --backup-dir .\_backup_manual
+```
+
+恢复是破坏性维护操作。必须先停止所有使用该数据库的进程，并确认目标数据库路径与备份文件；恢复前程序会验证备份、拒绝非空 WAL，并在目标库存在时先创建当前库恢复点：
+
+```powershell
+python database_admin.py restore --backup .\data\backups\ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database .\data\ashare.db --confirm
+```
+
+请将备份复制到与工作目录/设备隔离的安全位置，并定期实际演练恢复。仅有本机备份不能抵御磁盘或主机故障。不要在数据库仍被采集服务或其他进程使用时恢复。
+
+### 版本化数据库迁移
+
+`migrate.py` 将既有数据库升级脚本纳入统一版本登记。它不会自动创建缺失数据库；必须明确指定一个已存在的 SQLite 数据库。迁移状态查询不写库，`plan` 只显示待执行项，只有显式 `apply` 才会执行：
+
+```powershell
+# 只读查看迁移状态
+python migrate.py --database .\data\ashare.db status
+
+# 查看执行计划，不修改数据库
+python migrate.py --database .\data\ashare.db plan
+
+# 执行迁移（维护窗口内操作）
+python migrate.py --database .\data\ashare.db apply
+```
+
+迁移登记包含版本、描述、脚本 SHA-256、执行时间和迁移前备份路径。已登记迁移的脚本校验和发生变化或数据库存在未知迁移版本时，程序会拒绝继续。每个旧迁移脚本在执行前创建自己的恢复点。首次执行前仍建议额外手动执行一次 `database_admin.py backup`，并将备份复制到独立存储。
+
+迁移仅在隔离测试数据库上通过自动化验证；首次生产部署前，必须在生产数据库副本上完成迁移演练、校验数据行数和外键完整性，并制定恢复步骤。不要直接对唯一的数据副本运行迁移。
+
+仓库目前仍含有历史已跟踪的 SQLite 数据库和备份文件。虽然 `.gitignore` 已阻止新数据库文件加入，但它不会自动取消已有文件的跟踪，也不会清除旧提交历史。清理这些历史资产前，必须先在独立存储完成备份归档和校验；在此之前不删除、不改写历史。
 
 ## 市场数据刷新
 
@@ -94,6 +136,7 @@ python run_backtest.py --help
 送转 CSV 可提供 `share_ex_date`；未提供时按登记日后的首个交易日推定。送转股在除权日先计入经济持仓与净值，但在 `share_credit_date` 前保持不可卖；到账日才转为可交易股数。建议优先使用来源明确的实际除权日。
 
 现金分红目前在 `cash_pay_date` 计入现金，尚未把除息日至派息日之间的应收股利作为独立资产；该区间的日度净值及止损/移动止盈指标可能受除息价差影响，需结合实际派息记录核验。
+
 - 退市现金结算
 - 证券换股变更
 - 逐日历史涨跌停价或生效日期规则
