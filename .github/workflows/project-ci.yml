@@ -41,7 +41,7 @@ jobs:
       - name: Reject tracked local databases and backup artifacts
         run: |
           tracked_files="$(git ls-files)"
-          if printf '%s\n' "$tracked_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/|[.]scheduler[.]lock$)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
+          if printf '%s\n' "$tracked_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/|[.](scheduler|migration)[.]lock$)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
             echo "Tracked database, backup, bytecode, or patch artifacts are not allowed."
             exit 1
           fi
