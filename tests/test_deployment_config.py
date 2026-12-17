@@ -22,7 +22,7 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
     api = compose["services"]["stock1"]
     scheduler = compose["services"]["scheduler"]
 
-    assert api["ports"] == ["127.0.0.1:\${STOCK1_PORT:-8000}:8000"]
+    assert api["ports"] == ["127.0.0.1:${STOCK1_PORT:-8000}:8000"]
     assert api["read_only"] is True
     assert "no-new-privileges:true" in api["security_opt"]
     assert "ALL" in api["cap_drop"]
