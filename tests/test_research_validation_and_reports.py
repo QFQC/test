@@ -38,13 +38,13 @@ def _result():
     )
 
 
-@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("Infinity"), Decimal("1.25"), 10 ** 10000])
+@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("Infinity"), Decimal("1.25")])
 def test_optimizer_rejects_unsupported_or_unrepresentable_numeric_candidates(bad_value):
     with pytest.raises(ValueError):
         optimize_parameters(_config(), {"threshold": [bad_value]})
 
 
-@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("-Infinity"), Decimal("1.25"), 10 ** 10000])
+@pytest.mark.parametrize("bad_value", [Decimal("NaN"), Decimal("-Infinity"), Decimal("1.25")])
 def test_robustness_scenarios_reject_non_finite_and_unrepresentable_numeric_candidates(bad_value):
     with pytest.raises(ValueError):
         run_robustness_scenarios(
@@ -145,3 +145,17 @@ def test_optimization_and_robustness_reports_export_json_and_csv(tmp_path):
     assert (robustness_dir / "robustness_details.csv").is_file()
     assert (robustness_dir / "rolling_stability.csv").is_file()
     assert (robustness_dir / "regime_performance.csv").is_file()
+
+
+def test_optimizer_rejects_integer_too_large_for_float_conversion():
+    from ashare.backtest.optimization import _normalize_space
+
+    with pytest.raises(ValueError, match="无效数值"):
+        _normalize_space({"threshold": [10 ** 10000]})
+
+
+def test_robustness_rejects_integer_too_large_for_float_conversion():
+    from ashare.backtest.robustness import _finite_number
+
+    with pytest.raises(ValueError, match="有限数值"):
+        _finite_number(10 ** 10000, "test_value")
