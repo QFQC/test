@@ -137,3 +137,23 @@ def test_legacy_database_upgrade_refuses_duplicate_daily_bar_identity(tmp_path):
                 create_indexes(conn)
     finally:
         test_engine.dispose()
+
+
+def test_upgrade_does_not_add_redundant_named_index_to_new_schema():
+    from upgrade_db import create_indexes
+
+    with engine.begin() as conn:
+        create_indexes(conn)
+
+    indexes = inspect(engine).get_indexes("daily_bars")
+    assert not any(
+        item["name"] == "uq_daily_bars_identity"
+        for item in indexes
+    )
+    constraints = inspect(engine).get_unique_constraints("daily_bars")
+    assert any(
+        tuple(item["column_names"]) == (
+            "code", "trade_date", "adjust_type", "source"
+        )
+        for item in constraints
+    )
