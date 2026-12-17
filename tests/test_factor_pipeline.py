@@ -87,3 +87,22 @@ def test_indicator_calculation_groups_by_code_and_restores_input_order():
     assert pd.isna(result.loc[1, "ma_2"])
     assert pd.isna(result.loc[2, "ma_2"])
     assert result.loc[3, "ma_2"] == pytest.approx(15.0)
+
+
+def test_multiple_fundamental_factors_preserve_raw_values():
+    frame = pd.DataFrame({
+        "code": ["A", "B"],
+        "trade_date": [date(2026, 12, 16)] * 2,
+        "report_publish_date": [date(2026, 12, 15)] * 2,
+        "roe": [10.0, 20.0],
+        "profit_growth": [5.0, 15.0],
+    })
+    result = calculate_factors(
+        frame,
+        factors=["roe", "profit_growth"],
+        normalize=False,
+    )
+    assert result["roe"].tolist() == [10.0, 20.0]
+    assert result["roe_raw"].tolist() == [10.0, 20.0]
+    assert result["profit_growth"].tolist() == [5.0, 15.0]
+    assert result["profit_growth_raw"].tolist() == [5.0, 15.0]
