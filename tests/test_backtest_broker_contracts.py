@@ -224,3 +224,33 @@ def test_broker_snapshot_rejects_non_string_fill_security_code():
     }]
     with pytest.raises(ValueError, match="证券代码无效"):
         _broker().restore_state(state)
+
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("gross_amount", 999.0, "成交金额与成交价格/数量"),
+        ("net_cash_change", -999.0, "净现金变动与成交金额/费用"),
+    ],
+)
+def test_broker_snapshot_rejects_inconsistent_fill_accounting(field, value, message):
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    state = broker.export_state()
+    state["orders"][0].update({
+        "status": "filled",
+        "filled_quantity": 100,
+        "gross_filled_amount": 1000.0,
+    })
+    state["fills"] = [{
+        "order_id": 1, "code": "sh600000", "side": "buy",
+        "trade_date": "2025-01-02", "quantity": 100, "price": 10.0,
+        "gross_amount": 1000.0, "commission": 0.0, "stamp_duty": 0.0,
+        "transfer_fee": 0.0, "slippage": 0.0, "net_cash_change": -1000.0,
+    }]
+    state["fills"][0][field] = value
+    with pytest.raises(ValueError, match=message):
+        _broker().restore_state(state)
