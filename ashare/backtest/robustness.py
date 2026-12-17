@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime
+from decimal import Decimal
 import math
+from numbers import Real
 import statistics
 from typing import Any, Mapping, Sequence
 
@@ -20,7 +22,7 @@ def _finite_number(value: Any, name: str) -> float:
         raise ValueError(f"{name} 必须是有限数值")
     try:
         number = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{name} 必须是有限数值") from exc
     if not math.isfinite(number):
         raise ValueError(f"{name} 必须是有限数值")
@@ -251,10 +253,15 @@ def run_robustness_scenarios(
         if isinstance(candidates, (str, bytes, Mapping)) or not isinstance(candidates, Sequence) or not candidates:
             raise ValueError(f"参数 {name!r} 必须提供非空候选值序列")
         for value in candidates:
-            if isinstance(value, (dict, list, tuple, set)):
-                raise ValueError(f"参数 {name!r} 的场景值必须是标量")
-            if isinstance(value, float) and not math.isfinite(value):
-                raise ValueError(f"参数 {name!r} 包含 NaN/Inf")
+            if isinstance(value, (dict, list, tuple, set, complex)):
+                raise ValueError(f"参数 {name!r} 的场景值必须是实数或其他标量")
+            if isinstance(value, (Real, Decimal)):
+                try:
+                    finite = math.isfinite(float(value))
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(f"参数 {name!r} 包含无效数值") from exc
+                if not finite:
+                    raise ValueError(f"参数 {name!r} 包含 NaN/Inf")
             params = dict(base_config.strategy_params or {})
             params[name] = value
             scenarios.append((f"parameter:{name}={value}", replace(base_config, strategy_params=params)))
