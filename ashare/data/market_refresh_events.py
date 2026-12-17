@@ -5,7 +5,7 @@ the SQLAlchemy transaction and must validate the parent lease in that same
 transaction before calling append_event().
 """
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
@@ -26,14 +26,17 @@ def _decode(message):
         return None
     if not isinstance(value, dict):
         return None
-    if value.get("event_schema_version") != EVENT_SCHEMA_VERSION:
+    schema_version = value.get("event_schema_version")
+    if isinstance(schema_version, bool) or not isinstance(schema_version, int) or schema_version != EVENT_SCHEMA_VERSION:
         return None
     if not isinstance(value.get("event_type"), str) or not value["event_type"]:
         return None
     sequence = value.get("sequence")
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
         return None
-    if not isinstance(value.get("payload", {}), dict):
+    if not isinstance(value.get("created_at"), str) or not value["created_at"]:
+        return None
+    if not isinstance(value.get("payload"), dict):
         return None
     return value
 
@@ -77,6 +80,8 @@ def append_event(
     """Append one event. Must be called inside caller's transaction."""
     if not event_type or not isinstance(event_type, str):
         raise ValueError("event_type 必须是非空字符串")
+    if payload is not None and not isinstance(payload, dict):
+        raise ValueError("event payload 必须是字典")
 
     events = read_events(session, task_id)
     sequence = len(events) + 1
@@ -126,17 +131,33 @@ def rebuild_state(events):
         "stock_basic", "trade_calendar", "daily_bars",
         "data_quality", "market_integrity", "finalize",
     }
+    known_events = {
+        "created", "stage_started", "stage_finished", "stage_failed",
+        "plan_created", "child_task_created", "parent_status",
+    }
+    known_statuses = {
+        "pending", "running", "resuming", "completed",
+        "partial", "failed", "interrupted",
+    }
+    created_seen = False
     child_ids = set()
     group_indexes = set()
 
     for event in events:
-        kind = event["event_type"]
-        payload = event.get("payload") or {}
+        if not isinstance(event, dict):
+            raise MarketRefreshEventError("父任务事件必须是字典")
+        kind = event.get("event_type")
+        payload = event.get("payload")
+        if kind not in known_events:
+            raise MarketRefreshEventError(f"父任务事件类型未知：{kind!r}")
+        if not isinstance(payload, dict):
+            raise MarketRefreshEventError("父任务事件 payload 必须是字典")
 
         if kind == "created":
             options = payload.get("options")
-            if not isinstance(options, dict):
-                raise MarketRefreshEventError("父任务 created 事件缺少有效 options")
+            if created_seen or not isinstance(options, dict):
+                raise MarketRefreshEventError("父任务 created 事件重复或缺少有效 options")
+            created_seen = True
             state["options"] = options
         elif kind in ("stage_started", "stage_finished", "stage_failed"):
             stage = payload.get("stage")
@@ -149,6 +170,8 @@ def rebuild_state(events):
                     state["started_stages"].append(stage)
                 state["status"] = "running"
             elif kind == "stage_finished":
+                if not isinstance(payload.get("result"), dict):
+                    raise MarketRefreshEventError(f"阶段完成事件缺少有效 result：{stage}")
                 state["stage_status"][stage] = "completed"
                 if stage not in state["finished_stages"]:
                     state["finished_stages"].append(stage)
@@ -186,7 +209,36 @@ def rebuild_state(events):
                 "codes": payload["codes"],
             })
         elif kind == "parent_status":
-            state["status"] = payload.get("status", state["status"])
+            status = payload.get("status")
+            if status not in known_statuses:
+                raise MarketRefreshEventError(f"父任务状态事件包含未知状态：{status!r}")
+            state["status"] = status
+        elif kind == "plan_created":
+            plan = payload.get("plan")
+            if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
+                raise MarketRefreshEventError("日线计划事件格式无效")
+            for index, group in enumerate(plan["groups"], start=1):
+                if (
+                    not isinstance(group, dict)
+                    or not isinstance(group.get("codes"), list)
+                    or any(not isinstance(code, str) or not code for code in group["codes"])
+                    or not isinstance(group.get("start_date"), str)
+                    or not isinstance(group.get("end_date"), str)
+                ):
+                    raise MarketRefreshEventError(f"日线计划分组格式无效：group_index={index}")
+                try:
+                    start = date.fromisoformat(group["start_date"])
+                    end = date.fromisoformat(group["end_date"])
+                except ValueError as exc:
+                    raise MarketRefreshEventError(f"日线计划分组日期无效：group_index={index}") from exc
+                if start > end:
+                    raise MarketRefreshEventError(f"日线计划分组日期范围颠倒：group_index={index}")
+            if state["plan"] is not None and state["plan"] != plan:
+                raise MarketRefreshEventError("父任务事件中存在互相冲突的日线计划")
+            state["plan"] = plan
+
+    if not created_seen:
+        raise MarketRefreshEventError("父任务事件流缺少 created 事件")
 
     if state["plan"] is not None:
         group_count = len(state["plan"]["groups"])
