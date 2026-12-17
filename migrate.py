@@ -255,13 +255,31 @@ def migration_status(database: Path) -> list[dict]:
     return results
 
 
+def _bootstrap_record_exists(database: Path) -> bool:
+    if not database.is_file():
+        return False
+    connection = _connect(database)
+    try:
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration_bootstrap'"
+        ).fetchone()
+        if table is None:
+            return False
+        row = connection.execute(
+            "SELECT backup_path FROM schema_migration_bootstrap WHERE id=1"
+        ).fetchone()
+        return bool(row and row[0])
+    finally:
+        connection.close()
+
+
 def apply_migrations(database: Path) -> list[str]:
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     bootstrap_backup = None
-    if not _registry_exists(database):
-        # The registry itself changes the database schema. Preserve and
-        # register the exact pre-run recovery point before creating its tables.
+    if not _registry_exists(database) or not _bootstrap_record_exists(database):
+        # Preserve the exact pre-bootstrap state, including databases that
+        # already have a legacy registry but predate bootstrap recovery tracking.
         from database_admin import backup_database
 
         bootstrap_backup = backup_database(database)
