@@ -422,21 +422,66 @@ class SimulatedBroker:
                     if not isinstance(strategy_cash_available, dict) or not isinstance(allocations, dict) or not allocations:
                         fits_strategy_cash = False
                     else:
-                        for strategy_name, weight in allocations.items():
-                            available = strategy_cash_available.get(strategy_name, 0.0)
-                            try:
-                                available = float(available)
-                                weight = float(weight)
-                            except (TypeError, ValueError, OverflowError):
-                                fits_strategy_cash = False
-                                break
+                        try:
+                            weights = {
+                                name: float(weight)
+                                for name, weight in allocations.items()
+                            }
+                            weight_total = sum(weights.values())
                             if (
-                                not isfinite(available) or available < 0
-                                or not isfinite(weight) or weight <= 0
-                                or candidate_total_cost * weight > available + 1e-8
+                                any(not isinstance(name, str) or not name.strip() for name in weights)
+                                or any(not isfinite(weight) or weight <= 0 for weight in weights.values())
+                                or not isfinite(weight_total) or weight_total <= 0
                             ):
-                                fits_strategy_cash = False
-                                break
+                                raise ValueError("invalid strategy weights")
+                            normalized = {
+                                name: weight / weight_total
+                                for name, weight in weights.items()
+                            }
+                            candidate_quantity = mid_lots * self.config.lot_size
+                            raw_allocations = {
+                                name: candidate_quantity * weight
+                                for name, weight in normalized.items()
+                            }
+                            assigned = {
+                                name: int(raw_quantity)
+                                for name, raw_quantity in raw_allocations.items()
+                            }
+                            remainder = candidate_quantity - sum(assigned.values())
+                            remainder_order = sorted(
+                                normalized,
+                                key=lambda name: (
+                                    raw_allocations[name] - assigned[name],
+                                    normalized[name],
+                                    name,
+                                ),
+                                reverse=True,
+                            )
+                            for name in remainder_order[:remainder]:
+                                assigned[name] += 1
+                            allocated_cost = 0.0
+                            allocated_names = [
+                                name for name, shares in assigned.items() if shares
+                            ]
+                            for index, strategy_name in enumerate(allocated_names):
+                                available = float(
+                                    strategy_cash_available.get(strategy_name, 0.0)
+                                )
+                                part_cost = (
+                                    candidate_total_cost - allocated_cost
+                                    if index == len(allocated_names) - 1
+                                    else candidate_total_cost
+                                    * assigned[strategy_name] / candidate_quantity
+                                )
+                                allocated_cost += part_cost
+                                if (
+                                    not isfinite(available) or available < 0
+                                    or part_cost > available + 1e-8
+                                ):
+                                    fits_strategy_cash = False
+                                    break
+                        except (TypeError, ValueError, OverflowError):
+                            fits_strategy_cash = False
                 if (
                     candidate_total_cost <= self.portfolio.cash + 1e-8
                     and fits_strategy_cash
