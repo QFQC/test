@@ -21,9 +21,9 @@ def _method_source(name: str) -> str:
 
 def test_registry_audit_is_read_only_and_reports_summary():
     body = _method_source("audit_registry")
-    assert '"ok": error_count == 0' in body
-    assert '"errors": error_count' in body
-    assert '"warnings": warning_count' in body
+    assert '"ok": errors == 0' in body
+    assert '"errors": errors' in body
+    assert '"warnings": warnings' in body
     assert "_atomic_json(" not in body
 
 
@@ -54,4 +54,4 @@ def test_registry_audit_reports_corrupt_json_without_aborting_scan():
 def test_registry_cli_exposes_read_only_audit_command():
     source = _source("ashare/backtest/registry_cli.py")
     assert 'sub.add_parser("audit"' in source
-    assert 'registry.audit_registry()' in source
+    assert 'registry.audit_registry(strict=args.strict)' in source
