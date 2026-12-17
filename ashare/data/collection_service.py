@@ -585,13 +585,13 @@ def _fetch_daily_history_with_retry(
 ):
     """Retry transient Baostock failures with bounded reconnect and backoff."""
     try:
-        max_attempts = int(os.getenv("STOCK1_PROVIDER_MAX_RETRIES", "3"))
+        max_attempts = int(os.getenv("STOCK1_PROVIDER_MAX_ATTEMPTS", "3"))
         base_delay = float(os.getenv("STOCK1_PROVIDER_RETRY_BASE_SECONDS", "1"))
     except ValueError as exc:
         raise ValueError("Baostock retry settings must be numeric") from exc
 
     if not 1 <= max_attempts <= 5:
-        raise ValueError("STOCK1_PROVIDER_MAX_RETRIES must be between 1 and 5")
+        raise ValueError("STOCK1_PROVIDER_MAX_ATTEMPTS must be between 1 and 5")
     if not 0.1 <= base_delay <= 10:
         raise ValueError("STOCK1_PROVIDER_RETRY_BASE_SECONDS must be between 0.1 and 10")
 

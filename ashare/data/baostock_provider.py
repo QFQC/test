@@ -1,7 +1,9 @@
 
 import importlib
+import os
 import socket
 import threading
+import time
 
 from datetime import datetime
 
@@ -514,13 +516,28 @@ class BaostockProvider:
         _SESSION_LOCK.acquire()
 
         try:
-            self.login()
+            try:
+                max_attempts = int(os.getenv("STOCK1_PROVIDER_MAX_ATTEMPTS", "3"))
+                base_delay = float(os.getenv("STOCK1_PROVIDER_RETRY_BASE_SECONDS", "1"))
+            except ValueError as exc:
+                raise ValueError("Baostock retry settings must be numeric") from exc
+            if not 1 <= max_attempts <= 5:
+                raise ValueError("STOCK1_PROVIDER_MAX_ATTEMPTS must be between 1 and 5")
+            if not 0.1 <= base_delay <= 10:
+                raise ValueError("STOCK1_PROVIDER_RETRY_BASE_SECONDS must be between 0.1 and 10")
+
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    self.login()
+                    return self
+                except Exception:
+                    if attempt >= max_attempts:
+                        raise
+                    time.sleep(min(base_delay * (2 ** (attempt - 1)), 30.0))
         except BaseException:
             # 登录失败或被中断时，必须释放锁。
             _SESSION_LOCK.release()
             raise
-
-        return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         """
