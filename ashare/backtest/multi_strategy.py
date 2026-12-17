@@ -1210,10 +1210,7 @@ class StrategySleeveLedger:
             ):
                 raise BacktestError("策略账本快照成交归因数量无效")
             event_type = copied.get("event_type")
-            if event_type == "cash_dividend":
-                if quantity != 0:
-                    raise BacktestError("股利现金收入归因数量必须为零")
-            elif quantity <= 0:
+            if event_type != "cash_dividend" and quantity <= 0:
                 raise BacktestError("卖出成交归因数量必须为正整数")
             trade_date = copied.get("trade_date")
             if not isinstance(trade_date, str):
