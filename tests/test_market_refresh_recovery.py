@@ -392,3 +392,37 @@ def test_event_rebuild_requires_created_event_first():
             {"event_type": "parent_status", "payload": {"status": "running"}},
             {"event_type": "created", "payload": {"options": OPTIONS}},
         ])
+
+
+
+def test_rebuild_state_accepts_and_tracks_valuation_snapshot_stage():
+    session = SessionLocal()
+    try:
+        parent = CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="running",
+            worker_id="parent-worker",
+            lease_version=1,
+        )
+        session.add(parent)
+        session.flush()
+        append_event(session, parent.id, "created", {"options": OPTIONS})
+        append_event(session, parent.id, "stage_started", {
+            "stage": "valuation_snapshot",
+        })
+        append_event(session, parent.id, "stage_finished", {
+            "stage": "valuation_snapshot",
+            "result": {
+                "status": "completed",
+                "trade_date": "2026-12-16",
+                "processed": 5000,
+            },
+        })
+        state = rebuild_state(read_events(session, parent.id))
+        assert state["stage_status"]["valuation_snapshot"] == "completed"
+        assert "valuation_snapshot" in state["finished_stages"]
+        assert state["stage_results"]["valuation_snapshot"]["processed"] == 5000
+    finally:
+        session.rollback()
+        session.close()
