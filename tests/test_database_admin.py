@@ -97,6 +97,20 @@ def test_restore_refuses_nonempty_wal(tmp_path):
     assert target.read_bytes() == original_bytes
 
 
+def test_restore_refuses_nonempty_rollback_journal(tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+    original_bytes = target.read_bytes()
+    (tmp_path / "target.db-journal").write_bytes(b"active rollback journal")
+
+    with pytest.raises(RuntimeError, match="rollback journal"):
+        restore_database(backup, target, confirm=True)
+
+    assert target.read_bytes() == original_bytes
+
+
 def test_restore_refuses_invalid_backup(tmp_path):
     backup = tmp_path / "invalid.db"
     target = tmp_path / "target.db"
