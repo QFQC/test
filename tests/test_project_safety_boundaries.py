@@ -74,3 +74,18 @@ def test_global_data_provider_config_uses_baostock():
         (project_root / "config" / "config.yaml").read_text(encoding="utf-8")
     )
     assert config["data"]["provider"] == "baostock"
+
+
+def test_backtest_loader_uses_application_config_file_precedence(tmp_path, monkeypatch):
+    import yaml
+    from ashare import config as application_config
+
+    config_path = tmp_path / "root-config.yaml"
+    database_path = tmp_path / "custom" / "market.db"
+    config_path.write_text(
+        yaml.safe_dump({"database": {"path": str(database_path)}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(application_config, "CONFIG_FILE", config_path)
+
+    assert data_loader._database_path() == database_path.resolve()

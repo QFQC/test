@@ -5,21 +5,17 @@ import pandas as pd
 
 
 def _database_path():
+    # Use the same config-file precedence as the application, without importing
+    # ashare.database (whose import initializes the ORM schema).
+    from ashare.config import load_config
+
     project_root = Path(__file__).resolve().parents[2]
-    config_path = project_root / "config" / "config.yaml"
-    if not config_path.exists():
-        raise FileNotFoundError(f"找不到配置文件：{config_path}")
-    try:
-        import yaml
-    except ImportError as exc:
-        raise RuntimeError("读取 config.yaml 需要 PyYAML") from exc
-    with config_path.open("r", encoding="utf-8-sig") as f:
-        config = yaml.safe_load(f) or {}
+    config = load_config()
     raw_path = (config.get("database") or {}).get("path")
-    if not raw_path:
-        raise ValueError("config/config.yaml 缺少 database.path")
-    path = Path(raw_path)
-    return path if path.is_absolute() else (project_root / path).resolve()
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("系统配置缺少有效 database.path")
+    path = Path(raw_path).expanduser()
+    return path.resolve() if path.is_absolute() else (project_root / path).resolve()
 
 
 def _readonly_connection():
