@@ -417,28 +417,33 @@ def main() -> int:
     args = parser.parse_args()
 
     database = resolve_database_path(args.database)
-    states = migration_status(database)
-    if args.command == "status":
+    # Status and plan must observe a stable schema snapshot. Apply keeps the
+    # same lock through its final status report so no second runner can start
+    # between migration completion and the operator-facing result.
+    with _migration_lock(database):
+        if args.command == "apply":
+            completed = _apply_migrations_locked(database)
+            print("本次执行迁移：", completed or "无，数据库已是最新版本")
+        states = migration_status(database)
+
+        if args.command == "status":
+            for row in states:
+                print(f"{row['version']}  {row['status']:<17}  {row['description']}")
+            return 0
+
+        if args.command == "plan":
+            pending = [row for row in states if row["status"] == "pending"]
+            print(f"数据库：{database}")
+            print(f"待执行迁移：{len(pending)}")
+            for row in pending:
+                print(f"  {row['version']}  {row['description']}")
+            if any(row["status"] == "checksum_mismatch" for row in states):
+                raise RuntimeError("迁移校验和不一致，请先人工审查")
+            return 0
+
         for row in states:
             print(f"{row['version']}  {row['status']:<17}  {row['description']}")
-        return 0
-
-    if args.command == "plan":
-        pending = [row for row in states if row["status"] == "pending"]
-        print(f"数据库：{database}")
-        print(f"待执行迁移：{len(pending)}")
-        for row in pending:
-            print(f"  {row['version']}  {row['description']}")
-        if any(row["status"] == "checksum_mismatch" for row in states):
-            raise RuntimeError("迁移校验和不一致，请先人工审查")
-        return 0
-
-    completed = apply_migrations(database)
-    print("本次执行迁移：", completed or "无，数据库已是最新版本")
-    for row in migration_status(database):
-        print(f"{row['version']}  {row['status']:<17}  {row['description']}")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
