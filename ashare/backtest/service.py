@@ -38,15 +38,15 @@ def _checkpoint_run_id(path):
 
 
 def _run_managed(config, runner, *, config_path=None, output_dir=None,
+                 checkpoint_path=None, resume_from=None, checkpoint_every=1,
+                 run_id=None, task_store_dir=None, experiment_id=None,
+                 tags=None, notes="", runner_kwargs=None, task_config=None):
     if os.getenv("STOCK1_DATABASE_AUTO_INIT", "true").strip().lower() in {
         "0", "false", "no", "off"
     }:
         from ashare.database import assert_schema_migrated
 
         assert_schema_migrated()
-                 checkpoint_path=None, resume_from=None, checkpoint_every=1,
-                 run_id=None, task_store_dir=None, experiment_id=None,
-                 tags=None, notes="", runner_kwargs=None, task_config=None):
     if task_store_dir is None:
         task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR") or None
     registry = BacktestRunRegistry(task_store_dir) if task_store_dir is not None else None
