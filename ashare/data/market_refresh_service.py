@@ -172,6 +172,8 @@ def _set_status(task_id, worker_id, lease_version, status, error=None):
             task.error_message = error
             if status in ("completed", "partial", "failed", "interrupted"):
                 task.finished_at = now_shanghai_naive()
+                task.worker_id = None
+                task.heartbeat_at = None
             append_event(
                 session, task_id, "parent_status",
                 {"status": status, "error": error},
