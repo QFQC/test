@@ -34,11 +34,6 @@ def create_minimal_legacy_db(path):
                 source TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending'
             );
-            CREATE TABLE collect_task_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                task_id INTEGER NOT NULL,
-                code TEXT NOT NULL
-            );
             CREATE TABLE collect_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_id INTEGER,
