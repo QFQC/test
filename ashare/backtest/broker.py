@@ -147,7 +147,13 @@ class SimulatedBroker:
                 value = getattr(order, field)
                 if not isfinite(value) or value < -1e-8:
                     raise ValueError(f"Broker 快照订单费用/金额无效：{field}")
-            if (filled == qty and order.status != "filled") or (filled > 0 and filled < qty and order.status == "pending"):
+            if (
+                (order.status == "filled" and filled != qty)
+                or (order.status == "partially_filled" and not 0 < filled < qty)
+                or (order.status == "pending" and filled != 0)
+                or (filled == qty and order.status != "filled")
+                or (0 < filled < qty and order.status in ("pending", "filled"))
+            ):
                 raise ValueError("Broker 快照订单状态与累计成交数量不一致")
             if "strategy_allocations" in row:
                 allocations = row["strategy_allocations"]
@@ -171,13 +177,24 @@ class SimulatedBroker:
         fills = []
         fill_totals = {}
         for row in fill_rows:
-            if not isinstance(row, dict) or row.get("order_id") not in ids:
-                raise ValueError("Broker 快照成交记录缺少对应订单")
+            if not isinstance(row, dict):
+                raise ValueError("Broker 快照成交记录格式无效")
+            fill_order_id = row.get("order_id")
+            if (
+                isinstance(fill_order_id, bool) or not isinstance(fill_order_id, int)
+                or fill_order_id not in ids
+            ):
+                raise ValueError("Broker 快照成交记录缺少有效对应订单")
             quantity = row.get("quantity")
             if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
                 raise ValueError("Broker 快照成交数量必须是正整数")
+            fill_code = row.get("code")
+            if not isinstance(fill_code, str) or not fill_code.strip():
+                raise ValueError("Broker 快照成交证券代码无效")
+            if row.get("side") not in ("buy", "sell"):
+                raise ValueError("Broker 快照成交方向无效")
             fill = Fill(
-                order_id=int(row["order_id"]), code=str(row["code"]), side=row["side"],
+                order_id=fill_order_id, code=fill_code.strip(), side=row["side"],
                 trade_date=date.fromisoformat(row["trade_date"]), quantity=quantity,
                 price=snapshot_number("fill.price", row["price"], minimum=0), gross_amount=snapshot_number("fill.gross_amount", row["gross_amount"], minimum=0),
                 commission=snapshot_number("fill.commission", row["commission"], minimum=0), stamp_duty=snapshot_number("fill.stamp_duty", row["stamp_duty"], minimum=0),
