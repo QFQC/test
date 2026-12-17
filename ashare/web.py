@@ -392,6 +392,42 @@ def list_backtest_runs(
     return {"items": items, "configured": True}
 
 
+@app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
+def list_optimization_batches(
+    experiment_id: str | None = Query(default=None, max_length=80),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        return {"items": [], "configured": False}
+    root = Path(configured_dir).expanduser().resolve()
+    batches_dir = root / "optimization_batches"
+    if not batches_dir.is_dir():
+        return {"items": [], "configured": True}
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = batches_dir
+    rows = registry.list_optimization_batches(experiment_id=experiment_id)[:limit]
+    return {
+        "items": [
+            {
+                "batch_id": row.get("batch_id"),
+                "experiment_id": row.get("experiment_id"),
+                "method": row.get("method"),
+                "created_at": row.get("created_at"),
+                "registration_status": row.get("registration_status"),
+                "summary": row.get("summary", {}),
+            }
+            for row in rows
+        ],
+        "configured": True,
+    }
+
+
 @app.get("/api/v1/backtests/experiments", dependencies=[Depends(require_api_key)])
 def list_backtest_experiments(
     limit: int = Query(default=50, ge=1, le=200),
