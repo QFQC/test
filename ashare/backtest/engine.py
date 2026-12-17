@@ -789,7 +789,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         risk_manager.adjust_price_scale(
                             code, 1.0 / float(event.split_ratio)
                         )
-                    elif adjusted["old_quantity"] > 0:
+                    else:
                         risk_manager.high_watermarks.pop(code, None)
                     if sleeve_ledger is not None and code in portfolio.positions:
                         pos = portfolio.positions[code]
