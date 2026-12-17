@@ -580,6 +580,16 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         warnings.append("已启用逐日历史涨跌停价 CSV；CSV 与行情数据库均无对应限价记录的日期将拒绝推断。")
     else:
         warnings.append("未提供逐日历史涨跌停价或历史规则文件；仅使用行情自带限价字段及旧版板块估算规则，历史制度变更可能未覆盖。")
+    if historical_fee_schedules is None:
+        warnings.append(
+            "未提供历史费率 CSV：回测全区间使用配置中的固定佣金、印花税和过户费率；"
+            "历史税费政策变化未自动重建。"
+        )
+    else:
+        warnings.append(
+            "已启用历史费率 CSV；每笔订单在首次成功成交时锁定当日费率，"
+            "跨费率生效日的未完成订单后续部分成交沿用该订单费率。"
+        )
     action_entitlements = {}
     action_log = []
     warned_stale_codes = set()
