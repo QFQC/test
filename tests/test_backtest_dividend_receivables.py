@@ -5,7 +5,7 @@ import pytest
 from ashare.backtest.portfolio import Portfolio
 from ashare.backtest.models import BacktestError, Position
 from ashare.backtest.checkpoint import _assert_positions, _assert_receivables
-from ashare.backtest.multi_strategy import StrategySleeveLedger
+from ashare.backtest.multi_strategy import StrategySleeveLedger, build_strategy_equity_summary
 
 
 def test_portfolio_dividend_receivable_preserves_equity_until_cash_payment():
@@ -186,3 +186,18 @@ def test_checkpoint_reconciliation_checks_dividend_receivables():
     mismatched.register_cash_receivable("div-001", 44, {"alpha": 100})
     with pytest.raises(BacktestError, match="股利应收账本不一致"):
         _assert_receivables(portfolio, mismatched)
+
+
+
+def test_strategy_equity_summary_reports_ending_dividend_receivables():
+    summary = build_strategy_equity_summary(
+        [{
+            "trade_date": "2026-12-18", "strategy_name": "alpha",
+            "cash": 500, "market_value": 400,
+            "dividend_receivables": 100, "equity": 1000,
+        }],
+        {"alpha": 900},
+    )
+
+    assert summary[0]["final_equity"] == 1000
+    assert summary[0]["final_dividend_receivables"] == 100
