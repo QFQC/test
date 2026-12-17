@@ -82,7 +82,11 @@ def _execute_order_transactionally(
         )
     if order_index is None:
         raise BacktestError(f"Broker 订单 {order.order_id} 不在活动订单账本中")
-    staged_order = deepcopy(broker.orders[order_index])
+    # The broker's order ledger is authoritative. If the caller supplied a
+    # detached object with the same order_id, publish back to the canonical
+    # order rather than leaving broker.orders stale after a successful fill.
+    order = broker.orders[order_index]
+    staged_order = deepcopy(order)
     staged_broker.orders = list(broker.orders)
     staged_broker.orders[order_index] = staged_order
     # Existing fills are immutable accounting records; only the staged list is appended.
