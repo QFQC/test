@@ -93,6 +93,7 @@ class SimulatedBroker:
                     or attempts < 0):
                 raise ValueError("Broker 快照订单代码/撮合次数无效")
             raw_fee_schedule = row.get("fee_schedule")
+            raw_fee_source = row.get("fee_schedule_source")
             if raw_fee_schedule is not None:
                 required_fee_fields = {
                     "commission_rate", "min_commission",
@@ -101,8 +102,10 @@ class SimulatedBroker:
                 if (
                     not isinstance(raw_fee_schedule, dict)
                     or set(raw_fee_schedule) != required_fee_fields
+                    or not isinstance(raw_fee_source, str)
+                    or not raw_fee_source.strip()
                 ):
-                    raise ValueError("Broker 快照订单历史费率格式无效")
+                    raise ValueError("Broker 快照订单历史费率格式/来源无效")
                 try:
                     restored_fee_schedule = fee_schedule_to_dict(FeeSchedule(
                         **{
@@ -112,8 +115,12 @@ class SimulatedBroker:
                     ))
                 except (TypeError, ValueError, KeyError) as exc:
                     raise ValueError("Broker 快照订单历史费率字段无效") from exc
+                restored_fee_source = raw_fee_source.strip()
             else:
+                if raw_fee_source is not None:
+                    raise ValueError("Broker 快照订单费率来源缺少对应费率")
                 restored_fee_schedule = None
+                restored_fee_source = None
             order = Order(
                 order_id=oid, code=code, side=row["side"],
                 signal_date=date.fromisoformat(row["signal_date"]),
@@ -126,6 +133,7 @@ class SimulatedBroker:
                 stamp_duty_paid=float(row.get("stamp_duty_paid", 0.0)),
                 transfer_fee_paid=float(row.get("transfer_fee_paid", 0.0)),
                 fee_schedule=restored_fee_schedule,
+                fee_schedule_source=restored_fee_source,
             )
             for field in ("gross_filled_amount", "commission_paid", "stamp_duty_paid", "transfer_fee_paid"):
                 value = getattr(order, field)
@@ -306,12 +314,19 @@ class SimulatedBroker:
 
         if order.fee_schedule is not None:
             fee_schedule = FeeSchedule(**order.fee_schedule)
+            fee_schedule_source = order.fee_schedule_source or "restored_order_state"
         elif self.historical_fee_schedules is not None:
             fee_schedule = resolve_historical_fee_schedule(
                 trade_date, self.historical_fee_schedules
             )
+            matching_rows = self.historical_fee_schedules[
+                (self.historical_fee_schedules.effective_from.dt.date <= trade_date)
+                & (self.historical_fee_schedules.effective_to.dt.date >= trade_date)
+            ]
+            fee_schedule_source = str(matching_rows.iloc[0]["source"])
         else:
             fee_schedule = self.fees
+            fee_schedule_source = "backtest_config"
 
         slippage = float(self.config.slippage_rate)
         price = open_price * (1 + slippage if order.side == "buy" else 1 - slippage)
@@ -380,6 +395,7 @@ class SimulatedBroker:
         )
         if order.fee_schedule is None:
             order.fee_schedule = fee_schedule_to_dict(fee_schedule)
+            order.fee_schedule_source = fee_schedule_source
         if order.side == "buy":
             self.portfolio.apply_buy(fill)
         else:
