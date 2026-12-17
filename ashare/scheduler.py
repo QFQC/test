@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-from datetime import timedelta
+import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -90,7 +90,7 @@ def run_database_backup_job() -> dict:
 
     backup = backup_database(database, backup_dir)
     verification = verify_database(backup)
-    cutoff = now_shanghai_naive().timestamp() - retention_days * 86400
+    cutoff = time.time() - retention_days * 86400
     removed = 0
     for candidate in backup_dir.glob(f"{database.stem}_backup_*.db"):
         if candidate.is_file() and not candidate.is_symlink():
