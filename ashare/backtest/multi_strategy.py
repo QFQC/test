@@ -650,9 +650,18 @@ class StrategySleeveLedger:
             raise BacktestError("配股缴款没有对应的策略记录日权益")
         allocated = 0.0
         names = sorted(quantities)
+        debits = {}
         for index, name in enumerate(names):
             part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
             allocated += part
+            available = self.cash_by_strategy.get(name, 0.0)
+            if part > available + 1e-8:
+                raise BacktestError(
+                    f"策略 {name} 配股缴款资金不足：需要 {part:.2f}，"
+                    f"可用现金 {available:.2f}"
+                )
+            debits[name] = part
+        for name, part in debits.items():
             self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) - part
 
     def apply_rights_credit(self, code: str, quantity: int, total_cost: float,
