@@ -40,6 +40,7 @@ def test_metrics_requires_api_key(monkeypatch):
     response = client.get("/metrics", headers={"X-API-Key": API_KEY})
     assert response.status_code == 200
     assert "stock1_http_requests_total" in response.text
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_short_or_missing_api_key_fails_closed(monkeypatch):
