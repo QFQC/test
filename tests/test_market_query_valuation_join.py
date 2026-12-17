@@ -1,0 +1,70 @@
+from datetime import date
+
+from ashare.data.market_query_service import get_daily_bars
+from ashare.database import DailyBar, SessionLocal
+
+
+def _bar(adjust_type, close, pe_ttm=None, is_st=None):
+    return DailyBar(
+        code="sh600000",
+        trade_date=date(2026, 12, 16),
+        open=close - 0.1,
+        high=close + 0.2,
+        low=close - 0.2,
+        close=close,
+        volume=1000,
+        amount=close * 1000,
+        pe_ttm=pe_ttm,
+        pb_mrq=None,
+        ps_ttm=None,
+        pcf_ncf_ttm=None,
+        is_st=is_st,
+        source="baostock",
+        adjust_type=adjust_type,
+    )
+
+
+def test_adjusted_daily_bars_join_point_in_time_valuation_snapshot():
+    session = SessionLocal()
+    try:
+        session.add(_bar("qfq", 12.5))
+        session.add(_bar("none", 10.5, pe_ttm=8.2, is_st=1))
+        session.commit()
+    finally:
+        session.close()
+
+    frame = get_daily_bars(
+        "sh600000",
+        start_date="2026-12-16",
+        end_date="2026-12-16",
+        source="baostock",
+        adjust_type="qfq",
+        as_dataframe=True,
+    )
+
+    assert len(frame) == 1
+    assert frame.loc[0, "close"] == 12.5
+    assert frame.loc[0, "pe_ttm"] == 8.2
+    assert frame.loc[0, "is_st"] == 1
+
+
+def test_adjusted_row_valuation_values_take_precedence_when_present():
+    session = SessionLocal()
+    try:
+        session.add(_bar("qfq", 12.5, pe_ttm=7.1, is_st=0))
+        session.add(_bar("none", 10.5, pe_ttm=8.2, is_st=1))
+        session.commit()
+    finally:
+        session.close()
+
+    frame = get_daily_bars(
+        "sh600000",
+        start_date="2026-12-16",
+        end_date="2026-12-16",
+        source="baostock",
+        adjust_type="qfq",
+        as_dataframe=True,
+    )
+
+    assert frame.loc[0, "pe_ttm"] == 7.1
+    assert frame.loc[0, "is_st"] == 0
