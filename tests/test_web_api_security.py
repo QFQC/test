@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 import ashare.web as web
@@ -87,3 +88,24 @@ def test_json_safe_normalizes_non_finite_values():
     assert result["negative_infinity"] is None
     assert result["nested"] == [None, 3]
     assert math.isfinite(result["valid"])
+
+
+
+def test_application_startup_rejects_missing_api_key(monkeypatch):
+    monkeypatch.delenv("STOCK1_API_KEY", raising=False)
+    monkeypatch.setattr(web, "assert_schema_migrated", lambda _engine: {})
+
+    with pytest.raises(RuntimeError, match="STOCK1_API_KEY"):
+        with TestClient(web.app):
+            pass
+
+
+def test_readiness_fails_closed_when_migrations_are_unavailable(monkeypatch):
+    def reject_database(_engine):
+        raise RuntimeError("migration registry missing")
+
+    monkeypatch.setattr(web, "assert_schema_migrated", reject_database)
+    response = TestClient(web.app).get("/health/ready")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "database_unavailable: RuntimeError"
