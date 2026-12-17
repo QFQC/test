@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import shutil
+import signal
 import time
 from pathlib import Path
 from datetime import timedelta
@@ -411,12 +412,27 @@ def main(argv=None) -> int:
                 "jobs": [job.id for job in scheduler.get_jobs()],
             },
         )
+        previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
+
+        def _handle_sigterm(signum, frame):
+            logger.info(
+                "scheduler_shutdown_requested",
+                extra={"signal": signum},
+            )
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, _handle_sigterm)
         try:
-            scheduler.start()
-        except (KeyboardInterrupt, SystemExit):
-            logger.info("scheduler_stopped")
-            if scheduler.running:
-                scheduler.shutdown(wait=True)
+            try:
+                scheduler.start()
+            except (KeyboardInterrupt, SystemExit):
+                logger.info("scheduler_stopped")
+                if scheduler.running:
+                    # Wait for in-flight jobs to finish their lease-aware work
+                    # before releasing the shared scheduler process lock.
+                    scheduler.shutdown(wait=True)
+        finally:
+            signal.signal(signal.SIGTERM, previous_sigterm_handler)
     finally:
         _release_scheduler_lock(lock_stream)
     return 0
