@@ -24,7 +24,7 @@
    ```
 
 6. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
-7. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance.
+7. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup it attempts to resume stale interrupted market-refresh parent tasks using their existing task IDs and lease records.
 
 The published port is bound to loopback only. For remote access, place a TLS reverse proxy in front of it and add network access controls; do not expose the service directly to the public internet.
 

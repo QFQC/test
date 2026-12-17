@@ -13,7 +13,7 @@
 | 回测 | `ashare/backtest/` | T+1 撮合、费用、风险、公司行为、检查点和报告 |
 | 自动化测试 | `tests/` | 隔离数据库回归测试 |
 | Web/API | `ashare/web.py` | 只读运维看板、健康检查、股票/行情覆盖/数据源/任务/回测实验/策略/因子 API |
-| 定时调度 | `ashare/scheduler.py` | 交易日增量刷新与每日 SQLite 在线备份校验 |
+| 定时调度 | `ashare/scheduler.py` | 交易日增量刷新、异常任务恢复与每日 SQLite 在线备份校验 |
 | CI | `.github/workflows/` | 功能完成后的手动回归与构建工作流 |
 
 ## 环境

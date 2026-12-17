@@ -463,7 +463,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <div class="panel"><div class="label">数据源登记</div><div class="metric" id="sources">—</div></div>
 <div class="panel"><div class="label">回测任务（最近）</div><div class="metric" id="runs">—</div></div>
 </section>
-<section class="panel"><h2>股票主数据</h2><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>股票主数据</h2><input id="stockQuery" type="search" placeholder="按股票代码或名称搜索"><button id="searchStocks">搜索</button><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>数据源状态</h2><div class="scroll"><table><thead><tr><th>来源</th><th>提供方</th><th>启用</th><th>状态</th><th>最近成功</th></tr></thead><tbody id="sourceRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th></tr></thead><tbody id="runRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
@@ -477,7 +477,7 @@ async function refresh(){
  el("message").textContent="正在连接…";el("message").className="muted";
  try{
   const [stocks,tasks,strategies,factors,sources,runs,experiments]=await Promise.all([
-   request("/api/v1/stocks?page=1&page_size=20"),
+   request("/api/v1/stocks?page=1&page_size=20"+(el("stockQuery").value.trim()?"&q="+encodeURIComponent(el("stockQuery").value.trim()):"")),
    request("/api/v1/collect/tasks?limit=20"),
    request("/api/v1/strategies"),request("/api/v1/factors"),
    request("/api/v1/data-sources"),request("/api/v1/backtests/runs?limit=20"),
@@ -500,7 +500,7 @@ async function health(){
  try{await fetch("/health/live").then(r=>{if(!r.ok)throw Error();});el("live").textContent="正常"}catch{el("live").textContent="异常"}
  try{await fetch("/health/ready").then(r=>{if(!r.ok)throw Error();});el("ready").textContent="正常"}catch{el("ready").textContent="不可用"}
 }
-el("connect").addEventListener("click",refresh);health();
+el("connect").addEventListener("click",refresh);el("searchStocks").addEventListener("click",refresh);health();
 </script></body></html>"""
 
 
