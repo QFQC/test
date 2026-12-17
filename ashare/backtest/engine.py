@@ -1,5 +1,5 @@
 from datetime import timedelta
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import asdict
 from pathlib import Path
 import pandas as pd
@@ -64,15 +64,26 @@ def _execute_order_transactionally(
     broker, order, bar, trade_date, sleeve_ledger, pre_fill_cost_basis,
 ):
     """Stage broker, physical portfolio and strategy-sleeve fill mutations together."""
-    staged_broker = deepcopy(broker)
-    staged_portfolio = staged_broker.portfolio
-    staged_order = next(
-        (candidate for candidate in staged_broker.orders
-         if candidate.order_id == order.order_id),
+    staged_broker = copy(broker)
+    staged_portfolio = deepcopy(broker.portfolio)
+    staged_broker.portfolio = staged_portfolio
+    order_index = next(
+        (index for index, candidate in enumerate(broker.orders) if candidate is order),
         None,
     )
-    if staged_order is None:
+    if order_index is None:
+        order_index = next(
+            (index for index, candidate in enumerate(broker.orders)
+             if candidate.order_id == order.order_id),
+            None,
+        )
+    if order_index is None:
         raise BacktestError(f"Broker 订单 {order.order_id} 不在活动订单账本中")
+    staged_order = deepcopy(broker.orders[order_index])
+    staged_broker.orders = list(broker.orders)
+    staged_broker.orders[order_index] = staged_order
+    # Existing fills are immutable accounting records; only the staged list is appended.
+    staged_broker.fills = list(broker.fills)
     fill = staged_broker.execute_order(staged_order, bar, trade_date)
     staged_ledger = deepcopy(sleeve_ledger) if sleeve_ledger is not None else None
     if fill is not None and staged_ledger is not None:
