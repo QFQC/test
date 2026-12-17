@@ -1,0 +1,136 @@
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from ashare.backtest.models import BacktestConfig
+import ashare.backtest.engine as engine
+from ashare.backtest.optimization import (
+    optimize_parameters,
+    optimize_with_holdout,
+    walk_forward_validation,
+)
+
+
+def _config():
+    return BacktestConfig(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 6, 30),
+        strategy_name="test_strategy",
+        initial_cash=10_000.0,
+    )
+
+
+def _result(score=1.0, total_return=0.1):
+    return SimpleNamespace(
+        total_return=total_return,
+        annualized_return=0.2,
+        max_drawdown=-0.1,
+        sharpe_ratio=score,
+        win_rate=0.5,
+        profit_loss_ratio=1.5,
+        final_equity=11_000.0,
+        trades=[{"pnl": 100.0}],
+        metadata={"fill_count": 1, "input_fingerprint": "test"},
+    )
+
+
+def test_grid_search_is_deterministic_and_selects_best_objective(monkeypatch):
+    calls = []
+
+    def fake_run(config):
+        calls.append(config)
+        fast = config.strategy_params["fast"]
+        return _result(score=float(fast), total_return=fast / 100.0)
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    result = optimize_parameters(
+        _config(), {"fast": [1, 2], "slow": [10]},
+        objective="sharpe_ratio", max_combinations=5,
+    )
+
+    assert result["total_combinations"] == 2
+    assert result["successful_runs"] == 2
+    assert result["best_params"] == {"fast": 2, "slow": 10}
+    assert len(calls) == 2
+
+
+def test_grid_search_filters_trials_with_too_few_closed_trades(monkeypatch):
+    monkeypatch.setattr(
+        engine, "run_backtest",
+        lambda config: SimpleNamespace(**{
+            **_result().__dict__,
+            "trades": [],
+        }),
+    )
+    result = optimize_parameters(
+        _config(), {"fast": [1]}, min_closed_trades=1,
+    )
+
+    assert result["best_params"] is None
+    assert result["results"][0]["status"] == "filtered_min_trades"
+
+
+def test_holdout_runs_selected_parameters_once_on_disjoint_test_period(monkeypatch):
+    calls = []
+
+    def fake_run(config):
+        calls.append(config)
+        fast = config.strategy_params.get("fast", 0)
+        return _result(score=float(fast or 1), total_return=0.05)
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    result = optimize_with_holdout(
+        _config(), {"fast": [1, 2]},
+        train_end=date(2025, 3, 31),
+        objective="sharpe_ratio",
+    )
+
+    assert result["selected_params"] == {"fast": 2}
+    assert result["train_period"] == ["2025-01-01", "2025-03-31"]
+    assert result["test_period"] == ["2025-04-01", "2025-06-30"]
+    assert calls[-1].start_date == date(2025, 4, 1)
+    assert calls[-1].end_date == date(2025, 6, 30)
+    assert calls[-1].strategy_params["fast"] == 2
+
+
+def test_walk_forward_test_windows_do_not_overlap(monkeypatch):
+    calls = []
+
+    def fake_run(config):
+        calls.append(config)
+        return _result(score=1.0, total_return=0.02)
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    result = walk_forward_validation(
+        _config(), {"fast": [1]},
+        train_window_days=60,
+        test_window_days=30,
+        step_days=30,
+    )
+
+    periods = [fold["test_period"] for fold in result["folds"]]
+    assert result["successful_folds"] == len(result["folds"])
+    assert result["oos_compounded_return_complete"] is True
+    assert result["oos_compounded_return"] == pytest.approx((1.02 ** len(periods)) - 1)
+    for previous, current in zip(periods, periods[1:]):
+        assert date.fromisoformat(previous[1]) < date.fromisoformat(current[0])
+
+
+def test_walk_forward_does_not_compound_across_failed_folds(monkeypatch):
+    def fake_run(config):
+        if config.start_date == date(2025, 3, 2):
+            raise RuntimeError("simulated OOS failure")
+        return _result(score=1.0, total_return=0.02)
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    result = walk_forward_validation(
+        _config(), {"fast": [1]},
+        train_window_days=60,
+        test_window_days=30,
+        step_days=30,
+    )
+
+    assert result["failed_folds"] >= 1
+    assert result["oos_compounded_return_complete"] is False
+    assert result["oos_compounded_return"] is None
