@@ -165,10 +165,13 @@ def run_database_backup_job() -> dict:
         if exported_backup.resolve() == backup.resolve():
             raise ValueError("backup export destination must differ from local backup")
         temporary_export = exported_backup.with_name(exported_backup.name + ".tmp")
-        temporary_manifest = None
+        manifest = exported_backup.with_name(exported_backup.name + ".sha256")
+        temporary_manifest = manifest.with_name(manifest.name + ".tmp")
+        manifest_published = False
         export_published = False
         try:
             temporary_export.unlink(missing_ok=True)
+            temporary_manifest.unlink(missing_ok=True)
             shutil.copy2(backup, temporary_export)
             with temporary_export.open("rb") as stream:
                 os.fsync(stream.fileno())
@@ -179,21 +182,23 @@ def run_database_backup_job() -> dict:
                 exported_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
             if source_sha256 != exported_sha256:
                 raise RuntimeError("Backup export checksum does not match the verified local backup.")
-            temporary_export.replace(exported_backup)
-            export_published = True
-            manifest = exported_backup.with_name(exported_backup.name + ".sha256")
-            temporary_manifest = manifest.with_name(manifest.name + ".tmp")
             with temporary_manifest.open("w", encoding="ascii", newline="\n") as stream:
                 stream.write(f"{exported_sha256}  {exported_backup.name}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
+            # Publish the manifest first: a crash can leave an orphan manifest,
+            # but never a seemingly complete export without its checksum.
             temporary_manifest.replace(manifest)
+            manifest_published = True
+            temporary_export.replace(exported_backup)
+            export_published = True
         except Exception:
             temporary_export.unlink(missing_ok=True)
+            temporary_manifest.unlink(missing_ok=True)
             if export_published:
                 exported_backup.unlink(missing_ok=True)
-            if temporary_manifest is not None:
-                temporary_manifest.unlink(missing_ok=True)
+            if manifest_published:
+                manifest.unlink(missing_ok=True)
             raise
 
     cutoff = time.time() - retention_days * 86400
