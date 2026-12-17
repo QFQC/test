@@ -1,6 +1,7 @@
 """Point-in-time security status and corporate-action CSV loaders."""
 from datetime import date
 from pathlib import Path
+import hashlib
 import json
 import math
 import pandas as pd
@@ -179,6 +180,8 @@ def validate_corporate_action_coverage(path, codes, start_date, end_date):
         raise BacktestError("严格公司行为模式必须配置 corporate_actions_path")
     source = Path(path).expanduser()
     manifest_path = Path(str(source) + ".manifest.json")
+    if not source.is_file():
+        raise BacktestError(f"找不到公司行为文件：{source}")
     if not manifest_path.is_file():
         raise BacktestError(
             f"严格公司行为模式缺少覆盖清单：{manifest_path}"
@@ -193,6 +196,15 @@ def validate_corporate_action_coverage(path, codes, start_date, end_date):
         raise BacktestError("公司行为覆盖清单 schema_version 必须为 1")
     if manifest.get("coverage_complete") is not True:
         raise BacktestError("公司行为覆盖清单必须明确声明 coverage_complete=true")
+    expected_sha256 = manifest.get("csv_sha256")
+    actual_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+    if (
+        not isinstance(expected_sha256, str)
+        or len(expected_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in expected_sha256.lower())
+        or expected_sha256.lower() != actual_sha256
+    ):
+        raise BacktestError("公司行为覆盖清单 csv_sha256 缺失或与 CSV 文件内容不匹配")
     provider = manifest.get("source")
     if not isinstance(provider, str) or not provider.strip():
         raise BacktestError("公司行为覆盖清单 source 必须是非空字符串")
@@ -228,6 +240,7 @@ def validate_corporate_action_coverage(path, codes, start_date, end_date):
         "coverage_start": covered_start.isoformat(),
         "coverage_end": covered_end.isoformat(),
         "coverage_complete": True,
+        "csv_sha256": actual_sha256,
         "covered_codes": sorted(normalized_codes),
     }
 
