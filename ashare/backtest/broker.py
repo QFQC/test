@@ -97,7 +97,15 @@ class SimulatedBroker:
                 if not isinstance(raw_fee_schedule, dict):
                     raise ValueError("Broker 快照订单历史费率格式无效")
                 try:
-                    restored_fee_schedule = fee_schedule_to_dict(FeeSchedule(**raw_fee_schedule))
+                    restored_fee_schedule = fee_schedule_to_dict(FeeSchedule(
+                        **{
+                            name: float(raw_fee_schedule[name])
+                            for name in (
+                                "commission_rate", "min_commission",
+                                "stamp_duty_rate", "transfer_fee_rate",
+                            )
+                        }
+                    ))
                 except (TypeError, ValueError) as exc:
                     raise ValueError("Broker 快照订单历史费率字段无效") from exc
             else:
