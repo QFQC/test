@@ -335,6 +335,13 @@ class SimulatedBroker:
         if upper is not None and lower is not None and float(lower) > float(upper):
             self._defer_or_reject(order, "涨跌停价区间无效")
             return None
+        if (
+            not bar.get("_no_price_limit", False)
+            and upper is not None and lower is not None
+            and (high > float(upper) + 0.005 or low < float(lower) - 0.005)
+        ):
+            self._defer_or_reject(order, "OHLC 行情超出当日涨跌停价格区间")
+            return None
         if not bar.get("_no_price_limit", False):
             if upper is None or lower is None:
                 if not self.config.allow_unverified_limit_fill:

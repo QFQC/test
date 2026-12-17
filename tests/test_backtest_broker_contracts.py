@@ -340,3 +340,23 @@ def test_slippage_adjusted_sell_fill_is_floored_at_observed_session_low():
     )
     assert fill is not None
     assert fill.price == pytest.approx(9.995)
+
+
+
+def test_broker_rejects_ohlc_outside_verified_price_limit_band():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 11.01, "low": 9.5,
+            "volume": 100_000, "upper_limit": 11.0, "lower_limit": 9.0,
+        },
+        date(2025, 1, 2),
+    )
+    assert fill is None
+    assert order.status == "rejected"
+    assert "超出当日涨跌停" in order.reject_reason
+    assert broker.fills == []
