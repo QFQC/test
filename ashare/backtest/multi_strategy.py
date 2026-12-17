@@ -325,6 +325,13 @@ class StrategySleeveLedger:
                 allocated += amount
                 self.cash_by_strategy[name] = amount
 
+    def _require_known_strategies(self, names: Iterable[str], operation: str) -> None:
+        unknown = sorted(set(names) - set(self.cash_by_strategy))
+        if unknown:
+            raise BacktestError(
+                f"{operation}引用未配置的策略虚拟账户：{unknown}"
+            )
+
     @staticmethod
     def _normalize_allocations(allocations: Mapping[str, float]) -> dict[str, float]:
         if not allocations:
@@ -369,6 +376,7 @@ class StrategySleeveLedger:
         _require_ledger_date(trade_date)
         cost = _require_ledger_real(total_cost, "total_cost")
         weights = self._normalize_allocations(allocations)
+        self._require_known_strategies(weights, "买入成交")
         qty = int(quantity)
         raw = {k: qty * w for k, w in weights.items()}
         assigned = {k: int(v) for k, v in raw.items()}
@@ -455,6 +463,7 @@ class StrategySleeveLedger:
                 if not isinstance(name, str) or not name.strip():
                     raise ValueError("策略名称必须是非空字符串")
                 selected_names.add(name.strip())
+            self._require_known_strategies(selected_names, "卖出成交")
         eligible = {
             name: position for name, position in book.items()
             if position.sellable_quantity > 0
@@ -643,6 +652,7 @@ class StrategySleeveLedger:
         """Debit subscription cash from record-date strategy sleeves."""
         cash = _require_ledger_real(amount, "配股缴款金额")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
+        self._require_known_strategies(quantities, "配股缴款")
         total = sum(quantities.values())
         if cash <= 1e-12:
             return
@@ -687,6 +697,7 @@ class StrategySleeveLedger:
         key = _require_ledger_code(code)
         cost = _require_ledger_real(total_cost, "配股成本")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
+        self._require_known_strategies(quantities, "配股到账")
         total_entitled = sum(quantities.values())
         if quantity == 0:
             return
@@ -728,6 +739,7 @@ class StrategySleeveLedger:
             raise BacktestError("策略股利应收事件编号不能为空且不得重复")
         _require_ledger_date(pay_date, "pay_date")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
+        self._require_known_strategies(quantities, "股利应收")
         total = sum(quantities.values())
         if value > 1e-12 and total <= 0:
             raise BacktestError("现金分红应收无法分配：记录日没有策略持仓归属")
@@ -810,6 +822,7 @@ class StrategySleeveLedger:
         cash = _require_ledger_real(amount, "现金分配金额", allow_negative=True)
         _require_ledger_date(trade_date)
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
+        self._require_known_strategies(quantities, "现金收入")
         total = sum(quantities.values())
         if total <= 0 or abs(cash) <= 1e-12:
             return []
