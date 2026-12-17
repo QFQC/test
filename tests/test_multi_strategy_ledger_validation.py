@@ -194,3 +194,28 @@ def test_ledger_normalizes_extreme_finite_weights_without_overflow():
         {"alpha": 1e308, "beta": 1e308}
     )
     assert normalized == {"alpha": pytest.approx(0.5), "beta": pytest.approx(0.5)}
+
+
+def test_sell_fill_failure_rolls_back_all_sleeve_state(monkeypatch):
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.roll_trade_day()
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged.cash_by_strategy["alpha"] = -999999.0
+        staged.realized.append({"strategy_name": "corrupt"})
+        raise RuntimeError("injected sell ledger failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_register_sell_fill_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.register_sell_fill(
+            "sh600000", 100, 1100, date(2025, 1, 3),
+            total_cost_basis=1000,
+        )
+    assert ledger.export_state() == before
