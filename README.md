@@ -241,7 +241,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 会执行源码编译和 `pytest -q tests`。CI 不运行真实行情采集、生产数据库迁移或回测。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。
 
 ## 重要维护约定
 
