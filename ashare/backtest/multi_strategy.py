@@ -635,9 +635,17 @@ class StrategySleeveLedger:
         converted = {}
         for name, pos in book.items():
             new_qty = pos.quantity * value
-            rounded = round(new_qty)
             new_sellable = pos.sellable_quantity * value
+            if not isfinite(new_qty) or not isfinite(new_sellable):
+                raise BacktestError(
+                    f"{code}/{name} 换算后的持仓数量超出有限数值范围"
+                )
+            rounded = round(new_qty)
             rounded_sellable = round(new_sellable)
+            if rounded <= 0:
+                raise BacktestError(
+                    f"{code}/{name} 换算后持仓数量归零；需先处理零碎股现金补偿"
+                )
             if abs(new_qty - rounded) > 1e-8:
                 raise BacktestError(f"{code}/{name} 换算后产生零碎股，需先处理现金补偿")
             if abs(new_sellable - rounded_sellable) > 1e-8:
