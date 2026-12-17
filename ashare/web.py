@@ -13,9 +13,9 @@ import time
 import uuid
 from datetime import date
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Security
+from fastapi.security import APIKeyHeader
 from fastapi.responses import HTMLResponse
 from starlette.requests import Request
 from sqlalchemy import text
@@ -32,6 +32,7 @@ from ashare.observability import configure_logging, request_id_context
 
 
 logger = configure_logging()
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -86,7 +87,7 @@ async def request_logging_middleware(request: Request, call_next):
 
 
 def require_api_key(
-    supplied_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    supplied_key: str | None = Security(api_key_header),
 ) -> None:
     configured_key = os.getenv("STOCK1_API_KEY", "").strip()
     if not configured_key:
@@ -275,13 +276,27 @@ def list_collect_tasks(
                     "last_code": row.last_code,
                     "started_at": row.started_at,
                     "finished_at": row.finished_at,
-                    "error_message": row.error_message,
+                    "error_message": (row.error_message or "")[:500],
                 }
                 for row in rows
             ]
         }
     finally:
         session.close()
+
+
+@app.get("/api/v1/collect/tasks/{task_id}", dependencies=[Depends(require_api_key)])
+def collect_task_detail(task_id: int):
+    from ashare.data.collection_service import get_task_detail
+    from ashare.data.market_refresh_service import get_market_refresh_detail
+
+    parent_detail = get_market_refresh_detail(task_id)
+    if parent_detail is not None:
+        return parent_detail
+    detail = get_task_detail(task_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Collect task not found.")
+    return detail
 
 
 @app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
