@@ -201,3 +201,53 @@ def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
     monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", value)
     with pytest.raises(ValueError, match="STOCK1_RECOVERY_INTERVAL_SECONDS"):
         scheduler.build_scheduler()
+
+
+
+@pytest.mark.parametrize(
+    ("mode", "job_name"),
+    [
+        ("market-refresh", "run_market_refresh_job"),
+        ("backup", "run_database_backup_job"),
+    ],
+)
+def test_one_shot_scheduler_jobs_hold_process_lock(
+    monkeypatch, mode, job_name
+):
+    lock = object()
+    events = []
+    monkeypatch.setattr(
+        scheduler, "_acquire_scheduler_lock",
+        lambda: events.append("lock") or lock,
+    )
+    monkeypatch.setattr(
+        scheduler, "_release_scheduler_lock",
+        lambda stream: events.append(("unlock", stream)),
+    )
+    monkeypatch.setattr(
+        scheduler, job_name,
+        lambda: events.append("job"),
+    )
+
+    assert scheduler.main(["--once", mode]) == 0
+    assert events == ["lock", "job", ("unlock", lock)]
+
+
+def test_one_shot_scheduler_releases_lock_when_job_fails(monkeypatch):
+    lock = object()
+    released = []
+    monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
+    monkeypatch.setattr(
+        scheduler, "_release_scheduler_lock",
+        lambda stream: released.append(stream),
+    )
+
+    def fail():
+        raise RuntimeError("backup failed")
+
+    monkeypatch.setattr(scheduler, "run_database_backup_job", fail)
+
+    with pytest.raises(RuntimeError, match="backup failed"):
+        scheduler.main(["--once", "backup"])
+
+    assert released == [lock]
