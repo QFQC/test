@@ -304,4 +304,4 @@ def test_apply_sell_rejects_overflow_without_mutation():
 def test_corporate_action_numeric_validation_rejects_unrepresentable_integer():
     portfolio = Portfolio(1_000.0)
     with pytest.raises(ValueError, match="有限数值"):
-        portfolio.apply_cash_dividend("sh600000", 10**10000, 1.0)
+        portfolio.apply_cash_dividend("sh600000", 10, 10**10000)
