@@ -1,11 +1,22 @@
-﻿import pandas as pd
+﻿import math
+
+import pandas as pd
 
 
 DEFAULT_MIN_LISTING_DAYS = 60
 
 
+def _is_missing(value):
+    if value is None:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
 def _truthy(value):
-    if pd.isna(value):
+    if _is_missing(value):
         return False
 
     if isinstance(value, str):
@@ -19,7 +30,7 @@ def _truthy(value):
 def _number(value):
     try:
         result = float(value)
-        if pd.isna(result):
+        if not math.isfinite(result):
             return None
         return result
     except (TypeError, ValueError):
@@ -55,23 +66,29 @@ def check_tradeability(
     else:
         checks["listing_status"] = False
 
-    st_value = row.get("is_st", row.get("risk_warning"))
-    if st_value is not None:
+    st_value = row.get("is_st")
+    if _is_missing(st_value):
+        st_value = row.get("risk_warning")
+    if not _is_missing(st_value):
         checks["risk_warning"] = True
         if _truthy(st_value):
             reasons.append("风险警示股票")
     else:
         checks["risk_warning"] = False
 
-    if "tradestatus" in row.index:
+    tradestatus = (
+        _number(row.get("tradestatus"))
+        if "tradestatus" in row.index else None
+    )
+    if tradestatus is not None:
         checks["trading_status"] = True
-        if _number(row.get("tradestatus")) == 0:
+        if tradestatus == 0:
             reasons.append("停牌或非交易状态")
-    elif "paused" in row.index:
+    elif "paused" in row.index and not _is_missing(row.get("paused")):
         checks["trading_status"] = True
         if _truthy(row.get("paused")):
             reasons.append("停牌")
-    elif "is_trading" in row.index:
+    elif "is_trading" in row.index and not _is_missing(row.get("is_trading")):
         checks["trading_status"] = True
         if not _truthy(row.get("is_trading")):
             reasons.append("非交易状态")
@@ -98,7 +115,7 @@ def check_tradeability(
 
     listing_date = row.get("listing_date")
 
-    if listing_date is not None and signal_date is not None:
+    if not _is_missing(listing_date) and signal_date is not None:
         listing_date = pd.to_datetime(
             listing_date, errors="coerce"
         )
