@@ -88,8 +88,7 @@ def target_quantities(
                 weight = risk_budget_per_position / volatility
         else:
             weight = signal.target_weight if signal.target_weight is not None else equal
-        weight = _finite_number(weight, f"{code} 目标权重", minimum=0,
-                                strict_minimum=True)
+        weight = _finite_number(weight, f"{code} 目标权重", minimum=0)
         raw_weights[code] = min(weight, max_single_weight)
 
     available_portfolio_weight = max(
