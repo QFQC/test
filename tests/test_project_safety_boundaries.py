@@ -44,3 +44,22 @@ def test_forbidden_eastmoney_history_endpoint_is_absent_from_runtime():
             if "stock_zh_a_hist_em" in source:
                 offenders.append(path.relative_to(root).as_posix())
     assert offenders == []
+
+
+def test_backtest_loader_rejects_empty_or_ambiguous_code_filters():
+    from datetime import date
+
+    start = date(2025, 1, 1)
+    end = date(2025, 1, 31)
+    with pytest.raises(ValueError, match="非空"):
+        data_loader.load_backtest_data(start, end, codes=[])
+    with pytest.raises(ValueError, match="重复"):
+        data_loader.load_backtest_data(
+            start, end, codes=["sh600000", "sh600000"]
+        )
+    with pytest.raises(ValueError, match="空代码"):
+        data_loader.load_backtest_data(start, end, codes=["sh600000", " "])
+    with pytest.raises(ValueError, match="adjust_type"):
+        data_loader.load_backtest_data(
+            start, end, codes=["sh600000"], adjust_type="raw"
+        )
