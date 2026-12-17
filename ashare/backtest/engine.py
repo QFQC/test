@@ -255,9 +255,9 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name):
         )
         if frame["report_publish_date"].isna().any():
             raise BacktestError("历史因子文件包含无效 report_publish_date")
-        if (frame["report_publish_date"] > frame["trade_date"]).any():
+        if (frame["report_publish_date"] >= frame["trade_date"]).any():
             raise BacktestError(
-                "历史因子存在公告日晚于因子交易日的记录，拒绝回测以防未来数据泄漏"
+                "历史因子存在公告日期不早于因子交易日的记录；缺少公告时刻，无法确认收盘前可用，拒绝回测以防未来数据泄漏"
             )
 
     frame = frame[frame["code"].isin(codes)].copy()
