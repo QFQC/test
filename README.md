@@ -39,7 +39,10 @@ python -m pip install -r requirements-dev.txt
 安装依赖后可启动本机研究控制台：
 
 ```powershell
-$env:STOCK1_API_KEY = "替换为足够长的随机密钥"
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$env:STOCK1_API_KEY = [Convert]::ToBase64String($bytes)
 python -m ashare.web
 ```
 
