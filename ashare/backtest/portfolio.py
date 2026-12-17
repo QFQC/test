@@ -121,9 +121,17 @@ class Portfolio:
         from math import isfinite
         if not isinstance(state, dict) or state.get("schema_version") != 1:
             raise ValueError("Portfolio 快照版本无效或不受支持")
-        initial_cash = float(state.get("initial_cash"))
-        cash = float(state.get("cash"))
-        if not isfinite(initial_cash) or initial_cash <= 0 or not isfinite(cash) or cash < -1e-7:
+        def snapshot_number(name, value, *, minimum=None):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"Portfolio 快照数值字段无效：{name}")
+            normalized = float(value)
+            if not isfinite(normalized) or (minimum is not None and normalized < minimum):
+                raise ValueError(f"Portfolio 快照数值字段无效：{name}")
+            return normalized
+
+        initial_cash = snapshot_number("initial_cash", state.get("initial_cash"))
+        cash = snapshot_number("cash", state.get("cash"))
+        if initial_cash <= 0 or cash < -1e-7:
             raise ValueError("Portfolio 快照现金字段无效")
         rows = state.get("positions")
         realized = state.get("realized_trades")
@@ -136,14 +144,18 @@ class Portfolio:
             code = str(row.get("code", "")).strip()
             qty, sellable = row.get("quantity"), row.get("sellable_quantity")
             pending_bonus = row.get("pending_bonus_quantity", 0)
-            cost = float(row.get("average_cost"))
-            last = float(row.get("last_price"))
-            market_value = float(row.get("market_value"))
+            cost = snapshot_number("average_cost", row.get("average_cost"), minimum=0)
+            last = snapshot_number("last_price", row.get("last_price"), minimum=0)
+            market_value = snapshot_number("market_value", row.get("market_value"), minimum=0)
+            stale_sessions = row.get("stale_sessions", 0)
+            valuation_status = row.get("valuation_status", "fresh")
             if (not code or code in restored or isinstance(qty, bool) or not isinstance(qty, int)
                     or isinstance(sellable, bool) or not isinstance(sellable, int)
                     or isinstance(pending_bonus, bool) or not isinstance(pending_bonus, int)
                     or qty <= 0 or sellable < 0 or sellable > qty or pending_bonus < 0
-                    or any(not isfinite(x) or x < 0 for x in (cost, last, market_value))):
+                    or isinstance(stale_sessions, bool) or not isinstance(stale_sessions, int)
+                    or stale_sessions < 0
+                    or not isinstance(valuation_status, str) or not valuation_status.strip()):
                 raise ValueError("Portfolio 快照持仓数量/价格/成本无效")
             buy_date = date.fromisoformat(row["buy_date"]) if row.get("buy_date") else None
             price_date = date.fromisoformat(row["last_price_date"]) if row.get("last_price_date") else None
@@ -152,8 +164,8 @@ class Portfolio:
                 average_cost=cost, last_price=last, market_value=market_value,
                 pending_bonus_quantity=pending_bonus,
                 buy_date=buy_date, last_price_date=price_date,
-                stale_sessions=int(row.get("stale_sessions", 0)),
-                valuation_status=str(row.get("valuation_status", "fresh")),
+                stale_sessions=stale_sessions,
+                valuation_status=valuation_status,
             )
         if any(not isinstance(row, dict) for row in realized):
             raise ValueError("Portfolio 已实现交易记录格式无效")
@@ -166,9 +178,9 @@ class Portfolio:
             if not key or not isinstance(row, dict):
                 raise ValueError("Portfolio 股利应收账款事件编号/记录无效")
             code = str(row.get("code", "")).strip()
-            amount = float(row.get("amount", 0.0))
+            amount = snapshot_number("dividend_receivable.amount", row.get("amount", 0.0), minimum=0)
             pay_date = date.fromisoformat(str(row.get("pay_date", "")))
-            if not code or not isfinite(amount) or amount < 0:
+            if not code:
                 raise ValueError("Portfolio 股利应收账款证券/金额无效")
             receivables[key] = {
                 "code": code, "amount": amount, "pay_date": pay_date.isoformat()
