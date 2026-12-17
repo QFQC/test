@@ -1,0 +1,99 @@
+import sqlite3
+
+import pytest
+
+from database_admin import backup_database, restore_database, verify_database
+
+
+def make_database(path, value):
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS sample (value INTEGER NOT NULL)"
+        )
+        connection.execute("DELETE FROM sample")
+        connection.execute("INSERT INTO sample(value) VALUES (?)", (value,))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def read_value(path):
+    connection = sqlite3.connect(path)
+    try:
+        return connection.execute("SELECT value FROM sample").fetchone()[0]
+    finally:
+        connection.close()
+
+
+def test_backup_is_consistent_and_verifiable_with_wal(tmp_path):
+    source = tmp_path / "source.db"
+    connection = sqlite3.connect(source)
+    try:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+        connection.execute("INSERT INTO sample(value) VALUES (73)")
+        connection.commit()
+    finally:
+        connection.close()
+
+    backup = backup_database(source)
+    assert backup.is_file()
+    assert verify_database(backup)["integrity"] == "ok"
+    assert read_value(backup) == 73
+
+
+def test_backup_refuses_missing_database(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        backup_database(tmp_path / "missing.db")
+
+
+def test_restore_requires_explicit_confirmation(tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 1)
+    make_database(target, 2)
+
+    with pytest.raises(ValueError, match="显式"):
+        restore_database(backup, target)
+
+    assert read_value(target) == 2
+
+
+def test_restore_preserves_pre_restore_recovery_point(tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+
+    recovery_point = restore_database(backup, target, confirm=True)
+
+    assert recovery_point.is_file()
+    assert read_value(recovery_point) == 20
+    assert read_value(target) == 10
+    assert verify_database(target)["integrity"] == "ok"
+
+
+def test_restore_refuses_nonempty_wal(tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+    (tmp_path / "target.db-wal").write_bytes(b"active wal")
+
+    with pytest.raises(RuntimeError, match="WAL"):
+        restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 20
+
+
+def test_restore_refuses_invalid_backup(tmp_path):
+    backup = tmp_path / "invalid.db"
+    target = tmp_path / "target.db"
+    backup.write_bytes(b"not a sqlite database")
+    make_database(target, 20)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 20
