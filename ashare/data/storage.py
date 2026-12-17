@@ -137,11 +137,19 @@ def upsert_daily_bars(
 
     data = df[REQUIRED_COLUMNS].copy()
     for column in OPTIONAL_COLUMNS:
-        data[column] = (
-            pd.to_numeric(df[column], errors="coerce")
-            if column in df.columns
-            else None
+        if column not in df.columns:
+            data[column] = None
+            continue
+        raw_values = df[column]
+        parsed_values = pd.to_numeric(raw_values, errors="coerce")
+        invalid_mask = (
+            raw_values.notna()
+            & raw_values.astype(str).str.strip().ne("")
+            & parsed_values.isna()
         )
+        if invalid_mask.any():
+            raise ValueError(f"可选字段 {column} 包含非数字内容")
+        data[column] = parsed_values
 
     # 标准化日期
     data["trade_date"] = pd.to_datetime(
