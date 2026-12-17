@@ -338,6 +338,8 @@ def _run_stages(task_id, worker_id, lease_version, options):
     finish("daily_bars", daily_result)
     if child_errors or plan["skipped"]:
         warnings.append("日线采集存在失败分组或跳过股票")
+    if plan["planned_count"] == 0:
+        warnings.append("本次日线计划为空，没有可执行的采集分组")
 
     # Stage 4: read-only quality audit over the planned symbols and date range.
     start("data_quality")
@@ -463,6 +465,24 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
     except TaskLeaseLostError:
         raise
     except Exception as exc:
+        try:
+            session = SessionLocal()
+            try:
+                events = read_events(session, task_id)
+                state = rebuild_state(events)
+            finally:
+                session.close()
+            if state.get("stage"):
+                _record_stage(
+                    task_id, worker_id, lease_version,
+                    state["stage"], "stage_failed",
+                    {"error": str(exc)},
+                )
+        except TaskLeaseLostError:
+            pass
+        except Exception:
+            # 保留原始阶段异常；日志损坏等情况不覆盖根因。
+            pass
         try:
             _set_status(
                 task_id, worker_id, lease_version,
