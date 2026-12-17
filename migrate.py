@@ -163,7 +163,7 @@ def _registry_exists(database: Path) -> bool:
         connection.close()
 
 
-def _ensure_registry(database: Path) -> None:
+def _ensure_registry(database: Path, bootstrap_backup: Path | None = None) -> None:
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     connection = _connect(database)
@@ -188,6 +188,18 @@ def _ensure_registry(database: Path) -> None:
             )
             """
         )
+        if bootstrap_backup is not None:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO schema_migration_bootstrap
+                    (id, backup_path, created_at)
+                VALUES (1, ?, ?)
+                """,
+                (
+                    str(bootstrap_backup),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
         connection.commit()
     finally:
         connection.close()
@@ -254,27 +266,7 @@ def apply_migrations(database: Path) -> list[str]:
 
         bootstrap_backup = backup_database(database)
 
-    _ensure_registry(database)
-    if bootstrap_backup is not None:
-        connection = _connect(database)
-        try:
-            connection.execute(
-                """
-                INSERT OR IGNORE INTO schema_migration_bootstrap
-                    (id, backup_path, created_at)
-                VALUES (1, ?, ?)
-                """,
-                (
-                    str(bootstrap_backup),
-                    datetime.now(timezone.utc).isoformat(),
-                ),
-            )
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+    _ensure_registry(database, bootstrap_backup=bootstrap_backup)
     results = migration_status(database)
     mismatches = [row["version"] for row in results if row["status"] == "checksum_mismatch"]
     if mismatches:
