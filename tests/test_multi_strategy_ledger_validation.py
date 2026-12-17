@@ -457,3 +457,45 @@ def test_rights_payment_rejects_insufficient_entitled_sleeve_cash_atomically():
         ledger.register_rights_payment(200.0, {"alpha": 1, "beta": 1})
 
     assert ledger.cash_snapshot() == before
+
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["buy", "sell", "rights_payment", "rights_credit", "receivable", "cash_income"],
+)
+def test_ledger_rejects_unknown_strategy_account_without_mutation(operation):
+    ledger = _ledger()
+    if operation == "sell":
+        ledger.register_buy_fill(
+            "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+        )
+        ledger.roll_trade_day()
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="未配置的策略虚拟账户"):
+        if operation == "buy":
+            ledger.register_buy_fill(
+                "sh600000", 100, 1000, {"ghost": 1}, date(2025, 1, 2)
+            )
+        elif operation == "sell":
+            ledger.register_sell_fill(
+                "sh600000", 100, 1100, date(2025, 1, 3),
+                strategy_names=("ghost",), total_cost_basis=1000,
+            )
+        elif operation == "rights_payment":
+            ledger.register_rights_payment(10, {"ghost": 100})
+        elif operation == "rights_credit":
+            ledger.apply_rights_credit(
+                "sh600000", 100, 1000, {"ghost": 100}
+            )
+        elif operation == "receivable":
+            ledger.register_cash_receivable(
+                "event-ghost", 10, {"ghost": 100}, date(2025, 1, 5)
+            )
+        else:
+            ledger.register_cash_income(
+                "sh600000", 10, {"ghost": 100}, date(2025, 1, 3)
+            )
+
+    assert ledger.export_state() == before
