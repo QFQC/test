@@ -250,14 +250,16 @@ def _normalize_entitlement_quantities(values: Mapping[str, int]) -> dict[str, in
     if not isinstance(values, Mapping):
         raise ValueError("entitlement_quantities 必须是映射")
     result = {}
+    seen_names = set()
     for name, quantity in values.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError("权益归属策略名称必须是非空字符串")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
             raise ValueError("权益数量必须是非负整数")
         normalized_name = name.strip()
-        if normalized_name in result:
+        if normalized_name in seen_names:
             raise ValueError(f"权益归属策略名称规范化后重复：{normalized_name}")
+        seen_names.add(normalized_name)
         if quantity:
             result[normalized_name] = quantity
     return result

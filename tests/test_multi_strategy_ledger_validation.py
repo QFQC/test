@@ -181,3 +181,9 @@ def test_share_ratio_preserves_total_cost_and_converts_sellable_quantity():
     assert position.quantity == 600
     assert position.sellable_quantity == 600
     assert position.cost_basis == pytest.approx(before_cost)
+
+
+
+def test_entitlement_quantity_rejects_duplicate_normalized_name_after_zero_value():
+    with pytest.raises(ValueError, match="规范化后重复"):
+        _normalize_entitlement_quantities({"alpha": 0, " alpha ": 10})
