@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import os
 import re
 import sqlite3
 from datetime import datetime
@@ -89,11 +90,16 @@ def backup_database(
         # Generate the checksum from the verified snapshot before publication.
         # Publish the database first and the manifest last: a visible manifest
         # therefore always describes a fully published backup.
-        with temporary.open("rb") as stream:
+        with temporary.open("rb+") as stream:
+            stream.flush()
+            os.fsync(stream.fileno())
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        manifest_temporary.write_text(
-            f"{digest}  {destination.name}\n", encoding="ascii"
-        )
+        with manifest_temporary.open(
+            "w", encoding="ascii", newline="\n"
+        ) as stream:
+            stream.write(f"{digest}  {destination.name}\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         temporary.replace(destination)
         manifest_temporary.replace(manifest)
     except Exception:

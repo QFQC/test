@@ -45,6 +45,8 @@ def test_backup_is_consistent_and_verifiable_with_wal(tmp_path):
     assert read_value(backup) == 73
     manifest = backup.with_name(backup.name + ".sha256")
     assert manifest.is_file()
+    assert manifest.read_bytes().endswith(b"\n")
+    assert b"\\\\n" not in manifest.read_bytes()
     manifest_result = database_admin.verify_backup_manifest(backup)
     assert manifest_result["verified"] is True
     assert manifest_result["sha256"] == hashlib.sha256(
