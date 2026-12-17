@@ -77,10 +77,14 @@ class AShareDataProvider:
             )
 
         frame = frame.copy()
+        frame = frame.dropna(subset=["code", "code_name"])
+        frame["code_name"] = frame["code_name"].astype(str).str.strip()
         frame["type"] = pd.to_numeric(frame["type"], errors="coerce")
-        frame = frame.loc[frame["type"] == 1].copy()
+        frame = frame.loc[
+            (frame["type"] == 1) & (frame["code_name"] != "")
+        ].copy()
         if frame.empty:
-            raise ValueError("Baostock 未返回普通股票")
+            raise ValueError("Baostock 未返回有效普通股票")
 
         normalized = [
             normalize_stock_code(value)
