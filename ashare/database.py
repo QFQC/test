@@ -5,6 +5,7 @@ from pathlib import Path
 
 from sqlalchemy import (
     create_engine,
+    event,
     String,
     Float,
     Integer,
@@ -471,6 +472,16 @@ def init_database():
         echo=False,
         connect_args={"timeout": 30},
     )
+
+    @event.listens_for(db_engine, "connect")
+    def configure_sqlite_connection(dbapi_connection, connection_record):
+        """Enable SQLite constraints and bounded lock waiting on every connection."""
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=30000")
+        finally:
+            cursor.close()
 
     # 只创建不存在的表，不会删除或重建已有表
     Base.metadata.create_all(db_engine)
