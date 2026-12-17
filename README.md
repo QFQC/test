@@ -280,4 +280,4 @@ GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `work
 系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
 
 
-最终统一回归与上线验收门禁见 `docs/validation-plan.md`。
+最终统一回归与上线验收门禁见 `docs/validation-plan.md`。手动触发的项目 CI 包含 Linux/Windows Python 3.13 依赖一致性检查和全量测试，以及 Docker Compose 配置校验与生产镜像构建；CI 未实际运行前，不视为验收通过。
