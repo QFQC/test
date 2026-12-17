@@ -34,3 +34,34 @@ services:
 
 volumes:
   stock1-data:
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: stock1:local
+    profiles:
+      - scheduler
+    command: ["python", "-m", "ashare.scheduler"]
+    restart: unless-stopped
+    environment:
+      STOCK1_SCHEDULER_ENABLED: "true"
+      STOCK1_TASK_STORE_DIR: /app/data/backtest_tasks
+      STOCK1_SCHEDULER_HOUR: ${STOCK1_SCHEDULER_HOUR:-16}
+      STOCK1_SCHEDULER_MINUTE: ${STOCK1_SCHEDULER_MINUTE:-30}
+      STOCK1_BACKUP_HOUR: ${STOCK1_BACKUP_HOUR:-2}
+      STOCK1_BACKUP_MINUTE: ${STOCK1_BACKUP_MINUTE:-30}
+      STOCK1_BACKUP_RETENTION_DAYS: ${STOCK1_BACKUP_RETENTION_DAYS:-30}
+      STOCK1_CALENDAR_START_DATE: ${STOCK1_CALENDAR_START_DATE:-2020-01-01}
+    volumes:
+      - stock1-data:/app/data
+    depends_on:
+      stock1:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

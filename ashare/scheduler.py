@@ -1,0 +1,207 @@
+"""Single-instance scheduler for daily market refresh and verified DB backups."""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+from datetime import timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_MISSED
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from ashare.config import PROJECT_ROOT, get_config_value
+from ashare.database import now_shanghai_naive
+from ashare.observability import configure_logging
+
+
+TZ = ZoneInfo("Asia/Shanghai")
+logger = configure_logging("stock1.scheduler")
+
+
+def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name, str(default))
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _database_path() -> Path:
+    configured = Path(
+        get_config_value("database", "path", default="data/ashare.db")
+    ).expanduser()
+    if not configured.is_absolute():
+        configured = PROJECT_ROOT / configured
+    return configured.resolve()
+
+
+def run_market_refresh_job() -> dict:
+    """Create and execute one incremental full-market refresh parent task."""
+    from ashare.data.market_refresh_service import (
+        create_market_refresh,
+        run_market_refresh,
+    )
+
+    today = now_shanghai_naive().date()
+    options = {
+        "scope": "all",
+        "mode": "incremental",
+        "active_only": True,
+        "calendar_start_date": os.getenv(
+            "STOCK1_CALENDAR_START_DATE", "2020-01-01"
+        ),
+        "calendar_end_date": today.isoformat(),
+    }
+    created = create_market_refresh(options)
+    result = run_market_refresh(
+        created["task_id"],
+        created["worker_id"],
+        created["lease_version"],
+    )
+    logger.info(
+        "market_refresh_finished",
+        extra={
+            "task_id": created["task_id"],
+            "status": result.get("status"),
+            "success_count": result.get("success_count"),
+            "failed_count": result.get("failed_count"),
+        },
+    )
+    return result
+
+
+def run_database_backup_job() -> dict:
+    """Create and verify a local online backup, then prune expired local copies."""
+    from database_admin import backup_database, verify_database
+
+    database = _database_path()
+    backup_dir = Path(
+        os.getenv("STOCK1_BACKUP_DIR", str(database.parent / "backups"))
+    ).expanduser().resolve()
+    retention_days = _bounded_int(
+        "STOCK1_BACKUP_RETENTION_DAYS", 30, 1, 3650
+    )
+
+    backup = backup_database(database, backup_dir)
+    verification = verify_database(backup)
+    cutoff = now_shanghai_naive().timestamp() - retention_days * 86400
+    removed = 0
+    for candidate in backup_dir.glob(f"{database.stem}_backup_*.db"):
+        if candidate.is_file() and not candidate.is_symlink():
+            if candidate.stat().st_mtime < cutoff:
+                candidate.unlink()
+                removed += 1
+
+    result = {
+        "database": str(database),
+        "backup": str(backup),
+        "verification": verification,
+        "retention_days": retention_days,
+        "expired_backups_removed": removed,
+    }
+    logger.info("database_backup_finished", extra={"backup": str(backup), "expired_backups_removed": removed})
+    return result
+
+
+def _job_listener(event) -> None:
+    if event.exception:
+        logger.error(
+            "scheduled_job_failed",
+            extra={
+                "job_id": event.job_id,
+                "exception": repr(event.exception),
+            },
+        )
+    else:
+        logger.warning(
+            "scheduled_job_missed",
+            extra={"job_id": event.job_id},
+        )
+
+
+def build_scheduler() -> BlockingScheduler:
+    refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
+    refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
+    backup_hour = _bounded_int("STOCK1_BACKUP_HOUR", 2, 0, 23)
+    backup_minute = _bounded_int("STOCK1_BACKUP_MINUTE", 30, 0, 59)
+
+    scheduler = BlockingScheduler(timezone=TZ)
+    scheduler.add_listener(_job_listener, EVENT_JOB_ERROR | EVENT_JOB_MISSED)
+    scheduler.add_job(
+        run_market_refresh_job,
+        CronTrigger(
+            day_of_week="mon-fri",
+            hour=refresh_hour,
+            minute=refresh_minute,
+            timezone=TZ,
+        ),
+        id="daily_market_refresh",
+        name="A股日线行情增量刷新",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_database_backup_job,
+        CronTrigger(
+            hour=backup_hour,
+            minute=backup_minute,
+            timezone=TZ,
+        ),
+        id="daily_database_backup",
+        name="SQLite 在线备份与校验",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    return scheduler
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Stock1 定时任务调度器")
+    parser.add_argument(
+        "--once",
+        choices=("market-refresh", "backup"),
+        help="立即执行一次指定任务后退出",
+    )
+    args = parser.parse_args(argv)
+
+    if args.once == "market-refresh":
+        run_market_refresh_job()
+        return 0
+    if args.once == "backup":
+        run_database_backup_job()
+        return 0
+
+    if os.getenv("STOCK1_SCHEDULER_ENABLED", "false").strip().lower() not in {
+        "1", "true", "yes", "on"
+    }:
+        logger.warning("scheduler_disabled", extra={"hint": "Set STOCK1_SCHEDULER_ENABLED=true to enable scheduled jobs."})
+        return 0
+
+    scheduler = build_scheduler()
+    logger.info(
+        "scheduler_started",
+        extra={
+            "timezone": "Asia/Shanghai",
+            "jobs": [job.id for job in scheduler.get_jobs()],
+        },
+    )
+    try:
+        scheduler.start()
+    except (KeyboardInterrupt, SystemExit):
+        logger.info("scheduler_stopped")
+        scheduler.shutdown(wait=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

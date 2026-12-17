@@ -37,9 +37,9 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
-def configure_logging() -> logging.Logger:
+def configure_logging(name: str = "stock1.api") -> logging.Logger:
     """Configure a dedicated structured logger without changing root handlers."""
-    logger = logging.getLogger("stock1.api")
+    logger = logging.getLogger(name)
     level_name = os.getenv("STOCK1_LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
     logger.setLevel(level)

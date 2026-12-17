@@ -14,13 +14,15 @@
    ```
 
 5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
+6. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times and backup retention in `.env`. Keep exactly one scheduler replica.
 
 The published port is bound to loopback only. For remote access, place a TLS reverse proxy in front of it and add network access controls; do not expose the service directly to the public internet.
 
 ## Operations
 
 - Health: `http://127.0.0.1:8000/health/live` and `/health/ready`.
-- Restart: `docker compose restart stock1`.
+- Restart: `docker compose restart stock1` (and `docker compose restart scheduler` when enabled).
+- Scheduler status: `docker compose --profile scheduler ps`.
 - Upgrade: back up the data volume, update the source, then `docker compose up -d --build`.
 - Logs: `docker compose logs -f stock1`.
 
