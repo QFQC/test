@@ -36,6 +36,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      - name: Reject tracked Python bytecode artifacts
+        run: |
+          if git ls-files | grep -E '(^|/)__pycache__/|\\.pyc
+
+      - name: Run isolated project regression suite
+        run: |
+          pytest -q tests
+; then
+            echo "Tracked Python bytecode artifacts are not allowed."
+            exit 1
+          fi
+
       - name: Compile application source without importing runtime modules
         run: |
           python -m compileall -q ashare
