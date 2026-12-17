@@ -491,3 +491,66 @@ def test_baostock_sessions_are_serialized(monkeypatch):
     assert not thread2.is_alive()
     assert second_entered.is_set()
     assert errors == []
+
+
+
+def test_stock_basic_query_retries_transient_transport_failure(monkeypatch):
+    import ashare.data.baostock_provider as module
+
+    provider = BaostockProvider()
+    provider.logged_in = True
+    calls = []
+
+    result = FakeResult([[ "sh.600000" ]], page_size=2000)
+    result.fields = ["code"]
+
+    def query_stock_basic(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise OSError("temporary socket failure")
+        return result
+
+    monkeypatch.setattr(module.bs, "query_stock_basic", query_stock_basic)
+    monkeypatch.setattr(provider, "_close_connection", lambda: None)
+    monkeypatch.setattr(provider, "login", lambda: setattr(provider, "logged_in", True))
+    monkeypatch.setattr(module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setenv("STOCK1_PROVIDER_MAX_ATTEMPTS", "2")
+    monkeypatch.setenv("STOCK1_PROVIDER_RETRY_BASE_SECONDS", "0.1")
+
+    frame = provider.query_stock_basic()
+
+    assert calls == [{"code": "", "code_name": ""}] * 2
+    assert frame.to_dict("records") == [{"code": "sh.600000"}]
+
+
+def test_query_retry_reconnects_after_provider_error_code(monkeypatch):
+    import ashare.data.baostock_provider as module
+    from types import SimpleNamespace
+
+    provider = BaostockProvider()
+    provider.logged_in = True
+    calls = []
+
+    good = FakeResult([["sh.600000"]], page_size=2000)
+    good.fields = ["code"]
+
+    def query_stock_basic(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return SimpleNamespace(
+                error_code="10001001",
+                error_msg="temporary provider error",
+            )
+        return good
+
+    monkeypatch.setattr(module.bs, "query_stock_basic", query_stock_basic)
+    monkeypatch.setattr(provider, "_close_connection", lambda: None)
+    monkeypatch.setattr(provider, "login", lambda: setattr(provider, "logged_in", True))
+    monkeypatch.setattr(module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setenv("STOCK1_PROVIDER_MAX_ATTEMPTS", "2")
+    monkeypatch.setenv("STOCK1_PROVIDER_RETRY_BASE_SECONDS", "0.1")
+
+    frame = provider.query_stock_basic()
+
+    assert len(calls) == 2
+    assert frame.iloc[0]["code"] == "sh.600000"
