@@ -393,26 +393,30 @@ def main(argv=None) -> int:
     assert_schema_migrated()
     lock_stream = _acquire_scheduler_lock()
     try:
-        recover_stale_market_refreshes()
-    except Exception as exc:
-        logger.error(
-            "market_refresh_recovery_startup_failed",
-            extra={"exception": f"{type(exc).__name__}: {exc}"},
+        try:
+            recover_stale_market_refreshes()
+        except Exception as exc:
+            logger.error(
+                "market_refresh_recovery_startup_failed",
+                extra={"exception": f"{type(exc).__name__}: {exc}"},
+            )
+        # Scheduler construction and startup logging are inside the lock's
+        # finally scope too: invalid environment settings must not leak a
+        # process lock when main() is invoked by an operator or test runner.
+        scheduler = build_scheduler()
+        logger.info(
+            "scheduler_started",
+            extra={
+                "timezone": "Asia/Shanghai",
+                "jobs": [job.id for job in scheduler.get_jobs()],
+            },
         )
-    scheduler = build_scheduler()
-    logger.info(
-        "scheduler_started",
-        extra={
-            "timezone": "Asia/Shanghai",
-            "jobs": [job.id for job in scheduler.get_jobs()],
-        },
-    )
-    try:
-        scheduler.start()
-    except (KeyboardInterrupt, SystemExit):
-        logger.info("scheduler_stopped")
-        if scheduler.running:
-            scheduler.shutdown(wait=True)
+        try:
+            scheduler.start()
+        except (KeyboardInterrupt, SystemExit):
+            logger.info("scheduler_stopped")
+            if scheduler.running:
+                scheduler.shutdown(wait=True)
     finally:
         _release_scheduler_lock(lock_stream)
     return 0
