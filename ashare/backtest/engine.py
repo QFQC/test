@@ -1,4 +1,5 @@
 from datetime import timedelta
+from math import isfinite
 from copy import copy, deepcopy
 from dataclasses import asdict
 from pathlib import Path
@@ -153,7 +154,7 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 18
+ENGINE_SEMANTICS_VERSION = 19
 
 
 def _infer_board(code, metadata):
@@ -341,6 +342,28 @@ def _assert_multi_strategy_reconciliation(portfolio, sleeve_ledger, trade_date):
                 f"{trade_date} {code} 策略虚拟成本与组合持仓成本不平："
                 f"{sleeve['cost_basis']:.4f} != {physical_cost:.4f}"
             )
+
+
+def _assert_multi_strategy_cash_reconciliation(portfolio, sleeve_ledger, trade_date):
+    """Reject negative/non-finite sleeve cash and reconcile it to physical cash."""
+    total = 0.0
+    for name, raw_cash in sleeve_ledger.cash_by_strategy.items():
+        try:
+            amount = float(raw_cash)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise BacktestError(
+                f"{trade_date} 策略 {name} 虚拟现金不是有效数值"
+            ) from exc
+        if not isfinite(amount) or amount < -1e-8:
+            raise BacktestError(
+                f"{trade_date} 策略 {name} 虚拟现金为负数或非有限值：{raw_cash!r}"
+            )
+        total += amount
+    if not isfinite(total) or abs(total - float(portfolio.cash)) > 0.05:
+        raise BacktestError(
+            f"{trade_date} 策略虚拟现金与组合实盘现金不平："
+            f"{total:.2f} != {float(portfolio.cash):.2f}"
+        )
 
 
 def _load_factor_data(path, codes, start_date, end_date, strategy_name):
@@ -1313,12 +1336,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 sleeve_prices.setdefault(held_code, held_position.last_price)
             sleeve_day = sleeve_ledger.equity_snapshot(sleeve_prices, day)
             daily_strategy_equity.extend(sleeve_day)
-            sleeve_cash_total = sum(sleeve_ledger.cash_by_strategy.values())
+            _assert_multi_strategy_cash_reconciliation(
+                portfolio, sleeve_ledger, day
+            )
             sleeve_market_total = sum(row["market_value"] for row in sleeve_day)
-            if abs(sleeve_cash_total - portfolio.cash) > 0.05:
-                raise BacktestError(
-                    f"策略虚拟现金与组合实盘现金不平：{sleeve_cash_total:.2f} != {portfolio.cash:.2f}"
-                )
             sleeve_receivables_total = sleeve_ledger.total_dividend_receivables()
             if abs(sleeve_receivables_total - valuation["dividend_receivables"]) > 0.05:
                 raise BacktestError(
