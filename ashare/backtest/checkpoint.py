@@ -305,6 +305,13 @@ def _assert_receivables(portfolio, ledger, tolerance=0.05):
         expected_pay_date = date.fromisoformat(str(row["pay_date"]))
         if ledger.dividend_receivable_pay_dates.get(event_id) != expected_pay_date:
             raise BacktestError("检查点股利应收派息日期账本不一致")
+        physical_amount = float(row["amount"])
+        virtual_amount = sum(float(value) for value in virtual_rows[event_id].values())
+        if abs(physical_amount - virtual_amount) > tolerance:
+            raise BacktestError(
+                f"检查点股利应收事件金额不一致：{event_id} "
+                f"{physical_amount:.6f} != {virtual_amount:.6f}"
+            )
 
 
 def _assert_positions(portfolio, ledger, tolerance=0.05):

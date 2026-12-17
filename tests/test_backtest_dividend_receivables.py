@@ -280,3 +280,27 @@ def test_checkpoint_reconciliation_checks_dividend_pay_dates():
 
     with pytest.raises(BacktestError, match="派息日期账本不一致"):
         _assert_receivables(portfolio, ledger)
+
+
+
+def test_checkpoint_reconciliation_checks_receivable_amounts_per_event():
+    portfolio = Portfolio(1000)
+    portfolio.accrue_cash_dividend(
+        "div-a", "sh600000", 100, 0.4, 0, date(2026, 12, 18)
+    )
+    portfolio.accrue_cash_dividend(
+        "div-b", "sh600001", 100, 0.5, 0, date(2026, 12, 19)
+    )
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    # Aggregate totals match (90), but the amounts are assigned to the wrong events.
+    ledger.register_cash_receivable(
+        "div-a", 50, {"alpha": 100}, date(2026, 12, 18)
+    )
+    ledger.register_cash_receivable(
+        "div-b", 40, {"alpha": 100}, date(2026, 12, 19)
+    )
+
+    with pytest.raises(BacktestError, match="事件金额不一致"):
+        _assert_receivables(portfolio, ledger)
