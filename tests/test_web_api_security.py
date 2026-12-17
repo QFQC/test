@@ -480,3 +480,31 @@ def test_early_request_rejections_keep_security_headers_and_no_store(
     assert response.headers["referrer-policy"] == "no-referrer"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
     assert response.headers["cache-control"] == "no-store"
+
+
+
+def test_system_status_endpoint_requires_api_key_and_hides_storage_path(
+    monkeypatch, tmp_path
+):
+    database = tmp_path / "private-status.db"
+    engine = create_database_engine(database)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
+
+    monkeypatch.setattr(web, "engine", engine)
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    try:
+        unauthorized = client.get("/api/v1/system/status")
+        authorized = client.get(
+            "/api/v1/system/status",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        engine.dispose()
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+    assert authorized.json()["database"]["available"] is True
+    assert str(database) not in authorized.text
