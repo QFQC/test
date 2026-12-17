@@ -179,6 +179,15 @@ def _ensure_registry(database: Path) -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migration_bootstrap (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                backup_path TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
         connection.commit()
     finally:
         connection.close()
@@ -237,14 +246,35 @@ def migration_status(database: Path) -> list[dict]:
 def apply_migrations(database: Path) -> list[str]:
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
+    bootstrap_backup = None
     if not _registry_exists(database):
-        # The registry itself changes the database schema. Preserve the exact
-        # pre-run state before creating its first table.
+        # The registry itself changes the database schema. Preserve and
+        # register the exact pre-run recovery point before creating its tables.
         from database_admin import backup_database
 
-        backup_database(database)
+        bootstrap_backup = backup_database(database)
 
     _ensure_registry(database)
+    if bootstrap_backup is not None:
+        connection = _connect(database)
+        try:
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO schema_migration_bootstrap
+                    (id, backup_path, created_at)
+                VALUES (1, ?, ?)
+                """,
+                (
+                    str(bootstrap_backup),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
     results = migration_status(database)
     mismatches = [row["version"] for row in results if row["status"] == "checksum_mismatch"]
     if mismatches:
