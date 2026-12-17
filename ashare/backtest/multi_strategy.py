@@ -1194,14 +1194,45 @@ class StrategySleeveLedger:
         for row in realized_raw:
             if not isinstance(row, Mapping):
                 raise BacktestError("策略账本快照成交归因记录无效")
-            snapshot_name(row.get("strategy_name"), "strategy_name")
+            strategy_name = snapshot_name(
+                row.get("strategy_name"), "strategy_name"
+            )
+            if strategy_name not in cash:
+                raise BacktestError(
+                    f"策略账本快照成交归因引用未知策略：{strategy_name}"
+                )
             copied = dict(row)
-            for field_name in ("quantity", "cost_basis", "net_proceeds", "realized_pnl"):
-                if field_name in copied:
-                    snapshot_real(
-                        copied[field_name], field_name,
-                        allow_negative=field_name in ("net_proceeds", "realized_pnl"),
+            quantity = copied.get("quantity")
+            if (
+                isinstance(quantity, bool)
+                or not isinstance(quantity, int)
+                or quantity < 0
+            ):
+                raise BacktestError("策略账本快照成交归因数量无效")
+            event_type = copied.get("event_type")
+            if event_type == "cash_dividend":
+                if quantity != 0:
+                    raise BacktestError("股利现金收入归因数量必须为零")
+            elif quantity <= 0:
+                raise BacktestError("卖出成交归因数量必须为正整数")
+            trade_date = copied.get("trade_date")
+            if not isinstance(trade_date, str):
+                raise BacktestError("策略账本快照成交归因日期必须是 ISO 日期字符串")
+            try:
+                parsed_trade_date = date.fromisoformat(trade_date)
+            except ValueError as exc:
+                raise BacktestError("策略账本快照成交归因日期无效") from exc
+            if parsed_trade_date.isoformat() != trade_date:
+                raise BacktestError("策略账本快照成交归因日期格式无效")
+            for field_name in ("cost_basis", "net_proceeds", "realized_pnl"):
+                if field_name not in copied:
+                    raise BacktestError(
+                        f"策略账本快照成交归因缺少字段：{field_name}"
                     )
+                snapshot_real(
+                    copied[field_name], field_name,
+                    allow_negative=field_name in ("net_proceeds", "realized_pnl"),
+                )
             realized.append(copied)
         raw_receivables = state.get("dividend_receivables_by_event", {})
         if not isinstance(raw_receivables, Mapping):
