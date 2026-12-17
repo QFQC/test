@@ -1,0 +1,155 @@
+from datetime import date
+import json
+
+import pytest
+
+from ashare.backtest.models import BacktestConfig, BacktestError
+from ashare.backtest.run_registry import BacktestRunRegistry
+
+
+def _config():
+    return BacktestConfig(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        strategy_name="registry_research_test",
+        initial_cash=100_000.0,
+    )
+
+
+def _trial(trial, status="ok", score=1.0):
+    row = {"trial": trial, "params": {"fast": trial}, "status": status}
+    if status == "ok":
+        row.update({"score": score, "total_return": 0.1})
+    else:
+        row["error"] = "simulated failed trial"
+    return row
+
+
+def test_grid_holdout_and_walk_forward_batches_register_all_linked_trials(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    config = _config()
+
+    grid = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1), _trial(2, "failed")],
+        "total_combinations": 2,
+        "successful_runs": 1,
+        "failed_or_filtered_runs": 1,
+    }
+    holdout = {
+        "method": "holdout",
+        "objective": "sharpe_ratio",
+        "train_period": ["2025-01-01", "2025-06-30"],
+        "test_period": ["2025-07-01", "2025-12-31"],
+        "optimization": {"results": [_trial(1)]},
+        "selected_params": {"fast": 1},
+        "test_metrics": {"total_return": 0.05, "input_fingerprint": "oos-data"},
+    }
+    walk_forward = {
+        "method": "walk_forward",
+        "objective": "sharpe_ratio",
+        "folds": [
+            {
+                "fold": 1,
+                "status": "ok",
+                "train_period": ["2025-01-01", "2025-03-31"],
+                "test_period": ["2025-04-01", "2025-05-31"],
+                "optimization": {"results": [_trial(1)]},
+                "selected_params": {"fast": 1},
+                "test_metrics": {"total_return": 0.02, "input_fingerprint": "fold-1"},
+            },
+            {
+                "fold": 2,
+                "status": "failed",
+                "train_period": ["2025-02-01", "2025-04-30"],
+                "test_period": ["2025-05-01", "2025-06-30"],
+                "optimization": {"results": [_trial(2)]},
+                "selected_params": None,
+                "error": "no valid in-sample parameters",
+            },
+        ],
+    }
+
+    batches = []
+    for batch_id, result in (
+        ("grid-batch", grid),
+        ("holdout-batch", holdout),
+        ("walk-batch", walk_forward),
+    ):
+        batches.append(registry.register_optimization_result(
+            result=result, base_config=config, experiment_id="research-exp",
+            batch_id=batch_id, tags=["research"],
+        ))
+
+    assert [batch["registration_status"] for batch in batches] == [
+        "completed", "completed", "completed",
+    ]
+    assert [len(batch["trial_records"]) for batch in batches] == [2, 2, 4]
+    audit = registry.audit_registry(strict=True)
+    assert audit["ok"] is True
+    assert audit["strict_ok"] is True
+    assert audit["summary"] == {
+        "runs": 8, "experiments": 1, "optimization_batches": 3,
+        "errors": 0, "warnings": 0,
+    }
+
+
+def test_registry_audit_detects_missing_trial_record_and_changed_result(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1), _trial(2)],
+    }
+    batch = registry.register_optimization_result(
+        result=result, base_config=_config(), experiment_id="exp-a",
+        batch_id="batch-a",
+    )
+    path = registry.optimization_batches_dir / "batch-a.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["batch"]["trial_records"].pop()
+    payload["result"]["results"][0]["score"] = 9.0
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    audit = registry.audit_registry()
+    codes = {item["code"] for item in audit["issues"]}
+    assert "batch_trial_count_mismatch" in codes
+    assert "batch_result_fingerprint_mismatch" in codes
+    assert audit["ok"] is False
+
+
+def test_interrupted_optimization_registration_remains_visible_as_incomplete(tmp_path, monkeypatch):
+    registry = BacktestRunRegistry(tmp_path)
+    original_create_run = registry.create_run
+    calls = 0
+
+    def fail_second_create(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("simulated interruption")
+        return original_create_run(*args, **kwargs)
+
+    monkeypatch.setattr(registry, "create_run", fail_second_create)
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1), _trial(2)],
+    }
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        registry.register_optimization_result(
+            result=result, base_config=_config(), experiment_id="exp-interrupted",
+            batch_id="batch-interrupted",
+        )
+
+    batch = registry.get_optimization_batch("batch-interrupted")["batch"]
+    assert batch["registration_status"] == "registering"
+    assert len(batch["trial_records"]) == 1
+    audit = registry.audit_registry(strict=True)
+    assert audit["ok"] is True
+    assert audit["strict_ok"] is False
+    assert any(
+        item["code"] == "incomplete_batch_registration"
+        for item in audit["issues"]
+    )
