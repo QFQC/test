@@ -296,6 +296,68 @@ class Portfolio:
             )
         if any(not isinstance(row, dict) for row in realized):
             raise ValueError("Portfolio 已实现交易记录格式无效")
+        restored_realized = []
+        for index, row in enumerate(realized):
+            raw_code = row.get("code")
+            if not isinstance(raw_code, str) or not raw_code.strip():
+                raise ValueError(f"Portfolio 已实现交易记录证券代码无效：{index}")
+            code = raw_code.strip()
+            quantity = row.get("quantity")
+            if (
+                isinstance(quantity, bool) or not isinstance(quantity, int)
+                or quantity <= 0 or quantity > 2**63 - 1
+            ):
+                raise ValueError(f"Portfolio 已实现交易记录数量无效：{index}")
+            def realized_date(field_name, *, optional=False):
+                raw_value = row.get(field_name)
+                if optional and raw_value is None:
+                    return None
+                if not isinstance(raw_value, str):
+                    raise ValueError(
+                        f"Portfolio 已实现交易记录日期字段无效：{field_name}"
+                    )
+                try:
+                    parsed = date.fromisoformat(raw_value)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Portfolio 已实现交易记录日期字段无效：{field_name}"
+                    ) from exc
+                if parsed.isoformat() != raw_value:
+                    raise ValueError(
+                        f"Portfolio 已实现交易记录日期必须为 ISO 日期：{field_name}"
+                    )
+                return parsed
+            buy_date = realized_date("buy_date", optional=True)
+            sell_date = realized_date("sell_date")
+            if buy_date is not None and sell_date < buy_date:
+                raise ValueError("Portfolio 已实现交易记录卖出日期早于买入日期")
+            cost_basis = snapshot_number(
+                "realized.cost_basis", row.get("cost_basis"), minimum=0
+            )
+            net_proceeds = snapshot_number(
+                "realized.net_proceeds", row.get("net_proceeds"), minimum=0
+            )
+            pnl = snapshot_number("realized.pnl", row.get("pnl"))
+            expected_pnl = net_proceeds - cost_basis
+            if abs(pnl - expected_pnl) > max(0.02, abs(expected_pnl) * 1e-9):
+                raise ValueError("Portfolio 已实现交易记录损益与成本/收入不一致")
+            raw_return = row.get("return")
+            if raw_return is None:
+                if cost_basis > 1e-12:
+                    raise ValueError("Portfolio 已实现交易记录收益率缺失")
+            else:
+                realized_return = snapshot_number("realized.return", raw_return)
+                if cost_basis <= 1e-12:
+                    raise ValueError("零成本已实现交易记录收益率必须为空")
+                expected_return = net_proceeds / cost_basis - 1.0
+                if abs(realized_return - expected_return) > max(
+                    1e-8, abs(expected_return) * 1e-8
+                ):
+                    raise ValueError("Portfolio 已实现交易记录收益率与成本/收入不一致")
+            exit_type = row.get("exit_type")
+            if exit_type not in ("market_sell", "delisting_cash_settlement"):
+                raise ValueError("Portfolio 已实现交易记录退出类型无效")
+            restored_realized.append(dict(row))
         raw_receivables = state.get("dividend_receivables", {})
         if not isinstance(raw_receivables, dict):
             raise ValueError("Portfolio 股利应收账款快照格式无效")
@@ -326,7 +388,7 @@ class Portfolio:
         self.initial_cash = initial_cash
         self.cash = cash
         self.positions = restored
-        self.realized_trades = [dict(row) for row in realized]
+        self.realized_trades = restored_realized
         self.dividend_receivables = receivables
 
     def accrue_cash_dividend(
