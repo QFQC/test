@@ -45,3 +45,20 @@ def test_quality_flags_duplicate_same_composite_identity():
         "股票代码与交易日期存在重复记录" in row["issues"]
         for row in result["results"]
     )
+
+
+
+def test_quality_rejects_null_identifiers_including_pandas_nan():
+    frame = pd.DataFrame([
+        {**_row(), "code": float("nan")},
+        {**_row(), "source": None},
+        {**_row(), "adjust_type": float("nan")},
+    ])
+
+    result = check_daily_bars(frame, persist=False)
+
+    assert result["failed"] == 3
+    assert all(item["quality_status"] == "failed" for item in result["results"])
+    assert "股票代码为空" in result["results"][0]["issues"]
+    assert "数据源为空" in result["results"][1]["issues"]
+    assert "复权类型为空" in result["results"][2]["issues"]

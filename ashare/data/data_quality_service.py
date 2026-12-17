@@ -39,6 +39,18 @@ def _parse_trade_date(value):
     return date.fromisoformat(str(value).strip()[:10])
 
 
+def _text_value(value):
+    """Return a trimmed identifier, treating pandas/NumPy nulls as empty."""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip()
+
+
 def _finite_number(value):
     try:
         number = float(value)
@@ -54,9 +66,9 @@ def _finite_number(value):
 def _check_one_row(row, duplicate=False):
     issues = []
 
-    code = str(row.get("code", "")).strip()
-    source = str(row.get("source", "")).strip()
-    adjust_type = str(row.get("adjust_type", "")).strip()
+    code = _text_value(row.get("code", ""))
+    source = _text_value(row.get("source", ""))
+    adjust_type = _text_value(row.get("adjust_type", ""))
 
     if not code:
         issues.append("股票代码为空")
@@ -204,10 +216,10 @@ def check_daily_bars(
             continue
 
         key = (
-            str(row.get("code", "")).strip(),
+            _text_value(row.get("code", "")),
             trade_date,
-            str(row.get("source", "")).strip(),
-            str(row.get("adjust_type", "")).strip(),
+            _text_value(row.get("source", "")),
+            _text_value(row.get("adjust_type", "")),
         )
         if key in seen_keys:
             duplicate_keys.add(key)
@@ -221,7 +233,7 @@ def check_daily_bars(
         if trade_date is None:
             results.append({
                 "index": index,
-                "code": str(row.get("code", "")),
+                "code": _text_value(row.get("code", "")),
                 "trade_date": None,
                 "quality_status": "failed",
                 "issues": ["交易日期格式无效"],
@@ -243,10 +255,10 @@ def check_daily_bars(
 
         result = {
             "index": index,
-            "code": str(row["code"]).strip(),
+            "code": _text_value(row["code"]),
             "trade_date": trade_date,
-            "source": str(row["source"]).strip(),
-            "adjust_type": str(row["adjust_type"]).strip(),
+            "source": _text_value(row["source"]),
+            "adjust_type": _text_value(row["adjust_type"]),
             "quality_status": check["quality_status"],
             "issues": check["issues"],
             "persisted": False,
