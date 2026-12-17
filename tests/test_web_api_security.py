@@ -298,12 +298,12 @@ def test_valuation_coverage_reports_only_unadjusted_snapshot_dates():
             web.DailyBar(
                 code="sh600000", trade_date=date(2026, 12, 15),
                 open=10, high=11, low=9, close=10, volume=100, amount=1000,
-                source="baostock", adjust_type="none",
+                pe_ttm=8.0, source="baostock", adjust_type="none",
             ),
             web.DailyBar(
                 code="sz000001", trade_date=date(2026, 12, 15),
                 open=20, high=21, low=19, close=20, volume=200, amount=4000,
-                source="baostock", adjust_type="none",
+                pb_mrq=1.5, source="baostock", adjust_type="none",
             ),
             web.DailyBar(
                 code="sh600000", trade_date=date(2026, 12, 16),
