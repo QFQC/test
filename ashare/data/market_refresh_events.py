@@ -109,33 +109,96 @@ def rebuild_state(events):
         "options": None,
         "plan": None,
         "child_tasks": [],
+        "child_task_records": [],
         "stage_results": {},
+        "stage_status": {},
+        "finished_stages": [],
+        "started_stages": [],
         "last_error": None,
     }
+
+    known_stages = {
+        "stock_basic", "trade_calendar", "daily_bars",
+        "data_quality", "market_integrity", "finalize",
+    }
+    child_ids = set()
+    group_indexes = set()
 
     for event in events:
         kind = event["event_type"]
         payload = event.get("payload") or {}
 
         if kind == "created":
-            state["options"] = payload.get("options")
-        elif kind == "stage_started":
-            state["stage"] = payload.get("stage")
-            state["status"] = "running"
+            options = payload.get("options")
+            if not isinstance(options, dict):
+                raise MarketRefreshEventError("父任务 created 事件缺少有效 options")
+            state["options"] = options
+        elif kind in ("stage_started", "stage_finished", "stage_failed"):
+            stage = payload.get("stage")
+            if stage not in known_stages:
+                raise MarketRefreshEventError(f"父任务事件包含未知阶段：{stage!r}")
+            state["stage"] = stage
+            if kind == "stage_started":
+                state["stage_status"][stage] = "running"
+                if stage not in state["started_stages"]:
+                    state["started_stages"].append(stage)
+                state["status"] = "running"
+            elif kind == "stage_finished":
+                state["stage_status"][stage] = "completed"
+                if stage not in state["finished_stages"]:
+                    state["finished_stages"].append(stage)
+                state["stage_results"][stage] = payload.get("result")
+                state["last_error"] = None
+            else:
+                state["stage_status"][stage] = "failed"
+                state["last_error"] = payload.get("error")
         elif kind == "plan_created":
-            state["plan"] = payload.get("plan")
+            plan = payload.get("plan")
+            if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
+                raise MarketRefreshEventError("日线计划事件格式无效")
+            if state["plan"] is not None and state["plan"] != plan:
+                raise MarketRefreshEventError("父任务事件中存在互相冲突的日线计划")
+            state["plan"] = plan
         elif kind == "child_task_created":
             child_id = payload.get("child_task_id")
-            if child_id is None:
-                raise MarketRefreshEventError("子任务关联事件缺少 child_task_id")
-            if child_id not in state["child_tasks"]:
-                state["child_tasks"].append(child_id)
-        elif kind == "stage_finished":
-            stage = payload.get("stage")
-            if stage:
-                state["stage_results"][stage] = payload.get("result")
+            group_index = payload.get("group_index")
+            if child_id is None or not isinstance(group_index, int) or group_index < 1:
+                raise MarketRefreshEventError("子任务关联事件缺少有效 child_task_id/group_index")
+            if child_id in child_ids:
+                raise MarketRefreshEventError(f"父任务重复关联子任务：{child_id}")
+            if group_index in group_indexes:
+                raise MarketRefreshEventError(f"父任务分组重复创建子任务：group_index={group_index}")
+            if not isinstance(payload.get("codes"), list) or not payload["codes"]:
+                raise MarketRefreshEventError(f"子任务关联事件缺少 codes：{child_id}")
+            child_ids.add(child_id)
+            group_indexes.add(group_index)
+            state["child_tasks"].append(child_id)
+            state["child_task_records"].append({
+                "child_task_id": child_id,
+                "group_index": group_index,
+                "start_date": payload.get("start_date"),
+                "end_date": payload.get("end_date"),
+                "codes": payload["codes"],
+            })
         elif kind == "stage_failed":
             state["last_error"] = payload.get("error")
         elif kind == "parent_status":
             state["status"] = payload.get("status", state["status"])
+
+    if state["plan"] is not None:
+        group_count = len(state["plan"]["groups"])
+        for record in state["child_task_records"]:
+            if record["group_index"] > group_count:
+                raise MarketRefreshEventError(
+                    f"子任务分组索引超出计划范围：{record['group_index']}"
+                )
+            group = state["plan"]["groups"][record["group_index"] - 1]
+            if (
+                record["start_date"] != group.get("start_date")
+                or record["end_date"] != group.get("end_date")
+                or record["codes"] != group.get("codes")
+            ):
+                raise MarketRefreshEventError(
+                    f"子任务与持久化计划不匹配：task_id={record['child_task_id']}"
+                )
     return state
