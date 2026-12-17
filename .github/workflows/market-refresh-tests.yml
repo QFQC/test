@@ -8,7 +8,12 @@ on:
       - "ashare/data/market_refresh_*.py"
       - "ashare/data/collection_service.py"
       - "ashare/data/task_lease.py"
-      - "tests/**"
+      - "tests/test_market_refresh_recovery.py"
+      - "tests/test_collection_service.py"
+      - "tests/test_task_claim.py"
+      - "tests/test_task_lease.py"
+      - "tests/test_task_resume.py"
+      - "tests/test_source_state_lease.py"
       - "requirements*.txt"
       - ".github/workflows/market-refresh-tests.yml"
   workflow_dispatch:
@@ -35,6 +40,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
-      - name: Run isolated regression suite
+      - name: Run focused market-refresh regression suite
         run: |
-          pytest -q tests
+          pytest -q \
+            tests/test_market_refresh_recovery.py \
+            tests/test_collection_service.py \
+            tests/test_task_claim.py \
+            tests/test_task_lease.py \
+            tests/test_task_resume.py \
+            tests/test_source_state_lease.py
