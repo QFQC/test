@@ -502,6 +502,22 @@ def run_strategy_api(request: StrategyRunRequest):
         )
     market_data = market_data[market_data["code"].isin(normalized)].copy()
     if request.apply_risk_filter:
+        latest_rows = (
+            market_data.sort_values(["code", "trade_date"], kind="stable")
+            .groupby("code", sort=False)
+            .tail(1)
+        )
+        missing_trading_status = latest_rows.loc[
+            latest_rows["tradestatus"].isna(), "code"
+        ].tolist()
+        if missing_trading_status:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Risk-filtered strategy signals require a stored point-in-time trading-status value. Refresh the affected symbols after applying migration 0006.",
+                    "missing_codes": missing_trading_status,
+                },
+            )
         missing_master = [
             code for code in normalized
             if code not in set(market_data.loc[market_data["listing_status"].notna(), "code"])
@@ -545,7 +561,8 @@ def run_strategy_api(request: StrategyRunRequest):
         "execution_notice": "Research signal output only. No orders are submitted.",
         "risk_filter_limitations": [
             "ST status is inferred from the current stock name; there is no point-in-time ST event history.",
-            "Daily bars include the point-in-time Baostock trading-status field; upper/lower price-limit values are not stored and remain unavailable.",
+            "Risk-filtered strategy requests require a point-in-time Baostock trading-status value; legacy rows must be refreshed after migration 0006.",
+            "Upper/lower price-limit values are not stored, so those checks remain unavailable.",
             "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
         ],
     }
