@@ -271,9 +271,9 @@ def test_apply_buy_rejects_overflow_without_creating_position():
     before = portfolio.export_state()
     fill = Fill(
         order_id=1, code="sh600000", side="buy", trade_date=date(2026, 1, 7),
-        quantity=100, price=1e308, gross_amount=1e308,
+        quantity=1, price=1e308, gross_amount=1e308,
         commission=0.0, stamp_duty=0.0, transfer_fee=0.0,
-        slippage_cost=0.0, net_cash_change=-1e308,
+        slippage=0.0, net_cash_change=-1e308,
     )
     with pytest.raises(ValueError, match="现金/持仓成本"):
         portfolio.apply_buy(fill)
@@ -285,13 +285,13 @@ def test_apply_sell_rejects_overflow_without_mutation():
     portfolio = Portfolio(1_000.0)
     portfolio.positions["sh600000"] = Position(
         code="sh600000", quantity=100, sellable_quantity=100,
-        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+        average_cost=1e308, last_price=10.0, market_value=1_000.0,
         buy_date=date(2026, 1, 1),
     )
     before = portfolio.export_state()
     fill = Fill(
         order_id=1, code="sh600000", side="sell", trade_date=date(2026, 1, 7),
-        quantity=100, price=1e308, gross_amount=1e308,
+        quantity=100, price=10.0, gross_amount=1_000.0,
         commission=0.0, stamp_duty=0.0, transfer_fee=0.0,
         slippage_cost=0.0, net_cash_change=1e308,
     )

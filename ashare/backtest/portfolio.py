@@ -65,10 +65,22 @@ class Portfolio:
         commission = _require_action_number(fill.commission, "佣金", minimum=0)
         stamp = _require_action_number(fill.stamp_duty, "印花税", minimum=0)
         transfer = _require_action_number(fill.transfer_fee, "过户费", minimum=0)
+        slippage = _require_action_number(fill.slippage, "成交滑点", minimum=0)
         net_cash = _require_action_number(fill.net_cash_change, "成交现金变动")
+        if fill.side not in ("buy", "sell"):
+            raise ValueError("成交方向无效")
         expected_gross = price * quantity
-        if not isfinite(expected_gross) or abs(gross - expected_gross) > max(0.01, expected_gross * 1e-10):
-            raise ValueError("成交金额与价格/数量不一致")
+        expected_net = (
+            -(gross + commission + stamp + transfer)
+            if fill.side == "buy" else gross - commission - stamp - transfer
+        )
+        if (
+            not isfinite(expected_gross)
+            or abs(gross - expected_gross) > max(0.01, expected_gross * 1e-10)
+            or not isfinite(expected_net)
+            or abs(net_cash - expected_net) > max(0.02, abs(expected_net) * 1e-10)
+        ):
+            raise ValueError("成交金额/现金变动与成交明细不一致")
         return code, quantity, price, gross, commission, stamp + transfer
 
     def apply_buy(self, fill: Fill):
