@@ -158,3 +158,64 @@ def test_share_ratio_adjustment_rejects_invalid_ratio_without_mutation(ratio):
             "sh600000", ratio, date(2025, 1, 6)
         )
     assert portfolio.export_state() == before
+
+
+
+@pytest.mark.parametrize("bad", [True, "1", float("nan"), float("inf"), -1])
+def test_bonus_share_rejects_invalid_ratio_without_mutation(bad):
+    from datetime import date
+    from ashare.backtest.models import Position
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="比例"):
+        portfolio.apply_bonus_shares("sh600000", 100, bad, date(2026, 1, 7))
+    assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("bad", [True, "10", float("nan"), float("inf"), -1])
+def test_rights_subscription_rejects_invalid_price_without_mutation(bad):
+    from datetime import date
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="价格"):
+        portfolio.apply_rights_subscription("sh600000", 100, 0.1, bad, date(2026, 1, 7))
+    assert portfolio.export_state() == before
+
+
+def test_rights_credit_rejects_invalid_cost_and_date_without_mutation():
+    from datetime import date, datetime
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="成本"):
+        portfolio.apply_rights_credit("sh600000", 100, float("nan"), date(2026, 1, 7))
+    assert portfolio.export_state() == before
+    with pytest.raises(ValueError, match="日期"):
+        portfolio.apply_rights_credit("sh600000", 100, 1.0, datetime(2026, 1, 7))
+    assert portfolio.export_state() == before
+
+
+def test_delisting_settlement_rejects_invalid_date_without_mutation():
+    from datetime import datetime
+    from ashare.backtest.models import Position
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="日期"):
+        portfolio.apply_delisting_cash_settlement("sh600000", 5.0, datetime(2026, 1, 7))
+    assert portfolio.export_state() == before
+
+
+def test_dividend_receivable_rejects_non_string_event_identity_without_mutation():
+    from datetime import date
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="事件编号"):
+        portfolio.accrue_cash_dividend(1, "sh600000", 100, 0.1, 0.1, date(2026, 2, 1))
+    assert portfolio.export_state() == before

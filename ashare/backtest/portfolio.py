@@ -1,6 +1,48 @@
 from dataclasses import asdict
 from datetime import date, datetime
+from math import isfinite
+from numbers import Integral, Real
+
 from .models import Position, Fill
+
+
+def _require_action_code(value, field_name="证券代码"):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name}必须是非空字符串")
+    return value.strip()
+
+
+def _require_action_date(value, field_name="公司行为日期"):
+    if type(value) is not date:
+        raise ValueError(f"{field_name}必须是纯 date")
+    return value
+
+
+def _require_action_number(value, field_name, *, minimum=None, maximum=None,
+                           minimum_inclusive=True, maximum_inclusive=True):
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{field_name}必须是有限数值")
+    normalized = float(value)
+    if not isfinite(normalized):
+        raise ValueError(f"{field_name}必须是有限数值")
+    if minimum is not None and (
+        normalized < minimum if minimum_inclusive else normalized <= minimum
+    ):
+        raise ValueError(f"{field_name}超出允许范围")
+    if maximum is not None and (
+        normalized > maximum if maximum_inclusive else normalized >= maximum
+    ):
+        raise ValueError(f"{field_name}超出允许范围")
+    return normalized
+
+
+def _require_action_quantity(value, field_name, *, allow_zero=True):
+    if isinstance(value, bool) or not isinstance(value, Integral):
+        raise ValueError(f"{field_name}必须是非负整数")
+    normalized = int(value)
+    if normalized < 0 or (not allow_zero and normalized == 0):
+        raise ValueError(f"{field_name}超出允许范围")
+    return normalized
 
 
 class Portfolio:
@@ -228,20 +270,17 @@ class Portfolio:
         cash_per_share: float, tax_rate: float, pay_date,
     ) -> float:
         """Recognize a record-date dividend right as a non-cash asset."""
-        key = str(event_id).strip()
-        security_code = str(code).strip()
-        gross_rate, tax = float(cash_per_share), float(tax_rate)
-        if not key or key in self.dividend_receivables:
-            raise ValueError("现金分红应收事件编号不能为空且不得重复")
-        if not security_code or not isinstance(pay_date, date) or isinstance(pay_date, datetime):
-            raise ValueError("现金分红应收证券代码/派息日期必须有效且为纯日期")
-        if (
-            isinstance(eligible_quantity, bool) or not isinstance(eligible_quantity, int)
-            or eligible_quantity < 0 or not isfinite(gross_rate) or gross_rate < 0
-            or not isfinite(tax) or not 0 <= tax <= 1
-        ):
-            raise ValueError("现金分红应收数量/金额/税率无效")
-        amount = eligible_quantity * gross_rate * (1.0 - tax)
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("现金分红应收事件编号必须是非空字符串")
+        key = event_id.strip()
+        security_code = _require_action_code(code)
+        quantity = _require_action_quantity(eligible_quantity, "现金分红应收数量")
+        gross_rate = _require_action_number(cash_per_share, "每股现金分红", minimum=0)
+        tax = _require_action_number(tax_rate, "现金分红税率", minimum=0, maximum=1)
+        _require_action_date(pay_date, "现金分红派息日期")
+        if key in self.dividend_receivables:
+            raise ValueError("现金分红应收事件编号不得重复")
+        amount = quantity * gross_rate * (1.0 - tax)
         if not isfinite(amount) or amount < 0:
             raise ValueError("现金分红应收金额无效")
         self.dividend_receivables[key] = {
@@ -252,9 +291,10 @@ class Portfolio:
 
     def settle_cash_dividend(self, event_id: str, trade_date) -> float:
         """Convert a recognized dividend receivable into cash on its pay date."""
-        if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
-            raise ValueError("现金分红结算日期必须为纯日期")
-        key = str(event_id).strip()
+        _require_action_date(trade_date, "现金分红结算日期")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise ValueError("现金分红应收事件编号必须是非空字符串")
+        key = event_id.strip()
         item = self.dividend_receivables.get(key)
         if item is None:
             raise ValueError(f"找不到现金分红应收记录：{key}")
@@ -270,23 +310,39 @@ class Portfolio:
         return sum(float(row["amount"]) for row in self.dividend_receivables.values())
 
     def apply_cash_dividend(self, code: str, eligible_quantity: int, cash_per_share: float):
-        if eligible_quantity <= 0 or cash_per_share <= 0:
+        _require_action_code(code)
+        quantity = _require_action_quantity(eligible_quantity, "现金分红权益数量")
+        rate = _require_action_number(
+            cash_per_share, "每股现金分红", minimum=0, minimum_inclusive=False
+        )
+        if quantity == 0:
             return 0.0
-        amount = float(eligible_quantity) * float(cash_per_share)
+        amount = quantity * rate
+        if not isfinite(amount):
+            raise ValueError("现金分红金额超出有限数值范围")
         self.cash += amount
         return amount
 
     def apply_bonus_shares(self, code: str, eligible_quantity: int, share_ratio: float,
                            trade_date, *, sellable: bool = True):
         """Apply the economic share entitlement; pending shares stay non-sellable until credit."""
-        if eligible_quantity <= 0 or share_ratio <= 0:
-            return 0
+        code = _require_action_code(code)
+        quantity = _require_action_quantity(eligible_quantity, "送转股权益数量", allow_zero=False)
+        ratio = _require_action_number(
+            share_ratio, "送转股比例", minimum=0, minimum_inclusive=False
+        )
+        _require_action_date(trade_date, "送转股生效日期")
+        if not isinstance(sellable, bool):
+            raise ValueError("sellable 必须是布尔值")
         pos = self.positions.get(code)
         if pos is None:
             raise ValueError(
                 f"{code} 公司行为送转股除权时原持仓不存在；拒绝静默丢弃权益"
             )
-        new_shares = int(eligible_quantity * float(share_ratio))
+        exact_new_shares = quantity * ratio
+        if not isfinite(exact_new_shares) or exact_new_shares > 2**63 - 1:
+            raise ValueError("送转股数量超出可处理范围")
+        new_shares = int(exact_new_shares)
         if new_shares <= 0:
             return 0
         old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
@@ -304,8 +360,9 @@ class Portfolio:
 
     def credit_bonus_shares(self, code: str, quantity: int, trade_date):
         """Move ex-date economic entitlements into the tradable share balance."""
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
-            raise ValueError("送转股到账数量必须是非负整数")
+        code = _require_action_code(code)
+        quantity = _require_action_quantity(quantity, "送转股到账数量")
+        _require_action_date(trade_date, "送转股到账日期")
         if quantity == 0:
             return 0
         pos = self.positions.get(code)
@@ -320,26 +377,40 @@ class Portfolio:
     def apply_rights_subscription(self, code: str, eligible_quantity: int, rights_ratio: float,
                                    rights_price: float, trade_date):
         """Pay for record-date rights; credited shares are added on the credit date."""
-        if eligible_quantity <= 0 or rights_ratio <= 0:
-            return {"quantity": 0, "cash_paid": 0.0}
-        quantity = int(eligible_quantity * float(rights_ratio))
+        code = _require_action_code(code)
+        eligible_quantity = _require_action_quantity(eligible_quantity, "配股权益数量")
+        ratio = _require_action_number(rights_ratio, "配股比例", minimum=0, minimum_inclusive=False)
+        price = _require_action_number(rights_price, "配股价格", minimum=0)
+        _require_action_date(trade_date, "配股缴款日期")
+        exact_quantity = eligible_quantity * ratio
+        if not isfinite(exact_quantity) or exact_quantity > 2**63 - 1:
+            raise ValueError("配股数量超出可处理范围")
+        quantity = int(exact_quantity)
         if quantity <= 0:
             return {"quantity": 0, "cash_paid": 0.0}
-        cash_paid = quantity * float(rights_price)
+        cash_paid = quantity * price
+        if not isfinite(cash_paid):
+            raise ValueError("配股缴款金额超出有限数值范围")
         if cash_paid > self.cash + 1e-8:
             raise ValueError(f"{code} 配股缴款资金不足：需要 {cash_paid:.2f}，可用现金 {self.cash:.2f}")
         self.cash -= cash_paid
         return {"quantity": quantity, "cash_paid": cash_paid, "unit_cost": float(rights_price)}
 
     def apply_rights_credit(self, code: str, quantity: int, unit_cost: float, trade_date):
-        if quantity <= 0:
+        code = _require_action_code(code)
+        quantity = _require_action_quantity(quantity, "配股到账数量")
+        unit_cost = _require_action_number(unit_cost, "配股单位成本", minimum=0)
+        _require_action_date(trade_date, "配股到账日期")
+        if quantity == 0:
             return 0
         pos = self.positions.setdefault(code, Position(code=code))
         old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
         new_economic_quantity = old_economic_quantity + int(quantity)
-        total_cost = pos.average_cost * old_economic_quantity + float(unit_cost) * int(quantity)
+        total_cost = pos.average_cost * old_economic_quantity + unit_cost * quantity
+        if not isfinite(total_cost) or not isfinite(new_economic_quantity):
+            raise ValueError("配股到账后持仓成本/数量超出有限数值范围")
         pos.average_cost = total_cost / new_economic_quantity if new_economic_quantity else 0.0
-        pos.quantity += int(quantity)
+        pos.quantity += quantity
         pos.sellable_quantity += int(quantity)
         if pos.last_price <= 0:
             pos.last_price = float(unit_cost)
@@ -418,15 +489,17 @@ class Portfolio:
         }
 
     def apply_delisting_cash_settlement(self, code: str, cash_per_share: float, trade_date):
+        code = _require_action_code(code)
+        price = _require_action_number(cash_per_share, "退市结算价", minimum=0)
+        _require_action_date(trade_date, "退市结算日期")
         pos = self.positions.get(code)
         if pos is None:
             return None
-        price = float(cash_per_share)
-        if price < 0 or not price < float("inf"):
-            raise ValueError("退市结算价必须是有限非负数")
         quantity = pos.quantity + pos.pending_bonus_quantity
         proceeds = quantity * price
         cost_basis = quantity * pos.average_cost
+        if not isfinite(proceeds) or not isfinite(cost_basis):
+            raise ValueError("退市结算金额/成本超出有限数值范围")
         self.cash += proceeds
         self.realized_trades.append({
             "code": code,
