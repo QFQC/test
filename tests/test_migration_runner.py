@@ -1,0 +1,156 @@
+import sqlite3
+
+import pytest
+
+import migrate
+
+
+def create_minimal_legacy_db(path):
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(
+            """
+            CREATE TABLE stocks (
+                code TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                market TEXT NOT NULL,
+                industry TEXT NOT NULL,
+                updated_at DATETIME
+            );
+            CREATE TABLE daily_bars (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL,
+                trade_date DATE NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                volume REAL NOT NULL,
+                amount REAL NOT NULL
+            );
+            CREATE TABLE collect_tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_type TEXT NOT NULL,
+                source TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+            );
+            CREATE TABLE collect_task_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                code TEXT NOT NULL
+            );
+            CREATE TABLE collect_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER,
+                level TEXT NOT NULL,
+                message TEXT NOT NULL
+            );
+            INSERT INTO stocks(code, name, market, industry)
+                VALUES ('sh600000', '浦发银行', 'SH', '银行');
+            INSERT INTO daily_bars(
+                code, trade_date, open, high, low, close, volume, amount
+            ) VALUES ('sh600000', '2024-01-02', 10, 11, 9, 10, 100, 1000);
+            INSERT INTO collect_tasks(task_type, source, status)
+                VALUES ('daily', 'baostock', 'completed');
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_database_path_requires_existing_file(tmp_path):
+    with pytest.raises(FileNotFoundError, match="拒绝自动创建"):
+        migrate.resolve_database_path(str(tmp_path / "missing.db"))
+
+
+def test_registry_records_applied_migration_and_detects_checksum_drift(tmp_path, monkeypatch):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    monkeypatch.setattr(
+        migrate,
+        "MIGRATIONS",
+        (
+            migrate.Migration(
+                "test_0001",
+                "test migration",
+                ("migrate.py",),
+                lambda _: None,
+            ),
+        ),
+    )
+
+    assert migrate.migration_status(database)[0]["status"] == "pending"
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            """
+            INSERT INTO schema_migrations
+                (version, description, checksum, applied_at, backup_path)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            ("test_0001", "test migration", "wrong", "2026-01-01T00:00:00+00:00", None),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert migrate.migration_status(database)[0]["status"] == "checksum_mismatch"
+    with pytest.raises(RuntimeError, match="校验和"):
+        migrate.apply_migrations(database)
+
+
+def test_registry_rejects_unknown_migration_versions(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE schema_migrations (
+                version TEXT PRIMARY KEY,
+                description TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at TEXT NOT NULL,
+                backup_path TEXT
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO schema_migrations VALUES (?, ?, ?, ?, ?)",
+            ("9999_unknown", "unknown", "abc", "2026-01-01", None),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(RuntimeError, match="未知"):
+        migrate.migration_status(database)
+
+
+def test_migration_status_does_not_create_missing_database(tmp_path):
+    database = tmp_path / "missing.db"
+    with pytest.raises(FileNotFoundError):
+        migrate.migration_status(database)
+    assert not database.exists()
+
+
+def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, monkeypatch):
+    database = tmp_path / "legacy.db"
+    create_minimal_legacy_db(database)
+    monkeypatch.setattr(migrate, "ROOT", __import__("pathlib").Path(__file__).resolve().parents[1])
+
+    completed = migrate.apply_migrations(database)
+    assert completed == [item.version for item in migrate.MIGRATIONS]
+    assert migrate.apply_migrations(database) == []
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM stocks").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM collect_tasks").fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 5
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
