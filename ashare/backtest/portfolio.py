@@ -301,7 +301,10 @@ class Portfolio:
         if trade_date.isoformat() < item["pay_date"]:
             raise ValueError(f"现金分红尚未到派息日：{key}")
         amount = float(item["amount"])
-        self.cash += amount
+        new_cash = self.cash + amount
+        if not isfinite(new_cash):
+            raise ValueError("现金分红结算后现金超出有限数值范围")
+        self.cash = new_cash
         self.dividend_receivables.pop(key)
         return amount
 
@@ -316,8 +319,8 @@ class Portfolio:
         if quantity == 0 or rate == 0:
             return 0.0
         amount = quantity * rate
-        if not isfinite(amount):
-            raise ValueError("现金分红金额超出有限数值范围")
+        if not isfinite(amount) or not isfinite(self.cash + amount):
+            raise ValueError("现金分红金额/结算后现金超出有限数值范围")
         self.cash += amount
         return amount
 
@@ -345,15 +348,27 @@ class Portfolio:
             return 0
         old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
         new_economic_quantity = old_economic_quantity + new_shares
-        pos.average_cost = pos.average_cost * old_economic_quantity / new_economic_quantity
-        if sellable:
-            pos.quantity += new_shares
-            pos.sellable_quantity += new_shares
-        else:
-            pos.pending_bonus_quantity += new_shares
-        if pos.last_price > 0:
-            pos.last_price = pos.last_price * old_economic_quantity / new_economic_quantity
-        pos.market_value = new_economic_quantity * pos.last_price
+        new_average_cost = (
+            pos.average_cost * old_economic_quantity / new_economic_quantity
+        )
+        new_last_price = (
+            pos.last_price * old_economic_quantity / new_economic_quantity
+            if pos.last_price > 0 else pos.last_price
+        )
+        new_market_value = new_economic_quantity * new_last_price
+        new_quantity = pos.quantity + (new_shares if sellable else 0)
+        new_pending = pos.pending_bonus_quantity + (0 if sellable else new_shares)
+        new_sellable = pos.sellable_quantity + (new_shares if sellable else 0)
+        if not all(isfinite(value) for value in (
+            new_average_cost, new_last_price, new_market_value
+        )):
+            raise ValueError("送转股后持仓估值超出有限数值范围")
+        pos.quantity = new_quantity
+        pos.pending_bonus_quantity = new_pending
+        pos.sellable_quantity = new_sellable
+        pos.average_cost = new_average_cost
+        pos.last_price = new_last_price
+        pos.market_value = new_market_value
         return new_shares
 
     def credit_bonus_shares(self, code: str, quantity: int, trade_date):
@@ -393,7 +408,10 @@ class Portfolio:
             raise ValueError("配股缴款金额超出有限数值范围")
         if cash_paid > self.cash + 1e-8:
             raise ValueError(f"{code} 配股缴款资金不足：需要 {cash_paid:.2f}，可用现金 {self.cash:.2f}")
-        self.cash -= cash_paid
+        new_cash = self.cash - cash_paid
+        if not isfinite(new_cash):
+            raise ValueError("配股缴款后现金超出有限数值范围")
+        self.cash = new_cash
         return {"quantity": quantity, "cash_paid": cash_paid, "unit_cost": float(rights_price)}
 
     def apply_rights_credit(self, code: str, quantity: int, unit_cost: float, trade_date):
@@ -403,20 +421,32 @@ class Portfolio:
         _require_action_date(trade_date, "配股到账日期")
         if quantity == 0:
             return 0
-        pos = self.positions.setdefault(code, Position(code=code))
-        old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
-        new_economic_quantity = old_economic_quantity + int(quantity)
-        total_cost = pos.average_cost * old_economic_quantity + unit_cost * quantity
-        if not isfinite(total_cost) or not isfinite(new_economic_quantity):
-            raise ValueError("配股到账后持仓成本/数量超出有限数值范围")
-        pos.average_cost = total_cost / new_economic_quantity if new_economic_quantity else 0.0
+        pos = self.positions.get(code)
+        old_economic_quantity = (
+            pos.quantity + pos.pending_bonus_quantity if pos is not None else 0
+        )
+        old_cost = pos.average_cost if pos is not None else 0.0
+        old_price = pos.last_price if pos is not None else 0.0
+        new_economic_quantity = old_economic_quantity + quantity
+        total_cost = old_cost * old_economic_quantity + unit_cost * quantity
+        new_average_cost = total_cost / new_economic_quantity
+        new_last_price = old_price if old_price > 0 else unit_cost
+        new_market_value = new_economic_quantity * new_last_price
+        if not all(isfinite(value) for value in (
+            total_cost, new_economic_quantity, new_average_cost, new_market_value
+        )):
+            raise ValueError("配股到账后持仓成本/估值超出有限数值范围")
+        if pos is None:
+            pos = Position(code=code)
+            self.positions[code] = pos
+        pos.average_cost = new_average_cost
         pos.quantity += quantity
-        pos.sellable_quantity += int(quantity)
-        if pos.last_price <= 0:
-            pos.last_price = float(unit_cost)
+        pos.sellable_quantity += quantity
+        if old_price <= 0:
+            pos.last_price = new_last_price
             pos.last_price_date = trade_date
             pos.valuation_status = "corporate_action_estimate"
-        pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
+        pos.market_value = new_market_value
         return int(quantity)
 
     def apply_share_ratio_adjustment(self, code: str, ratio: float, trade_date):
@@ -498,9 +528,10 @@ class Portfolio:
         quantity = pos.quantity + pos.pending_bonus_quantity
         proceeds = quantity * price
         cost_basis = quantity * pos.average_cost
-        if not isfinite(proceeds) or not isfinite(cost_basis):
-            raise ValueError("退市结算金额/成本超出有限数值范围")
-        self.cash += proceeds
+        new_cash = self.cash + proceeds
+        if not isfinite(proceeds) or not isfinite(cost_basis) or not isfinite(new_cash):
+            raise ValueError("退市结算金额/成本/结算后现金超出有限数值范围")
+        self.cash = new_cash
         self.realized_trades.append({
             "code": code,
             "buy_date": pos.buy_date.isoformat() if pos.buy_date else None,
