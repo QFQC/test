@@ -187,3 +187,10 @@ def test_share_ratio_preserves_total_cost_and_converts_sellable_quantity():
 def test_entitlement_quantity_rejects_duplicate_normalized_name_after_zero_value():
     with pytest.raises(ValueError, match="规范化后重复"):
         _normalize_entitlement_quantities({"alpha": 0, " alpha ": 10})
+
+
+def test_ledger_normalizes_extreme_finite_weights_without_overflow():
+    normalized = StrategySleeveLedger._normalize_allocations(
+        {"alpha": 1e308, "beta": 1e308}
+    )
+    assert normalized == {"alpha": pytest.approx(0.5), "beta": pytest.approx(0.5)}
