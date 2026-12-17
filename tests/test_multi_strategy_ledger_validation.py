@@ -442,3 +442,18 @@ def test_forced_cash_settlement_failure_preserves_original_sellable_quantities()
 
     assert ledger.snapshot() == before_positions
     assert ledger.cash_snapshot() == before_cash
+
+
+
+def test_rights_payment_rejects_insufficient_entitled_sleeve_cash_atomically():
+    from ashare.backtest.models import BacktestError
+
+    ledger = StrategySleeveLedger(
+        100.0, {"alpha": 0.9, "beta": 0.1}
+    )
+    before = ledger.cash_snapshot()
+
+    with pytest.raises(BacktestError, match="策略 beta 配股缴款资金不足"):
+        ledger.register_rights_payment(200.0, {"alpha": 1, "beta": 1})
+
+    assert ledger.cash_snapshot() == before
