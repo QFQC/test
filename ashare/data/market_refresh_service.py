@@ -805,6 +805,24 @@ def resume_market_refresh(task_id):
                 session, task_id, worker_id, lease_version,
                 allowed_statuses=("resuming",),
             )
+            # A process can die after stage_started but before stage_finished
+            # or stage_failed is committed. Close those abandoned attempts
+            # under the newly claimed lease before replay; otherwise the
+            # event reducer correctly rejects a second start of the same stage.
+            events = read_events(session, task_id)
+            state = rebuild_state(events)
+            for stage, status in state["stage_status"].items():
+                if status == "running":
+                    append_event(
+                        session,
+                        task_id,
+                        "stage_failed",
+                        {
+                            "stage": stage,
+                            "error": "previous worker interrupted before stage completion",
+                        },
+                        level="WARNING",
+                    )
             append_event(
                 session, task_id, "parent_status",
                 {"status": "resuming", "worker_id": worker_id},
