@@ -40,7 +40,7 @@ from ashare.backtest.event_calendar import validate_event_calendar_dates
 from ashare.backtest.multi_strategy import (
     MultiStrategyConfig, StrategySleeveLedger, resolve_signal_conflicts,
     allocate_capped_lots, build_strategy_attribution,
-    build_strategy_equity_summary,
+    build_strategy_equity_summary, _normalized_positive_weights,
 )
 
 def _publish_staged_account_state(
@@ -604,21 +604,19 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     import ashare.strategies  # noqa: F401 - ensure built-in strategies are registered
 
     portfolio = Portfolio(config.initial_cash)
-    strategy_weight_total = (
-        sum(spec.weight for spec in multi_strategy_config.strategies)
-        if multi_strategy_config is not None else 0.0
-    )
-    strategy_weights = (
-        {
-            spec.name: (
-                1.0 / len(multi_strategy_config.strategies)
-                if multi_strategy_config.allocation_mode == "equal_weight"
-                else spec.weight / strategy_weight_total
-            )
-            for spec in multi_strategy_config.strategies
+    strategy_weights = {}
+    if multi_strategy_config is not None:
+        specs = multi_strategy_config.strategies
+        raw_weights = (
+            [1.0] * len(specs)
+            if multi_strategy_config.allocation_mode == "equal_weight"
+            else [spec.weight for spec in specs]
+        )
+        normalized_weights = _normalized_positive_weights(raw_weights)
+        strategy_weights = {
+            spec.name: weight
+            for spec, weight in zip(specs, normalized_weights)
         }
-        if multi_strategy_config is not None else {}
-    )
     sleeve_ledger = (
         StrategySleeveLedger(config.initial_cash, strategy_weights)
         if multi_strategy_config is not None else None
