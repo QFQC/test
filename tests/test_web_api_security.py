@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import ashare.web as web
+from ashare.database import create_database_engine
 
 
 API_KEY = "test-only-key-with-at-least-32-random-bytes"
@@ -194,3 +195,31 @@ def test_factor_api_rejects_when_all_symbols_are_stale(monkeypatch):
 
     assert error.value.status_code == 422
     assert error.value.detail["stale_or_missing_codes"] == ["sh600000"]
+
+
+
+def test_system_status_reports_storage_without_exposing_database_path(
+    monkeypatch, tmp_path
+):
+    database = tmp_path / "status.db"
+    engine = create_database_engine(database)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
+
+    monkeypatch.setattr(web, "engine", engine)
+    monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", "/external-backups")
+
+    try:
+        result = web.system_status()
+    finally:
+        engine.dispose()
+
+    assert result["service"]["name"] == "stock1"
+    assert result["database"]["available"] is True
+    assert result["database"]["size_bytes"] > 0
+    assert result["database"]["free_disk_bytes"] > 0
+    assert result["scheduler"]["enabled"] is True
+    assert result["scheduler"]["backup_export_configured"] is True
+    assert str(database) not in str(result)
