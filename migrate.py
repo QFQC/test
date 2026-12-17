@@ -26,7 +26,7 @@ class Migration:
     version: str
     description: str
     checksum_files: tuple[str, ...]
-    apply: Callable[[Path], None]
+    apply: Callable[[Path], Path | None]
 
 
 def resolve_database_path(raw_path: str) -> Path:
@@ -52,14 +52,14 @@ def _checksum(files: tuple[str, ...]) -> str:
     return digest.hexdigest()
 
 
-def _apply_stock_schema(database: Path) -> None:
+def _apply_stock_schema(database: Path) -> Path | None:
     import upgrade_stock_schema as migration
 
     migration.get_database_path = lambda: database
     return migration.upgrade()
 
 
-def _apply_base_schema(database: Path) -> None:
+def _apply_base_schema(database: Path) -> Path | None:
     import upgrade_db as migration
 
     backup = migration.backup_database(database)
@@ -74,7 +74,7 @@ def _apply_base_schema(database: Path) -> None:
         engine.dispose()
 
 
-def _apply_task_items(database: Path) -> None:
+def _apply_task_items(database: Path) -> Path | None:
     import upgrade_task_items as migration
     import upgrade_db as base
 
@@ -83,7 +83,7 @@ def _apply_task_items(database: Path) -> None:
     return migration.upgrade()
 
 
-def _apply_task_lease(database: Path) -> None:
+def _apply_task_lease(database: Path) -> Path | None:
     import upgrade_task_lease as migration
     import upgrade_db as base
 
@@ -92,7 +92,7 @@ def _apply_task_lease(database: Path) -> None:
     return migration.upgrade()
 
 
-def _apply_collect_log_index(database: Path) -> None:
+def _apply_collect_log_index(database: Path) -> Path | None:
     import upgrade_collect_log_index as migration
 
     return migration.upgrade(database)
@@ -140,6 +140,8 @@ def _connect(database: Path) -> sqlite3.Connection:
 
 
 def _ensure_registry(database: Path) -> None:
+    if not database.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     connection = _connect(database)
     try:
         connection.execute(
@@ -159,6 +161,8 @@ def _ensure_registry(database: Path) -> None:
 
 
 def migration_status(database: Path) -> list[dict]:
+    if not database.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     connection = _connect(database)
     try:
         registry_exists = connection.execute(
