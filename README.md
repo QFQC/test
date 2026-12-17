@@ -254,7 +254,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；控制台在连接 API 后展示这些诊断信息。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
