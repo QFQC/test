@@ -22,7 +22,10 @@ def _require_action_number(value, field_name, *, minimum=None, maximum=None,
                            minimum_inclusive=True, maximum_inclusive=True):
     if isinstance(value, bool) or not isinstance(value, Real):
         raise ValueError(f"{field_name}必须是有限数值")
-    normalized = float(value)
+    try:
+        normalized = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name}必须是有限数值") from exc
     if not isfinite(normalized):
         raise ValueError(f"{field_name}必须是有限数值")
     if minimum is not None and (
@@ -40,7 +43,9 @@ def _require_action_quantity(value, field_name, *, allow_zero=True):
     if isinstance(value, bool) or not isinstance(value, Integral):
         raise ValueError(f"{field_name}必须是非负整数")
     normalized = int(value)
-    if normalized < 0 or (not allow_zero and normalized == 0):
+    if normalized < 0 or normalized > 2**63 - 1 or (
+        not allow_zero and normalized == 0
+    ):
         raise ValueError(f"{field_name}超出允许范围")
     return normalized
 
