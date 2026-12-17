@@ -279,6 +279,30 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name):
                 "历史因子存在公告日期不早于因子交易日的记录；缺少公告时刻，无法确认收盘前可用，拒绝回测以防未来数据泄漏"
             )
 
+    numeric_factor_fields = {
+        "composite_score", "factor_count", "factor_coverage",
+        "roe", "profit_growth", "revenue_growth", "pe_ttm",
+        "pb", "debt_ratio",
+    }
+    for column in sorted(numeric_factor_fields.intersection(frame.columns)):
+        raw = frame[column]
+        numeric = pd.to_numeric(raw, errors="coerce")
+        supplied = raw.notna() & raw.astype("string").str.strip().ne("")
+        if (supplied & numeric.isna()).any():
+            raise BacktestError(f"历史因子 {column} 包含非数值内容")
+        finite = numeric.dropna().map(lambda value: pd.notna(value) and abs(float(value)) != float("inf"))
+        if not finite.all():
+            raise BacktestError(f"历史因子 {column} 包含 NaN/Infinity 以外的无效数值")
+        frame[column] = numeric
+    if "factor_count" in frame.columns:
+        values = frame["factor_count"].dropna()
+        if ((values < 0) | (values % 1 != 0)).any():
+            raise BacktestError("历史因子 factor_count 必须是非负整数")
+    if "factor_coverage" in frame.columns:
+        values = frame["factor_coverage"].dropna()
+        if ((values < 0) | (values > 1)).any():
+            raise BacktestError("历史因子 factor_coverage 必须在 [0, 1] 范围内")
+
     frame = frame[frame["code"].isin(codes)].copy()
     frame = frame[
         (frame["trade_date"].dt.date >= start_date)
