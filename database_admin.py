@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import re
 import sqlite3
 from datetime import datetime
@@ -106,7 +107,7 @@ def verify_backup_manifest(backup_path: str | Path) -> dict | None:
 
     with backup.open("rb") as stream:
         actual_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-    if not hashlib.compare_digest(actual_hash, expected_hash.lower()):
+    if not hmac.compare_digest(actual_hash, expected_hash.lower()):
         raise RuntimeError(f"备份 SHA-256 校验失败：{backup}")
 
     return {
