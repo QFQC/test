@@ -26,6 +26,8 @@ REQUIRED_COLUMNS = [
     "adjust_type",
 ]
 
+OPTIONAL_COLUMNS = ["preclose", "turn", "tradestatus", "pct_chg"]
+
 
 def _upsert_records(
     session,
@@ -88,6 +90,10 @@ def _upsert_records(
             "close": statement.excluded.close,
             "volume": statement.excluded.volume,
             "amount": statement.excluded.amount,
+            "preclose": statement.excluded.preclose,
+            "turn": statement.excluded.turn,
+            "tradestatus": statement.excluded.tradestatus,
+            "pct_chg": statement.excluded.pct_chg,
             "collected_at": statement.excluded.collected_at,
             "quality_status": "passed",
         },
@@ -130,6 +136,12 @@ def upsert_daily_bars(
         )
 
     data = df[REQUIRED_COLUMNS].copy()
+    for column in OPTIONAL_COLUMNS:
+        data[column] = (
+            pd.to_numeric(df[column], errors="coerce")
+            if column in df.columns
+            else None
+        )
 
     # 标准化日期
     data["trade_date"] = pd.to_datetime(
@@ -174,6 +186,13 @@ def upsert_daily_bars(
                 f"字段 {column} 存在无穷值"
             )
 
+    for column in OPTIONAL_COLUMNS:
+        values = data[column].dropna()
+        if not values.map(lambda x: math.isfinite(float(x))).all():
+            raise ValueError(f"可选字段 {column} 存在无穷值")
+    if not data["tradestatus"].dropna().isin([0, 1]).all():
+        raise ValueError("字段 tradestatus 仅允许 0 或 1")
+
     if (data[numeric_columns] < 0).any().any():
         raise ValueError("行情数据存在负数")
 
@@ -211,6 +230,10 @@ def upsert_daily_bars(
             "close": float(row["close"]),
             "volume": float(row["volume"]),
             "amount": float(row["amount"]),
+            "preclose": float(row["preclose"]) if pd.notna(row["preclose"]) else None,
+            "turn": float(row["turn"]) if pd.notna(row["turn"]) else None,
+            "tradestatus": int(row["tradestatus"]) if pd.notna(row["tradestatus"]) else None,
+            "pct_chg": float(row["pct_chg"]) if pd.notna(row["pct_chg"]) else None,
             "source": str(row["source"]),
             "adjust_type": str(row["adjust_type"]),
             "collected_at": collected_at,

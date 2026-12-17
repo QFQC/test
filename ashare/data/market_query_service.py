@@ -12,7 +12,8 @@ DEFAULT_ADJUST_TYPE = "qfq"
 
 BAR_COLUMNS = [
     "code", "trade_date", "open", "high", "low", "close",
-    "volume", "amount", "source", "adjust_type",
+    "volume", "amount", "preclose", "turn", "tradestatus", "pct_chg",
+    "source", "adjust_type",
 ]
 
 
@@ -60,6 +61,10 @@ def _bar_to_dict(row):
         "close": row.close,
         "volume": row.volume,
         "amount": row.amount,
+        "preclose": row.preclose,
+        "turn": row.turn,
+        "tradestatus": row.tradestatus,
+        "pct_chg": row.pct_chg,
         "source": row.source,
         "adjust_type": row.adjust_type,
     }

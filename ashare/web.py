@@ -545,7 +545,7 @@ def run_strategy_api(request: StrategyRunRequest):
         "execution_notice": "Research signal output only. No orders are submitted.",
         "risk_filter_limitations": [
             "ST status is inferred from the current stock name; there is no point-in-time ST event history.",
-            "Stored daily bars do not contain historical suspension flags or upper/lower price-limit values; these checks are reported as unavailable.",
+            "Daily bars include the point-in-time Baostock trading-status field; upper/lower price-limit values are not stored and remain unavailable.",
             "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
         ],
     }

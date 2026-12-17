@@ -27,13 +27,13 @@ class BaostockProvider:
     DEFAULT_PAGE_SIZE = 2000
 
     FIELDS = (
-        "date,code,open,high,low,close,"
-        "volume,amount,adjustflag,tradestatus,pctChg"
+        "date,code,open,high,low,close,preclose,"
+        "volume,amount,adjustflag,turn,tradestatus,pctChg"
     )
 
     NUMERIC_COLUMNS = [
-        "open", "high", "low", "close",
-        "volume", "amount", "pctChg"
+        "open", "high", "low", "close", "preclose",
+        "volume", "amount", "turn", "pctChg"
     ]
 
     def __init__(self):
@@ -413,6 +413,8 @@ class BaostockProvider:
                     "close",
                     "volume",
                     "amount",
+                    "preclose",
+                    "turn",
                     "source",
                     "adjust_type",
                     "tradestatus",
@@ -494,6 +496,8 @@ class BaostockProvider:
                 "close",
                 "volume",
                 "amount",
+                "preclose",
+                "turn",
                 "source",
                 "adjust_type",
                 "tradestatus",

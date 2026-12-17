@@ -111,6 +111,12 @@ def _apply_collect_log_index(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_daily_bar_market_fields(database: Path) -> Path | None:
+    import upgrade_daily_bar_market_fields as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -141,6 +147,12 @@ MIGRATIONS = (
         "采集日志任务查询索引",
         ("upgrade_collect_log_index.py",),
         _apply_collect_log_index,
+    ),
+    Migration(
+        "0006_daily_bar_market_fields",
+        "日线交易状态、前收盘价、换手率与涨跌幅字段",
+        ("upgrade_daily_bar_market_fields.py",),
+        _apply_daily_bar_market_fields,
     ),
 )
 
