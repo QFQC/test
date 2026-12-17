@@ -1549,6 +1549,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "historical_limit_rule_rows": 0 if historical_limit_rules is None else len(historical_limit_rules),
             "historical_fee_schedule_path": config.historical_fee_schedule_path,
             "historical_fee_schedule_rows": 0 if historical_fee_schedules is None else len(historical_fee_schedules),
+            "historical_fee_schedule_sources": (
+                sorted(historical_fee_schedules.source.dropna().astype(str).unique().tolist())
+                if historical_fee_schedules is not None else []
+            ),
             "verified_limit_bars": verified_limit_bars,
             "unverified_limit_bars": len(limit_bars) - verified_limit_bars,
             "stale_price_warning_sessions": config.stale_price_warning_sessions,
