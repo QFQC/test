@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -131,3 +131,27 @@ def test_parent_final_status_releases_lease_and_is_evented():
         assert detail["events"][-1]["payload"]["status"] == "completed"
     finally:
         _cleanup(task_id)
+
+def test_quality_scope_uses_each_incremental_group_start_date():
+    scopes = service._quality_scopes({
+        "start_date": "2020-01-01",
+        "end_date": "2026-12-17",
+        "groups": [
+            {
+                "start_date": "2026-12-15",
+                "end_date": "2026-12-17",
+                "codes": ["sh.600000"],
+            },
+            {
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-17",
+                "codes": ["sz.000001"],
+            },
+        ],
+    })
+
+    assert scopes == [
+        (["sh600000"], date(2026, 12, 15), date(2026, 12, 17)),
+        (["sz000001"], date(2026, 12, 1), date(2026, 12, 17)),
+    ]
+
