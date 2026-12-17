@@ -465,3 +465,36 @@ def test_rebuild_state_accepts_and_tracks_valuation_snapshot_stage():
     finally:
         session.rollback()
         session.close()
+
+
+@pytest.mark.parametrize("created_at", [
+    "not-a-timestamp",
+    "2026-12-17T10:00:00",
+    "",
+    None,
+])
+def test_event_decode_rejects_invalid_or_timezone_naive_timestamps(created_at):
+    from ashare.data.market_refresh_events import _decode
+
+    event = {
+        "event_schema_version": 1,
+        "sequence": 1,
+        "event_type": "created",
+        "created_at": created_at,
+        "payload": {"options": OPTIONS},
+    }
+    assert _decode(__import__("json").dumps(event)) is None
+
+
+def test_event_decode_accepts_utc_timestamp():
+    import json
+    from ashare.data.market_refresh_events import _decode
+
+    event = {
+        "event_schema_version": 1,
+        "sequence": 1,
+        "event_type": "created",
+        "created_at": "2026-12-17T10:00:00+00:00",
+        "payload": {"options": OPTIONS},
+    }
+    assert _decode(json.dumps(event))["sequence"] == 1

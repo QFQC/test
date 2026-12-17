@@ -34,7 +34,16 @@ def _decode(message):
     sequence = value.get("sequence")
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
         return None
-    if not isinstance(value.get("created_at"), str) or not value["created_at"]:
+    created_at = value.get("created_at")
+    if not isinstance(created_at, str) or not created_at:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    # Journal timestamps are generated in UTC. Reject naive timestamps so
+    # replay ordering and diagnostics never depend on the host's local zone.
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         return None
     if not isinstance(value.get("payload"), dict):
         return None
