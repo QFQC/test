@@ -75,6 +75,7 @@ def check_tradeability(
             reasons.append("风险警示股票")
     else:
         checks["risk_warning"] = False
+        reasons.append("缺少有效点时 ST/风险警示状态数据")
 
     tradestatus = (
         _number(row.get("tradestatus"))
@@ -101,6 +102,7 @@ def check_tradeability(
             reasons.append("非交易状态")
     else:
         checks["trading_status"] = False
+        reasons.append("缺少有效交易状态数据")
 
     upper_limit = _number(row.get("upper_limit"))
     lower_limit = _number(row.get("lower_limit"))
