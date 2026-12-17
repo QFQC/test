@@ -25,6 +25,38 @@ def get_database_path():
     return path.resolve()
 
 
+def backup_database(db_path, backup_dir=None):
+    if not db_path.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{db_path}")
+
+    backup_dir = backup_dir or (db_path.parent / "backups")
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = backup_dir / (
+        "ashare_before_stock_schema_"
+        + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        + ".db"
+    )
+
+    source_connection = sqlite3.connect(str(db_path))
+    backup_connection = sqlite3.connect(str(backup_path))
+    try:
+        source_connection.backup(backup_connection)
+        integrity = backup_connection.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise RuntimeError(f"迁移前备份完整性检查失败：{integrity!r}")
+    except Exception:
+        backup_connection.close()
+        source_connection.close()
+        backup_path.unlink(missing_ok=True)
+        raise
+    else:
+        backup_connection.close()
+        source_connection.close()
+    return backup_path
+
+
 def upgrade():
     db_path = get_database_path()
 
@@ -32,23 +64,7 @@ def upgrade():
         raise FileNotFoundError(
             f"数据库不存在，拒绝自动创建：{db_path}"
         )
-    backup_dir = ROOT / "data" / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-
-    backup_path = backup_dir / (
-        "ashare_before_stock_schema_"
-        + datetime.now().strftime("%Y%m%d_%H%M%S")
-        + ".db"
-    )
-
-    source_connection = sqlite3.connect(str(db_path))
-    backup_connection = sqlite3.connect(str(backup_path))
-
-    try:
-        source_connection.backup(backup_connection)
-    finally:
-        backup_connection.close()
-        source_connection.close()
+    backup_path = backup_database(db_path)
 
     print("迁移前备份：", backup_path)
 
