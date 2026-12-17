@@ -11,6 +11,8 @@ import math
 from contextlib import asynccontextmanager
 import os
 import re
+import shutil
+import sys
 import time
 import uuid
 from datetime import date, timedelta
@@ -359,6 +361,52 @@ def readiness():
         "sqlite_foreign_keys": True,
         "busy_timeout_ms": int(busy_timeout),
         "migration_count": migration_state["migration_count"],
+    }
+
+
+@app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
+def system_status():
+    database_value = engine.url.database
+    database_path = (
+        Path(database_value).expanduser().resolve()
+        if database_value and database_value != ":memory:"
+        else None
+    )
+    database_exists = bool(database_path and database_path.is_file())
+    database_size = database_path.stat().st_size if database_exists else None
+    wal_path = Path(str(database_path) + "-wal") if database_path else None
+    wal_size = wal_path.stat().st_size if wal_path and wal_path.is_file() else 0
+    storage_path = database_path.parent if database_path else Path.cwd()
+    try:
+        free_disk = shutil.disk_usage(storage_path).free
+    except OSError:
+        free_disk = None
+
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+
+    return {
+        "service": {"name": "stock1", "version": app.version},
+        "runtime": {
+            "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+            "database_auto_init": os.getenv(
+                "STOCK1_DATABASE_AUTO_INIT", "true"
+            ).strip().lower() not in {"0", "false", "no", "off"},
+        },
+        "database": {
+            "available": database_exists,
+            "size_bytes": database_size,
+            "wal_size_bytes": wal_size,
+            "free_disk_bytes": free_disk,
+        },
+        "scheduler": {
+            "enabled": os.getenv(
+                "STOCK1_SCHEDULER_ENABLED", "false"
+            ).strip().lower() in {"1", "true", "yes", "on"},
+            "backup_export_configured": bool(
+                os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+            ),
+        },
     }
 
 
