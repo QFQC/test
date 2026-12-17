@@ -796,6 +796,62 @@ def list_backtest_runs(
     return {"items": items, "configured": True}
 
 
+@app.get("/api/v1/backtests/runs/{run_id}", dependencies=[Depends(require_api_key)])
+def get_backtest_run_detail(run_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        raise HTTPException(status_code=404, detail="Backtest run registry is not configured.")
+    root = Path(configured_dir).expanduser().resolve()
+    runs_dir = root / "runs"
+    if not runs_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = runs_dir
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    try:
+        row = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    config = row.get("config") if isinstance(row.get("config"), dict) else {}
+    result = row.get("result") if isinstance(row.get("result"), dict) else {}
+    metrics = {
+        key: result.get(key)
+        for key in (
+            "total_return", "annualized_return", "max_drawdown",
+            "sharpe_ratio", "sortino_ratio", "calmar_ratio",
+            "win_rate", "profit_factor", "trade_count",
+            "benchmark_return", "excess_return",
+        )
+        if key in result
+    }
+    checkpoint_path = row.get("checkpoint_path")
+    return {
+        "run_id": row.get("run_id"),
+        "status": row.get("status"),
+        "experiment_id": row.get("experiment_id"),
+        "tags": row.get("tags", []),
+        "notes": row.get("notes", ""),
+        "created_at": row.get("created_at"),
+        "started_at": row.get("started_at"),
+        "updated_at": row.get("updated_at"),
+        "finished_at": row.get("finished_at"),
+        "revision": row.get("revision"),
+        "config": _json_safe({
+            key: value for key, value in config.items()
+            if key not in {"output_dir", "checkpoint_path", "task_store_dir", "data_path"}
+        }),
+        "metrics": _json_safe(metrics),
+        "error": row.get("error"),
+        "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
+    }
+
+
 @app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
 def list_optimization_batches(
     experiment_id: str | None = Query(default=None, max_length=80),
