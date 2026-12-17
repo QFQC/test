@@ -38,3 +38,16 @@ def test_backtest_config_normalizes_code_whitespace_and_datetime_boundaries():
     assert config.start_date == date(2025, 1, 1)
     assert config.end_date == date(2025, 12, 31)
     assert config.codes == ["sh600000", "sz000001"]
+
+
+def test_documented_backtest_example_loads_without_database_initialization():
+    from pathlib import Path
+    from ashare.backtest.config_loader import load_backtest_config
+
+    project_root = Path(__file__).resolve().parents[1]
+    config = load_backtest_config(
+        project_root / "config" / "backtest.example.yaml"
+    )
+    assert config.strategy_name == "short_ma_alignment"
+    assert config.execution_adjust_type == "none"
+    assert config.allow_adjusted_execution is False
