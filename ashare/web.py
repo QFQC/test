@@ -467,6 +467,53 @@ def list_stocks(
         session.close()
 
 
+@app.get("/api/v1/market/valuation-coverage", dependencies=[Depends(require_api_key)])
+def valuation_snapshot_coverage(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: int = Query(default=120, ge=1, le=1000),
+):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(
+            status_code=422,
+            detail="start_date must not be later than end_date.",
+        )
+    session = SessionLocal()
+    try:
+        query = session.query(
+            DailyBar.trade_date.label("trade_date"),
+            func.count(DailyBar.id).label("row_count"),
+        ).filter(
+            DailyBar.source == "baostock",
+            DailyBar.adjust_type == "none",
+        )
+        if start_date:
+            query = query.filter(DailyBar.trade_date >= start_date)
+        if end_date:
+            query = query.filter(DailyBar.trade_date <= end_date)
+        total_days = query.count()
+        rows = query.group_by(DailyBar.trade_date).order_by(
+            DailyBar.trade_date.desc()
+        ).limit(limit).all()
+        items = [
+            {
+                "trade_date": row.trade_date.isoformat(),
+                "row_count": int(row.row_count),
+            }
+            for row in reversed(rows)
+        ]
+        return {
+            "days_returned": len(items),
+            "days_available": int(total_days),
+            "truncated": total_days > limit,
+            "earliest_returned_date": items[0]["trade_date"] if items else None,
+            "latest_returned_date": items[-1]["trade_date"] if items else None,
+            "items": items,
+        }
+    finally:
+        session.close()
+
+
 @app.get("/api/v1/market/latest-date", dependencies=[Depends(require_api_key)])
 def latest_market_date(
     source: str = Query(default="baostock", min_length=1, max_length=30),
