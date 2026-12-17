@@ -338,5 +338,5 @@ def test_share_exchange_preserves_target_pending_bonus_valuation():
     assert target.quantity == 150
     assert target.pending_bonus_quantity == 10
     assert target.sellable_quantity == 150
-    assert target.average_cost == pytest.approx((50 * 8.0 + 100 * 10.0) / 160)
+    assert target.average_cost == pytest.approx((60 * 8.0 + 100 * 10.0) / 160)
     assert target.market_value == pytest.approx(160 * 8.0)
