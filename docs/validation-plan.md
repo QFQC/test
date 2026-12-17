@@ -50,7 +50,7 @@
 6. **API and dashboard**
    - Test API-key startup guard and unauthorized requests.
    - Test readiness, metrics, stock search, market bars, coverage, quality exceptions, factor calculation, strategy signals, backtest details, and optimization history.
-   - Test response-size limits and invalid input handling.
+   - Test response-size limits, invalid input, and streamed/chunked request-body limits without Content-Length.
 
 7. **Operations and recovery**
    - Test scheduler single-instance locking, schedule execution, and stale refresh recovery.
