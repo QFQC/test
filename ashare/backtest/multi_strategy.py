@@ -1160,7 +1160,12 @@ class StrategySleeveLedger:
             key = snapshot_name(name, "strategy_name")
             if key in cash:
                 raise BacktestError(f"策略账本快照策略名称重复：{key}")
-            cash[key] = snapshot_real(amount, "cash", allow_negative=True)
+            value = snapshot_real(amount, "cash")
+            if value < -1e-8:
+                raise BacktestError(
+                    f"策略账本快照现金不能为负数：{key}"
+                )
+            cash[key] = max(0.0, value)
         positions = {}
         seen = set()
         for row in positions_raw:
