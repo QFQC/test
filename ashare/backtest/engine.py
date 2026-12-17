@@ -836,15 +836,21 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             settled_codes = set()
             for _, settlement in due_settlements.iterrows():
                 code = str(settlement.code)
-                outcome = portfolio.apply_delisting_cash_settlement(
-                    code, float(settlement.cash_per_share), day
+                def _settle_sleeve_delisting(ledger, outcome, staged):
+                    if outcome and outcome.get("quantity", 0) > 0:
+                        ledger.register_forced_cash_settlement(
+                            code, int(outcome["quantity"]),
+                            float(outcome["cash_proceeds"]), day,
+                            total_cost_basis=float(outcome["cost_basis"]),
+                        )
+
+                outcome = _publish_staged_account_state(
+                    portfolio, sleeve_ledger,
+                    lambda staged: staged.apply_delisting_cash_settlement(
+                        code, float(settlement.cash_per_share), day
+                    ),
+                    _settle_sleeve_delisting,
                 )
-                if sleeve_ledger is not None and outcome and outcome.get("quantity", 0) > 0:
-                    sleeve_ledger.register_forced_cash_settlement(
-                        code, int(outcome["quantity"]),
-                        float(outcome["cash_proceeds"]), day,
-                        total_cost_basis=float(outcome["cost_basis"]),
-                    )
                 if outcome and outcome.get("quantity", 0) > 0 and corporate_actions is not None:
                     for action_idx, action in corporate_actions.iterrows():
                         action_entitlement = action_entitlements.get(int(action_idx))
@@ -889,21 +895,27 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     eligible_quantity = int(entitlement["quantity"])
                     if eligible_quantity > 0:
                         event_id = str(event.event_id)
-                        receivable_amount = portfolio.accrue_cash_dividend(
-                            event_id, code, eligible_quantity,
-                            float(event.cash_per_share), float(event.cash_tax_rate),
-                            event.cash_pay_date.date(),
-                        )
-                        if sleeve_ledger is not None and receivable_amount > 0:
-                            sleeve_allocations = sleeve_ledger.register_cash_receivable(
-                                event_id, receivable_amount,
-                                entitlement.get("sleeve_quantities", {}),
-                                event.cash_pay_date.date(),
-                            )
-                            if abs(sum(sleeve_allocations.values()) - receivable_amount) > 0.01:
-                                raise BacktestError(
-                                    f"{code} 股利应收无法完整分配到策略袖套"
+                        def _register_sleeve_dividend(ledger, amount, staged):
+                            if amount > 0:
+                                allocations = ledger.register_cash_receivable(
+                                    event_id, amount,
+                                    entitlement.get("sleeve_quantities", {}),
+                                    event.cash_pay_date.date(),
                                 )
+                                if abs(sum(allocations.values()) - amount) > 0.01:
+                                    raise BacktestError(
+                                        f"{code} 股利应收无法完整分配到策略袖套"
+                                    )
+
+                        receivable_amount = _publish_staged_account_state(
+                            portfolio, sleeve_ledger,
+                            lambda staged: staged.accrue_cash_dividend(
+                                event_id, code, eligible_quantity,
+                                float(event.cash_per_share), float(event.cash_tax_rate),
+                                event.cash_pay_date.date(),
+                            ),
+                            _register_sleeve_dividend,
+                        )
                         action_log.append({
                             "event_id": event_id, "code": code,
                             "date": day.isoformat(), "type": "cash_dividend_receivable",
@@ -922,21 +934,28 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         before_position.quantity + before_position.pending_bonus_quantity
                         if before_position is not None else 0
                     )
-                    shares = portfolio.apply_bonus_shares(
-                        code, entitlement["quantity"], float(event.share_ratio),
-                        day, sellable=False,
+                    def _reconcile_bonus_ex(ledger, shares, staged):
+                        if code in staged.positions:
+                            pos = staged.positions[code]
+                            economic_quantity = pos.quantity + pos.pending_bonus_quantity
+                            ledger.reconcile_position(
+                                code, economic_quantity,
+                                pos.average_cost * economic_quantity,
+                                day, "bonus_shares_ex_date",
+                                sellable_quantity=pos.sellable_quantity,
+                            )
+
+                    shares = _publish_staged_account_state(
+                        portfolio, sleeve_ledger,
+                        lambda staged: staged.apply_bonus_shares(
+                            code, entitlement["quantity"], float(event.share_ratio),
+                            day, sellable=False,
+                        ),
+                        _reconcile_bonus_ex,
                     )
                     if shares > 0 and before_economic_quantity > 0:
                         risk_manager.adjust_price_scale(
                             code, before_economic_quantity / (before_economic_quantity + shares)
-                        )
-                    if sleeve_ledger is not None and code in portfolio.positions:
-                        pos = portfolio.positions[code]
-                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
-                        sleeve_ledger.reconcile_position(
-                            code, economic_quantity, pos.average_cost * economic_quantity,
-                            day, "bonus_shares_ex_date",
-                            sellable_quantity=pos.sellable_quantity,
                         )
                     entitlement["bonus_shares_quantity"] = shares
                     entitlement["shares_ex_adjusted"] = True
@@ -953,13 +972,19 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     event_id = str(event.event_id)
                     amount = 0.0
                     if int(entitlement.get("quantity", 0)) > 0:
-                        amount = portfolio.settle_cash_dividend(event_id, day)
-                        if sleeve_ledger is not None and amount > 0:
-                            sleeve_amount = sleeve_ledger.settle_cash_receivable(event_id, day)
-                            if abs(sleeve_amount - amount) > 0.01:
-                                raise BacktestError(
-                                    f"{code} 策略袖套派息金额与组合应收结算不平"
-                                )
+                        def _settle_sleeve_dividend(ledger, amount, staged):
+                            if amount > 0:
+                                sleeve_amount = ledger.settle_cash_receivable(event_id, day)
+                                if abs(sleeve_amount - amount) > 0.01:
+                                    raise BacktestError(
+                                        f"{code} 策略袖套派息金额与组合应收结算不平"
+                                    )
+
+                        amount = _publish_staged_account_state(
+                            portfolio, sleeve_ledger,
+                            lambda staged: staged.settle_cash_dividend(event_id, day),
+                            _settle_sleeve_dividend,
+                        )
                     entitlement["cash_paid"] = True
                     action_log.append({
                         "event_id": event_id, "code": code, "date": day.isoformat(),
@@ -972,16 +997,24 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         raise BacktestError(
                             f"{code} 送转股到账前缺少除权日权益调整，拒绝直接补记股份"
                         )
-                    shares = portfolio.credit_bonus_shares(
-                        code, int(entitlement.get("bonus_shares_quantity", 0)), day
+                    def _reconcile_bonus_credit(ledger, shares, staged):
+                        if code in staged.positions:
+                            pos = staged.positions[code]
+                            economic_quantity = pos.quantity + pos.pending_bonus_quantity
+                            ledger.reconcile_position(
+                                code, economic_quantity,
+                                pos.average_cost * economic_quantity, day,
+                                "bonus_shares_credit",
+                                sellable_quantity=pos.sellable_quantity,
+                            )
+
+                    shares = _publish_staged_account_state(
+                        portfolio, sleeve_ledger,
+                        lambda staged: staged.credit_bonus_shares(
+                            code, int(entitlement.get("bonus_shares_quantity", 0)), day
+                        ),
+                        _reconcile_bonus_credit,
                     )
-                    if sleeve_ledger is not None and code in portfolio.positions:
-                        pos = portfolio.positions[code]
-                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
-                        sleeve_ledger.reconcile_position(
-                            code, economic_quantity, pos.average_cost * economic_quantity, day,
-                            "bonus_shares_credit", sellable_quantity=pos.sellable_quantity,
-                        )
                     entitlement["shares_credited"] = True
                     if shares > 0 and code in portfolio.positions:
                         _resize_pending_sell_orders_after_bonus(
@@ -992,37 +1025,49 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 rights_credit = event.rights_credit_date.date() if pd.notna(event.rights_credit_date) else None
                 if (rights_pay == day and float(event.rights_ratio) > 0
                         and bool(event.rights_subscribe) and not entitlement.get("rights_paid", False)):
-                    paid = portfolio.apply_rights_subscription(
-                        code, entitlement["quantity"], float(event.rights_ratio),
-                        float(event.rights_price), day,
-                    )
-                    if sleeve_ledger is not None:
-                        sleeve_ledger.register_rights_payment(
-                            float(paid["cash_paid"]),
+                    paid = _publish_staged_account_state(
+                        portfolio, sleeve_ledger,
+                        lambda staged: staged.apply_rights_subscription(
+                            code, entitlement["quantity"], float(event.rights_ratio),
+                            float(event.rights_price), day,
+                        ),
+                        lambda ledger, outcome, staged: ledger.register_rights_payment(
+                            float(outcome["cash_paid"]),
                             entitlement.get("sleeve_quantities", {}),
-                        )
+                        ),
+                    )
                     entitlement["rights_paid"] = True
                     entitlement["rights_quantity"] = paid["quantity"]
                     entitlement["rights_unit_cost"] = paid.get("unit_cost", float(event.rights_price))
                     action_log.append({"code": code, "date": day.isoformat(), "type": "rights_subscription_payment", **paid})
                 if (rights_credit == day and entitlement.get("rights_paid", False)
                         and not entitlement.get("rights_credited", False)):
-                    shares = portfolio.apply_rights_credit(
-                        code, int(entitlement.get("rights_quantity", 0)),
-                        float(entitlement.get("rights_unit_cost", event.rights_price)), day,
+                    def _apply_sleeve_rights_credit(ledger, shares, staged):
+                        if code in staged.positions:
+                            unit_cost = float(
+                                entitlement.get("rights_unit_cost", event.rights_price)
+                            )
+                            ledger.apply_rights_credit(
+                                code, int(shares), int(shares) * unit_cost,
+                                entitlement.get("sleeve_quantities", {}),
+                            )
+                            pos = staged.positions[code]
+                            economic_quantity = pos.quantity + pos.pending_bonus_quantity
+                            ledger.reconcile_position(
+                                code, economic_quantity,
+                                pos.average_cost * economic_quantity, day,
+                                "rights_credit",
+                                sellable_quantity=pos.sellable_quantity,
+                            )
+
+                    shares = _publish_staged_account_state(
+                        portfolio, sleeve_ledger,
+                        lambda staged: staged.apply_rights_credit(
+                            code, int(entitlement.get("rights_quantity", 0)),
+                            float(entitlement.get("rights_unit_cost", event.rights_price)), day,
+                        ),
+                        _apply_sleeve_rights_credit,
                     )
-                    if sleeve_ledger is not None and code in portfolio.positions:
-                        sleeve_ledger.apply_rights_credit(
-                            code, int(shares),
-                            int(shares) * float(entitlement.get("rights_unit_cost", event.rights_price)),
-                            entitlement.get("sleeve_quantities", {}),
-                        )
-                        pos = portfolio.positions[code]
-                        economic_quantity = pos.quantity + pos.pending_bonus_quantity
-                        sleeve_ledger.reconcile_position(
-                            code, economic_quantity, pos.average_cost * economic_quantity, day,
-                            "rights_credit", sellable_quantity=pos.sellable_quantity,
-                        )
                     entitlement["rights_credited"] = True
                     action_log.append({"code": code, "date": day.isoformat(), "type": "rights_shares_credit", "quantity": shares})
                 split_date = event.split_effective_date.date() if pd.notna(event.split_effective_date) else None
