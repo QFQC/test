@@ -1510,6 +1510,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         metadata={
             "run_id": resolved_run_id,
             "input_fingerprint": input_fingerprint,
+            "ending_cash": float(portfolio.cash),
+            "ending_dividend_receivables": float(portfolio.total_dividend_receivables),
             "source": config.source,
             "signal_adjust_type": config.signal_adjust_type,
             "execution_adjust_type": config.execution_adjust_type,
@@ -1586,7 +1588,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "partial_fill_order_count": sum(1 for o in broker.orders if o.filled_quantity > 0 and o.remaining_quantity > 0),
             "database_access": "sqlite read-only",
             "note": (
-                "已加入日成交量参与率限制、部分成交、历史状态 CSV、现金分红、送转股权益冻结/到账、退市现金结算 CSV 和陈旧价格估值标记；"
+                "已加入日成交量参与率限制、部分成交、历史状态 CSV、除息日股利应收与派息日结算、送转股权益冻结/到账、退市现金结算 CSV 和陈旧价格估值标记；"
                 "仍不支持配股、复杂重组、无现金结算资料的退市补偿、真实盘口排队及税务差异；历史涨跌幅规则需由可信 CSV 提供。"
                 "日线 OHLC 模拟不能还原逐笔成交，不可直接作为实盘绩效结论。"
                 "行业约束和归因依赖用户提供的行业分类 CSV；risk_budget 使用历史收盘收益率估算波动率。"
