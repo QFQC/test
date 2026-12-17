@@ -38,23 +38,85 @@ def _today():
     return now_shanghai_naive().date()
 
 
+def _parse_option_date(value, field, *, required=False):
+    if value is None:
+        if required:
+            raise ValueError(f"{field} 必须提供")
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} 必须是 YYYY-MM-DD 日期字符串")
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{field} 必须是 YYYY-MM-DD 日期字符串") from exc
+    if parsed.isoformat() != value:
+        raise ValueError(f"{field} 必须使用 YYYY-MM-DD 格式")
+    return parsed
+
+
 def _snapshot_options(options):
+    if options is not None and not isinstance(options, dict):
+        raise ValueError("刷新参数必须是字典")
     value = dict(options or {})
     value.setdefault("scope", "all")
     value.setdefault("mode", "incremental")
     value.setdefault("active_only", True)
     value.setdefault("calendar_start_date", "2020-01-01")
     value.setdefault("calendar_end_date", _today().isoformat())
+
     if value["scope"] not in ("all", "pool", "codes"):
         raise ValueError("scope 仅支持 all、pool、codes")
     if value["mode"] not in ("incremental", "history"):
         raise ValueError("mode 仅支持 incremental、history")
-    if value["scope"] == "pool" and value.get("pool_id") is None:
-        raise ValueError("pool 范围必须提供 pool_id")
-    if value["scope"] == "codes" and not value.get("codes"):
-        raise ValueError("codes 范围必须提供股票代码")
-    if value["mode"] == "history" and not value.get("start_date"):
-        raise ValueError("history 模式必须提供 start_date")
+    if not isinstance(value["active_only"], bool):
+        raise ValueError("active_only 必须是布尔值")
+
+    if value["scope"] == "pool":
+        pool_id = value.get("pool_id")
+        if isinstance(pool_id, bool) or not isinstance(pool_id, int) or pool_id <= 0:
+            raise ValueError("pool 范围必须提供正整数 pool_id")
+
+    if value["scope"] == "codes":
+        codes = value.get("codes")
+        if (
+            not isinstance(codes, (list, tuple))
+            or not codes
+            or any(
+                not isinstance(code, str)
+                or not code
+                or code != code.strip()
+                for code in codes
+            )
+        ):
+            raise ValueError("codes 范围必须提供非空、格式正确的股票代码列表")
+        if len(codes) != len(set(codes)):
+            raise ValueError("codes 范围不能包含重复股票代码")
+        value["codes"] = list(codes)
+
+    calendar_start = _parse_option_date(
+        value["calendar_start_date"], "calendar_start_date", required=True
+    )
+    calendar_end = _parse_option_date(
+        value["calendar_end_date"], "calendar_end_date", required=True
+    )
+    if calendar_start > calendar_end:
+        raise ValueError("calendar_start_date 不能晚于 calendar_end_date")
+
+    start = _parse_option_date(
+        value.get("start_date"),
+        "start_date",
+        required=value["mode"] == "history",
+    )
+    end = _parse_option_date(value.get("end_date"), "end_date")
+    if start is not None and end is not None and start > end:
+        raise ValueError("start_date 不能晚于 end_date")
+
+    if start is not None:
+        value["start_date"] = start.isoformat()
+    if end is not None:
+        value["end_date"] = end.isoformat()
+    value["calendar_start_date"] = calendar_start.isoformat()
+    value["calendar_end_date"] = calendar_end.isoformat()
     return value
 
 
