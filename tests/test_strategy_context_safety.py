@@ -77,3 +77,23 @@ def test_factor_snapshot_rejects_invalid_publication_dates():
     )
     with pytest.raises(ValueError, match="无效 report_publish_date"):
         context.get_factor_snapshot()
+
+def test_factor_snapshot_excludes_same_day_publication_without_timestamp():
+    context = StrategyContext(
+        signal_date=SIGNAL_DATE,
+        market_data=pd.DataFrame({
+            "code": ["A"],
+            "trade_date": ["2026-12-16"],
+            "close": [10.0],
+        }),
+        factor_data=pd.DataFrame({
+            "code": ["A", "B"],
+            "trade_date": ["2026-12-16", "2026-12-16"],
+            "report_publish_date": ["2026-12-15", "2026-12-16"],
+            "roe": [12.0, 99.0],
+        }),
+    )
+    snapshot = context.get_factor_snapshot()
+    assert snapshot["code"].tolist() == ["A"]
+    assert snapshot["roe"].tolist() == [12.0]
+
