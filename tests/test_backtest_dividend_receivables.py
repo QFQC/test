@@ -8,6 +8,14 @@ from ashare.backtest.checkpoint import _assert_positions, _assert_receivables
 from ashare.backtest.multi_strategy import StrategySleeveLedger, build_strategy_equity_summary
 
 
+def test_engine_checkpoint_serializes_sets_deterministically():
+    from ashare.backtest.checkpoint import fingerprint_payload
+
+    first = fingerprint_payload({"symbols": {"sh600000", "sz000001", "bj430047"}})
+    second = fingerprint_payload({"symbols": {"bj430047", "sh600000", "sz000001"}})
+    assert first == second
+
+
 def test_portfolio_dividend_receivable_preserves_equity_until_cash_payment():
     portfolio = Portfolio(1000)
     portfolio.accrue_cash_dividend(

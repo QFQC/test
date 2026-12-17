@@ -28,7 +28,16 @@ def _json_safe(value: Any):
         return value.isoformat()
     if isinstance(value, Mapping):
         return {str(k): _json_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple, set)):
+    if isinstance(value, set):
+        normalized = [_json_safe(v) for v in value]
+        return sorted(
+            normalized,
+            key=lambda item: json.dumps(
+                item, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            ),
+        )
+    if isinstance(value, (list, tuple)):
         return [_json_safe(v) for v in value]
     if value is None or isinstance(value, (str, int, float, bool)):
         if isinstance(value, float) and not isfinite(value):
