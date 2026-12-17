@@ -24,7 +24,10 @@
 
 ```powershell
 python -m pip install --upgrade pip
-python -m pip install pandas numpy sqlalchemy pyyaml baostock pytest
+python -m pip install -r requirements.txt
+
+# 开发/测试环境额外安装 pytest
+python -m pip install -r requirements-dev.txt
 ```
 
 建议使用虚拟环境。不要把 `.venv/`、`__pycache__/`、本地数据库、备份和临时补丁目录提交到 Git。
