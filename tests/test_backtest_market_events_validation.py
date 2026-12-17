@@ -82,3 +82,27 @@ def test_generated_event_id_collision_with_explicit_id_is_rejected(tmp_path):
         load_corporate_actions(
             path, ["sh600000", "sz000001"], date(2026, 12, 14), date(2026, 12, 31)
         )
+
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("cash_pay_date", "not-a-date"),
+        ("share_credit_date", "2026-99-99"),
+        ("rights_pay_date", "next Tuesday"),
+        ("rights_credit_date", "2026/99/01"),
+        ("split_effective_date", "unknown"),
+        ("share_ex_date", "2026-13-40"),
+    ],
+)
+def test_nonempty_malformed_optional_event_dates_are_rejected(
+    tmp_path, field, bad_value
+):
+    path = tmp_path / "corporate_actions.csv"
+    pd.DataFrame([_base_event(**{field: bad_value})]).to_csv(path, index=False)
+
+    with pytest.raises(BacktestError, match=field):
+        load_corporate_actions(
+            path, ["sh600000"], date(2026, 12, 14), date(2026, 12, 31)
+        )
