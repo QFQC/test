@@ -392,6 +392,14 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             config.corporate_actions_path, codes,
             config.start_date, config.end_date,
         )
+        if corporate_actions is not None and (
+            (corporate_actions.cash_per_share > 0)
+            & corporate_actions.cash_ex_date.isna()
+        ).any():
+            raise BacktestError(
+                "公司行为严格模式要求所有现金分红事件提供明确 cash_ex_date；"
+                "请勿依赖下一交易日推定"
+            )
     delisting_settlements = load_delisting_settlements(
         config.delisting_settlements_path, codes, config.start_date, config.end_date
     )
@@ -548,6 +556,19 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         warnings.append(
             "公司行为严格模式已验证覆盖清单声明的证券和日期范围；"
             "清单是数据提供方完整性声明，不构成对上游事件事实准确性的独立证明。"
+        )
+        if corporate_actions is not None and (
+            (corporate_actions.cash_per_share > 0)
+            & corporate_actions.cash_ex_date.isna()
+        ).any():
+            raise BacktestError("严格模式现金分红必须提供明确 cash_ex_date")
+    elif corporate_actions is not None and (
+        (corporate_actions.cash_per_share > 0)
+        & corporate_actions.cash_ex_date.isna()
+    ).any():
+        warnings.append(
+            "部分现金分红事件未提供 cash_ex_date，按登记日后的首个本地交易日推定；"
+            "请核对外部除息日资料，避免因交易日历覆盖缺失产生时点偏差。"
         )
     if industry_data is None:
         warnings.append("未提供行业分类文件：行业暴露统一计入“未分类”，行业集中度约束无法生效。")
