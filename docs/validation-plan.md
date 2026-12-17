@@ -41,7 +41,7 @@
    - Test historical limit-rule precedence (exact daily prices, ST-specific rules, wildcard rules), IPO no-limit windows, overlapping periods, and fail-closed gaps.
    - Verify corporate-action, delisting-settlement, and share-exchange event dates are valid exchange sessions; reject non-session dates rather than silently skipping events.
    - Reject every non-empty malformed corporate-action date field, including optional cash/share/rights/split dates, rather than coercing bad values into absent events.
-   - Verify cash dividends accrue as receivables on record date, remain unavailable as cash until pay date, and reconcile across physical and strategy-sleeve ledgers/checkpoints.
+   - Verify cash dividends accrue as receivables on ex-date using record-date holdings, remain unavailable as cash until pay date, and reconcile across physical and strategy-sleeve ledgers/checkpoints; strict mode must require explicit cash ex-dates.
    - Verify strict corporate-action mode requires a source coverage manifest, matching CSV SHA-256, complete date range, and all requested securities; record that provider completeness remains an external attestation.
    - Test optimization registration, experiment association, and result integrity.
    - Test effective-dated industry membership, transition boundaries, overlap rejection, and explicit warnings for static mappings.
