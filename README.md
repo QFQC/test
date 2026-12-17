@@ -201,6 +201,13 @@ python run_backtest.py --help
 
 `corporate_action_strict` 默认为 `false`。显式设为 `true` 时，除必须配置并存在 `corporate_actions_path` 外，还必须提供相邻覆盖清单 `<corporate_actions_path>.manifest.json`。清单格式见 `docs/corporate-actions-manifest.example.json`，需声明 `schema_version=1`、`source`、`coverage_start`、`coverage_end`、`coverage_complete=true`、`csv_sha256`（对应 CSV 文件的 SHA-256）和 `covered_codes`（可用 `*` 声明全证券范围）。系统会校验清单覆盖整个回测区间及全部回测证券、CSV 校验和匹配，并把清单声明纳入输入指纹。该清单是数据提供方的完整性声明；系统无法仅凭清单独立证明上游事件真实、准确或无遗漏。
 
+PowerShell 可用以下命令计算 CSV 摘要，并将输出的 64 位十六进制值填入清单的 `csv_sha256`：
+
+```powershell
+(Get-FileHash .\\data\\corporate_actions.csv -Algorithm SHA256).Hash.ToLowerInvariant()
+```
+
+
 示例：
 
 ```powershell
