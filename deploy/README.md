@@ -55,6 +55,8 @@ docker compose --profile scheduler stop scheduler
 docker compose run --rm --no-deps stock1 python database_admin.py restore --backup /external-backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
 docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
 docker compose up -d
+# If the scheduler profile was enabled before the restore:
+docker compose --profile scheduler up -d
 ```
 
 Never restore while another process is connected to the database. Follow with integrity and foreign-key verification before restarting.
