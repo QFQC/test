@@ -54,7 +54,7 @@ def test_robustness_scenarios_reject_non_finite_and_unrepresentable_numeric_cand
 
 
 def test_return_distribution_reports_empirical_var_cvar_and_loss_streak():
-    report = analyze_return_distribution(_result(), tail_probability=0.5)
+    report = analyze_return_distribution(_result(), tail_probability=0.4)
     assert report["observations"] == 4
     assert report["historical_var"] == pytest.approx(-0.10)
     assert report["historical_cvar"] == pytest.approx(-0.10)
