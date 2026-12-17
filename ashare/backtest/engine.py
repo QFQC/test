@@ -359,10 +359,20 @@ def _assert_multi_strategy_cash_reconciliation(portfolio, sleeve_ledger, trade_d
                 f"{trade_date} 策略 {name} 虚拟现金为负数或非有限值：{raw_cash!r}"
             )
         total += amount
-    if not isfinite(total) or abs(total - float(portfolio.cash)) > 0.05:
+    try:
+        physical_cash = float(portfolio.cash)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise BacktestError(
+            f"{trade_date} 组合实盘现金不是有效数值"
+        ) from exc
+    if (
+        not isfinite(total) or not isfinite(physical_cash)
+        or physical_cash < -1e-8
+        or abs(total - physical_cash) > 0.05
+    ):
         raise BacktestError(
             f"{trade_date} 策略虚拟现金与组合实盘现金不平："
-            f"{total:.2f} != {float(portfolio.cash):.2f}"
+            f"{total:.2f} != {physical_cash:.2f}"
         )
 
 
