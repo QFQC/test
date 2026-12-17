@@ -3,7 +3,9 @@ from datetime import date, datetime
 import pytest
 
 from ashare.backtest.models import BacktestError
-from ashare.backtest.multi_strategy import StrategySleeveLedger, _normalize_entitlement_quantities
+from ashare.backtest.multi_strategy import (
+    StrategySleeveLedger, _SleevePosition, _normalize_entitlement_quantities,
+)
 
 
 def _ledger():
@@ -228,9 +230,7 @@ def test_buy_fill_failure_rolls_back_all_sleeve_state(monkeypatch):
     def fail_after_mutation(staged, *args, **kwargs):
         staged.cash_by_strategy["alpha"] = -999999.0
         staged._positions["sh600000"] = {
-            "alpha": __import__(
-                "ashare.backtest.multi_strategy", fromlist=["_SleevePosition"]
-            )._SleevePosition(quantity=100, cost_basis=1000.0)
+            "alpha": _SleevePosition(quantity=100, cost_basis=1000.0)
         }
         raise RuntimeError("injected buy ledger failure")
 
