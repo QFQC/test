@@ -94,6 +94,19 @@ class MultiStrategyConfig:
         self.allocation_mode = allocation_mode
 
 
+def _normalized_positive_weights(values: Iterable[float]) -> list[float]:
+    """Normalize finite positive weights without overflowing their sum."""
+    numbers = [float(value) for value in values]
+    if not numbers or any(not isfinite(value) or value <= 0 for value in numbers):
+        raise ValueError("权重必须是有限正数")
+    scale = max(numbers)
+    scaled = [value / scale for value in numbers]
+    total = sum(scaled)
+    if not isfinite(total) or total <= 0:
+        raise ValueError("权重总和必须是有限正数")
+    return [value / total for value in scaled]
+
+
 def allocate_strategy_budgets(total_equity: float, available_cash: float,
                               strategies: Iterable[StrategySpec], *,
                               allocation_mode: str = "fixed_weight") -> list[StrategyBudget]:
@@ -117,10 +130,12 @@ def allocate_strategy_budgets(total_equity: float, available_cash: float,
         raise ValueError("strategies 必须包含至少一个 StrategySpec")
     weights = ([1.0] * len(specs) if allocation_mode == "equal_weight"
                else [float(x.weight) for x in specs])
-    weight_sum = sum(weights)
+    normalized = _normalized_positive_weights(weights)
     investable = min(equity, cash)
-    return [StrategyBudget(x.name, w / weight_sum, investable * w / weight_sum)
-            for x, w in zip(specs, weights)]
+    return [
+        StrategyBudget(x.name, weight, investable * weight)
+        for x, weight in zip(specs, normalized)
+    ]
 
 
 def resolve_signal_conflicts(signals_by_strategy: Mapping[str, Iterable[Any]],
@@ -196,20 +211,36 @@ def resolve_signal_conflicts(signals_by_strategy: Mapping[str, Iterable[Any]],
             action = "buy"
             selected = [entry for entry in entries if entry[1].action.strip().lower() == action]
         else:
-            votes = {side: sum(weight for _, sig, weight in entries
-                               if sig.action.strip().lower() == side)
-                     for side in ("buy", "sell")}
+            scale = max(weight for _, _, weight in entries)
+            votes = {
+                side: sum(
+                    weight / scale for _, sig, weight in entries
+                    if sig.action.strip().lower() == side
+                )
+                for side in ("buy", "sell")
+            }
             if votes["buy"] == votes["sell"]:
                 continue
             action = "buy" if votes["buy"] > votes["sell"] else "sell"
             selected = [entry for entry in entries
                         if entry[1].action.strip().lower() == action]
-        total = sum(weight for _, _, weight in selected)
-        allocations = {name: weight / total for name, _, weight in selected}
-        targets = [(float(sig.target_weight), weight) for _, sig, weight in selected
-                   if getattr(sig, "target_weight", None) is not None]
-        target = (sum(value * weight for value, weight in targets) / sum(weight for _, weight in targets)
-                  if targets and action == "buy" else None)
+        selected_weights = _normalized_positive_weights(
+            weight for _, _, weight in selected
+        )
+        allocations = {
+            name: normalized_weight
+            for (name, _, _), normalized_weight in zip(selected, selected_weights)
+        }
+        targets = [
+            (float(sig.target_weight), normalized_weight)
+            for (_, sig, _), normalized_weight in zip(selected, selected_weights)
+            if getattr(sig, "target_weight", None) is not None
+        ]
+        target_weight_sum = sum(weight for _, weight in targets)
+        target = (
+            sum(value * weight for value, weight in targets) / target_weight_sum
+            if targets and action == "buy" else None
+        )
         reason = "; ".join(
             f"{name}:{getattr(sig, 'reason', '')}".rstrip(": ")
             for name, sig, _ in selected
@@ -308,10 +339,13 @@ class StrategySleeveLedger:
             seen_names.add(normalized_name)
             if value > 0:
                 cleaned[normalized_name] = value
-        total = sum(cleaned.values())
-        if total <= 0:
+        if not cleaned:
             raise ValueError("策略分配权重之和必须大于零")
-        return {k: v / total for k, v in cleaned.items()}
+        normalized = _normalized_positive_weights(cleaned.values())
+        return {
+            name: weight
+            for name, weight in zip(cleaned, normalized)
+        }
 
     def register_buy_fill(self, code: str, quantity: int, total_cost: float,
                           allocations: Mapping[str, float], trade_date: date) -> dict[str, int]:
