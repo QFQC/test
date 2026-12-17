@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from ashare.backtest.config_loader import load_backtest_config
@@ -11,6 +12,7 @@ from ashare.backtest.optimization import (
     optimize_parameters, optimize_with_holdout, walk_forward_validation,
 )
 from ashare.backtest.optimization_report import export_optimization_report
+from ashare.backtest.optimization_service import run_registered_optimization
 
 
 def build_parser():
@@ -33,12 +35,22 @@ def build_parser():
     parser.add_argument("--test-window-days", type=int, default=63)
     parser.add_argument("--step-days", type=int)
     parser.add_argument("--output", help="优化报告输出目录")
+    parser.add_argument("--task-store", help="可选的 JSON 实验/任务注册目录")
+    parser.add_argument("--experiment-id", help="将本次优化及其试验归入指定实验")
+    parser.add_argument("--batch-id", help="可选的优化批次标识")
+    parser.add_argument("--tags", help="逗号分隔的实验标签")
+    parser.add_argument("--notes", default="", help="实验备注")
     return parser
 
 
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    if bool(args.task_store) != bool(args.experiment_id):
+        parser.error("--task-store 与 --experiment-id 必须同时提供")
+    if not args.task_store and (args.batch_id or args.tags):
+        parser.error("--batch-id/--tags 需要同时启用 --task-store 和 --experiment-id")
+
     try:
         search_path = Path(args.search_space).expanduser()
         if not search_path.is_file():
@@ -52,25 +64,42 @@ def main(argv=None):
         if args.strategy:
             overrides["strategy_name"] = args.strategy
         config = load_backtest_config(args.config, overrides=overrides)
-        common = {
+
+        method = "walk_forward" if args.walk_forward else (
+            "holdout" if args.train_end else "grid_search"
+        )
+        options = {
             "objective": args.objective,
             "max_combinations": args.max_combinations,
             "min_closed_trades": args.min_closed_trades,
         }
-        if args.walk_forward:
-            result = walk_forward_validation(
-                config, space,
-                train_window_days=args.train_window_days,
-                test_window_days=args.test_window_days,
-                step_days=args.step_days,
-                **common,
+        if method == "walk_forward":
+            options.update({
+                "train_window_days": args.train_window_days,
+                "test_window_days": args.test_window_days,
+                "step_days": args.step_days,
+            })
+        elif method == "holdout":
+            options["train_end"] = datetime.strptime(args.train_end, "%Y-%m-%d").date()
+
+        batch = None
+        if args.task_store:
+            tags = [x.strip() for x in (args.tags or "").split(",") if x.strip()]
+            registered = run_registered_optimization(
+                config, space, task_store_dir=args.task_store,
+                experiment_id=args.experiment_id, method=method,
+                tags=tags, notes=args.notes, batch_id=args.batch_id,
+                **options,
             )
-        elif args.train_end:
-            from datetime import datetime
-            train_end = datetime.strptime(args.train_end, "%Y-%m-%d").date()
-            result = optimize_with_holdout(config, space, train_end=train_end, **common)
+            result = registered["result"]
+            batch = registered["batch"]
+        elif method == "walk_forward":
+            result = walk_forward_validation(config, space, **options)
+        elif method == "holdout":
+            result = optimize_with_holdout(config, space, **options)
         else:
-            result = optimize_parameters(config, space, **common)
+            result = optimize_parameters(config, space, **options)
+
         if args.output:
             result["report_directory"] = str(
                 export_optimization_report(result, args.output).resolve()
@@ -84,6 +113,10 @@ def main(argv=None):
             compact["selected_params"] = result.get("selected_params")
             compact["train_metrics"] = result.get("train_metrics")
             compact["test_metrics"] = result.get("test_metrics")
+        if batch is not None:
+            compact["batch_id"] = batch["batch_id"]
+            compact["experiment_id"] = batch["experiment_id"]
+            compact["registration_status"] = batch["registration_status"]
         print(json.dumps(compact, ensure_ascii=False, indent=2, allow_nan=False, default=str))
         return 0
     except Exception as exc:
