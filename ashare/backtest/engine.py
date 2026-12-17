@@ -61,7 +61,7 @@ def _publish_staged_account_state(portfolio, sleeve_ledger, portfolio_action, sl
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 4
+ENGINE_SEMANTICS_VERSION = 5
 
 
 def _infer_board(code, metadata):

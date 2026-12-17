@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ashare.backtest.models import BacktestError
 from ashare.backtest.engine import _publish_staged_account_state
 
 
@@ -53,7 +54,7 @@ def test_paired_account_mutation_requires_sleeve_operation_when_ledger_exists():
     portfolio = SimpleNamespace(cash=100.0)
     sleeves = SimpleNamespace(cash_by_strategy={"alpha": 100.0})
 
-    with pytest.raises(Exception, match="缺少对应的袖套账本更新"):
+    with pytest.raises(BacktestError, match="缺少对应的袖套账本更新"):
         _publish_staged_account_state(
             portfolio, sleeves, lambda staged: setattr(staged, "cash", 50.0)
         )
