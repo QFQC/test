@@ -33,6 +33,7 @@ from ashare.backtest.historical_rules import (
     resolve_historical_price_limit,
 )
 from ashare.backtest.security_reorganizations import load_security_reorganizations
+from ashare.backtest.event_calendar import validate_event_calendar_dates
 from ashare.backtest.multi_strategy import (
     MultiStrategyConfig, StrategySleeveLedger, resolve_signal_conflicts,
     allocate_capped_lots, build_strategy_attribution,
@@ -368,6 +369,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     )
     historical_limit_rules = load_historical_limit_rules(
         config.historical_limit_rules_path, history_start, config.end_date
+    )
+    validate_event_calendar_dates(
+        calendar, config.start_date, config.end_date,
+        corporate_actions=corporate_actions,
+        delisting_settlements=delisting_settlements,
+        security_reorganizations=security_reorganizations,
     )
     if multi_strategy_config is not None:
         if not isinstance(multi_strategy_config, MultiStrategyConfig):
