@@ -35,6 +35,8 @@ backtest:
   lot_size: 100
   allow_unverified_limit_fill: false
   corporate_action_strict: false
+  # When true, also provide corporate_actions.csv.manifest.json beside the CSV.
+  # The manifest must attest complete coverage for every backtest code/date.
   cancel_unfilled_orders_daily: true
   stop_loss_pct: 0.08
 
