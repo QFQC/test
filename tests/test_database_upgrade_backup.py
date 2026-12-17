@@ -68,3 +68,47 @@ def test_backup_database_creates_distinct_recovery_points(tmp_path, monkeypatch)
     assert first != second
     assert Path(first).is_file()
     assert Path(second).is_file()
+
+
+def test_collect_log_index_migration_uses_configured_database_path(tmp_path, monkeypatch):
+    import yaml
+    import upgrade_collect_log_index as migration
+
+    config_path = tmp_path / "config.yaml"
+    db_path = tmp_path / "custom" / "market.db"
+    db_path.parent.mkdir()
+    db = sqlite3.connect(db_path)
+    try:
+        db.execute("CREATE TABLE collect_logs (id INTEGER PRIMARY KEY, task_id INTEGER)")
+        db.commit()
+    finally:
+        db.close()
+
+    config_path.write_text(
+        yaml.safe_dump({"database": {"path": str(db_path)}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(migration, "CONFIG", config_path)
+
+    assert migration.resolve_database_path() == db_path.resolve()
+    backup_path = migration.upgrade(db_path)
+    assert Path(backup_path).is_file()
+
+    check = sqlite3.connect(db_path)
+    try:
+        columns = [
+            row[2]
+            for row in check.execute(
+                "PRAGMA index_info(idx_collect_logs_task_id_id)"
+            ).fetchall()
+        ]
+        assert columns == ["task_id", "id"]
+    finally:
+        check.close()
+
+
+def test_collect_log_index_migration_refuses_missing_database(tmp_path):
+    import upgrade_collect_log_index as migration
+
+    with pytest.raises(FileNotFoundError):
+        migration.upgrade(tmp_path / "missing.db")
