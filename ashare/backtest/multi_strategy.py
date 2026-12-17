@@ -955,10 +955,23 @@ class StrategySleeveLedger:
         else:
             target_sellable = target_sellable_quantity
         self._positions.pop(source_key, None)
+        # Preserve the provider-confirmed physical target total exactly. It may
+        # differ from the sum of per-sleeve floored entitlements by a share.
         raw = {name: pos.quantity * ratio for name, pos in source_book.items()}
-        assigned = {name: int(value) for name, value in raw.items()}
+        allocation_raw = {
+            name: target_qty * pos.quantity / old_total_qty
+            for name, pos in source_book.items()
+        }
+        assigned = {name: int(value) for name, value in allocation_raw.items()}
         remainder = target_qty - sum(assigned.values())
-        order = sorted(raw, key=lambda n: (raw[n] - assigned[n], raw[n], n), reverse=True)
+        order = sorted(
+            allocation_raw,
+            key=lambda name: (
+                allocation_raw[name] - assigned[name],
+                allocation_raw[name], name,
+            ),
+            reverse=True,
+        )
         for name in order[:remainder]:
             assigned[name] += 1
         # Allocate the physical T+1 sellable quantity by the source sleeves'
