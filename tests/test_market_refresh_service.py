@@ -155,3 +155,48 @@ def test_quality_scope_uses_each_incremental_group_start_date():
         (["sz000001"], date(2026, 12, 1), date(2026, 12, 17)),
     ]
 
+
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"scope": "pool", "pool_id": 0}, "正整数 pool_id"),
+        ({"scope": "pool", "pool_id": True}, "正整数 pool_id"),
+        ({"scope": "codes", "codes": "sh600000"}, "股票代码列表"),
+        ({"scope": "codes", "codes": ["sh600000", ""]}, "股票代码列表"),
+        ({"scope": "codes", "codes": ["sh600000", "sh600000"]}, "重复股票代码"),
+        ({"active_only": 1}, "active_only 必须是布尔值"),
+        ({"calendar_start_date": "2026-02-30"}, "calendar_start_date"),
+        (
+            {"calendar_start_date": "2026-12-18", "calendar_end_date": "2026-12-17"},
+            "不能晚于",
+        ),
+        (
+            {"mode": "history", "start_date": "2026-12-18", "end_date": "2026-12-17"},
+            "start_date 不能晚于 end_date",
+        ),
+        ({"mode": "history", "start_date": "20261217"}, "YYYY-MM-DD"),
+    ],
+)
+def test_snapshot_options_reject_invalid_parameters_before_task_creation(
+    options, message
+):
+    with pytest.raises(ValueError, match=message):
+        service._snapshot_options(options)
+
+
+def test_snapshot_options_normalizes_date_strings_and_preserves_codes():
+    result = service._snapshot_options({
+        "scope": "codes",
+        "codes": ["sh.600000", "sz.000001"],
+        "mode": "history",
+        "start_date": "2026-01-01",
+        "end_date": "2026-12-17",
+        "calendar_start_date": "2020-01-01",
+        "calendar_end_date": "2026-12-17",
+    })
+
+    assert result["start_date"] == "2026-01-01"
+    assert result["end_date"] == "2026-12-17"
+    assert result["codes"] == ["sh.600000", "sz.000001"]
