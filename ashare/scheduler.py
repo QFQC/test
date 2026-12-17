@@ -164,6 +164,7 @@ def run_database_backup_job() -> dict:
         exported_backup = export_dir / backup.name
         if exported_backup.resolve() == backup.resolve():
             raise ValueError("backup export destination must differ from local backup")
+        temporary_manifest = None
         try:
             shutil.copy2(backup, exported_backup)
             verify_database(exported_backup)
@@ -182,7 +183,8 @@ def run_database_backup_job() -> dict:
             temporary_manifest.replace(manifest)
         except Exception:
             exported_backup.unlink(missing_ok=True)
-            temporary_manifest.unlink(missing_ok=True)
+            if temporary_manifest is not None:
+                temporary_manifest.unlink(missing_ok=True)
             raise
 
     cutoff = time.time() - retention_days * 86400
