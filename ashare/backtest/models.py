@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 from typing import Optional
 
@@ -57,6 +57,10 @@ class BacktestConfig:
     def __post_init__(self):
         if not isinstance(self.start_date, date) or not isinstance(self.end_date, date):
             raise ValueError("start_date/end_date 必须是 date 或 datetime")
+        if isinstance(self.start_date, datetime):
+            self.start_date = self.start_date.date()
+        if isinstance(self.end_date, datetime):
+            self.end_date = self.end_date.date()
         if self.start_date > self.end_date:
             raise ValueError("start_date 不能晚于 end_date")
         if not isinstance(self.strategy_name, str) or not self.strategy_name.strip():
