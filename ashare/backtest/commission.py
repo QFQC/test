@@ -59,12 +59,15 @@ def load_historical_fee_schedules(path, start_date: date, end_date: date):
     if frame.empty:
         raise BacktestError("历史费率文件为空")
     required = {
-        "effective_from", "effective_to", "commission_rate",
+        "effective_from", "effective_to", "source", "commission_rate",
         "min_commission", "stamp_duty_rate", "transfer_fee_rate",
     }
     missing = required - set(frame.columns)
     if missing:
         raise BacktestError(f"历史费率文件缺少字段：{sorted(missing)}")
+    frame["source"] = frame["source"].astype("string").str.strip()
+    if frame["source"].isna().any() or frame["source"].eq("").any():
+        raise BacktestError("历史费率 source 必须是非空来源说明")
     for column in ("effective_from", "effective_to"):
         frame[column] = pd.to_datetime(frame[column], errors="coerce")
         if frame[column].isna().any():
