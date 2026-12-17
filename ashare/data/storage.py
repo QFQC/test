@@ -192,6 +192,10 @@ def upsert_daily_bars(
             raise ValueError(f"可选字段 {column} 存在无穷值")
     if not data["tradestatus"].dropna().isin([0, 1]).all():
         raise ValueError("字段 tradestatus 仅允许 0 或 1")
+    if (data["preclose"].dropna() < 0).any():
+        raise ValueError("字段 preclose 不能为负数")
+    if (data["turn"].dropna() < 0).any():
+        raise ValueError("字段 turn 不能为负数")
 
     if (data[numeric_columns] < 0).any().any():
         raise ValueError("行情数据存在负数")
