@@ -3,6 +3,7 @@ import sqlite3
 
 import pytest
 
+import database_admin
 from database_admin import backup_database, restore_database, verify_database
 
 
@@ -146,3 +147,21 @@ def test_restore_rejects_malformed_sha256_manifest(tmp_path):
         restore_database(backup, target, confirm=True)
 
     assert read_value(target) == 20
+
+
+
+def test_backup_does_not_publish_or_leave_artifacts_when_verification_fails(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.db"
+    make_database(source, 42)
+    backup_dir = tmp_path / "backups"
+
+    def reject_verification(_path):
+        raise RuntimeError("simulated foreign-key verification failure")
+
+    monkeypatch.setattr(database_admin, "verify_database", reject_verification)
+    with pytest.raises(RuntimeError, match="verification failure"):
+        backup_database(source, backup_dir)
+
+    assert not list(backup_dir.iterdir())

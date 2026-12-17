@@ -77,8 +77,17 @@ def backup_database(
     destination_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
-    _online_copy(source, destination)
-    verify_database(destination)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    temporary.unlink(missing_ok=True)
+    try:
+        _online_copy(source, temporary)
+        verify_database(temporary)
+        # Publish only a fully verified snapshot; readers never see a partial
+        # or integrity-invalid backup under its final filename.
+        temporary.replace(destination)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
     return destination
 
 
