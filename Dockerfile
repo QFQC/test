@@ -8,9 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system stock1 && \
-    useradd --system --gid stock1 --home-dir /app stock1 && \
-    mkdir -p /app/data && chown -R stock1:stock1 /app
+RUN groupadd --system --gid 10001 stock1 && \
+    useradd --system --uid 10001 --gid 10001 --home-dir /app stock1 && \
+    mkdir -p /app/data && chown -R 10001:10001 /app
 
 COPY requirements.txt ./
 RUN python -m pip install --upgrade pip && \
