@@ -26,6 +26,7 @@ class StrategySpec:
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("策略名称不能为空")
+        object.__setattr__(self, "name", self.name.strip())
         if isinstance(self.weight, bool) or not isinstance(self.weight, Real):
             raise ValueError(f"策略 {self.name} 的 weight 必须是有限正数")
         weight = float(self.weight)
