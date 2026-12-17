@@ -247,3 +247,37 @@ def test_backup_does_not_publish_or_leave_artifacts_when_verification_fails(
         backup_database(source, backup_dir)
 
     assert not list(backup_dir.iterdir())
+
+
+
+def test_backup_fsyncs_published_directory_entries(tmp_path, monkeypatch):
+    source = tmp_path / "source.db"
+    make_database(source, 11)
+    calls = []
+    monkeypatch.setattr(
+        database_admin, "_fsync_directory",
+        lambda directory: calls.append(Path(directory)),
+    )
+
+    backup = backup_database(source)
+
+    assert backup.is_file()
+    assert calls == [backup.parent]
+
+
+def test_restore_fsyncs_target_directory_after_atomic_replace(tmp_path, monkeypatch):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 12)
+    write_manifest(backup)
+    make_database(target, 13)
+    calls = []
+    monkeypatch.setattr(
+        database_admin, "_fsync_directory",
+        lambda directory: calls.append(Path(directory)),
+    )
+
+    restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 12
+    assert calls == [target.parent]
