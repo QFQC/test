@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import ashare.web as web
-from ashare.database import create_database_engine
+from ashare.database import Stock, SessionLocal, create_database_engine
 
 
 API_KEY = "test-only-key-with-at-least-32-random-bytes"
@@ -224,3 +224,64 @@ def test_system_status_reports_storage_without_exposing_database_path(
     assert result["scheduler"]["enabled"] is True
     assert result["scheduler"]["backup_export_configured"] is True
     assert str(database) not in str(result)
+
+
+
+def test_market_frame_preserves_historical_st_flag_without_current_name_override(
+    monkeypatch,
+):
+    from datetime import date
+
+    session = SessionLocal()
+    try:
+        session.add(Stock(
+            code="sh600000",
+            name="ST old current name",
+            market="sh",
+            industry="bank",
+            board="沪市主板",
+            listing_status="listed",
+            source="baostock",
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    monkeypatch.setattr(
+        web,
+        "get_daily_bars",
+        lambda *args, **kwargs: pd.DataFrame([{
+            "code": "sh600000",
+            "trade_date": date(2026, 12, 16),
+            "close": 10.0,
+            "pe_ttm": 8.0,
+            "is_st": 0,
+        }]),
+    )
+
+    codes, market = web._load_market_frame(
+        ["sh600000"],
+        date(2026, 12, 16),
+        365,
+        "baostock",
+        "qfq",
+    )
+
+    assert codes == ["sh600000"]
+    assert market.loc[0, "is_st"] == 0
+    assert "is_st_x" not in market.columns
+    assert "is_st_y" not in market.columns
+
+
+def test_factor_catalog_includes_point_in_time_market_valuation_factors():
+    names = {
+        item["name"] for item in web.list_factors()["items"]
+    }
+
+    assert {
+        "market_pe_ttm",
+        "market_pb_mrq",
+        "market_ps_ttm",
+        "market_pcf_ncf_ttm",
+        "market_is_st",
+    }.issubset(names)
