@@ -479,6 +479,25 @@ def calculate_factor_api(request: FactorCalculationRequest):
         request.source,
         request.adjust_type,
     )
+    latest_by_code = market_data.groupby("code")["trade_date"].max().to_dict()
+    stale_codes = [
+        code for code in normalized
+        if latest_by_code.get(code) != request.signal_date
+    ]
+    eligible_codes = [
+        code for code in normalized
+        if latest_by_code.get(code) == request.signal_date
+    ]
+    if not eligible_codes:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "No requested stock has a daily bar on the requested factor signal date.",
+                "signal_date": request.signal_date.isoformat(),
+                "stale_or_missing_codes": stale_codes,
+            },
+        )
+    market_data = market_data[market_data["code"].isin(eligible_codes)].copy()
     result = _calculate_factor_frame(market_data, request.factors)
     latest = (
         result.sort_values(["code", "trade_date"], kind="stable")
@@ -493,10 +512,10 @@ def calculate_factor_api(request: FactorCalculationRequest):
         "signal_date": request.signal_date.isoformat(),
         "factors": request.factors,
         "normalized": False,
-        "data_coverage": _market_coverage(market_data, normalized),
+        "data_coverage": _market_coverage(market_data, eligible_codes),
+        "excluded_stale_codes": stale_codes,
         "items": items,
     }
-
 
 @app.post("/api/v1/strategies/run", dependencies=[Depends(require_api_key)])
 def run_strategy_api(request: StrategyRunRequest):
