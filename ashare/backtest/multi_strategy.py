@@ -8,7 +8,7 @@ The existing single-strategy run_backtest engine is not replaced by this module.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 from typing import Any, Iterable, Mapping
 
@@ -548,6 +548,8 @@ class StrategySleeveLedger:
 
     def settle_cash_receivable(self, event_id: str, trade_date: date) -> float:
         """Move an accrued sleeve dividend right into sleeve cash on payment date."""
+        if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
+            raise ValueError("策略股利结算日期必须为纯日期")
         key = str(event_id).strip()
         allocations = self.dividend_receivables_by_event.pop(key, None)
         if allocations is None:
