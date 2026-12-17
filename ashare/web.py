@@ -315,11 +315,12 @@ def list_collect_tasks(
 def collect_task_detail(
     task_id: int,
     log_limit: int = Query(default=500, ge=1, le=2000),
+    event_limit: int = Query(default=500, ge=1, le=2000),
 ):
     from ashare.data.collection_service import get_task_detail
     from ashare.data.market_refresh_service import get_market_refresh_detail
 
-    parent_detail = get_market_refresh_detail(task_id)
+    parent_detail = get_market_refresh_detail(task_id, event_limit=event_limit)
     if parent_detail is not None:
         return parent_detail
     detail = get_task_detail(task_id, log_limit=log_limit)

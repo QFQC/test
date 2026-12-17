@@ -668,14 +668,23 @@ def resume_market_refresh(task_id):
     return run_market_refresh(task_id, worker_id, lease_version)
 
 
-def get_market_refresh_detail(task_id):
-    """Return parent metadata, reconstructed state, and ordered events."""
+def get_market_refresh_detail(task_id, *, event_limit=None):
+    """Return parent metadata, reconstructed state, and bounded ordered events."""
+    if event_limit is not None:
+        if isinstance(event_limit, bool) or not isinstance(event_limit, int) or event_limit < 1:
+            raise ValueError("event_limit must be a positive integer")
     session = SessionLocal()
     try:
         task = session.get(CollectTask, task_id)
         if task is None or task.task_type != PARENT_TASK_TYPE:
             return None
-        events = read_events(session, task_id)
+        all_events = read_events(session, task_id)
+        state = rebuild_state(all_events)
+        events = (
+            all_events[-event_limit:]
+            if event_limit is not None
+            else all_events
+        )
         return {
             "task_id": task.id,
             "status": task.status,
@@ -685,7 +694,10 @@ def get_market_refresh_detail(task_id):
             "started_at": task.started_at,
             "finished_at": task.finished_at,
             "error_message": task.error_message,
-            "state": rebuild_state(events),
+            "state": state,
+            "event_count": len(all_events),
+            "events_returned": len(events),
+            "events_truncated": len(events) < len(all_events),
             "events": events,
         }
     finally:
