@@ -76,6 +76,7 @@ def test_registry_records_applied_migration_and_detects_checksum_drift(tmp_path,
     )
 
     assert migrate.migration_status(database)[0]["status"] == "pending"
+    migrate._ensure_registry(database)
     connection = sqlite3.connect(database)
     try:
         connection.execute(
