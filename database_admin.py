@@ -1,0 +1,153 @@
+"""Offline-safe SQLite backup, verification, and restore utilities.
+
+Restore must only be run while the application is stopped. The utility never
+creates a missing source database and verifies every recovery point before use.
+"""
+from __future__ import annotations
+
+import argparse
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+
+def verify_database(path: str | Path) -> dict:
+    """Return SQLite integrity and foreign-key diagnostics for an existing DB."""
+    database = Path(path).expanduser().resolve()
+    if not database.is_file():
+        raise FileNotFoundError(f"数据库不存在：{database}")
+
+    connection = sqlite3.connect(str(database), timeout=30)
+    try:
+        integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()
+        foreign_key_rows = connection.execute("PRAGMA foreign_key_check").fetchall()
+        integrity = [row[0] for row in integrity_rows]
+        if integrity != ["ok"]:
+            raise RuntimeError(f"SQLite integrity_check 未通过：{integrity!r}")
+        if foreign_key_rows:
+            raise RuntimeError(
+                f"SQLite foreign_key_check 发现 {len(foreign_key_rows)} 条问题："
+                f"{foreign_key_rows[:10]!r}"
+            )
+        return {
+            "path": str(database),
+            "integrity": "ok",
+            "foreign_key_violations": 0,
+            "size_bytes": database.stat().st_size,
+        }
+    finally:
+        connection.close()
+
+
+def _online_copy(source_path: Path, destination_path: Path) -> None:
+    """Copy a live SQLite snapshot using SQLite's online backup API."""
+    source = sqlite3.connect(str(source_path), timeout=30)
+    destination = sqlite3.connect(str(destination_path), timeout=30)
+    try:
+        source.backup(destination)
+        result = destination.execute("PRAGMA integrity_check").fetchone()
+        if not result or result[0] != "ok":
+            raise RuntimeError(f"备份完整性检查失败：{result!r}")
+    except Exception:
+        destination.close()
+        source.close()
+        destination_path.unlink(missing_ok=True)
+        raise
+    else:
+        destination.close()
+        source.close()
+
+
+def backup_database(
+    source_path: str | Path,
+    backup_dir: str | Path | None = None,
+) -> Path:
+    """Create a timestamped, integrity-checked SQLite backup."""
+    source = Path(source_path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{source}")
+    destination_dir = (
+        Path(backup_dir).expanduser().resolve()
+        if backup_dir is not None
+        else source.parent / "backups"
+    )
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
+    _online_copy(source, destination)
+    verify_database(destination)
+    return destination
+
+
+def restore_database(
+    backup_path: str | Path,
+    target_path: str | Path,
+    *,
+    confirm: bool = False,
+) -> Path:
+    """Restore a verified backup atomically, preserving the current target first."""
+    if not confirm:
+        raise ValueError("恢复操作必须显式传入 confirm=True")
+    backup = Path(backup_path).expanduser().resolve()
+    target = Path(target_path).expanduser().resolve()
+    if not backup.is_file():
+        raise FileNotFoundError(f"备份文件不存在：{backup}")
+    if backup == target:
+        raise ValueError("备份文件与目标数据库不能是同一个文件")
+    verify_database(backup)
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    # A non-empty WAL may contain committed data from a running process. Do
+    # not replace the main file while that state could still be active.
+    wal_path = Path(str(target) + "-wal")
+    if wal_path.exists() and wal_path.stat().st_size:
+        raise RuntimeError(
+            f"检测到非空 WAL 文件：{wal_path}。请先停止所有数据库进程并完成检查。"
+        )
+
+    recovery_point = None
+    if target.is_file():
+        recovery_point = backup_database(target)
+
+    temporary = target.with_name(target.name + ".restore.tmp")
+    temporary.unlink(missing_ok=True)
+    try:
+        _online_copy(backup, temporary)
+        verify_database(temporary)
+        temporary.replace(target)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+    verify_database(target)
+    return recovery_point or target
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="SQLite 数据库备份、校验与恢复")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    backup_parser = subparsers.add_parser("backup", help="创建在线一致性备份")
+    backup_parser.add_argument("--database", required=True)
+    backup_parser.add_argument("--backup-dir")
+
+    verify_parser = subparsers.add_parser("verify", help="校验数据库完整性")
+    verify_parser.add_argument("--database", required=True)
+
+    restore_parser = subparsers.add_parser("restore", help="恢复数据库（要求应用已停止）")
+    restore_parser.add_argument("--backup", required=True)
+    restore_parser.add_argument("--database", required=True)
+    restore_parser.add_argument("--confirm", action="store_true")
+
+    args = parser.parse_args()
+    if args.command == "backup":
+        print(backup_database(args.database, args.backup_dir))
+    elif args.command == "verify":
+        print(verify_database(args.database))
+    else:
+        print(restore_database(args.backup, args.database, confirm=args.confirm))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
