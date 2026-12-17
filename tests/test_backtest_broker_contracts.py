@@ -360,3 +360,43 @@ def test_broker_rejects_ohlc_outside_verified_price_limit_band():
     assert order.status == "rejected"
     assert "超出当日涨跌停" in order.reject_reason
     assert broker.fills == []
+
+
+
+@pytest.mark.parametrize("bad_status", ["trading", "halted", "", 1])
+def test_broker_rejects_unknown_security_status_vocabulary(bad_status):
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.0, "low": 10.0,
+            "volume": 100_000, "_no_price_limit": True,
+            "security_status": bad_status,
+        },
+        date(2025, 1, 2),
+    )
+    assert fill is None
+    assert order.status == "rejected"
+    assert "状态值无效" in order.reject_reason
+
+
+@pytest.mark.parametrize("bad_flag", ["true", 1, None])
+def test_broker_rejects_non_boolean_no_price_limit_flag(bad_flag):
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.0, "low": 10.0,
+            "volume": 100_000, "_no_price_limit": bad_flag,
+        },
+        date(2025, 1, 2),
+    )
+    assert fill is None
+    assert order.status == "rejected"
+    assert "_no_price_limit" in order.reject_reason

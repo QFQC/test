@@ -300,6 +300,15 @@ class SimulatedBroker:
         if bar is None:
             self._defer_or_reject(order, "当日无行情，可能停牌或缺失")
             return None
+        security_status = bar.get("security_status")
+        if security_status is not None and security_status not in {
+            "active", "suspended", "delisted", "unknown",
+        }:
+            self._defer_or_reject(order, "当日历史证券状态值无效")
+            return None
+        if "_no_price_limit" in bar and not isinstance(bar["_no_price_limit"], bool):
+            self._defer_or_reject(order, "_no_price_limit 必须是布尔值")
+            return None
 
         try:
             volume = float(bar["volume"])
