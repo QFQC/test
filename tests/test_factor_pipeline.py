@@ -136,3 +136,26 @@ def test_backtest_factor_loader_rejects_same_day_fundamental_publication(tmp_pat
             date(2026, 12, 16), "mid_fundamental_trend",
         )
 
+
+
+
+@pytest.mark.parametrize("bad_code", ["", "   ", None, 600000])
+def test_factor_input_rejects_empty_or_non_string_security_codes(bad_code):
+    frame = pd.DataFrame({
+        "code": [bad_code],
+        "trade_date": [date(2026, 12, 16)],
+        "close": [10.0],
+    })
+    with pytest.raises(ValueError, match="code"):
+        calculate_factors(frame, factors=["momentum_20"], normalize=False)
+
+
+@pytest.mark.parametrize("bad_date", [20261216, 0, True])
+def test_factor_input_rejects_numeric_trade_dates(bad_date):
+    frame = pd.DataFrame({
+        "code": ["sh600000"],
+        "trade_date": [bad_date],
+        "close": [10.0],
+    })
+    with pytest.raises(ValueError, match="trade_date"):
+        calculate_factors(frame, factors=["momentum_20"], normalize=False)

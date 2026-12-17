@@ -71,15 +71,29 @@ def _prepare_input(data):
         )
 
     result = data.copy()
+
+    if not result["code"].map(lambda value: isinstance(value, str)).all():
+        raise ValueError("code 必须是字符串")
+    result["code"] = result["code"].str.strip()
+    if result["code"].eq("").any():
+        raise ValueError("code 存在空值")
+
+    # Reject numeric values rather than letting pandas interpret them as
+    # nanoseconds since the epoch. A factor date must be an explicit calendar
+    # date or timestamp supplied by the market-data pipeline.
+    raw_dates = result["trade_date"]
+    invalid_date_types = raw_dates.map(
+        lambda value: isinstance(value, (bool, int, float, np.number))
+    )
+    if invalid_date_types.any():
+        raise ValueError("trade_date 必须是明确的日期或日期时间")
+
     result["trade_date"] = pd.to_datetime(
-        result["trade_date"], errors="coerce"
+        raw_dates, errors="coerce"
     )
 
     if result["trade_date"].isna().any():
         raise ValueError("trade_date 存在无效日期")
-
-    if result["code"].isna().any():
-        raise ValueError("code 存在空值")
 
     if result.duplicated(
         subset=["code", "trade_date"]
