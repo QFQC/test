@@ -116,6 +116,7 @@ def restore_backtest_checkpoint(state: Mapping[str, Any], portfolio, broker,
             sleeve_ledger.restore_state(dict(sleeve_state))
             _assert_cash(portfolio, sleeve_ledger)
             _assert_positions(portfolio, sleeve_ledger)
+            _assert_receivables(portfolio, sleeve_ledger)
     except Exception:
         portfolio.restore_state(portfolio_before)
         broker.restore_state(broker_before)
@@ -287,6 +288,15 @@ def _assert_cash(portfolio, ledger, tolerance=0.05):
     diff = float(portfolio.cash) - sum(ledger.cash_snapshot().values())
     if abs(diff) > tolerance:
         raise BacktestError(f"检查点现金账本不一致：差额 {diff:.6f}")
+
+
+def _assert_receivables(portfolio, ledger, tolerance=0.05):
+    physical = float(portfolio.total_dividend_receivables)
+    virtual = float(ledger.total_dividend_receivables())
+    if abs(physical - virtual) > tolerance:
+        raise BacktestError(
+            f"检查点股利应收账本不一致：{physical:.6f} != {virtual:.6f}"
+        )
 
 
 def _assert_positions(portfolio, ledger, tolerance=0.05):
