@@ -182,6 +182,8 @@ def upgrade():
         print("stocks 原有记录：", before_stocks)
         print("daily_bars 原有记录：", before_bars)
 
+        return backup_path
+
         for table in ("stocks", "stock_pools", "stock_pool_items"):
             columns = connection.execute(
                 f"PRAGMA table_info({table})"
