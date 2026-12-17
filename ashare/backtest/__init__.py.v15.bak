@@ -1,6 +1,0 @@
-"""A-share historical backtesting package."""
-from .models import BacktestConfig, BacktestResult, BacktestError
-from .engine import run_backtest
-
-__all__ = ["BacktestConfig", "BacktestResult", "BacktestError", "run_backtest", "run_backtest_service"]
-from .service import run_backtest_service
