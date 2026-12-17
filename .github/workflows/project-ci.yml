@@ -8,7 +8,9 @@ on:
       - "ashare/**/*.py"
       - "ashare/*.py"
       - "tests/**/*.py"
+      - "tests/*.py"
       - "*.py"
+      - "requirements*.txt"
       - "config/**/*.yaml"
       - "config/*.yaml"
       - ".github/workflows/project-ci.yml"
@@ -38,12 +40,7 @@ jobs:
 
       - name: Reject tracked Python bytecode artifacts
         run: |
-          if git ls-files | grep -E '(^|/)__pycache__/|\\.pyc
-
-      - name: Run isolated project regression suite
-        run: |
-          pytest -q tests
-; then
+          if git ls-files | grep -E '(^|/)__pycache__/|[.]pyc$'; then
             echo "Tracked Python bytecode artifacts are not allowed."
             exit 1
           fi
