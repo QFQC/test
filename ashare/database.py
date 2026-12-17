@@ -457,20 +457,39 @@ class TradeCalendar(Base):
     )
 
 
-# 数据库初始化与连接
-def init_database():
-    db_path = get_config_value(
-        "database", "path",
-        default="data/ashare.db"
-    )
+# 数据库连接工厂与兼容初始化入口
+def _resolve_database_path(database_path: str | Path) -> Path:
+    """Resolve relative database paths against the project root."""
+    path = Path(database_path).expanduser()
+    if not path.is_absolute():
+        path = PROJECT_ROOT / path
+    return path.resolve()
 
-    full_path = PROJECT_ROOT / db_path
-    full_path.parent.mkdir(parents=True, exist_ok=True)
+
+def create_database_engine(
+    database_path: str | Path,
+    *,
+    echo: bool = False,
+    timeout: float = 30.0,
+    create_parent: bool = False,
+):
+    """Create an isolated SQLite engine without creating or migrating tables.
+
+    Relative paths are resolved from PROJECT_ROOT. Schema initialization remains
+    an explicit caller responsibility, which lets maintenance tools target a
+    database other than the application's configured default database.
+    """
+    if timeout <= 0:
+        raise ValueError("timeout must be greater than zero")
+
+    full_path = _resolve_database_path(database_path)
+    if create_parent:
+        full_path.parent.mkdir(parents=True, exist_ok=True)
 
     db_engine = create_engine(
         f"sqlite:///{full_path.as_posix()}",
-        echo=False,
-        connect_args={"timeout": 30},
+        echo=echo,
+        connect_args={"timeout": timeout},
     )
 
     @event.listens_for(db_engine, "connect")
@@ -479,9 +498,43 @@ def init_database():
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
         finally:
             cursor.close()
+
+    return db_engine
+
+
+def create_session_factory(
+    bind,
+    *,
+    autoflush: bool = False,
+    expire_on_commit: bool = False,
+):
+    """Build a session factory bound to the supplied engine or connection."""
+    if bind is None:
+        raise ValueError("bind must be an engine or connection")
+    return sessionmaker(
+        bind=bind,
+        autoflush=autoflush,
+        expire_on_commit=expire_on_commit,
+    )
+
+
+def init_database(database_path: str | Path | None = None):
+    """Initialize the configured database, or an explicitly supplied database."""
+    if database_path is None:
+        database_path = get_config_value(
+            "database", "path",
+            default="data/ashare.db"
+        )
+
+    db_engine = create_database_engine(
+        database_path,
+        echo=False,
+        timeout=30,
+        create_parent=True,
+    )
 
     # 只创建不存在的表，不会删除或重建已有表
     Base.metadata.create_all(db_engine)
@@ -489,13 +542,9 @@ def init_database():
     return db_engine
 
 
+# Backwards-compatible default application database.
 engine = init_database()
-
-SessionLocal = sessionmaker(
-    bind=engine,
-    autoflush=False,
-    expire_on_commit=False,
-)
+SessionLocal = create_session_factory(engine)
 
 
 def get_session():
