@@ -236,3 +236,26 @@ def test_zero_bonus_entitlement_is_a_valid_noop(quantity, ratio):
         "sh600000", quantity, ratio, date(2026, 1, 7)
     ) == 0
     assert portfolio.export_state() == before
+
+
+
+def test_rights_credit_overflow_does_not_create_empty_position():
+    from datetime import date
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="成本/估值"):
+        portfolio.apply_rights_credit(
+            "sh600000", 2, 1e308, date(2026, 1, 7)
+        )
+    assert portfolio.export_state() == before
+
+
+def test_rights_subscription_cash_overflow_or_insufficient_funds_is_atomic():
+    from datetime import date
+    portfolio = Portfolio(1.0)
+    before = portfolio.export_state()
+    with pytest.raises(ValueError, match="资金不足"):
+        portfolio.apply_rights_subscription(
+            "sh600000", 100, 1.0, 1.0, date(2026, 1, 7)
+        )
+    assert portfolio.export_state() == before
