@@ -214,3 +214,21 @@ def test_sell_fill_and_sleeve_allocation_commit_together():
     assert len(broker.portfolio.realized_trades) == 1
     assert len(broker.fills) == 1
     assert len(ledger.registered) == 1
+
+
+def test_fill_updates_canonical_order_when_caller_passes_detached_identity():
+    from datetime import date
+    from types import SimpleNamespace
+
+    broker, canonical_order, bar = _execution_broker()
+    detached_order = SimpleNamespace(order_id=canonical_order.order_id)
+
+    fill = _execute_order_transactionally(
+        broker, detached_order, bar, date(2026, 1, 6), None, None
+    )
+
+    assert fill is not None
+    assert canonical_order.status == "filled"
+    assert canonical_order.filled_quantity == 100
+    assert detached_order is not canonical_order
+    assert not hasattr(detached_order, "filled_quantity")
