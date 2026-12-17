@@ -6,6 +6,7 @@ from ashare.analysis.factor_registry import factor_registry
 # 导入后自动注册因子
 import ashare.analysis.technical_factors  # noqa: F401
 import ashare.analysis.fundamental_factors  # noqa: F401
+import ashare.analysis.valuation_factors  # noqa: F401
 
 from ashare.analysis.factor_normalizer import (
     cross_sectional_normalize,
