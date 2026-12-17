@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from datetime import date, datetime
 from .models import Position, Fill
 
 
@@ -188,8 +189,8 @@ class Portfolio:
         gross_rate, tax = float(cash_per_share), float(tax_rate)
         if not key or key in self.dividend_receivables:
             raise ValueError("现金分红应收事件编号不能为空且不得重复")
-        if not security_code or not hasattr(pay_date, "isoformat"):
-            raise ValueError("现金分红应收证券代码/派息日期无效")
+        if not security_code or not isinstance(pay_date, date) or isinstance(pay_date, datetime):
+            raise ValueError("现金分红应收证券代码/派息日期必须有效且为纯日期")
         if (
             isinstance(eligible_quantity, bool) or not isinstance(eligible_quantity, int)
             or eligible_quantity < 0 or not isfinite(gross_rate) or gross_rate < 0
@@ -207,6 +208,8 @@ class Portfolio:
 
     def settle_cash_dividend(self, event_id: str, trade_date) -> float:
         """Convert a recognized dividend receivable into cash on its pay date."""
+        if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
+            raise ValueError("现金分红结算日期必须为纯日期")
         key = str(event_id).strip()
         item = self.dividend_receivables.get(key)
         if item is None:
