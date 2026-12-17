@@ -91,3 +91,22 @@ def test_event_calendar_ignores_dates_outside_requested_period():
         date(2026, 12, 16),
         delisting_settlements=settlements,
     )
+
+
+
+def test_event_calendar_rejects_non_session_cash_ex_date():
+    actions = pd.DataFrame([{
+        "code": "sh600000",
+        "event_id": "cash-dividend-001",
+        "record_date": pd.Timestamp("2026-12-14"),
+        "cash_ex_date": pd.Timestamp("2026-12-13"),
+        "cash_pay_date": pd.Timestamp("2026-12-18"),
+    }])
+
+    with pytest.raises(BacktestError, match="cash_ex_date"):
+        validate_event_calendar_dates(
+            [date(2026, 12, 14), date(2026, 12, 15), date(2026, 12, 18)],
+            date(2026, 12, 14),
+            date(2026, 12, 18),
+            corporate_actions=actions,
+        )
