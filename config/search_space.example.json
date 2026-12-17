@@ -1,0 +1,6 @@
+{
+  "short_period": [5, 10],
+  "middle_period": [20],
+  "long_period": [60, 90],
+  "top_n": [10, 20]
+}
