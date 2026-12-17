@@ -35,10 +35,17 @@ class MultiFactorStrategy(BaseStrategy):
             raise ValueError("min_factor_coverage 必须在 0 到 1 之间")
 
     def generate_signals(self, context):
-        # 先验证行情上下文，确保策略日期边界有效。
-        prepare_market_data(context)
+        # 只允许对信号日有最新行情的股票生成信号。
+        market = prepare_market_data(context)
+        fresh_codes = set(
+            market.loc[
+                pd.to_datetime(market["trade_date"]).dt.date == context.signal_date,
+                "code",
+            ].tolist()
+        )
 
         factors = get_factor_snapshot(context)
+        factors = factors[factors["code"].isin(fresh_codes)].copy()
 
         if "composite_score" not in factors.columns:
             # 仅当输入包含完整原始因子字段时，才现场计算综合分。
