@@ -131,6 +131,28 @@ def test_api_response_includes_security_headers_and_no_store(monkeypatch):
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_api_rejects_oversized_chunked_body_without_content_length(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    chunks = iter([
+        b'{"codes":["sh600000"],"factors":["momentum_20"],"signal_date":"2026-12-16","padding":"',
+        b"x" * (web.MAX_API_CONTENT_LENGTH + 1),
+        b'"}',
+    ])
+
+    response = client.post(
+        "/api/v1/analysis/factors/calculate",
+        headers={
+            "X-API-Key": API_KEY,
+            "Transfer-Encoding": "chunked",
+            "Content-Type": "application/json",
+        },
+        content=chunks,
+    )
+
+    assert response.status_code == 413
+
+
 def test_api_rejects_oversized_and_invalid_content_length(monkeypatch):
     monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
     client = TestClient(web.app)
