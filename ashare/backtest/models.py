@@ -19,7 +19,7 @@ class BacktestConfig:
     factor_data_path: Optional[str] = None
     security_status_path: Optional[str] = None
     corporate_actions_path: Optional[str] = None
-    corporate_action_strict: bool = True
+    corporate_action_strict: bool = False
     delisting_settlements_path: Optional[str] = None
     security_reorganizations_path: Optional[str] = None
     historical_price_limits_path: Optional[str] = None
@@ -89,6 +89,10 @@ class BacktestConfig:
         ):
             if not isinstance(getattr(self, field_name), bool):
                 raise ValueError(f"{field_name} 必须是布尔值")
+        if self.corporate_action_strict and not self.corporate_actions_path:
+            raise ValueError(
+                "启用 corporate_action_strict 时必须配置 corporate_actions_path"
+            )
         if not isfinite(float(self.initial_cash)) or self.initial_cash <= 0:
             raise ValueError("initial_cash 必须是有限正数")
         for name in ("max_position", "max_single_weight"):

@@ -34,6 +34,7 @@ backtest:
 
   lot_size: 100
   allow_unverified_limit_fill: false
+  corporate_action_strict: false
   cancel_unfilled_orders_daily: true
   stop_loss_pct: 0.08
 

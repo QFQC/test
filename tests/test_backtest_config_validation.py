@@ -51,3 +51,16 @@ def test_documented_backtest_example_loads_without_database_initialization():
     assert config.strategy_name == "short_ma_alignment"
     assert config.execution_adjust_type == "none"
     assert config.allow_adjusted_execution is False
+
+
+def test_corporate_action_strict_is_opt_in_and_requires_a_source_path():
+    assert _config().corporate_action_strict is False
+
+    with pytest.raises(ValueError, match="corporate_actions_path"):
+        _config(corporate_action_strict=True)
+
+    strict = _config(
+        corporate_action_strict=True,
+        corporate_actions_path="data/corporate_actions.csv",
+    )
+    assert strict.corporate_action_strict is True

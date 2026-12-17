@@ -40,6 +40,18 @@ def _as_date(value: Any, name: str) -> date:
     raise ValueError(f"{name} 必须是 date 或 YYYY-MM-DD 字符串")
 
 
+def _equity_values_with_initial_cash(result: Any, rows) -> list[float]:
+    """Include the account's starting cash so first-session P&L is not omitted."""
+    values = [float(equity) for _, equity in rows]
+    initial_cash = getattr(result, "initial_cash", None)
+    if initial_cash is None:
+        return values
+    cash = _finite_number(initial_cash, "initial_cash")
+    if cash <= 0:
+        raise ValueError("initial_cash 必须大于 0")
+    return [cash, *values]
+
+
 def _equity_rows(result: Any) -> list[tuple[date, float]]:
     rows = getattr(result, "equity_curve", None)
     if not isinstance(rows, list) or len(rows) < 2:
@@ -104,7 +116,8 @@ def analyze_return_distribution(result: Any, *, tail_probability: float = 0.05) 
     if not 0 < alpha < 0.5:
         raise ValueError("tail_probability 必须在 (0, 0.5) 范围内")
     rows = _equity_rows(result)
-    returns = [rows[i][1] / rows[i - 1][1] - 1.0 for i in range(1, len(rows))]
+    values = _equity_values_with_initial_cash(result, rows)
+    returns = [values[i] / values[i - 1] - 1.0 for i in range(1, len(values))]
     ordered = sorted(returns)
     if not ordered:
         raise ValueError("没有可分析的日收益率")
@@ -308,7 +321,7 @@ def analyze_backtest_robustness(result: Any, *, rolling_window: int = 63,
     output = {
         "method": "result_diagnostics",
         "period": [rows[0][0].isoformat(), rows[-1][0].isoformat()],
-        "overall_metrics": _metric_pack([value for _, value in rows]),
+        "overall_metrics": _metric_pack(_equity_values_with_initial_cash(result, rows)),
         "return_distribution": analyze_return_distribution(result, tail_probability=tail_probability),
         "rolling_stability": analyze_rolling_stability(result, window=rolling_window),
     }
