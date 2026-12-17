@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from ashare.backtest.market_events import load_corporate_actions
+from ashare.backtest.market_events import load_corporate_actions, resolve_cash_ex_date
 from ashare.backtest.models import BacktestError
 
 
@@ -11,6 +11,7 @@ def _base_event(**overrides):
     row = {
         "code": "sh600000",
         "record_date": "2026-12-14",
+        "cash_ex_date": "",
         "cash_pay_date": "",
         "share_credit_date": "",
         "cash_per_share": 0,
@@ -88,6 +89,7 @@ def test_generated_event_id_collision_with_explicit_id_is_rejected(tmp_path):
 @pytest.mark.parametrize(
     ("field", "bad_value"),
     [
+        ("cash_ex_date", "not-a-date"),
         ("cash_pay_date", "not-a-date"),
         ("share_credit_date", "2026-99-99"),
         ("rights_pay_date", "next Tuesday"),
@@ -106,3 +108,46 @@ def test_nonempty_malformed_optional_event_dates_are_rejected(
         load_corporate_actions(
             path, ["sh600000"], date(2026, 12, 14), date(2026, 12, 31)
         )
+
+
+
+def test_cash_ex_date_must_follow_record_date_and_precede_payment(tmp_path):
+    path = tmp_path / "corporate_actions.csv"
+    pd.DataFrame([
+        _base_event(
+            cash_per_share=0.5,
+            cash_ex_date="2026-12-15",
+            cash_pay_date="2026-12-18",
+        )
+    ]).to_csv(path, index=False)
+
+    events = load_corporate_actions(
+        path, ["sh600000"], date(2026, 12, 14), date(2026, 12, 31)
+    )
+    assert events.loc[0, "cash_ex_date"] == pd.Timestamp("2026-12-15")
+
+    pd.DataFrame([
+        _base_event(
+            cash_per_share=0.5,
+            cash_ex_date="2026-12-19",
+            cash_pay_date="2026-12-18",
+        )
+    ]).to_csv(path, index=False)
+    with pytest.raises(BacktestError, match="cash_pay_date 必须晚于 cash_ex_date"):
+        load_corporate_actions(
+            path, ["sh600000"], date(2026, 12, 14), date(2026, 12, 31)
+        )
+
+
+def test_cash_ex_date_infers_next_exchange_session_when_not_supplied():
+    event = pd.Series({
+        "record_date": pd.Timestamp("2026-12-14"),
+        "cash_ex_date": pd.NaT,
+    })
+    calendar = [
+        date(2026, 12, 14),
+        date(2026, 12, 15),
+        date(2026, 12, 16),
+    ]
+
+    assert resolve_cash_ex_date(event, calendar) == date(2026, 12, 15)
