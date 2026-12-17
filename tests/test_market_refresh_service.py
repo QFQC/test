@@ -206,3 +206,21 @@ def test_snapshot_options_normalizes_date_strings_and_preserves_codes():
 def test_snapshot_options_reject_unknown_fields():
     with pytest.raises(ValueError, match="未知字段"):
         service._snapshot_options({"scpoe": "all"})
+
+
+
+def test_create_market_refresh_rejects_overlapping_active_parent():
+    created = _create_parent()
+    try:
+        with pytest.raises(RuntimeError, match="已有行情刷新父任务正在执行"):
+            service.create_market_refresh({
+                "scope": "codes",
+                "codes": ["sz000001"],
+                "mode": "incremental",
+                "calendar_start_date": "2020-01-01",
+                "calendar_end_date": "2026-12-17",
+            })
+        detail = service.get_market_refresh_detail(created["task_id"])
+        assert detail["status"] == "running"
+    finally:
+        _cleanup(created["task_id"])
