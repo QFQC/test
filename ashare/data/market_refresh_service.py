@@ -649,22 +649,8 @@ def resume_market_refresh(task_id):
             )
     finally:
         session.close()
-    # Re-run is conservative: if prior child IDs exist, do not silently create
-    # duplicate children. Until child-state reconciliation is implemented,
-    # resume stops before any replayed daily-bar stage.
-    session = SessionLocal()
-    try:
-        state = rebuild_state(read_events(session, task_id))
-    finally:
-        session.close()
-    if state["child_tasks"]:
-        _set_status(
-            task_id, worker_id, lease_version, "interrupted",
-            error="检测到已关联日线子任务；需先核对子任务状态，当前版本禁止自动重建日线计划",
-        )
-        raise RuntimeError(
-            "父任务存在已关联日线子任务。为避免重复采集，本次停止自动恢复；请先核对子任务状态。"
-        )
+    # The replay engine validates every durable child link and reuses its
+    # original task ID; it never infers or recreates a linked group.
     return run_market_refresh(task_id, worker_id, lease_version)
 
 
