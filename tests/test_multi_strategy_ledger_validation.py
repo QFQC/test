@@ -634,3 +634,25 @@ def test_restore_rejects_invalid_realized_fill_date():
         ledger.restore_state(state)
 
     assert ledger.export_state() == before
+
+
+
+def test_restore_accepts_cash_dividend_attributed_to_record_date_shares():
+    ledger = _ledger()
+    state = ledger.export_state() | {
+        "realized": [{
+            "code": "sh600000",
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-05",
+            "quantity": 100,
+            "cost_basis": 0.0,
+            "net_proceeds": 10.0,
+            "realized_pnl": 10.0,
+            "event_type": "cash_dividend",
+        }],
+    }
+
+    ledger.restore_state(state)
+
+    assert ledger.realized[0]["event_type"] == "cash_dividend"
+    assert ledger.realized[0]["quantity"] == 100
