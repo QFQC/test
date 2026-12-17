@@ -126,3 +126,29 @@ def test_task_item_migration_validates_relative_counts_not_fixed_dataset_sizes()
             before,
             {"collect_tasks": 37, "daily_bars": 124_999},
         )
+
+
+def test_stock_schema_migration_backup_is_integrity_checked(tmp_path):
+    import upgrade_stock_schema
+
+    source_path = tmp_path / "stocks.db"
+    source = sqlite3.connect(source_path)
+    try:
+        source.execute("PRAGMA journal_mode=WAL")
+        source.execute("CREATE TABLE stocks (code TEXT PRIMARY KEY)")
+        source.execute("INSERT INTO stocks(code) VALUES ('sh600000')")
+        source.commit()
+
+        backup_path = upgrade_stock_schema.backup_database(
+            source_path,
+            tmp_path / "schema_backups",
+        )
+    finally:
+        source.close()
+
+    backup = sqlite3.connect(backup_path)
+    try:
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert backup.execute("SELECT code FROM stocks").fetchone()[0] == "sh600000"
+    finally:
+        backup.close()
