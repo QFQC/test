@@ -65,6 +65,7 @@ def _create_parent_and_state(child_status="completed", heartbeat=None):
             "options": OPTIONS,
             "worker_id": "parent-worker",
         })
+        append_event(session, parent.id, "stage_started", {"stage": "daily_bars"})
         append_event(session, parent.id, "plan_created", {"plan": PLAN})
 
         child = CollectTask(
@@ -140,6 +141,7 @@ def test_rebuild_state_rejects_child_group_plan_mismatch():
         session.add(parent)
         session.flush()
         append_event(session, parent.id, "created", {"options": OPTIONS})
+        append_event(session, parent.id, "stage_started", {"stage": "daily_bars"})
         append_event(session, parent.id, "plan_created", {"plan": PLAN})
         append_event(session, parent.id, "child_task_created", {
             "child_task_id": 123,
@@ -168,6 +170,7 @@ def test_rebuild_state_rejects_duplicate_child_group():
         session.add(parent)
         session.flush()
         append_event(session, parent.id, "created", {"options": OPTIONS})
+        append_event(session, parent.id, "stage_started", {"stage": "daily_bars"})
         append_event(session, parent.id, "plan_created", {"plan": PLAN})
         for child_id in (123, 124):
             append_event(session, parent.id, "child_task_created", {
@@ -376,6 +379,7 @@ def test_event_rebuild_rejects_boolean_child_ids_and_group_indexes():
         with pytest.raises(MarketRefreshEventError):
             rebuild_state([
                 {"event_type": "created", "payload": {"options": OPTIONS}},
+                {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
                 {"event_type": "plan_created", "payload": {"plan": PLAN}},
                 {"event_type": "child_task_created", "payload": payload},
             ])
@@ -400,7 +404,47 @@ def test_event_rebuild_rejects_invalid_plan_dates():
     with pytest.raises(MarketRefreshEventError, match="分组日期无效"):
         rebuild_state([
             {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
             {"event_type": "plan_created", "payload": {"plan": invalid_plan}},
+        ])
+
+
+def test_event_rebuild_rejects_stage_completion_without_start():
+    with pytest.raises(MarketRefreshEventError, match="未启动"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_finished", "payload": {
+                "stage": "daily_bars", "result": {"ok": True},
+            }},
+        ])
+
+
+def test_event_rebuild_rejects_duplicate_active_stage_start():
+    with pytest.raises(MarketRefreshEventError, match="再次启动"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+        ])
+
+
+def test_event_rebuild_requires_plan_before_child_creation_and_only_once():
+    with pytest.raises(MarketRefreshEventError, match="必须先持久化计划"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "child_task_created", "payload": {
+                "child_task_id": 123, "group_index": 1,
+                "start_date": "2026-12-01", "end_date": "2026-12-15",
+                "codes": ["sh.600000"],
+            }},
+        ])
+    with pytest.raises(MarketRefreshEventError, match="计划事件重复"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "plan_created", "payload": {"plan": PLAN}},
+            {"event_type": "plan_created", "payload": {"plan": PLAN}},
         ])
 
 
