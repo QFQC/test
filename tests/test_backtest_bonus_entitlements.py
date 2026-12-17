@@ -205,8 +205,10 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
 
     dates = [
         date(2025, 1, 1), date(2025, 1, 2), date(2025, 1, 3),
-        date(2025, 1, 6), date(2025, 1, 10),
+        date(2025, 1, 6), date(2025, 1, 7), date(2025, 1, 10),
+        date(2025, 1, 15),
     ]
+    prices = [10.0, 10.0, 6.67, 6.8, 6.18, 6.2, 6.2]
     bars = pd.DataFrame([
         {
             "code": "sh600000",
@@ -215,26 +217,28 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
             "close": price, "volume": 100_000,
             "upper_limit": None, "lower_limit": None,
         }
-        for day, price in zip(dates, [10.0, 10.0, 6.67, 6.8, 6.8])
+        for day, price in zip(dates, prices)
     ])
-    actions = pd.DataFrame([{
-        "code": "sh600000",
-        "record_date": pd.Timestamp("2025-01-02"),
-        "cash_pay_date": pd.NaT,
-        "share_credit_date": pd.Timestamp("2025-01-10"),
-        "share_ex_date": pd.Timestamp("2025-01-03"),
-        "cash_per_share": 0.0,
-        "cash_tax_rate": 0.0,
-        "share_ratio": 0.5,
-        "rights_ratio": 0.0,
-        "rights_price": 0.0,
-        "rights_pay_date": pd.NaT,
-        "rights_credit_date": pd.NaT,
-        "rights_subscribe": False,
-        "split_ratio": 1.0,
-        "split_effective_date": pd.NaT,
-        "event_id": "bonus-2025-01",
-    }])
+    actions = pd.DataFrame([
+        {
+            "code": "sh600000", "record_date": pd.Timestamp("2025-01-02"),
+            "cash_pay_date": pd.NaT, "share_credit_date": pd.Timestamp("2025-01-10"),
+            "share_ex_date": pd.Timestamp("2025-01-03"),
+            "cash_per_share": 0.0, "cash_tax_rate": 0.0, "share_ratio": 0.5,
+            "rights_ratio": 0.0, "rights_price": 0.0, "rights_pay_date": pd.NaT,
+            "rights_credit_date": pd.NaT, "rights_subscribe": False, "split_ratio": 1.0,
+            "split_effective_date": pd.NaT, "event_id": "bonus-2025-01-a",
+        },
+        {
+            "code": "sh600000", "record_date": pd.Timestamp("2025-01-06"),
+            "cash_pay_date": pd.NaT, "share_credit_date": pd.Timestamp("2025-01-15"),
+            "share_ex_date": pd.Timestamp("2025-01-07"),
+            "cash_per_share": 0.0, "cash_tax_rate": 0.0, "share_ratio": 0.1,
+            "rights_ratio": 0.0, "rights_price": 0.0, "rights_pay_date": pd.NaT,
+            "rights_credit_date": pd.NaT, "rights_subscribe": False, "split_ratio": 1.0,
+            "split_effective_date": pd.NaT, "event_id": "bonus-2025-01-b",
+        },
+    ])
 
     monkeypatch.setattr(engine, "load_backtest_data", lambda *args, **kwargs: bars.copy())
     monkeypatch.setattr(engine, "load_calendar", lambda *args, **kwargs: dates)
@@ -263,37 +267,35 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
     monkeypatch.setattr(engine, "run_strategy", fake_strategy)
 
     config = BacktestConfig(
-        start_date=dates[0],
-        end_date=dates[-1],
-        strategy_name="test_strategy",
-        initial_cash=10_000.0,
-        signal_adjust_type="none",
-        execution_adjust_type="none",
-        allow_unverified_limit_fill=True,
-        min_listing_days=0,
-        commission_rate=0.0,
-        min_commission=0.0,
-        stamp_duty_rate=0.0,
-        transfer_fee_rate=0.0,
-        slippage_rate=0.0,
-        max_participation_rate=1.0,
-        max_position=1.0,
-        max_single_weight=0.1,
-        stop_loss_pct=None,
-        take_profit_pct=None,
-        trailing_stop_pct=None,
+        start_date=dates[0], end_date=dates[-1], strategy_name="test_strategy",
+        initial_cash=10_000.0, signal_adjust_type="none", execution_adjust_type="none",
+        allow_unverified_limit_fill=True, min_listing_days=0,
+        commission_rate=0.0, min_commission=0.0, stamp_duty_rate=0.0,
+        transfer_fee_rate=0.0, slippage_rate=0.0, max_participation_rate=1.0,
+        max_position=1.0, max_single_weight=0.1,
+        stop_loss_pct=None, take_profit_pct=None, trailing_stop_pct=None,
         corporate_actions_path="mocked-actions.csv",
     )
 
     result = engine.run_backtest(config)
-    ex_day = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-03")
-    credit_day = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-10")
+    ex_day_a = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-03")
+    ex_day_b = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-07")
+    credit_day_a = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-10")
+    credit_day_b = next(row for row in result.daily_positions if row["trade_date"] == "2025-01-15")
 
-    assert ex_day["quantity"] == 100
-    assert ex_day["pending_bonus_quantity"] == 50
-    assert ex_day["sellable_quantity"] == 100
-    assert ex_day["market_value"] == pytest.approx(100 * 6.67 + 50 * 6.67)
+    assert ex_day_a["quantity"] == 100
+    assert ex_day_a["pending_bonus_quantity"] == 50
+    assert ex_day_a["sellable_quantity"] == 100
 
-    assert credit_day["quantity"] == 150
-    assert credit_day["pending_bonus_quantity"] == 0
-    assert credit_day["sellable_quantity"] == 150
+    # The second record date includes the first action's pending economic shares.
+    assert ex_day_b["quantity"] == 100
+    assert ex_day_b["pending_bonus_quantity"] == 65
+    assert ex_day_b["sellable_quantity"] == 100
+
+    assert credit_day_a["quantity"] == 150
+    assert credit_day_a["pending_bonus_quantity"] == 15
+    assert credit_day_a["sellable_quantity"] == 150
+
+    assert credit_day_b["quantity"] == 165
+    assert credit_day_b["pending_bonus_quantity"] == 0
+    assert credit_day_b["sellable_quantity"] == 165

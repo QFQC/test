@@ -938,7 +938,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     order_bar = {"security_status": "unknown"}
             pre_fill_position = portfolio.positions.get(order.code)
             pre_fill_cost_basis = (
-                float(pre_fill_position.average_cost) * int(pre_fill_position.quantity)
+                float(pre_fill_position.average_cost)
+                * int(pre_fill_position.quantity + pre_fill_position.pending_bonus_quantity)
                 if pre_fill_position is not None else None
             )
             fill = broker.execute_order(order, order_bar, day)
@@ -987,7 +988,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             if row["code"] == str(event.code)
                         }
                     action_entitlements[int(idx)] = {
-                        "quantity": pos.quantity if pos is not None else 0,
+                        "quantity": (
+                            pos.quantity + pos.pending_bonus_quantity
+                            if pos is not None else 0
+                        ),
                         "average_cost": pos.average_cost if pos is not None else 0.0,
                         "sleeve_quantities": sleeve_quantities,
                         "cash_paid": False,
