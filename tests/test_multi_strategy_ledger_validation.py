@@ -550,3 +550,109 @@ def test_forced_cash_settlement_closes_t_plus_one_locked_sleeves_atomically():
     assert sum(row["net_proceeds"] for row in records) == pytest.approx(900.0)
     assert sum(row["cost_basis"] for row in records) == pytest.approx(1000.0)
     assert sum(row["realized_pnl"] for row in records) == pytest.approx(-100.0)
+
+
+
+@pytest.mark.parametrize("cash", [-0.01, -1000.0, float("-inf")])
+def test_restore_rejects_negative_strategy_cash_without_mutating_ledger(cash):
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {"cash_by_strategy": {"alpha": cash}}
+
+    with pytest.raises(BacktestError, match="现金不能为负数|数值字段无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+def test_restore_normalizes_tiny_negative_rounding_residue_to_zero():
+    ledger = _ledger()
+    state = ledger.export_state() | {"cash_by_strategy": {"alpha": -1e-9}}
+
+    ledger.restore_state(state)
+
+    assert ledger.cash_by_strategy["alpha"] == 0.0
+
+
+
+def test_restore_rejects_realized_attribution_for_unknown_strategy():
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "realized": [{
+            "strategy_name": "ghost",
+            "trade_date": "2025-01-03",
+            "quantity": 100,
+            "cost_basis": 1000.0,
+            "net_proceeds": 1100.0,
+            "realized_pnl": 100.0,
+        }],
+    }
+
+    with pytest.raises(BacktestError, match="未知策略"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize("quantity", [True, 1.5, -1])
+def test_restore_rejects_invalid_realized_fill_quantities(quantity):
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "realized": [{
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-03",
+            "quantity": quantity,
+            "cost_basis": 1000.0,
+            "net_proceeds": 1100.0,
+            "realized_pnl": 100.0,
+        }],
+    }
+
+    with pytest.raises(BacktestError, match="成交归因数量无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+def test_restore_rejects_invalid_realized_fill_date():
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "realized": [{
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-03garbage",
+            "quantity": 100,
+            "cost_basis": 1000.0,
+            "net_proceeds": 1100.0,
+            "realized_pnl": 100.0,
+        }],
+    }
+
+    with pytest.raises(BacktestError, match="成交归因日期无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+
+def test_restore_accepts_cash_dividend_attributed_to_record_date_shares():
+    ledger = _ledger()
+    state = ledger.export_state() | {
+        "realized": [{
+            "code": "sh600000",
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-05",
+            "quantity": 100,
+            "cost_basis": 0.0,
+            "net_proceeds": 10.0,
+            "realized_pnl": 10.0,
+            "event_type": "cash_dividend",
+        }],
+    }
+
+    ledger.restore_state(state)
+
+    assert ledger.realized[0]["event_type"] == "cash_dividend"
+    assert ledger.realized[0]["quantity"] == 100
