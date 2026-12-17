@@ -1,6 +1,22 @@
 name: Stock1 project-wide isolated CI
 
 on:
+  pull_request:
+    branches:
+      - development
+    paths:
+      - "ashare/**/*.py"
+      - "ashare/*.py"
+      - "tests/**/*.py"
+      - "tests/*.py"
+      - "*.py"
+      - "requirements*.txt"
+      - "config/**/*.yaml"
+      - "config/*.yaml"
+      - "config/**/*.json"
+      - "config/*.json"
+      - "README.md"
+      - ".github/workflows/project-ci.yml"
   push:
     branches:
       - development
