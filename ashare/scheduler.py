@@ -173,7 +173,7 @@ def run_database_backup_job() -> dict:
             temporary_export.unlink(missing_ok=True)
             temporary_manifest.unlink(missing_ok=True)
             shutil.copy2(backup, temporary_export)
-            with temporary_export.open("rb") as stream:
+            with temporary_export.open("rb+") as stream:
                 os.fsync(stream.fileno())
             verify_database(temporary_export)
             with backup.open("rb") as stream:
