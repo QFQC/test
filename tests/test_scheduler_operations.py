@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+
+import pytest
+
+import database_admin
+import ashare.scheduler as scheduler
+
+
+def _prepare_backup_environment(monkeypatch, tmp_path):
+    database = tmp_path / "ashare.db"
+    database.write_bytes(b"database")
+    backup_dir = tmp_path / "backups"
+    export_dir = tmp_path / "external"
+    backup_dir.mkdir()
+    export_dir.mkdir()
+
+    monkeypatch.setattr(scheduler, "_database_path", lambda: database)
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setenv("STOCK1_BACKUP_DIR", str(backup_dir))
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "30")
+    return database, backup_dir, export_dir
+
+
+def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
+    database, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup = backup_dir / "ashare_backup_20261217_020000_000001.db"
+    backup.write_bytes(b"verified sqlite backup")
+    verification_calls = []
+
+    monkeypatch.setattr(
+        database_admin,
+        "backup_database",
+        lambda source, target: backup,
+    )
+
+    def verify(path):
+        verification_calls.append(Path(path))
+        return {"integrity_check": "ok", "foreign_key_errors": 0}
+
+    monkeypatch.setattr(database_admin, "verify_database", verify)
+
+    result = scheduler.run_database_backup_job()
+
+    exported = export_dir / backup.name
+    manifest = export_dir / (backup.name + ".sha256")
+    expected_hash = hashlib.sha256(backup.read_bytes()).hexdigest()
+
+    assert result["backup"] == str(backup)
+    assert result["exported_backup"] == str(exported)
+    assert result["exported_sha256"] == expected_hash
+    assert exported.read_bytes() == backup.read_bytes()
+    assert manifest.read_text(encoding="ascii") == (
+        f"{expected_hash}  {backup.name}\n"
+    )
+    assert verification_calls == [backup, exported]
+    assert database.exists()
+
+
+def test_backup_export_failure_removes_partial_export_and_manifest(
+    monkeypatch, tmp_path
+):
+    _, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup = backup_dir / "ashare_backup_20261217_020000_000002.db"
+    backup.write_bytes(b"verified sqlite backup")
+    calls = 0
+
+    monkeypatch.setattr(
+        database_admin,
+        "backup_database",
+        lambda source, target: backup,
+    )
+
+    def verify(path):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("export verification failed")
+        return {"integrity_check": "ok", "foreign_key_errors": 0}
+
+    monkeypatch.setattr(database_admin, "verify_database", verify)
+
+    with pytest.raises(RuntimeError, match="export verification failed"):
+        scheduler.run_database_backup_job()
+
+    assert not (export_dir / backup.name).exists()
+    assert not (export_dir / (backup.name + ".sha256.tmp")).exists()
+    assert not (export_dir / (backup.name + ".sha256")).exists()
+
+
+def test_backup_job_prunes_expired_local_and_exported_backups(
+    monkeypatch, tmp_path
+):
+    _, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
+
+    backup = backup_dir / "ashare_backup_20261217_020000_000003.db"
+    backup.write_bytes(b"new backup")
+    expired_local = backup_dir / "ashare_backup_20200101_000000_000000.db"
+    expired_local.write_bytes(b"expired local")
+    expired_export = export_dir / expired_local.name
+    expired_export.write_bytes(b"expired export")
+    expired_manifest = export_dir / (expired_local.name + ".sha256")
+    expired_manifest.write_text("old checksum\n", encoding="ascii")
+
+    old_timestamp = 1_600_000_000
+    os.utime(expired_local, (old_timestamp, old_timestamp))
+    os.utime(expired_export, (old_timestamp, old_timestamp))
+
+    monkeypatch.setattr(
+        database_admin,
+        "backup_database",
+        lambda source, target: backup,
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    result = scheduler.run_database_backup_job()
+
+    assert result["expired_backups_removed"] == 1
+    assert result["expired_exports_removed"] == 1
+    assert not expired_local.exists()
+    assert not expired_export.exists()
+    assert not expired_manifest.exists()
+    assert backup.exists()
+    assert (export_dir / backup.name).exists()
