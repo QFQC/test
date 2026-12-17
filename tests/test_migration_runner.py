@@ -139,6 +139,16 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
     completed = migrate.apply_migrations(database)
     assert completed == [item.version for item in migrate.MIGRATIONS]
     assert migrate.apply_migrations(database) == []
+    # The initial migration-registry DDL also gets a pre-change recovery point.
+    bootstrap_backups = list((tmp_path / "backups").glob("*.db"))
+    assert bootstrap_backups
+    bootstrap_connection = sqlite3.connect(bootstrap_backups[0])
+    try:
+        assert bootstrap_connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone() is None
+    finally:
+        bootstrap_connection.close()
 
     connection = sqlite3.connect(database)
     try:
