@@ -301,6 +301,11 @@ def _execute_daily_stage(
                         "task_id": result.get("task_id"),
                         "status": result.get("status"),
                     })
+            except TaskLeaseLostError:
+                # Losing the parent lease is a hard stop, never a recoverable
+                # child-group failure. Continuing could let a stale worker
+                # advance later stages after another worker has taken over.
+                raise
             except Exception as exc:
                 child_errors.append({
                     "group": group_index, "error": str(exc)

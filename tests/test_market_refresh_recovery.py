@@ -184,6 +184,45 @@ def test_rebuild_state_rejects_duplicate_child_group():
         session.close()
 
 
+def test_daily_stage_propagates_parent_lease_loss_from_child_creation():
+    from ashare.data.task_lease import TaskLeaseLostError
+
+    session = SessionLocal()
+    try:
+        parent = CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="running",
+            worker_id="parent-worker",
+            lease_version=1,
+        )
+        session.add(parent)
+        session.flush()
+        append_event(session, parent.id, "created", {
+            "options": OPTIONS,
+            "worker_id": "parent-worker",
+        })
+        parent_id = parent.id
+        state = rebuild_state(read_events(session, parent_id))
+        session.commit()
+    finally:
+        session.close()
+
+    def lose_parent_lease(**kwargs):
+        raise TaskLeaseLostError("parent lease was taken over")
+
+    with pytest.raises(TaskLeaseLostError, match="taken over"):
+        _execute_daily_stage(
+            parent_id,
+            "parent-worker",
+            1,
+            OPTIONS,
+            state,
+            lambda **kwargs: PLAN,
+            lose_parent_lease,
+        )
+
+
 def test_daily_stage_reuses_completed_child_without_creating_duplicate():
     parent_id, child_id = _create_parent_and_state()
     session = SessionLocal()
