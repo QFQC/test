@@ -1,4 +1,5 @@
 ﻿from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import pandas as pd
 
 import pytest
@@ -123,7 +124,7 @@ def test_source_becomes_healthy_after_success(state_db):
 def test_source_enters_cooldown_after_request_failure(state_db):
     TestSession, task_id = state_db
 
-    before = datetime.now()
+    before = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
 
     result = collection_service._refresh_task_summary(
         task_id,
@@ -141,7 +142,7 @@ def test_source_enters_cooldown_after_request_failure(state_db):
 
     assert result["task_status"] == "interrupted"
 
-    after = datetime.now()
+    after = datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
 
     session = TestSession()
 
