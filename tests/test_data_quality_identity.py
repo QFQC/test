@@ -85,3 +85,36 @@ def test_duplicate_identity_is_reported_separately_from_required_fields():
             assert checks["required_fields"] is True
     finally:
         session.close()
+
+
+
+def test_quality_rejects_malformed_trade_date_suffix_instead_of_truncating():
+    frame = pd.DataFrame([
+        {**_row(), "trade_date": "2026-12-16garbage"},
+        {**_row(), "trade_date": "2026-12-16 12:30:00 trailing"},
+        {**_row(), "trade_date": "not-a-date"},
+    ])
+
+    result = check_daily_bars(frame, persist=False)
+
+    assert result["total"] == 3
+    assert result["failed"] == 3
+    assert all(item["trade_date"] is None for item in result["results"])
+    assert all("交易日期格式无效" in item["issues"] for item in result["results"])
+
+
+def test_quality_accepts_complete_iso_date_and_timestamp_strings():
+    frame = pd.DataFrame([
+        {**_row(), "trade_date": "2026-12-16"},
+        {**_row(), "trade_date": "2026-12-16T15:00:00"},
+    ])
+
+    result = check_daily_bars(frame, persist=False)
+
+    assert result["total"] == 2
+    assert result["failed"] == 2
+    assert all(item["trade_date"] == date(2026, 12, 16) for item in result["results"])
+    assert all(
+        "股票代码与交易日期存在重复记录" in item["issues"]
+        for item in result["results"]
+    )
