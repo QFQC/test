@@ -112,3 +112,17 @@ def test_collect_log_index_migration_refuses_missing_database(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         migration.upgrade(tmp_path / "missing.db")
+
+
+def test_task_item_migration_validates_relative_counts_not_fixed_dataset_sizes():
+    import upgrade_task_items
+
+    before = {"collect_tasks": 37, "daily_bars": 125_000}
+    after = {"collect_tasks": 37, "daily_bars": 125_000}
+    upgrade_task_items.validate_preserved_counts(before, after)
+
+    with pytest.raises(RuntimeError, match="数量不一致"):
+        upgrade_task_items.validate_preserved_counts(
+            before,
+            {"collect_tasks": 37, "daily_bars": 124_999},
+        )
