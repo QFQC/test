@@ -1,9 +1,11 @@
 ﻿from datetime import date, datetime
 import math
+from datetime import timedelta
 
-from ashare.database import SessionLocal, DailyBar
+from sqlalchemy import func
+
+from ashare.database import SessionLocal, DailyBar, Stock, TradeCalendar
 from ashare.data.stock_service import normalize_stock_code
-from ashare.data.trade_calendar_service import get_trade_days
 from ashare.data.stock_pool_service import get_stock_pool
 
 
@@ -64,26 +66,39 @@ def _finite(value):
         return False
 
 
-def _calendar_dates(start, end, market):
-    """
-    获取交易日历中的开市日期。
-    兼容交易日历服务返回 date 列表或字符串列表。
-    """
-    values = get_trade_days(
-        start_date=start.isoformat(),
-        end_date=end.isoformat(),
-        market=market,
+def _calendar_snapshot(session, start, end, market):
+    """读取交易日历覆盖范围和开市日期；闭市日记录也用于判断覆盖完整性。"""
+    rows = (
+        session.query(TradeCalendar.trade_date, TradeCalendar.is_open)
+        .filter(
+            func.lower(TradeCalendar.market) == str(market).strip().lower(),
+            TradeCalendar.trade_date >= start,
+            TradeCalendar.trade_date <= end,
+        )
+        .order_by(TradeCalendar.trade_date)
+        .all()
     )
-
-    dates = set()
-    for value in values or []:
-        if isinstance(value, dict):
-            value = value.get("trade_date") or value.get("calendar_date")
-        parsed = _to_date(value)
-        if parsed and start <= parsed <= end:
-            dates.add(parsed)
-
-    return sorted(dates)
+    calendar = {}
+    for raw_date, is_open in rows:
+        parsed = _to_date(raw_date)
+        if parsed is not None:
+            calendar[parsed] = bool(is_open)
+    required_days = (end - start).days + 1
+    missing_calendar_dates = [
+        start + timedelta(days=offset)
+        for offset in range(required_days)
+        if start + timedelta(days=offset) not in calendar
+    ]
+    expected_dates = sorted(
+        trade_date for trade_date, is_open in calendar.items() if is_open
+    )
+    return {
+        "available": not missing_calendar_dates,
+        "expected_dates": expected_dates,
+        "missing_dates": missing_calendar_dates,
+        "record_count": len(calendar),
+        "required_days": required_days,
+    }
 
 
 def _check_bar_values(row):
@@ -149,11 +164,31 @@ def check_daily_bar_integrity(
     if start > end:
         raise ValueError("start_date 不能晚于 end_date")
 
-    expected_dates = _calendar_dates(start, end, market)
-    calendar_available = bool(expected_dates)
-
     session = SessionLocal()
     try:
+        calendar = _calendar_snapshot(session, start, end, market)
+        expected_dates = calendar["expected_dates"]
+        calendar_available = calendar["available"]
+
+        stock_metadata_rows = (
+            session.query(
+                Stock.code,
+                Stock.listing_date,
+                Stock.delisting_date,
+                Stock.listing_status,
+            )
+            .filter(Stock.code.in_(normalized_codes))
+            .all()
+        )
+        stock_metadata = {
+            row.code: {
+                "listing_date": _to_date(row.listing_date),
+                "delisting_date": _to_date(row.delisting_date),
+                "listing_status": str(row.listing_status or "").strip().lower(),
+            }
+            for row in stock_metadata_rows
+        }
+
         rows = (
             session.query(DailyBar)
             .filter(
@@ -209,10 +244,52 @@ def check_daily_bar_integrity(
             latest_date = max(actual_dates) if actual_dates else None
             first_date = min(actual_dates) if actual_dates else None
 
+            metadata = stock_metadata.get(code)
+            listing_date = metadata.get("listing_date") if metadata else None
+            delisting_date = metadata.get("delisting_date") if metadata else None
+            listing_status = metadata.get("listing_status", "") if metadata else ""
+            lifetime_known = (
+                listing_date is not None
+                and (delisting_date is not None or listing_status == "listed")
+            )
+            if lifetime_known:
+                effective_start = max(start, listing_date)
+                effective_end = min(end, delisting_date or end)
+                not_applicable = effective_start > effective_end
+                code_expected_dates = (
+                    []
+                    if not_applicable
+                    else [
+                        value for value in expected_dates
+                        if effective_start <= value <= effective_end
+                    ]
+                )
+            else:
+                not_applicable = False
+                code_expected_dates = []
+
+            expected_set = set(code_expected_dates)
+            missing_dates = (
+                sorted(expected_set - actual_dates)
+                if calendar_available and lifetime_known else []
+            )
+            non_trading_dates = (
+                sorted(actual_dates - expected_set)
+                if calendar_available and lifetime_known else []
+            )
+            unverifiable_reasons = []
             if not calendar_available:
-                status = "unverifiable"
-            elif missing_dates or duplicate_dates or value_errors or non_trading_dates:
+                unverifiable_reasons.append("交易日历覆盖不完整")
+            if not lifetime_known:
+                unverifiable_reasons.append("股票上市/退市日期信息不足")
+
+            has_data_warnings = bool(
+                duplicate_dates or value_errors or non_trading_dates or missing_dates
+            )
+            if has_data_warnings:
                 status = "warning"
+            elif unverifiable_reasons:
+                status = "unverifiable"
             else:
                 status = "passed"
 
@@ -222,7 +299,11 @@ def check_daily_bar_integrity(
                 "bar_count": len(stock_rows),
                 "first_date": first_date,
                 "latest_date": latest_date,
-                "expected_trade_days": len(expected_dates),
+                "listing_date": listing_date,
+                "delisting_date": delisting_date,
+                "not_applicable": not_applicable,
+                "unverifiable_reasons": unverifiable_reasons,
+                "expected_trade_days": len(code_expected_dates),
                 "actual_trade_days": len(actual_dates),
                 "missing_dates": missing_dates,
                 "missing_count": len(missing_dates),
@@ -245,6 +326,9 @@ def check_daily_bar_integrity(
             "start_date": start,
             "end_date": end,
             "calendar_available": calendar_available,
+            "calendar_record_count": calendar["record_count"],
+            "calendar_required_days": calendar["required_days"],
+            "calendar_missing_dates": calendar["missing_dates"],
             "expected_trade_days": len(expected_dates),
             "total_count": len(results),
             "passed_count": passed,
