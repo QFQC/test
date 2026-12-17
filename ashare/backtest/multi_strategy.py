@@ -561,11 +561,21 @@ class StrategySleeveLedger:
     def register_forced_cash_settlement(self, code: str, quantity: int,
                                         net_proceeds: float, trade_date: date, *,
                                         total_cost_basis: float) -> list[dict]:
-        """Settle every share regardless of T+1 sellability (e.g. contractual delisting).
+        """Settle every share regardless of T+1 sellability atomically."""
+        staged = deepcopy(self)
+        records = staged._register_forced_cash_settlement_inplace(
+            code, quantity, net_proceeds, trade_date,
+            total_cost_basis=total_cost_basis,
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+        return records
 
-        This is intentionally separate from ordinary sell fills: a cash settlement
-        is not an exchange sale and must reconcile the entire physical position.
-        """
+    def _register_forced_cash_settlement_inplace(
+        self, code: str, quantity: int, net_proceeds: float,
+        trade_date: date, *, total_cost_basis: float,
+    ) -> list[dict]:
+        """Settle all shares regardless of T+1 sellability on a staged ledger."""
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("强制结算数量必须是正整数")
         key = _require_ledger_code(code)
@@ -578,22 +588,13 @@ class StrategySleeveLedger:
             raise BacktestError(
                 f"{code} 强制结算数量与策略账本不一致：{physical_quantity} != {quantity}"
             )
-        # Temporarily expose all shares to the common pooled-cost allocation path.
-        previous = {name: pos.sellable_quantity for name, pos in book.items()}
-        try:
-            for pos in book.values():
-                pos.sellable_quantity = pos.quantity
-            return self.register_sell_fill(
-                code, quantity, net_proceeds, trade_date,
-                total_cost_basis=total_cost_basis,
-            )
-        finally:
-            current = self._positions.get(str(code), {})
-            for name, value in previous.items():
-                if name in current:
-                    current[name].sellable_quantity = min(
-                        current[name].quantity, value
-                    )
+        # Reuse the common pooled-cost allocation path on this private stage.
+        for pos in book.values():
+            pos.sellable_quantity = pos.quantity
+        return self._register_sell_fill_inplace(
+            code, quantity, net_proceeds, trade_date,
+            total_cost_basis=total_cost_basis,
+        )
 
     def apply_share_ratio(self, code: str, ratio: float) -> None:
         """Apply a share-only corporate action to sleeve quantities and unit costs.
