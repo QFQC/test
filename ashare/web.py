@@ -852,6 +852,7 @@ def list_factors():
     from ashare.analysis.factor_registry import factor_registry
     import ashare.analysis.fundamental_factors  # noqa: F401
     import ashare.analysis.technical_factors  # noqa: F401
+    import ashare.analysis.valuation_factors  # noqa: F401
 
     definitions = factor_registry.definitions()
     items = []
