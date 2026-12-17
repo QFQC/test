@@ -395,6 +395,7 @@ class SimulatedBroker:
         )
         if order.fee_schedule is None:
             order.fee_schedule = fee_schedule_to_dict(fee_schedule)
+        if not order.fee_schedule_source:
             order.fee_schedule_source = fee_schedule_source
         if order.side == "buy":
             self.portfolio.apply_buy(fill)
