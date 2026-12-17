@@ -310,8 +310,8 @@ def _assert_positions(portfolio, ledger, tolerance=0.05):
     for code in set(physical) | set(virtual):
         pos = physical.get(code)
         row = virtual.get(code, {"quantity": 0, "sellable": 0, "cost": 0.0})
-        qty = pos.quantity if pos else 0
+        qty = (pos.quantity + pos.pending_bonus_quantity) if pos else 0
         sellable = pos.sellable_quantity if pos else 0
-        cost = pos.average_cost * pos.quantity if pos else 0.0
+        cost = pos.average_cost * qty if pos else 0.0
         if qty != row["quantity"] or sellable != row["sellable"] or abs(cost-row["cost"]) > tolerance:
             raise BacktestError(f"检查点持仓账本不一致：{code}")
