@@ -8,7 +8,7 @@ from .service import run_backtest_service
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ashare-backtest", description="运行 A 股历史策略回测（历史行情数据库只读）")
-    parser.add_argument("--config", default="config/config.yaml")
+    parser.add_argument("--config", default="config/backtest.example.yaml")
     parser.add_argument("--start-date")
     parser.add_argument("--end-date")
     parser.add_argument("--strategy")
