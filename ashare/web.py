@@ -963,6 +963,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 </section>
 <section class="panel"><h2>股票主数据</h2><input id="stockQuery" type="search" placeholder="按股票代码或名称搜索"><button id="searchStocks">搜索</button><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>参数优化批次</h2><div class="scroll"><table><thead><tr><th>批次 ID</th><th>实验</th><th>方法</th><th>状态</th><th>摘要</th></tr></thead><tbody id="batchRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>行情数据质量异常</h2><div class="scroll"><table><thead><tr><th>代码</th><th>交易日</th><th>来源</th><th>状态</th><th>问题</th></tr></thead><tbody id="qualityRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>数据源状态</h2><div class="scroll"><table><thead><tr><th>来源</th><th>提供方</th><th>启用</th><th>状态</th><th>最近成功</th></tr></thead><tbody id="sourceRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th><th>详情</th></tr></thead><tbody id="runRows"><tr><td colspan="8">连接 API 后加载</td></tr></tbody></table></div><pre id="runDetail">选择一条回测记录查看安全摘要</pre></section>
@@ -1012,6 +1013,8 @@ async function refresh(){
   for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
   const tr=el("taskRows");tr.replaceChildren();
   for(const item of tasks.items){const row=document.createElement("tr");[item.id,item.task_type,item.source,item.status,item.success_count,item.failed_count,item.error_message].forEach(v=>cell(row,v));tr.appendChild(row)}
+  const br=el("batchRows");br.replaceChildren();
+  for(const item of batches.items){const row=document.createElement("tr");[item.batch_id,item.experiment_id,item.method,item.registration_status,JSON.stringify(item.summary||{})].forEach(v=>cell(row,v));br.appendChild(row)}
   const qr=el("qualityRows");qr.replaceChildren();
   for(const item of quality.items){const row=document.createElement("tr");[item.code,item.trade_date,item.source,item.quality_status,(item.issues||[]).join("; ")].forEach(v=>cell(row,v));qr.appendChild(row)}
   const dr=el("sourceRows");dr.replaceChildren();
