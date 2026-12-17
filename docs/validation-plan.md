@@ -37,6 +37,7 @@
 5. **Research and backtesting**
    - Test factor registry, factor input validation, strategy signal generation, risk filters, and no-look-ahead restrictions.
    - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume.
+   - Test historical limit-rule precedence (exact daily prices, ST-specific rules, wildcard rules), IPO no-limit windows, overlapping periods, and fail-closed gaps.
    - Verify corporate-action, delisting-settlement, and share-exchange event dates are valid exchange sessions; reject non-session dates rather than silently skipping events.
    - Reject every non-empty malformed corporate-action date field, including optional cash/share/rights/split dates, rather than coercing bad values into absent events.
    - Verify strict corporate-action mode requires a source coverage manifest, matching CSV SHA-256, complete date range, and all requested securities; record that provider completeness remains an external attestation.
