@@ -56,7 +56,7 @@ def _apply_stock_schema(database: Path) -> None:
     import upgrade_stock_schema as migration
 
     migration.get_database_path = lambda: database
-    migration.upgrade()
+    return migration.upgrade()
 
 
 def _apply_base_schema(database: Path) -> None:
@@ -69,6 +69,7 @@ def _apply_base_schema(database: Path) -> None:
             migration.upgrade_daily_bars(connection)
             migration.create_tables(connection)
             migration.create_indexes(connection)
+        return backup
     finally:
         engine.dispose()
 
@@ -79,7 +80,7 @@ def _apply_task_items(database: Path) -> None:
 
     migration.backup_database = lambda: base.backup_database(database)
     migration.get_migration_engine = lambda: base.get_migration_engine(database)
-    migration.upgrade()
+    return migration.upgrade()
 
 
 def _apply_task_lease(database: Path) -> None:
@@ -88,13 +89,13 @@ def _apply_task_lease(database: Path) -> None:
 
     migration.backup_database = lambda: base.backup_database(database)
     migration.get_migration_engine = lambda: base.get_migration_engine(database)
-    migration.upgrade()
+    return migration.upgrade()
 
 
 def _apply_collect_log_index(database: Path) -> None:
     import upgrade_collect_log_index as migration
 
-    migration.upgrade(database)
+    return migration.upgrade(database)
 
 
 MIGRATIONS = (
@@ -158,18 +159,23 @@ def _ensure_registry(database: Path) -> None:
 
 
 def migration_status(database: Path) -> list[dict]:
-    _ensure_registry(database)
     connection = _connect(database)
     try:
+        registry_exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (REGISTRY_TABLE,),
+        ).fetchone() is not None
         applied = {
             row[0]: {
                 "checksum": row[1],
                 "applied_at": row[2],
                 "backup_path": row[3],
             }
-            for row in connection.execute(
-                f"SELECT version, checksum, applied_at, backup_path "
-                f"FROM {REGISTRY_TABLE}"
+            for row in (
+                connection.execute(
+                    f"SELECT version, checksum, applied_at, backup_path "
+                    f"FROM {REGISTRY_TABLE}"
+                ) if registry_exists else []
             )
         }
     finally:
@@ -216,7 +222,7 @@ def apply_migrations(database: Path) -> list[str]:
 
         # Every migration is deliberately invoked only after the user passes
         # --apply. Legacy scripts create and verify their own recovery point.
-        migration.apply(database)
+        backup_path = migration.apply(database)
         checksum = _checksum(migration.checksum_files)
         connection = _connect(database)
         try:
@@ -231,7 +237,7 @@ def apply_migrations(database: Path) -> list[str]:
                     migration.description,
                     checksum,
                     datetime.now(timezone.utc).isoformat(),
-                    None,
+                    str(backup_path) if backup_path else None,
                 ),
             )
             connection.commit()
