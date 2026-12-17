@@ -116,7 +116,9 @@ def require_api_key(
             status_code=503,
             detail="STOCK1_API_KEY must contain at least 32 bytes.",
         )
-    if not supplied_key or not hmac.compare_digest(supplied_key, configured_key):
+    if not supplied_key or not hmac.compare_digest(
+        supplied_key.encode("utf-8"), configured_key.encode("utf-8")
+    ):
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 
@@ -521,12 +523,13 @@ function cell(row,value){const td=document.createElement("td");td.textContent=va
 async function refresh(){
  el("message").textContent="正在连接…";el("message").className="muted";
  try{
-  const [stocks,tasks,strategies,factors,sources,runs,experiments]=await Promise.all([
+  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches]=await Promise.all([
    request("/api/v1/stocks?page=1&page_size=20"+(el("stockQuery").value.trim()?"&q="+encodeURIComponent(el("stockQuery").value.trim()):"")),
    request("/api/v1/collect/tasks?limit=20"),
    request("/api/v1/strategies"),request("/api/v1/factors"),
    request("/api/v1/data-sources"),request("/api/v1/backtests/runs?limit=20"),
-   request("/api/v1/backtests/experiments?limit=20")]);
+   request("/api/v1/backtests/experiments?limit=20"),
+   request("/api/v1/backtests/optimization-batches?limit=20")]);
   el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;
   const sr=el("stockRows");sr.replaceChildren();
@@ -537,7 +540,7 @@ async function refresh(){
   for(const item of sources.items){const row=document.createElement("tr");[item.source,item.provider,item.enabled?"是":"否",item.status,item.last_success_at].forEach(v=>cell(row,v));dr.appendChild(row)}
   const rr=el("runRows");rr.replaceChildren();
   for(const item of runs.items){const row=document.createElement("tr");[item.run_id,item.strategy_name,item.status,item.total_return,item.max_drawdown,item.sharpe_ratio,item.trade_count].forEach(v=>cell(row,v));rr.appendChild(row)}
-  el("catalog").textContent="已登记策略 "+strategies.items.length+" 个；因子 "+factors.items.length+" 个；实验 "+experiments.items.length+" 个。";
+  el("catalog").textContent="已登记策略 "+strategies.items.length+" 个；因子 "+factors.items.length+" 个；实验 "+experiments.items.length+" 个；优化批次 "+batches.items.length+" 个。";
   el("message").textContent="数据已刷新";el("message").className="muted";
  }catch(e){el("message").textContent=e.message;el("message").className="error"}
 }
