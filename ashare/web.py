@@ -1065,6 +1065,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <div class="panel"><div class="label">回测任务（最近）</div><div class="metric" id="runs">—</div></div>
 <div class="panel"><div class="label">质量异常（最近）</div><div class="metric" id="qualityFailures">—</div></div>
 <div class="panel"><div class="label">最新行情日期</div><div class="metric" id="latestDate">—</div></div>
+<div class="panel"><div class="label">运行环境 / 存储</div><div class="metric" id="runtimeStatus">—</div><div class="muted" id="runtimeDetail">连接 API 后加载</div></div>
 </section>
 <section class="panel"><h2>股票主数据</h2><input id="stockQuery" type="search" placeholder="按股票代码或名称搜索"><button id="searchStocks">搜索</button><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
@@ -1098,10 +1099,11 @@ async function request(path){const key=el("key").value;const r=await fetch(path,
 async function post(path,payload){const r=await fetch(path,{method:"POST",headers:{"X-API-Key":el("key").value,"Content-Type":"application/json"},body:JSON.stringify(payload)});if(!r.ok)throw new Error((await r.text()).slice(0,400));return r.json()}
 function csv(id){return el(id).value.split(",").map(x=>x.trim()).filter(Boolean)}
 function cell(row,value){const td=document.createElement("td");td.textContent=value??"";row.appendChild(td)}
+function formatBytes(value){if(value===null||value===undefined)return "未知";const units=["B","KB","MB","GB","TB"];let size=value,index=0;while(size>=1024&&index<units.length-1){size/=1024;index++}return size.toFixed(index?1:0)+" "+units[index]}
 async function refresh(){
  el("message").textContent="正在连接…";el("message").className="muted";
  try{
-  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches,quality,latest]=await Promise.all([
+  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches,quality,latest,system]=await Promise.all([
    request("/api/v1/stocks?page=1&page_size=20"+(el("stockQuery").value.trim()?"&q="+encodeURIComponent(el("stockQuery").value.trim()):"")),
    request("/api/v1/collect/tasks?limit=20"),
    request("/api/v1/strategies"),request("/api/v1/factors"),
@@ -1109,10 +1111,13 @@ async function refresh(){
    request("/api/v1/backtests/experiments?limit=20"),
    request("/api/v1/backtests/optimization-batches?limit=20"),
    request("/api/v1/data-quality?status=failed&limit=50"),
-   request("/api/v1/market/latest-date")]);
+   request("/api/v1/market/latest-date"),
+   request("/api/v1/system/status")]);
   el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   el("latestDate").textContent=latest.latest_trade_date||"无数据";
+  el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
+  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · 调度器 "+(system.scheduler.enabled?"已启用":"未启用")+" · Python "+system.runtime.python_version;
   if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}
   const sr=el("stockRows");sr.replaceChildren();
   for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
