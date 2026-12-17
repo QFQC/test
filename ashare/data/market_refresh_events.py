@@ -47,8 +47,11 @@ def read_events(session, task_id):
     events = []
     for log in logs:
         event = _decode(log.message)
-        if event is not None:
-            events.append(event)
+        if event is None:
+            raise MarketRefreshEventError(
+                f"父任务事件格式无效：log_id={log.id}"
+            )
+        events.append(event)
 
     for expected, event in enumerate(events, start=1):
         if event["sequence"] != expected:
