@@ -91,11 +91,25 @@ def _check_one_row(row, duplicate=False):
         if value is not None and value < 0:
             issues.append(f"{column} 不能为负数")
 
-    optional_values = {
-        column: _finite_number(row.get(column))
-        for column in ("preclose", "turn", "pct_chg", "tradestatus")
-        if column in row
-    }
+    optional_values = {}
+    for column in ("preclose", "turn", "pct_chg", "tradestatus"):
+        if column not in row:
+            continue
+        raw_value = row.get(column)
+        if raw_value is None or (
+            isinstance(raw_value, str) and not raw_value.strip()
+        ):
+            continue
+        try:
+            if pd.isna(raw_value):
+                continue
+        except (TypeError, ValueError):
+            pass
+        parsed_value = _finite_number(raw_value)
+        if parsed_value is None:
+            issues.append(f"{column} 不是有效有限数值")
+        else:
+            optional_values[column] = parsed_value
     for column in ("preclose", "turn"):
         value = optional_values.get(column)
         if value is not None and value < 0:
@@ -104,11 +118,19 @@ def _check_one_row(row, duplicate=False):
     if trading_status is not None:
         if trading_status not in (0, 1):
             issues.append("tradestatus 仅允许 0 或 1")
-        elif trading_status == 0 and (
-            (values.get("volume") or 0) > 0
-            or (values.get("amount") or 0) > 0
-        ):
-            issues.append("停牌日成交量和成交额必须为 0")
+        elif trading_status == 0:
+            if (values.get("volume") or 0) > 0 or (values.get("amount") or 0) > 0:
+                issues.append("停牌日成交量和成交额必须为 0")
+            preclose = optional_values.get("preclose")
+            if preclose is not None and all(
+                values.get(column) is not None
+                for column in PRICE_COLUMNS
+            ):
+                if any(
+                    abs(values[column] - preclose) > 1e-6
+                    for column in PRICE_COLUMNS
+                ):
+                    issues.append("停牌日 OHLC 应与前收盘价一致")
 
     if duplicate:
         issues.append("股票代码与交易日期存在重复记录")
