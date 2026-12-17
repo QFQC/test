@@ -22,6 +22,8 @@ backtest:
   min_commission: 5.0
   stamp_duty_rate: 0.0005
   transfer_fee_rate: 0.00001
+  # Optional effective-dated fee CSV; when configured, uncovered fill dates fail closed.
+  # historical_fee_schedule_path: "data/historical_fee_schedules.csv"
   slippage_rate: 0.001
   max_participation_rate: 0.10
 
