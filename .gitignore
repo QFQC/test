@@ -31,6 +31,7 @@ _build_*/
 
 # Local backups, temporary patch extraction and generated patch archives
 data/backups/
+.scheduler.lock
 *.sha256
 _backup_*/
 _patch_*/
