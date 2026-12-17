@@ -35,9 +35,29 @@ def _table_columns(conn, table):
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
+def _validate_codes(codes):
+    if codes is None:
+        return None
+    if isinstance(codes, str):
+        codes = [codes]
+    if not isinstance(codes, (list, tuple)) or not codes:
+        raise ValueError("codes 必须是非空字符串列表，或 None（表示全市场）")
+    normalized = [str(code).strip() for code in codes]
+    if any(not code for code in normalized):
+        raise ValueError("codes 不得包含空代码")
+    if len(normalized) != len(set(normalized)):
+        raise ValueError("codes 不得包含重复代码")
+    return normalized
+
+
 def load_backtest_data(start_date, end_date, codes=None,
                        source="baostock", adjust_type="qfq", session=None):
     """SQLite mode=ro 只读加载；可选读取数据库已有的涨跌停价列。"""
+    codes = _validate_codes(codes)
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source 必须是非空字符串")
+    if adjust_type not in ("none", "qfq", "hfq"):
+        raise ValueError("adjust_type 仅支持 none/qfq/hfq")
     conn = _readonly_connection()
     try:
         columns = _table_columns(conn, "daily_bars")
@@ -93,6 +113,9 @@ def load_backtest_data(start_date, end_date, codes=None,
 
 
 def load_stock_metadata(codes, session=None):
+    codes = _validate_codes(codes)
+    if codes is None:
+        raise ValueError("load_stock_metadata 必须提供明确的 codes")
     conn = _readonly_connection()
     try:
         columns = _table_columns(conn, "stocks")
