@@ -400,3 +400,31 @@ def test_broker_rejects_non_boolean_no_price_limit_flag(bad_flag):
     assert fill is None
     assert order.status == "rejected"
     assert "_no_price_limit" in order.reject_reason
+
+
+
+def test_multi_strategy_buy_fill_respects_each_sleeves_cash_after_fees():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 1000,
+    )
+    order.strategy_allocations = {"alpha": 0.5, "beta": 0.5}
+    # 900 shares would cost about 4,502.55 per sleeve after fees, exceeding
+    # the 4,500 cash available to each; 800 shares remain affordable.
+    order._strategy_cash_available = {"alpha": 4_500.0, "beta": 4_500.0}
+
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.0, "low": 10.0,
+            "volume": 100_000, "_no_price_limit": True,
+        },
+        date(2025, 1, 2),
+    )
+
+    assert fill is not None
+    assert fill.quantity == 800
+    allocated_cost = (
+        fill.gross_amount + fill.commission + fill.transfer_fee
+    ) * 0.5
+    assert allocated_cost <= 4_500.0
