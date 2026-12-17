@@ -557,11 +557,6 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "公司行为严格模式已验证覆盖清单声明的证券和日期范围；"
             "清单是数据提供方完整性声明，不构成对上游事件事实准确性的独立证明。"
         )
-        if corporate_actions is not None and (
-            (corporate_actions.cash_per_share > 0)
-            & corporate_actions.cash_ex_date.isna()
-        ).any():
-            raise BacktestError("严格模式现金分红必须提供明确 cash_ex_date")
     elif corporate_actions is not None and (
         (corporate_actions.cash_per_share > 0)
         & corporate_actions.cash_ex_date.isna()
