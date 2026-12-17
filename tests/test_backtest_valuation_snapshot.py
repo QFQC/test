@@ -108,3 +108,29 @@ def test_backtest_loader_rejects_non_finite_valuation_snapshot_values():
             source="baostock",
             adjust_type="none",
         )
+
+
+
+def test_backtest_marks_tradestatus_zero_as_suspended_without_status_csv():
+    trade_date = pd.Timestamp("2026-12-16")
+    frame = pd.DataFrame([{
+        "code": "sh600000",
+        "trade_date": trade_date,
+        "open": 10.0,
+        "high": 10.2,
+        "low": 9.8,
+        "close": 10.0,
+        "volume": 0,
+        "tradestatus": 0,
+        "is_st": 0,
+    }])
+
+    decorated = _decorate_execution_bars(
+        frame,
+        {"sh600000": {"board": "主板", "listing_date": date(2020, 1, 1)}},
+        status_data=None,
+        price_limit_data=None,
+        limit_rule_data=None,
+    )
+
+    assert decorated[trade_date.date()]["sh600000"]["security_status"] == "suspended"
