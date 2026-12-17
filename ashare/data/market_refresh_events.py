@@ -180,8 +180,6 @@ def rebuild_state(events):
                 "end_date": payload.get("end_date"),
                 "codes": payload["codes"],
             })
-        elif kind == "stage_failed":
-            state["last_error"] = payload.get("error")
         elif kind == "parent_status":
             state["status"] = payload.get("status", state["status"])
 
