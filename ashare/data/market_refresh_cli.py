@@ -32,9 +32,6 @@ def main(argv=None):
     create.add_argument("--calendar-end-date")
     create.add_argument("--include-inactive", action="store_true")
 
-    run = sub.add_parser("run", help="执行已创建但尚未运行的父任务")
-    run.add_argument("task_id", type=int)
-
     resume = sub.add_parser("resume", help="恢复父任务（存在子任务时采取安全停止策略）")
     resume.add_argument("task_id", type=int)
 
@@ -65,10 +62,6 @@ def main(argv=None):
                 created["lease_version"],
             )
             _print(result)
-            return 0
-
-        if args.command == "run":
-            _print(run_market_refresh(args.task_id))
             return 0
 
         if args.command == "resume":
