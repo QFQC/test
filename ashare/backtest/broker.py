@@ -1,3 +1,5 @@
+from numbers import Integral
+
 from .commission import FeeSchedule
 from .models import Fill, Order
 
@@ -25,8 +27,10 @@ class SimulatedBroker:
                             quantity, reason=""):
         if side not in ("buy", "sell"):
             raise ValueError("订单方向必须是 buy 或 sell")
-        if isinstance(quantity, bool) or int(quantity) <= 0:
+        if isinstance(quantity, bool) or not isinstance(quantity, Integral) or quantity <= 0:
             raise ValueError("订单数量必须是正整数")
+        if execute_date <= signal_date:
+            raise ValueError("订单执行日期必须晚于信号日期")
         order = Order(
             self._next_order_id, str(code), side, signal_date,
             execute_date, int(quantity), reason,
@@ -198,6 +202,8 @@ class SimulatedBroker:
     def execute_order(self, order, bar, trade_date):
         if order.status not in ("pending", "partially_filled"):
             return None
+        if trade_date < order.execute_date:
+            raise ValueError("订单不得在计划执行日期之前撮合")
         order.attempt_count += 1
         remaining = order.remaining_quantity
         if remaining <= 0:
