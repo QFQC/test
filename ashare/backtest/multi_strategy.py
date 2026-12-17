@@ -384,17 +384,33 @@ class StrategySleeveLedger:
         order = sorted(weights, key=lambda k: (raw[k] - assigned[k], weights[k], k), reverse=True)
         for name in order[:remainder]:
             assigned[name] += 1
-        book = self._positions.setdefault(key, {})
-        allocated_cost = 0.0
         names = [n for n, q in assigned.items() if q]
+        cost_by_strategy = {}
+        allocated_cost = 0.0
         for index, name in enumerate(names):
             part_qty = assigned[name]
-            part_cost = cost - allocated_cost if index == len(names) - 1 else cost * part_qty / qty
+            part_cost = (
+                cost - allocated_cost if index == len(names) - 1
+                else cost * part_qty / qty
+            )
             allocated_cost += part_cost
+            available = _require_ledger_real(
+                self.cash_by_strategy.get(name, 0.0),
+                f"策略 {name} 可用现金",
+            )
+            if part_cost > available + 1e-8:
+                raise BacktestError(
+                    f"策略 {name} 买入成交资金不足：需要 {part_cost:.2f}，"
+                    f"可用现金 {available:.2f}"
+                )
+            cost_by_strategy[name] = part_cost
+
+        book = self._positions.setdefault(key, {})
+        for name in names:
             pos = book.setdefault(name, _SleevePosition())
-            pos.quantity += part_qty
-            pos.cost_basis += part_cost
-            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) - part_cost
+            pos.quantity += assigned[name]
+            pos.cost_basis += cost_by_strategy[name]
+            self.cash_by_strategy[name] -= cost_by_strategy[name]
         return assigned
 
     def sellable_quantity_by_strategy(self, code: str) -> dict[str, int]:
