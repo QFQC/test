@@ -28,6 +28,12 @@ def _fsync_directory(directory: str | Path) -> bool:
     return True
 
 
+def _restrict_file_permissions(path: str | Path) -> None:
+    """Restrict database and manifest artifacts to the owning account on POSIX."""
+    if os.name != "nt":
+        os.chmod(Path(path), 0o600)
+
+
 def verify_database(path: str | Path) -> dict:
     """Return SQLite integrity and foreign-key diagnostics for an existing DB."""
     database = Path(path).expanduser().resolve()
@@ -98,6 +104,7 @@ def backup_database(
     manifest_temporary.unlink(missing_ok=True)
     try:
         _online_copy(source, temporary)
+        _restrict_file_permissions(temporary)
         verify_database(temporary)
 
         # Generate the checksum from the verified snapshot before publication.
@@ -113,6 +120,7 @@ def backup_database(
             stream.write(f"{digest}  {destination.name}\n")
             stream.flush()
             os.fsync(stream.fileno())
+        _restrict_file_permissions(manifest_temporary)
         temporary.replace(destination)
         manifest_temporary.replace(manifest)
         _fsync_directory(destination_dir)
@@ -209,6 +217,7 @@ def restore_database(
     temporary.unlink(missing_ok=True)
     try:
         _online_copy(backup, temporary)
+        _restrict_file_permissions(temporary)
         verify_database(temporary)
         temporary.replace(target)
         _fsync_directory(target.parent)
