@@ -59,7 +59,9 @@ Never restore while another process is connected to the database. Follow with in
 ## Security boundaries
 
 - The HTTP API provides read-only data queries and stateless factor/strategy research calculations. It does not write market data, expose brokerage credentials, place orders, or perform live trading.
-- All data endpoints require `X-API-Key`; the application refuses to start if the key is missing or shorter than 32 bytes. Health probes disclose only service/database readiness.
+- All data endpoints require `X-API-Key`; the application refuses to start if the key is missing or shorter than 32 bytes.
+- Production startup also requires all current versioned migrations and the registered bootstrap recovery point; the container does not create tables implicitly.
+- Health probes disclose only service/database readiness.
 - The container runs as an unprivileged user, drops Linux capabilities, and uses a read-only root filesystem.
 - Keep `.env`, database files, backups and task-registry data out of Git.
 - Before production use, test the actual host's persistent-volume permissions, backup export, restore procedure, TLS proxy and monitoring.

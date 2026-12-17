@@ -49,7 +49,7 @@ python database_admin.py verify --database data/ashare.db
 python -m ashare.web
 ```
 
-默认仅监听 `127.0.0.1:8000`。首次启动前先初始化 ORM 表并执行版本化迁移；生产容器关闭导入时自动建表，并在启动时强制检查迁移登记。浏览器打开 `http://127.0.0.1:8000/`，输入至少 32 字节的随机 API Key 后查看股票主数据、采集任务、策略与因子目录，并进行因子计算和策略信号研究。API 文档位于 `/api/docs`。
+默认仅监听 `127.0.0.1:8000`。首次启动前先初始化 ORM 表并执行版本化迁移；生产容器关闭导入时自动建表，并在启动时强制检查全部当前迁移版本及 bootstrap 恢复点登记。浏览器打开 `http://127.0.0.1:8000/`，输入至少 32 字节的随机 API Key 后查看股票主数据、采集任务、策略与因子目录，并进行因子计算和策略信号研究。API 文档位于 `/api/docs`。
 
 - `/health/live` 和 `/health/ready` 提供存活/就绪探针。
 - `/api/v1/stocks`、`/api/v1/data-sources`、`/api/v1/data-quality`、`/api/v1/market/latest-date`、`/api/v1/market/daily-bars`、`/api/v1/market/coverage`、`/api/v1/analysis/factors/calculate`、`/api/v1/strategies/run`、`/api/v1/collect/tasks`、`/api/v1/collect/tasks/{task_id}`、`/api/v1/strategies`、`/api/v1/factors`、`/api/v1/backtests/runs`、`/api/v1/backtests/experiments` 和 `/api/v1/backtests/optimization-batches` 均为只读查询或无状态研究计算接口，要求 `X-API-Key`。就绪探针同时检查 SQLite 外键约束和 busy timeout；受 API Key 保护的 `/metrics` 提供 Prometheus 请求计数和耗时指标。
