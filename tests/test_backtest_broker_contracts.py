@@ -103,6 +103,7 @@ def test_partial_order_locks_historical_fee_schedule_at_first_successful_fill():
         commission_rate=0.0003,
         min_commission=0,
         transfer_fee_rate=0,
+        slippage_rate=0,
         max_participation_rate=0.1,
     )
     portfolio = Portfolio(config.initial_cash)
