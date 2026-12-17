@@ -43,6 +43,13 @@ def test_backup_is_consistent_and_verifiable_with_wal(tmp_path):
     assert backup.is_file()
     assert verify_database(backup)["integrity"] == "ok"
     assert read_value(backup) == 73
+    manifest = backup.with_name(backup.name + ".sha256")
+    assert manifest.is_file()
+    manifest_result = database_admin.verify_backup_manifest(backup)
+    assert manifest_result["verified"] is True
+    assert manifest_result["sha256"] == hashlib.sha256(
+        backup.read_bytes()
+    ).hexdigest()
 
 
 def test_backup_refuses_missing_database(tmp_path):
@@ -117,6 +124,27 @@ def test_restore_verifies_exported_sha256_manifest(tmp_path):
 
     assert recovery_point.is_file()
     assert read_value(target) == 10
+
+
+def test_backup_manifest_is_removed_when_manifest_publication_fails(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.db"
+    make_database(source, 7)
+    backup_dir = tmp_path / "backups"
+
+    original_replace = Path.replace
+
+    def fail_manifest_replace(path, target):
+        if str(path).endswith(".sha256.tmp"):
+            raise OSError("simulated manifest publication failure")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_manifest_replace)
+    with pytest.raises(OSError, match="manifest publication failure"):
+        backup_database(source, backup_dir)
+
+    assert not list(backup_dir.iterdir())
 
 
 def test_restore_rejects_backup_with_mismatched_sha256_manifest(tmp_path):

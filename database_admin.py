@@ -78,15 +78,31 @@ def backup_database(
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
     temporary = destination.with_name(f".{destination.name}.tmp")
+    manifest = destination.with_name(destination.name + ".sha256")
+    manifest_temporary = manifest.with_name(manifest.name + ".tmp")
     temporary.unlink(missing_ok=True)
+    manifest_temporary.unlink(missing_ok=True)
     try:
         _online_copy(source, temporary)
         verify_database(temporary)
-        # Publish only a fully verified snapshot; readers never see a partial
-        # or integrity-invalid backup under its final filename.
+
+        # Generate the checksum from the verified snapshot before publication.
+        # Publish the database first and the manifest last: a visible manifest
+        # therefore always describes a fully published backup.
+        with temporary.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        manifest_temporary.write_text(
+            f"{digest}  {destination.name}\\n", encoding="ascii"
+        )
         temporary.replace(destination)
+        manifest_temporary.replace(manifest)
     except Exception:
         temporary.unlink(missing_ok=True)
+        manifest_temporary.unlink(missing_ok=True)
+        # If manifest publication fails after the database rename, do not
+        # leave an apparently complete backup without its integrity record.
+        destination.unlink(missing_ok=True)
+        manifest.unlink(missing_ok=True)
         raise
     return destination
 
