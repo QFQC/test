@@ -428,3 +428,32 @@ def test_multi_strategy_buy_fill_respects_each_sleeves_cash_after_fees():
         fill.gross_amount + fill.commission + fill.transfer_fee
     ) * 0.5
     assert allocated_cost <= 4_500.0
+
+
+
+def test_multi_strategy_buy_cash_cap_uses_largest_remainder_share_allocation():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    order.strategy_allocations = {"alpha": 0.506, "beta": 0.494}
+    total_cost = 1_000.0 + broker.fees.calculate("buy", 1_000.0)["total"]
+    # Weight-based debits would fit exactly, but largest-remainder share
+    # attribution gives alpha 51 shares and therefore 51% of the fill cost.
+    order._strategy_cash_available = {
+        "alpha": total_cost * 0.506,
+        "beta": total_cost * 0.494,
+    }
+
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.0, "low": 10.0,
+            "volume": 100_000, "_no_price_limit": True,
+        },
+        date(2025, 1, 2),
+    )
+
+    assert fill is None
+    assert order.status == "rejected"
+    assert broker.fills == []
