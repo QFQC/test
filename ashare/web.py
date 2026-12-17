@@ -456,6 +456,21 @@ def run_strategy_api(request: StrategyRunRequest):
                 "latest_available_date": str(latest_available_date),
             },
         )
+    latest_by_code = market_data.groupby("code")["trade_date"].max().to_dict()
+    excluded_stale_codes = [
+        code for code in normalized
+        if latest_by_code.get(code) != request.signal_date
+    ]
+    normalized = [
+        code for code in normalized
+        if latest_by_code.get(code) == request.signal_date
+    ]
+    if not normalized:
+        raise HTTPException(
+            status_code=422,
+            detail="No requested stock has a daily bar on the signal date.",
+        )
+    market_data = market_data[market_data["code"].isin(normalized)].copy()
     if request.apply_risk_filter:
         missing_master = [
             code for code in normalized
@@ -496,6 +511,7 @@ def run_strategy_api(request: StrategyRunRequest):
     return {
         "result": _json_safe(result.to_dict()),
         "data_coverage": _market_coverage(market_data, normalized),
+        "excluded_stale_codes": excluded_stale_codes,
         "execution_notice": "Research signal output only. No orders are submitted.",
         "risk_filter_limitations": [
             "Stored daily bars do not contain historical suspension flags or upper/lower price-limit values; these checks are reported as unavailable.",
