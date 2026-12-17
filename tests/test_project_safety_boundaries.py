@@ -63,3 +63,14 @@ def test_backtest_loader_rejects_empty_or_ambiguous_code_filters():
         data_loader.load_backtest_data(
             start, end, codes=["sh600000"], adjust_type="raw"
         )
+
+
+def test_global_data_provider_config_uses_baostock():
+    from pathlib import Path
+    import yaml
+
+    project_root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load(
+        (project_root / "config" / "config.yaml").read_text(encoding="utf-8")
+    )
+    assert config["data"]["provider"] == "baostock"
