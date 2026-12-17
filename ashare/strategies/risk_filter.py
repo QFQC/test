@@ -80,10 +80,17 @@ def check_tradeability(
         _number(row.get("tradestatus"))
         if "tradestatus" in row.index else None
     )
-    if tradestatus is not None:
-        checks["trading_status"] = True
-        if tradestatus == 0:
-            reasons.append("停牌或非交易状态")
+    if "tradestatus" in row.index:
+        if tradestatus is None:
+            checks["trading_status"] = False
+            reasons.append("缺少有效交易状态数据")
+        elif tradestatus not in (0, 1):
+            checks["trading_status"] = False
+            reasons.append("交易状态值无效")
+        else:
+            checks["trading_status"] = True
+            if tradestatus == 0:
+                reasons.append("停牌或非交易状态")
     elif "paused" in row.index and not _is_missing(row.get("paused")):
         checks["trading_status"] = True
         if _truthy(row.get("paused")):
