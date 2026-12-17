@@ -61,6 +61,7 @@ def _historical_fee_row(**overrides):
     row = {
         "effective_from": "2020-01-01",
         "effective_to": "2025-12-31",
+        "source": "broker-contract-test-fixture",
         "commission_rate": 0.0003,
         "min_commission": 5.0,
         "stamp_duty_rate": 0.0005,
