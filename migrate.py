@@ -14,9 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-import yaml
-
-
 ROOT = Path(__file__).resolve().parent
 REGISTRY_TABLE = "schema_migrations"
 
@@ -155,6 +152,17 @@ def _connect(database: Path) -> sqlite3.Connection:
     return connection
 
 
+def _registry_exists(database: Path) -> bool:
+    connection = _connect(database)
+    try:
+        return connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (REGISTRY_TABLE,),
+        ).fetchone() is not None
+    finally:
+        connection.close()
+
+
 def _ensure_registry(database: Path) -> None:
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
@@ -227,6 +235,15 @@ def migration_status(database: Path) -> list[dict]:
 
 
 def apply_migrations(database: Path) -> list[str]:
+    if not database.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
+    if not _registry_exists(database):
+        # The registry itself changes the database schema. Preserve the exact
+        # pre-run state before creating its first table.
+        from database_admin import backup_database
+
+        backup_database(database)
+
     _ensure_registry(database)
     results = migration_status(database)
     mismatches = [row["version"] for row in results if row["status"] == "checksum_mismatch"]
