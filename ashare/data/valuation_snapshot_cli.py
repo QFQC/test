@@ -9,6 +9,7 @@ from datetime import date, datetime
 from ashare.data.baostock_provider import BaostockProvider
 from ashare.data.valuation_snapshot_service import sync_daily_valuation_snapshot
 from ashare.database import SessionLocal, TradeCalendar
+from sqlalchemy import func
 
 
 def _parse_date(value: str, field_name: str) -> date:
@@ -33,7 +34,7 @@ def plan_valuation_snapshot_backfill(
     session = SessionLocal()
     try:
         dates = session.query(TradeCalendar.trade_date).filter(
-            TradeCalendar.market == "CN",
+            func.lower(TradeCalendar.market) == "cn",
             TradeCalendar.is_open == 1,
             TradeCalendar.trade_date >= start,
             TradeCalendar.trade_date <= end,
