@@ -114,7 +114,7 @@ python database_admin.py restore --backup .\data\backups\ashare_backup_YYYYMMDD_
 
 ### 版本化数据库迁移
 
-`migrate.py` 将既有数据库升级脚本纳入统一版本登记。它不会自动创建缺失数据库；必须明确指定一个已存在的 SQLite 数据库。迁移状态查询不写库，`plan` 只显示待执行项，只有显式 `apply` 才会执行：
+`migrate.py` 将既有数据库升级脚本纳入统一版本登记，当前包括 `0007_daily_valuation_fields`（日线估值指标与点时 ST 字段）。它不会自动创建缺失数据库；必须明确指定一个已存在的 SQLite 数据库。迁移状态查询不写库，`plan` 只显示待执行项，只有显式 `apply` 才会执行：
 
 ```powershell
 # 只读查看迁移状态
@@ -135,7 +135,7 @@ python migrate.py --database .\data\ashare.db apply
 
 ## 市场数据刷新
 
-V19.1 提供父任务编排入口，依次处理股票主数据、交易日历、日线计划/采集、数据质量、行情完整性和任务汇总。父任务事件记录保存在 `collect_logs`，日线采集继续复用原子任务、租约和断点续采。当前 Baostock 行情适配范围为沪深市场；北京市场股票会在计划中标记为不支持并跳过，不会回退调用东方财富历史行情接口。Baostock 登录与查询请求支持有上限的指数退避重试；分页完整性异常仍会直接失败，不会把不完整结果当成成功。重试次数和基础等待秒数分别由 `STOCK1_PROVIDER_MAX_ATTEMPTS`（1–5）与 `STOCK1_PROVIDER_RETRY_BASE_SECONDS`（0.1–10）控制。
+V19.1 的父任务编排会依次处理股票主数据、交易日历、日线计划/采集、点时估值与 ST 快照、数据质量、行情完整性和任务汇总。父任务事件记录保存在 `collect_logs`，日线采集继续复用原子任务、租约和断点续采。当前 Baostock 日线采集适配范围为沪深市场；北京市场股票会在计划中标记为不支持并跳过，不会回退调用东方财富历史行情接口。Baostock 登录与查询请求支持有上限的指数退避重试；分页完整性异常仍会直接失败，不会把不完整结果当成成功。重试次数和基础等待秒数分别由 `STOCK1_PROVIDER_MAX_ATTEMPTS`（1–5）与 `STOCK1_PROVIDER_RETRY_BASE_SECONDS`（0.1–10）控制。
 
 查看命令：
 
@@ -152,6 +152,9 @@ python -m ashare.data.market_refresh_cli resume TASK_ID
 ```
 
 范围支持 `all`、`pool`、`codes`；模式支持 `incremental`、`history`。增量模式按每只股票现有最新行情日期的次日开始，不会自动扫描并补齐更早的历史断档；发现断档时应使用 `history` 模式指定日期区间补齐。历史补齐需要显式提供起始日期。恢复时系统会校验原计划和子任务关联，不会凭空猜测或重复创建已关联的子任务。
+
+
+每次增量刷新还会通过 Baostock 全市场日线快照采集对应结束交易日的 `pe_ttm`、`pb_mrq`、`ps_ttm`、`pcf_ncf_ttm` 和历史 `is_st` 标记，单独保存为 `adjust_type=none` 的点时记录；读取前复权/后复权日线时，会按股票代码和交易日关联这些估值字段。新增因子 `market_pe_ttm`、`market_pb_mrq`、`market_ps_ttm`、`market_pcf_ncf_ttm` 和 `market_is_st` 使用交易日快照，不依赖财报公告日期。当前自动刷新只采集每次任务的结束交易日；更早历史日期尚未自动回填，回测使用这些因子前必须先确认对应日期的快照覆盖。
 
 ## 回测
 
