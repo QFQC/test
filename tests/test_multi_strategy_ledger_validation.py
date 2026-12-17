@@ -434,10 +434,10 @@ def test_forced_cash_settlement_failure_preserves_original_sellable_quantities()
     before_positions = ledger.snapshot()
     before_cash = ledger.cash_snapshot()
 
-    with pytest.raises(Exception):
+    with pytest.raises(BacktestError, match="策略虚拟成本与组合成本不平"):
         ledger.register_forced_cash_settlement(
-            "sh600000", 101, 1_000.0, date(2026, 1, 6),
-            total_cost_basis=1_000.0,
+            "sh600000", 100, 1_000.0, date(2026, 1, 6),
+            total_cost_basis=900.0,
         )
 
     assert ledger.snapshot() == before_positions
