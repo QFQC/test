@@ -1,5 +1,6 @@
-﻿from dataclasses import dataclass, field
+from dataclasses import dataclass, field
 from datetime import date
+from math import isfinite
 from typing import Optional
 
 
@@ -18,16 +19,34 @@ class StrategySignal:
         if not self.code:
             raise ValueError("signal code 不能为空")
 
+        if not isinstance(self.code, str) or not self.code.strip():
+            raise ValueError("signal code 必须是非空字符串")
+
         if self.action not in ("buy", "sell", "hold"):
             raise ValueError(
                 "action 只能是 buy、sell 或 hold"
             )
 
+        if isinstance(self.score, bool):
+            raise ValueError("score 必须是有限数值")
+        try:
+            score = float(self.score)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("score 必须是有限数值") from exc
+        if not isfinite(score):
+            raise ValueError("score 必须是有限数值")
+        self.score = score
+
         if self.target_weight is not None:
-            if not 0 <= self.target_weight <= 1:
-                raise ValueError(
-                    "target_weight 必须在 0 到 1 之间"
-                )
+            if isinstance(self.target_weight, bool):
+                raise ValueError("target_weight 必须是 [0, 1] 内的有限数值")
+            try:
+                target_weight = float(self.target_weight)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("target_weight 必须是 [0, 1] 内的有限数值") from exc
+            if not isfinite(target_weight) or not 0 <= target_weight <= 1:
+                raise ValueError("target_weight 必须是 [0, 1] 内的有限数值")
+            self.target_weight = target_weight
 
 
 @dataclass
