@@ -3,6 +3,8 @@ from datetime import date, datetime
 import pytest
 
 from ashare.backtest.portfolio import Portfolio
+from ashare.backtest.models import Position
+from ashare.backtest.checkpoint import _assert_positions
 from ashare.backtest.multi_strategy import StrategySleeveLedger
 
 
@@ -141,3 +143,25 @@ def test_sleeve_receivable_invalid_settlement_date_does_not_consume_receivable()
     assert ledger.settle_cash_receivable(
         "div-date", date(2026, 12, 18)
     ) == pytest.approx(100)
+
+
+
+def test_checkpoint_reconciliation_includes_pending_bonus_shares():
+    portfolio = Portfolio(2000)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10, last_price=10, market_value=1200,
+        pending_bonus_quantity=20,
+    )
+    ledger = StrategySleeveLedger(
+        initial_cash=2000, strategy_weights={"alpha": 1.0}
+    )
+    ledger.register_buy_fill(
+        "sh600000", 120, 1200, {"alpha": 1.0}, date(2026, 12, 14)
+    )
+    ledger.reconcile_position(
+        "sh600000", 120, 1200, date(2026, 12, 15),
+        "bonus_shares_ex_date", sellable_quantity=100,
+    )
+
+    _assert_positions(portfolio, ledger)
