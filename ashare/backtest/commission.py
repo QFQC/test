@@ -84,6 +84,10 @@ def load_historical_fee_schedules(path, start_date: date, end_date: date):
         (frame.effective_to.dt.date >= start_date)
         & (frame.effective_from.dt.date <= end_date)
     ].copy()
+    if frame.empty:
+        raise BacktestError(
+            f"历史费率文件未覆盖回测区间 {start_date} 至 {end_date}"
+        )
     frame = frame.sort_values(["effective_from", "effective_to"]).reset_index(drop=True)
     previous_end = None
     for row in frame.itertuples(index=False):
