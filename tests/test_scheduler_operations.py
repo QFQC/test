@@ -251,3 +251,25 @@ def test_one_shot_scheduler_releases_lock_when_job_fails(monkeypatch):
         scheduler.main(["--once", "backup"])
 
     assert released == [lock]
+
+
+
+def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
+    lock = object()
+    released = []
+    monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
+    monkeypatch.setattr(
+        scheduler, "_release_scheduler_lock",
+        lambda stream: released.append(stream),
+    )
+    monkeypatch.setattr(scheduler, "recover_stale_market_refreshes", lambda: {})
+    monkeypatch.setattr(
+        scheduler, "build_scheduler",
+        lambda: (_ for _ in ()).throw(ValueError("invalid schedule config")),
+    )
+
+    with pytest.raises(ValueError, match="invalid schedule config"):
+        scheduler.main([])
+
+    assert released == [lock]
