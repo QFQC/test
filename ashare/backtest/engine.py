@@ -43,6 +43,23 @@ from ashare.backtest.multi_strategy import (
     build_strategy_equity_summary,
 )
 
+def _publish_staged_account_state(portfolio, sleeve_ledger, portfolio_action, sleeve_action=None):
+    """Apply paired physical/sleeve mutations to copies and publish only on success."""
+    staged_portfolio = deepcopy(portfolio)
+    staged_ledger = deepcopy(sleeve_ledger) if sleeve_ledger is not None else None
+    outcome = portfolio_action(staged_portfolio)
+    if staged_ledger is not None:
+        if sleeve_action is None:
+            raise BacktestError("多策略公司行为缺少对应的袖套账本更新")
+        sleeve_action(staged_ledger, outcome, staged_portfolio)
+    portfolio.__dict__.clear()
+    portfolio.__dict__.update(staged_portfolio.__dict__)
+    if staged_ledger is not None:
+        sleeve_ledger.__dict__.clear()
+        sleeve_ledger.__dict__.update(staged_ledger.__dict__)
+    return outcome
+
+
 # Increment when execution/accounting semantics change incompatibly with saved run state.
 ENGINE_SEMANTICS_VERSION = 4
 
@@ -789,26 +806,19 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         f"证券变更 {event.event_id} 与原证券未结公司行为权益冲突：{unresolved}；"
                         "请先提供完成结算后的事件序列，系统拒绝猜测权益归属。"
                     )
-                staged_portfolio = deepcopy(portfolio)
-                migrated = staged_portfolio.apply_share_exchange(
-                    source_code, target_code, float(event.exchange_ratio),
-                    float(event.fractional_cash_price), day,
-                )
-                staged_ledger = None
-                if sleeve_ledger is not None:
-                    staged_ledger = deepcopy(sleeve_ledger)
-                    staged_ledger.apply_share_exchange(
+                migrated = _publish_staged_account_state(
+                    portfolio, sleeve_ledger,
+                    lambda staged: staged.apply_share_exchange(
                         source_code, target_code, float(event.exchange_ratio),
-                        int(migrated["target_quantity"]),
-                        float(migrated["fractional_cash"]), day,
-                        target_sellable_quantity=int(migrated.get("target_sellable_quantity", 0)),
-                    )
-                # Publish both ledgers only after both previews have succeeded.
-                portfolio.__dict__.clear()
-                portfolio.__dict__.update(staged_portfolio.__dict__)
-                if staged_ledger is not None:
-                    sleeve_ledger.__dict__.clear()
-                    sleeve_ledger.__dict__.update(staged_ledger.__dict__)
+                        float(event.fractional_cash_price), day,
+                    ),
+                    lambda ledger, outcome, staged: ledger.apply_share_exchange(
+                        source_code, target_code, float(event.exchange_ratio),
+                        int(outcome["target_quantity"]),
+                        float(outcome["fractional_cash"]), day,
+                        target_sellable_quantity=int(outcome.get("target_sellable_quantity", 0)),
+                    ),
+                )
                 for queued in pending:
                     if queued.code == source_code and queued.remaining_quantity > 0:
                         queued.status = "cancelled"
@@ -1032,29 +1042,25 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             f"{code} 拆并股与未到账送转权益重叠：{unresolved_bonus}；"
                             "请提供合并后的公司行为序列，系统拒绝猜测股份比例。"
                         )
-                    staged_portfolio = deepcopy(portfolio)
-                    adjusted = staged_portfolio.apply_share_ratio_adjustment(
-                        code, float(event.split_ratio), day
-                    )
-                    staged_ledger = None
-                    if sleeve_ledger is not None:
-                        staged_ledger = deepcopy(sleeve_ledger)
-                        if code in staged_portfolio.positions:
-                            pos = staged_portfolio.positions[code]
+                    def _apply_split_to_ledger(ledger, outcome, staged):
+                        if code in staged.positions:
+                            pos = staged.positions[code]
                             economic_quantity = pos.quantity + pos.pending_bonus_quantity
-                            staged_ledger.reconcile_position(
+                            ledger.reconcile_position(
                                 code, economic_quantity,
                                 pos.average_cost * economic_quantity, day,
                                 "split", sellable_quantity=pos.sellable_quantity,
                             )
                         else:
-                            staged_ledger.reconcile_position(code, 0, 0.0, day, "split")
-                    # Physical and virtual books are committed as one logical unit.
-                    portfolio.__dict__.clear()
-                    portfolio.__dict__.update(staged_portfolio.__dict__)
-                    if staged_ledger is not None:
-                        sleeve_ledger.__dict__.clear()
-                        sleeve_ledger.__dict__.update(staged_ledger.__dict__)
+                            ledger.reconcile_position(code, 0, 0.0, day, "split")
+
+                    adjusted = _publish_staged_account_state(
+                        portfolio, sleeve_ledger,
+                        lambda staged: staged.apply_share_ratio_adjustment(
+                            code, float(event.split_ratio), day
+                        ),
+                        _apply_split_to_ledger,
+                    )
                     if adjusted["old_quantity"] > 0 and adjusted["new_quantity"] > 0:
                         risk_manager.adjust_price_scale(
                             code, 1.0 / float(event.split_ratio)
