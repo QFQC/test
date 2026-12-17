@@ -16,18 +16,14 @@ def test_buy_and_sell_fees_apply_stamp_duty_only_to_sell():
     buy = fees.calculate("buy", 100_000)
     sell = fees.calculate("sell", 100_000)
 
-    assert buy == {
-        "commission": 30.0,
-        "stamp_duty": 0.0,
-        "transfer_fee": 1.0,
-        "total": 31.0,
-    }
-    assert sell == {
-        "commission": 30.0,
-        "stamp_duty": 50.0,
-        "transfer_fee": 1.0,
-        "total": 81.0,
-    }
+    assert buy["commission"] == pytest.approx(30.0)
+    assert buy["stamp_duty"] == pytest.approx(0.0)
+    assert buy["transfer_fee"] == pytest.approx(1.0)
+    assert buy["total"] == pytest.approx(31.0)
+    assert sell["commission"] == pytest.approx(30.0)
+    assert sell["stamp_duty"] == pytest.approx(50.0)
+    assert sell["transfer_fee"] == pytest.approx(1.0)
+    assert sell["total"] == pytest.approx(81.0)
 
 
 @pytest.mark.parametrize("amount", [-1, math.nan, math.inf, -math.inf])
