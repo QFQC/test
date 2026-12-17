@@ -418,7 +418,7 @@ class BaostockProvider:
                     "source",
                     "adjust_type",
                     "tradestatus",
-                    "pctChg",
+                    "pct_chg",
                 ]
             )
 
@@ -483,6 +483,7 @@ class BaostockProvider:
 
         # 统一输出字段
         df["code"] = code.replace(".", "")
+        df["pct_chg"] = df["pctChg"]
         df["source"] = self.SOURCE
         df["adjust_type"] = adjust_type
 
@@ -501,7 +502,7 @@ class BaostockProvider:
                 "source",
                 "adjust_type",
                 "tradestatus",
-                "pctChg",
+                "pct_chg",
             ]
         ].copy()
 
