@@ -1,0 +1,313 @@
+"""Read-only HTTP API and lightweight operations dashboard for Stock1.
+
+The API intentionally exposes no mutating or live-trading endpoints. All data
+routes require STOCK1_API_KEY; liveness/readiness probes remain unauthenticated.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from sqlalchemy import text
+
+from ashare.database import (
+    CollectTask,
+    DailyBar,
+    SessionLocal,
+    Stock,
+    engine,
+)
+from ashare.data.market_query_service import get_daily_bars
+
+
+app = FastAPI(
+    title="Stock1 A股量化研究系统 API",
+    version="1.0.0",
+    description="Read-only research, market-data and operations API.",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+)
+
+
+def require_api_key(
+    supplied_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> None:
+    configured_key = os.getenv("STOCK1_API_KEY", "").strip()
+    if not configured_key:
+        raise HTTPException(
+            status_code=503,
+            detail="API is disabled: configure STOCK1_API_KEY before use.",
+        )
+    if not supplied_key or not hmac.compare_digest(supplied_key, configured_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+@app.get("/health/live", tags=["health"])
+def liveness():
+    return {"status": "ok"}
+
+
+@app.get("/health/ready", tags=["health"])
+def readiness():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"database_unavailable: {type(exc).__name__}",
+        ) from exc
+    return {"status": "ready", "database": "ok"}
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def dashboard():
+    return HTMLResponse(DASHBOARD_HTML)
+
+
+@app.get("/api/v1/stocks", dependencies=[Depends(require_api_key)])
+def list_stocks(
+    q: str | None = Query(default=None, max_length=80),
+    market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
+    listing_status: str | None = Query(default=None, pattern="^(listed|delisted|unknown)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+):
+    session = SessionLocal()
+    try:
+        query = session.query(Stock)
+        if q:
+            pattern = f"%{q.strip()}%"
+            query = query.filter((Stock.code.like(pattern)) | (Stock.name.like(pattern)))
+        if market:
+            query = query.filter(Stock.market == market)
+        if listing_status:
+            query = query.filter(Stock.listing_status == listing_status)
+        total = query.count()
+        rows = (
+            query.order_by(Stock.code.asc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .all()
+        )
+        return {
+            "items": [
+                {
+                    "code": row.code,
+                    "name": row.name,
+                    "market": row.market,
+                    "industry": row.industry,
+                    "board": row.board,
+                    "listing_date": row.listing_date,
+                    "delisting_date": row.delisting_date,
+                    "listing_status": row.listing_status,
+                    "source": row.source,
+                }
+                for row in rows
+            ],
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_api_key)])
+def daily_bars(
+    code: str = Query(min_length=8, max_length=8),
+    start_date: date = Query(),
+    end_date: date = Query(),
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+):
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must not exceed end_date")
+    if (end_date - start_date).days > 370:
+        raise HTTPException(status_code=422, detail="Date range is limited to 370 days per request.")
+    try:
+        rows = get_daily_bars(
+            code,
+            start_date=start_date,
+            end_date=end_date,
+            source=source,
+            adjust_type=adjust_type,
+            as_dataframe=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"code": code, "count": len(rows), "items": rows}
+
+
+@app.get("/api/v1/collect/tasks", dependencies=[Depends(require_api_key)])
+def list_collect_tasks(
+    status: str | None = Query(default=None, max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    session = SessionLocal()
+    try:
+        query = session.query(CollectTask)
+        if status:
+            query = query.filter(CollectTask.status == status)
+        rows = (
+            query.order_by(CollectTask.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return {
+            "items": [
+                {
+                    "id": row.id,
+                    "task_type": row.task_type,
+                    "source": row.source,
+                    "status": row.status,
+                    "total_count": row.total_count,
+                    "success_count": row.success_count,
+                    "failed_count": row.failed_count,
+                    "last_code": row.last_code,
+                    "started_at": row.started_at,
+                    "finished_at": row.finished_at,
+                    "error_message": row.error_message,
+                }
+                for row in rows
+            ]
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
+def list_strategies():
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_service import list_strategies as service_list
+
+    return {"items": service_list()}
+
+
+@app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
+def list_factors():
+    from ashare.analysis.factor_registry import factor_registry
+    import ashare.analysis.fundamental_factors  # noqa: F401
+    import ashare.analysis.technical_factors  # noqa: F401
+
+    definitions = factor_registry.definitions()
+    items = []
+    seen = set()
+    for name, factor in sorted(definitions.items()):
+        canonical = factor.definition.name
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        items.append({
+            "name": canonical,
+            "category": factor.definition.category,
+            "direction": factor.definition.direction,
+            "description": factor.definition.description,
+            "requires": list(factor.definition.requires),
+        })
+    return {"items": items}
+
+
+@app.get("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
+def list_backtest_runs(
+    status: str | None = Query(default=None, max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        return {"items": [], "configured": False}
+    root = Path(configured_dir).expanduser()
+    runs_dir = root / "runs"
+    if not runs_dir.is_dir():
+        return {"items": [], "configured": True}
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root.resolve()
+    registry.runs_dir = runs_dir
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    rows = registry.list_runs(status=status)
+    return {"items": rows[:limit], "configured": True}
+
+
+DASHBOARD_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock1 · A股量化研究控制台</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#192230;--line:#2b394b;--muted:#9aabc0;--text:#edf3fa;--accent:#63b3ed}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1100px;margin:36px auto;padding:0 20px}h1{font-size:25px;margin:0 0 6px}.muted{color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin:16px 0}
+input,button{font:inherit;border-radius:8px;border:1px solid var(--line);padding:10px 12px;background:#101923;color:var(--text)}
+input{min-width:260px;max-width:100%}button{background:#1e4f75;border-color:#2b6b9b;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.metric{font-size:26px;font-weight:650}.label{color:var(--muted);font-size:13px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid var(--line)}th{color:var(--muted)}
+.scroll{overflow:auto}.error{color:#ff9b9b}code{color:#a9d7ff}
+</style>
+</head>
+<body><main>
+<h1>Stock1 · A股量化研究控制台</h1>
+<div class="muted">只读监控界面 · 不提供券商连接或实盘交易</div>
+<section class="panel">
+<label for="key">API Key（仅保存在当前页面内存中）</label><br>
+<input id="key" type="password" autocomplete="off" placeholder="输入 STOCK1_API_KEY">
+<button id="connect">连接并刷新</button>
+<span id="message" class="muted"></span>
+</section>
+<section class="grid">
+<div class="panel"><div class="label">服务存活</div><div class="metric" id="live">检查中</div></div>
+<div class="panel"><div class="label">数据库就绪</div><div class="metric" id="ready">检查中</div></div>
+<div class="panel"><div class="label">股票主数据（当前页）</div><div class="metric" id="stocks">—</div></div>
+<div class="panel"><div class="label">采集任务（最近）</div><div class="metric" id="tasks">—</div></div>
+</section>
+<section class="panel"><h2>股票主数据</h2><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>策略与因子目录</h2><div id="catalog" class="muted">连接 API 后加载</div></section>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+async function request(path){const key=el("key").value;const r=await fetch(path,{headers:{"X-API-Key":key}});if(!r.ok)throw new Error((await r.text()).slice(0,240));return r.json()}
+function cell(row,value){const td=document.createElement("td");td.textContent=value??"";row.appendChild(td)}
+async function refresh(){
+ el("message").textContent="正在连接…";el("message").className="muted";
+ try{
+  const [stocks,tasks,strategies,factors]=await Promise.all([
+   request("/api/v1/stocks?page=1&page_size=20"),
+   request("/api/v1/collect/tasks?limit=20"),
+   request("/api/v1/strategies"),request("/api/v1/factors")]);
+  el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
+  const sr=el("stockRows");sr.replaceChildren();
+  for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
+  const tr=el("taskRows");tr.replaceChildren();
+  for(const item of tasks.items){const row=document.createElement("tr");[item.id,item.task_type,item.source,item.status,item.success_count,item.failed_count,item.error_message].forEach(v=>cell(row,v));tr.appendChild(row)}
+  el("catalog").textContent="已登记策略 "+strategies.items.length+" 个；因子 "+factors.items.length+" 个。";
+  el("message").textContent="数据已刷新";el("message").className="muted";
+ }catch(e){el("message").textContent=e.message;el("message").className="error"}
+}
+async function health(){
+ try{await fetch("/health/live").then(r=>{if(!r.ok)throw Error();});el("live").textContent="正常"}catch{el("live").textContent="异常"}
+ try{await fetch("/health/ready").then(r=>{if(!r.ok)throw Error();});el("ready").textContent="正常"}catch{el("ready").textContent="不可用"}
+}
+el("connect").addEventListener("click",refresh);health();
+</script></body></html>"""
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "ashare.web:app",
+        host=os.getenv("STOCK1_API_HOST", "127.0.0.1"),
+        port=int(os.getenv("STOCK1_API_PORT", "8000")),
+        reload=False,
+    )
