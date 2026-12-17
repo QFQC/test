@@ -1,5 +1,6 @@
 """Close-based portfolio risk exits. Signals are scheduled for next session."""
 from dataclasses import dataclass
+from math import isfinite
 
 
 @dataclass
@@ -12,8 +13,17 @@ class RiskPolicy:
     def __post_init__(self):
         for name in ("stop_loss_pct", "take_profit_pct", "trailing_stop_pct"):
             value = getattr(self, name)
-            if value is not None and not 0 < value < 1:
-                raise ValueError(f"{name} 必须在 (0, 1) 范围内")
+            if value is None:
+                continue
+            if isinstance(value, bool):
+                raise ValueError(f"{name} 必须是 (0, 1) 内的有限数值")
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{name} 必须是 (0, 1) 内的有限数值") from exc
+            if not isfinite(number) or not 0 < number < 1:
+                raise ValueError(f"{name} 必须是 (0, 1) 内的有限数值")
+            setattr(self, name, number)
         if self.max_holding_days is not None and (
             not isinstance(self.max_holding_days, int)
             or isinstance(self.max_holding_days, bool)
@@ -51,12 +61,23 @@ class RiskManager:
         holding_sessions = holding_sessions or {}
         for code, pos in positions.items():
             price = close_prices.get(code)
-            if price is None or price <= 0 or pos.average_cost <= 0:
+            if price is None:
                 continue
+            try:
+                price = float(price)
+                average_cost = float(pos.average_cost)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{code} 风控收盘价/持仓成本必须是有限正数") from exc
+            if (not isfinite(price) or not isfinite(average_cost)
+                    or price <= 0 or average_cost <= 0):
+                raise ValueError(f"{code} 风控收盘价/持仓成本必须是有限正数")
+            held = holding_sessions.get(code, 0)
+            if (isinstance(held, bool) or not isinstance(held, int) or held < 0):
+                raise ValueError(f"{code} 持有交易日数必须是非负整数")
 
-            high = max(self.high_watermarks.get(code, pos.average_cost), price)
+            high = max(self.high_watermarks.get(code, average_cost), price)
             self.high_watermarks[code] = high
-            ret = price / pos.average_cost - 1
+            ret = price / average_cost - 1
             reason = None
 
             if self.policy.stop_loss_pct is not None and ret <= -self.policy.stop_loss_pct:
