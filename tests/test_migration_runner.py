@@ -171,3 +171,25 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         connection.close()
+
+
+def test_migration_lock_rejects_concurrent_runner(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+
+    with migrate._migration_lock(database):
+        with pytest.raises(RuntimeError, match="正在由其他进程执行"):
+            with migrate._migration_lock(database):
+                pass
+
+
+def test_migration_lock_releases_after_exception(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+
+    with pytest.raises(RuntimeError, match="sentinel"):
+        with migrate._migration_lock(database):
+            raise RuntimeError("sentinel")
+
+    with migrate._migration_lock(database):
+        pass

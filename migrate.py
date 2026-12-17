@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,7 +298,61 @@ def _bootstrap_record_exists(database: Path) -> bool:
         connection.close()
 
 
+@contextmanager
+def _migration_lock(database: Path):
+    """Serialize migration runners across processes using an OS file lock."""
+    lock_path = database.with_name(database.name + ".migration.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    stream = lock_path.open("a+b")
+    try:
+        if __import__("os").name == "nt":
+            import msvcrt
+
+            stream.seek(0, 2)
+            if stream.tell() == 0:
+                stream.write(b"0")
+                stream.flush()
+            stream.seek(0)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"数据库迁移正在由其他进程执行：{lock_path}"
+                ) from exc
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"数据库迁移正在由其他进程执行：{lock_path}"
+                ) from exc
+        yield
+    finally:
+        try:
+            if not stream.closed:
+                if __import__("os").name == "nt":
+                    import msvcrt
+
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        finally:
+            stream.close()
+
+
 def apply_migrations(database: Path) -> list[str]:
+    if not database.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
+    with _migration_lock(database):
+        return _apply_migrations_locked(database)
+
+
+def _apply_migrations_locked(database: Path) -> list[str]:
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     bootstrap_backup = None
