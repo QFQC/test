@@ -403,3 +403,54 @@ def test_only_explicit_health_and_dashboard_routes_are_public():
     }
 
     assert public_routes == {"/health/live", "/health/ready", "/"}
+
+
+
+def test_request_id_is_validated_and_returned(monkeypatch):
+    monkeypatch.delenv("STOCK1_API_KEY", raising=False)
+    client = TestClient(web.app)
+
+    accepted = client.get(
+        "/health/live",
+        headers={"X-Request-ID": "ops-check_20261218.1"},
+    )
+    rejected = client.get(
+        "/health/live",
+        headers={"X-Request-ID": "bad request\r\ninjected: true"},
+    )
+
+    assert accepted.status_code == 200
+    assert accepted.headers["x-request-id"] == "ops-check_20261218.1"
+    assert rejected.status_code == 200
+    assert rejected.headers["x-request-id"] != "bad request"
+
+
+def test_api_rejects_invalid_or_oversized_content_length_before_body_read(
+    monkeypatch,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+
+    invalid = client.post(
+        "/api/v1/analysis/factors/calculate",
+        headers={
+            "X-API-Key": API_KEY,
+            "Content-Type": "application/json",
+            "Content-Length": "not-a-number",
+        },
+        content=b"{}",
+    )
+    oversized = client.post(
+        "/api/v1/analysis/factors/calculate",
+        headers={
+            "X-API-Key": API_KEY,
+            "Content-Type": "application/json",
+            "Content-Length": str(web.MAX_API_CONTENT_LENGTH + 1),
+        },
+        content=b"{}",
+    )
+
+    assert invalid.status_code == 400
+    assert oversized.status_code == 413
+    assert "x-request-id" in invalid.headers
+    assert "x-request-id" in oversized.headers
