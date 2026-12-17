@@ -990,13 +990,21 @@ class StrategySleeveLedger:
             name: max(0.0, raw[name] - int(raw[name])) for name in names
         }
         raw_fraction_sum = sum(raw_fraction_parts.values())
-        fraction_weights = {
-            name: (
-                raw_fraction_parts[name] / raw_fraction_sum
-                if raw_fraction_sum > 1e-10 else 0.0
-            )
-            for name in names
-        }
+        if raw_fraction_sum > 1e-10:
+            fraction_weights = {
+                name: raw_fraction_parts[name] / raw_fraction_sum
+                for name in names
+            }
+        elif fractional > 1e-10:
+            # A corporate-action source may report a target total that differs
+            # from the sum of individually floored sleeve entitlements. Attribute
+            # that aggregate cash-in-lieu by pre-exchange ownership, not to nobody.
+            fraction_weights = {
+                name: source_book[name].quantity / old_total_qty
+                for name in names
+            }
+        else:
+            fraction_weights = {name: 0.0 for name in names}
         positive_fraction_names = [name for name in names if fraction_weights[name] > 0]
         for name in names:
             pos = source_book[name]
