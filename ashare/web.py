@@ -34,6 +34,7 @@ from ashare.database import (
     SessionLocal,
     Stock,
     engine,
+    assert_schema_migrated,
 )
 from ashare.data.market_query_service import get_daily_bars, get_daily_bar_coverage
 from ashare.observability import configure_logging, request_id_context
@@ -83,6 +84,7 @@ HTTP_REQUEST_DURATION = Histogram(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    assert_schema_migrated(engine)
     configured_key = os.getenv("STOCK1_API_KEY", "").strip()
     if len(configured_key.encode("utf-8")) < 32:
         raise RuntimeError(
@@ -301,6 +303,7 @@ def liveness():
 @app.get("/health/ready", tags=["health"])
 def readiness():
     try:
+        migration_state = assert_schema_migrated(engine)
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
             foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one()
@@ -317,6 +320,7 @@ def readiness():
         "database": "ok",
         "sqlite_foreign_keys": True,
         "busy_timeout_ms": int(busy_timeout),
+        "migration_count": migration_state["migration_count"],
     }
 
 

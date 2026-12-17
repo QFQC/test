@@ -16,7 +16,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from ashare.config import PROJECT_ROOT, get_config_value
-from ashare.database import now_shanghai_naive
+from ashare.database import assert_schema_migrated, now_shanghai_naive
 from ashare.observability import configure_logging
 
 
@@ -46,6 +46,7 @@ def _database_path() -> Path:
 
 def run_market_refresh_job() -> dict:
     """Create and execute one incremental full-market refresh parent task."""
+    assert_schema_migrated()
     from ashare.data.market_refresh_service import (
         create_market_refresh,
         run_market_refresh,
@@ -141,6 +142,7 @@ def recover_stale_market_refreshes() -> dict:
 
 def run_database_backup_job() -> dict:
     """Create and verify a local online backup, then prune expired local copies."""
+    assert_schema_migrated()
     from database_admin import backup_database, verify_database
 
     database = _database_path()
@@ -347,6 +349,7 @@ def main(argv=None) -> int:
         logger.warning("scheduler_disabled", extra={"hint": "Set STOCK1_SCHEDULER_ENABLED=true to enable scheduled jobs."})
         return 0
 
+    assert_schema_migrated()
     lock_stream = _acquire_scheduler_lock()
     try:
         recover_stale_market_refreshes()

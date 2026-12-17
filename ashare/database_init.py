@@ -1,0 +1,33 @@
+"""Explicitly initialize the configured SQLite ORM schema.
+
+This command creates the database file and current ORM tables. It does not
+apply versioned migrations; run migrate.py apply afterwards.
+"""
+from __future__ import annotations
+
+import argparse
+
+from ashare.database import engine as default_engine, init_database
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Initialize Stock1 SQLite schema")
+    parser.add_argument(
+        "--database",
+        help="Optional database path; relative paths are resolved from the project root.",
+    )
+    args = parser.parse_args(argv)
+
+    initialized_engine = init_database(args.database)
+    try:
+        with initialized_engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+        print("SQLite ORM schema initialized.")
+    finally:
+        initialized_engine.dispose()
+        default_engine.dispose()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,5 +1,6 @@
 
 from datetime import date, datetime
+import os
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Index,
     ForeignKey,
     func,
+    inspect,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -542,9 +544,54 @@ def init_database(database_path: str | Path | None = None):
     return db_engine
 
 
-# Backwards-compatible default application database.
-engine = init_database()
+def _database_auto_init_enabled() -> bool:
+    value = os.getenv("STOCK1_DATABASE_AUTO_INIT", "true").strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
+
+# Backwards-compatible default application database. Production containers set
+# STOCK1_DATABASE_AUTO_INIT=false and initialize/migrate the database explicitly.
+if _database_auto_init_enabled():
+    engine = init_database()
+else:
+    _default_database_path = get_config_value(
+        "database", "path", default="data/ashare.db"
+    )
+    engine = create_database_engine(
+        _default_database_path,
+        timeout=30,
+        create_parent=True,
+    )
+
 SessionLocal = create_session_factory(engine)
+
+
+def assert_schema_migrated(db_engine=None) -> dict:
+    """Fail closed unless the versioned migration registry and bootstrap recovery point exist."""
+    target_engine = db_engine or engine
+    with target_engine.connect() as connection:
+        table_names = set(inspect(connection).get_table_names())
+        required_tables = {"schema_migrations", "schema_migration_bootstrap"}
+        missing = sorted(required_tables - table_names)
+        if missing:
+            raise RuntimeError(
+                "Database migrations have not been initialized; missing tables: "
+                + ", ".join(missing)
+            )
+        migration_count = connection.exec_driver_sql(
+            "SELECT COUNT(*) FROM schema_migrations"
+        ).scalar_one()
+        bootstrap_path = connection.exec_driver_sql(
+            "SELECT backup_path FROM schema_migration_bootstrap WHERE id=1"
+        ).scalar_one_or_none()
+        if int(migration_count or 0) < 1 or not bootstrap_path:
+            raise RuntimeError(
+                "Database migration registry is incomplete or lacks its bootstrap recovery point."
+            )
+    return {
+        "migration_count": int(migration_count),
+        "bootstrap_backup_path": str(bootstrap_path),
+    }
 
 
 def get_session():

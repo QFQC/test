@@ -5,25 +5,20 @@
 1. Install Docker Engine/Desktop with the Compose plugin.
 2. Copy `.env.example` to `.env`; set `STOCK1_API_KEY` to a unique random secret (at least 32 random bytes). Restrict access to the file.
 3. Review `config/config.yaml`; the configured SQLite path must remain under the persistent `/app/data` volume (default: `data/ashare.db`).
-4. Build and start once so the configured SQLite database is initialized:
+4. Initialize the database and apply the versioned migrations before starting the API. Production containers disable import-time schema creation:
 
    ```powershell
-   docker compose up -d --build
-   docker compose ps
-   docker compose logs --tail 100 stock1
-   ```
-
-5. Stop the API container and register/apply the versioned schema migrations before enabling scheduled collection:
-
-   ```powershell
-   docker compose stop stock1
+   docker compose build
+   docker compose run --rm --no-deps stock1 python -m ashare.database_init
    docker compose run --rm --no-deps stock1 python migrate.py status --database data/ashare.db
    docker compose run --rm --no-deps stock1 python migrate.py apply --database data/ashare.db
    docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
    docker compose up -d
+   docker compose ps
+   docker compose logs --tail 100 stock1
    ```
 
-6. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
+5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
 7. Optional: enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup it attempts to resume stale interrupted market-refresh parent tasks using their existing task IDs and lease records.
 
 The published port is bound to loopback only. A sample Nginx TLS reverse-proxy configuration is provided at `deploy/nginx/stock1.conf`; replace the example hostname and certificate paths before use. Add network access controls and do not expose the service directly to the public internet.
