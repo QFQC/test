@@ -1,5 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import date
 from math import isfinite
+from pathlib import Path
+
+import pandas as pd
+
+from .models import BacktestError
 
 
 @dataclass(frozen=True)
@@ -36,3 +42,76 @@ class FeeSchedule:
             "transfer_fee": transfer,
             "total": commission + stamp + transfer,
         }
+
+
+
+def load_historical_fee_schedules(path, start_date: date, end_date: date):
+    """Load effective-dated fee schedules; configured gaps are not inferred."""
+    if not path:
+        return None
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise BacktestError(f"找不到历史费率文件：{source}")
+    try:
+        frame = pd.read_csv(source)
+    except Exception as exc:
+        raise BacktestError(f"读取历史费率 CSV 失败：{exc}") from exc
+    required = {
+        "effective_from", "effective_to", "commission_rate",
+        "min_commission", "stamp_duty_rate", "transfer_fee_rate",
+    }
+    missing = required - set(frame.columns)
+    if missing:
+        raise BacktestError(f"历史费率文件缺少字段：{sorted(missing)}")
+    for column in ("effective_from", "effective_to"):
+        frame[column] = pd.to_datetime(frame[column], errors="coerce")
+        if frame[column].isna().any():
+            raise BacktestError(f"历史费率 {column} 存在无效日期")
+    if (frame.effective_from > frame.effective_to).any():
+        raise BacktestError("历史费率 effective_from 不能晚于 effective_to")
+    for column in (
+        "commission_rate", "min_commission",
+        "stamp_duty_rate", "transfer_fee_rate",
+    ):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        if frame[column].isna().any() or not frame[column].map(
+            lambda value: isfinite(float(value)) and float(value) >= 0
+        ).all():
+            raise BacktestError(f"历史费率 {column} 必须是有限非负数")
+    frame = frame[
+        (frame.effective_to.dt.date >= start_date)
+        & (frame.effective_from.dt.date <= end_date)
+    ].copy()
+    frame = frame.sort_values(["effective_from", "effective_to"]).reset_index(drop=True)
+    previous_end = None
+    for row in frame.itertuples(index=False):
+        begin, finish = row.effective_from.date(), row.effective_to.date()
+        if previous_end is not None and begin <= previous_end:
+            raise BacktestError("历史费率有效期存在重叠")
+        previous_end = finish
+    return frame
+
+
+def resolve_historical_fee_schedule(trade_date: date, frame) -> FeeSchedule:
+    """Resolve exactly one fee schedule for an execution date."""
+    if frame is None:
+        raise BacktestError("未配置历史费率数据")
+    rows = frame[
+        (frame.effective_from.dt.date <= trade_date)
+        & (frame.effective_to.dt.date >= trade_date)
+    ]
+    if len(rows) != 1:
+        raise BacktestError(
+            f"历史费率文件未唯一覆盖成交日期 {trade_date}；拒绝使用固定费率替代"
+        )
+    row = rows.iloc[0]
+    return FeeSchedule(
+        commission_rate=float(row.commission_rate),
+        min_commission=float(row.min_commission),
+        stamp_duty_rate=float(row.stamp_duty_rate),
+        transfer_fee_rate=float(row.transfer_fee_rate),
+    )
+
+
+def fee_schedule_to_dict(schedule: FeeSchedule) -> dict:
+    return asdict(schedule)
