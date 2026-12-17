@@ -59,6 +59,7 @@
 
 8. **Deployment acceptance**
    - Build the production image and validate Compose startup ordering.
+   - Parse the Nginx TLS reverse-proxy configuration using a temporary CI certificate; separately verify real host certificates and TLS reachability during deployment.
    - Verify API and scheduler containers run as non-root with bounded writable storage.
    - Verify health checks, log rotation, Nginx TLS/rate limits, external backup mounts, and restart behavior.
    - Execute a production-like smoke test and document unresolved risks.
