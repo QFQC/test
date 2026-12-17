@@ -52,6 +52,9 @@ class AShareDataProvider:
         with BaostockProvider() as provider:
             frame = provider.query_stock_basic()
 
+        if frame is None or frame.empty:
+            raise ValueError("Baostock 股票基础信息为空")
+
         required = {"code", "code_name", "type"}
         missing = required - set(frame.columns)
         if missing:
