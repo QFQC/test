@@ -145,7 +145,12 @@ def recover_stale_market_refreshes() -> dict:
 def run_database_backup_job() -> dict:
     """Create and verify a local online backup, then prune expired local copies."""
     assert_schema_migrated()
-    from database_admin import backup_database, verify_database
+    from database_admin import (
+        _fsync_directory,
+        _restrict_file_permissions,
+        backup_database,
+        verify_database,
+    )
 
     database = _database_path()
     backup_dir = Path(
@@ -175,6 +180,7 @@ def run_database_backup_job() -> dict:
             temporary_export.unlink(missing_ok=True)
             temporary_manifest.unlink(missing_ok=True)
             shutil.copy2(backup, temporary_export)
+            _restrict_file_permissions(temporary_export)
             with temporary_export.open("rb+") as stream:
                 os.fsync(stream.fileno())
             verify_database(temporary_export)
@@ -188,12 +194,14 @@ def run_database_backup_job() -> dict:
                 stream.write(f"{exported_sha256}  {exported_backup.name}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
+            _restrict_file_permissions(temporary_manifest)
             # Publish the manifest first: a crash can leave an orphan manifest,
             # but never a seemingly complete export without its checksum.
             temporary_manifest.replace(manifest)
             manifest_published = True
             temporary_export.replace(exported_backup)
             export_published = True
+            _fsync_directory(export_dir)
         except Exception:
             temporary_export.unlink(missing_ok=True)
             temporary_manifest.unlink(missing_ok=True)
