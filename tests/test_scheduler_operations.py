@@ -319,3 +319,20 @@ def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
     assert installed_handlers[-1] == (
         scheduler.signal.SIGTERM, "previous-handler"
     )
+
+
+
+def test_scheduler_lock_file_is_owner_only_on_posix(monkeypatch, tmp_path):
+    import stat
+
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits are not enforced on Windows")
+
+    lock_path = tmp_path / "private" / "scheduler.lock"
+    monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
+
+    stream = scheduler._acquire_scheduler_lock()
+    try:
+        assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+    finally:
+        scheduler._release_scheduler_lock(stream)
