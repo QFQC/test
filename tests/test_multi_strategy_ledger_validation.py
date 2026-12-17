@@ -356,3 +356,46 @@ def test_dividend_settlement_failure_preserves_receivable(monkeypatch):
     with pytest.raises(RuntimeError, match="injected"):
         ledger.settle_cash_receivable("dividend-1", date(2025, 1, 5))
     assert ledger.export_state() == before
+
+
+
+def test_cash_income_failure_rolls_back_cash_and_realized_records(monkeypatch):
+    ledger = _ledger()
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged.cash_by_strategy["alpha"] = 999999.0
+        staged.realized.append({"event_type": "corrupt"})
+        raise RuntimeError("injected cash income failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_register_cash_income_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.register_cash_income(
+            "sh600000", 100, {"alpha": 10}, date(2025, 1, 3)
+        )
+    assert ledger.export_state() == before
+
+
+def test_position_reconciliation_failure_rolls_back_all_sleeves(monkeypatch):
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged._positions["sh600000"]["alpha"].quantity = 1
+        raise RuntimeError("injected reconciliation failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_reconcile_position_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.reconcile_position(
+            "sh600000", 100, 1000, date(2025, 1, 3)
+        )
+    assert ledger.export_state() == before
