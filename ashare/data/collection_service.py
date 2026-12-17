@@ -326,7 +326,7 @@ def _claim_resume_task(task_id, worker_id=None):
     原子认领可恢复任务。
 
     允许认领：
-    1. interrupted 状态的任务；
+    1. interrupted / failed / partial 状态的任务；
     2. running / resuming 状态且心跳超时的任务。
 
     认领成功后递增 lease_version，使旧 Worker 的租约失效。
@@ -349,7 +349,9 @@ def _claim_resume_task(task_id, worker_id=None):
                 .where(
                     CollectTask.id == task_id,
                     or_(
-                        CollectTask.status == "interrupted",
+                        CollectTask.status.in_(
+                            ("interrupted", "failed", "partial")
+                        ),
                         and_(
                             CollectTask.status.in_(
                                 ("running", "resuming")
