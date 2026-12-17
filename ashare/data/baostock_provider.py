@@ -295,7 +295,10 @@ class BaostockProvider:
                 self._close_connection()
                 self.logged_in = False
                 time.sleep(min(base_delay * (2 ** (attempt - 1)), 30.0))
-                self.login()
+                try:
+                    self.login()
+                except Exception as reconnect_error:
+                    last_error = reconnect_error
         raise RuntimeError(f"Baostock {query_name} 请求失败") from last_error
 
     def _query_dataframe(self, result, query_name):
