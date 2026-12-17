@@ -174,3 +174,18 @@ def test_backup_export_copy_failure_leaves_no_partial_final_file(
     assert not (export_dir / backup.name).exists()
     assert not (export_dir / (backup.name + ".tmp")).exists()
     assert not (export_dir / (backup.name + ".sha256")).exists()
+
+
+
+def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
+    monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", "45")
+    built = scheduler.build_scheduler()
+    try:
+        job = built.get_job("recover_stale_market_refreshes")
+        assert job is not None
+        assert job.trigger.interval.total_seconds() == 45
+        assert job.max_instances == 1
+        assert job.coalesce is True
+        assert job.misfire_grace_time == 45
+    finally:
+        built.shutdown(wait=False)
