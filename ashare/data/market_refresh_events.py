@@ -129,7 +129,7 @@ def rebuild_state(events):
 
     known_stages = {
         "stock_basic", "trade_calendar", "daily_bars",
-        "data_quality", "market_integrity", "finalize",
+        "valuation_snapshot", "data_quality", "market_integrity", "finalize",
     }
     known_events = {
         "created", "stage_started", "stage_finished", "stage_failed",
