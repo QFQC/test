@@ -11,7 +11,7 @@ database:
   path: "data/ashare.db"
 
 data:
-  provider: "akshare"
+  provider: "baostock"
   adjustment: "qfq"
   start_date: "20200101"
 
