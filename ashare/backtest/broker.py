@@ -1,7 +1,9 @@
 from numbers import Integral
 from math import isfinite
 
-from .commission import FeeSchedule
+from .commission import (
+    FeeSchedule, fee_schedule_to_dict, resolve_historical_fee_schedule,
+)
 from .models import Fill, Order
 
 
@@ -12,10 +14,11 @@ class SimulatedBroker:
     participation rate; this is a liquidity approximation, not order-book replay.
     """
 
-    def __init__(self, config, portfolio, stock_metadata):
+    def __init__(self, config, portfolio, stock_metadata, historical_fee_schedules=None):
         self.config = config
         self.portfolio = portfolio
         self.stock_metadata = stock_metadata
+        self.historical_fee_schedules = historical_fee_schedules
         self.fees = FeeSchedule(
             config.commission_rate, config.min_commission,
             config.stamp_duty_rate, config.transfer_fee_rate,
@@ -89,6 +92,16 @@ class SimulatedBroker:
             if (not code or isinstance(attempts, bool) or not isinstance(attempts, int)
                     or attempts < 0):
                 raise ValueError("Broker 快照订单代码/撮合次数无效")
+            raw_fee_schedule = row.get("fee_schedule")
+            if raw_fee_schedule is not None:
+                if not isinstance(raw_fee_schedule, dict):
+                    raise ValueError("Broker 快照订单历史费率格式无效")
+                try:
+                    restored_fee_schedule = fee_schedule_to_dict(FeeSchedule(**raw_fee_schedule))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Broker 快照订单历史费率字段无效") from exc
+            else:
+                restored_fee_schedule = None
             order = Order(
                 order_id=oid, code=code, side=row["side"],
                 signal_date=date.fromisoformat(row["signal_date"]),
@@ -100,6 +113,7 @@ class SimulatedBroker:
                 commission_paid=float(row.get("commission_paid", 0.0)),
                 stamp_duty_paid=float(row.get("stamp_duty_paid", 0.0)),
                 transfer_fee_paid=float(row.get("transfer_fee_paid", 0.0)),
+                fee_schedule=restored_fee_schedule,
             )
             for field in ("gross_filled_amount", "commission_paid", "stamp_duty_paid", "transfer_fee_paid"):
                 value = getattr(order, field)
@@ -271,6 +285,15 @@ class SimulatedBroker:
                 )
                 return None
 
+        if order.fee_schedule is not None:
+            fee_schedule = FeeSchedule(**order.fee_schedule)
+        elif self.historical_fee_schedules is not None:
+            fee_schedule = resolve_historical_fee_schedule(
+                trade_date, self.historical_fee_schedules
+            )
+        else:
+            fee_schedule = self.fees
+
         participation = float(self.config.max_participation_rate)
         volume_capacity = int(volume * participation)
         volume_capacity = volume_capacity // self.config.lot_size * self.config.lot_size
@@ -294,7 +317,7 @@ class SimulatedBroker:
             while low_lots < high_lots:
                 mid_lots = (low_lots + high_lots + 1) // 2
                 candidate_amount = price * mid_lots * self.config.lot_size
-                cumulative_fee = self.fees.calculate(
+                cumulative_fee = fee_schedule.calculate(
                     "buy", order.gross_filled_amount + candidate_amount
                 )
                 incremental_fee = (
@@ -326,7 +349,7 @@ class SimulatedBroker:
 
         amount = price * quantity
         cumulative_amount = order.gross_filled_amount + amount
-        cumulative_fee = self.fees.calculate(order.side, cumulative_amount)
+        cumulative_fee = fee_schedule.calculate(order.side, cumulative_amount)
         fee = {
             "commission": cumulative_fee["commission"] - order.commission_paid,
             "stamp_duty": cumulative_fee["stamp_duty"] - order.stamp_duty_paid,
@@ -343,6 +366,8 @@ class SimulatedBroker:
             price, amount, fee["commission"], fee["stamp_duty"],
             fee["transfer_fee"], abs(price - open_price) * quantity, net,
         )
+        if order.fee_schedule is None:
+            order.fee_schedule = fee_schedule_to_dict(fee_schedule)
         if order.side == "buy":
             self.portfolio.apply_buy(fill)
         else:
