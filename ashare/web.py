@@ -491,7 +491,9 @@ def valuation_snapshot_coverage(
             query = query.filter(DailyBar.trade_date >= start_date)
         if end_date:
             query = query.filter(DailyBar.trade_date <= end_date)
-        total_days = query.count()
+        total_days = query.with_entities(
+            func.count(func.distinct(DailyBar.trade_date))
+        ).scalar() or 0
         rows = query.group_by(DailyBar.trade_date).order_by(
             DailyBar.trade_date.desc()
         ).limit(limit).all()
