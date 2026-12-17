@@ -1,6 +1,7 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 from sqlalchemy import inspect, select
 
 from ashare.data.storage import upsert_daily_bars
@@ -69,3 +70,70 @@ def test_daily_bar_upsert_respects_callers_transaction_rollback():
         assert session.query(DailyBar).count() == 0
     finally:
         session.close()
+
+def _legacy_schema_engine(tmp_path):
+    from sqlalchemy import create_engine, text
+
+    target = tmp_path / "legacy_schema.db"
+    test_engine = create_engine(f"sqlite:///{target.as_posix()}")
+    with test_engine.begin() as conn:
+        conn.execute(text("""
+            CREATE TABLE daily_bars (
+                id INTEGER PRIMARY KEY,
+                code TEXT NOT NULL,
+                trade_date DATE NOT NULL,
+                adjust_type TEXT NOT NULL,
+                source TEXT NOT NULL
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE data_quality (
+                id INTEGER PRIMARY KEY,
+                code TEXT,
+                trade_date DATE
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE collect_tasks (
+                id INTEGER PRIMARY KEY,
+                status TEXT
+            )
+        """))
+    return test_engine
+
+
+def test_legacy_database_upgrade_creates_daily_bar_unique_index(tmp_path):
+    from sqlalchemy import inspect
+    from upgrade_db import create_indexes
+
+    test_engine = _legacy_schema_engine(tmp_path)
+    try:
+        with test_engine.begin() as conn:
+            create_indexes(conn)
+        indexes = inspect(test_engine).get_indexes("daily_bars")
+        assert any(
+            item["name"] == "uq_daily_bars_identity" and item["unique"]
+            for item in indexes
+        )
+    finally:
+        test_engine.dispose()
+
+
+def test_legacy_database_upgrade_refuses_duplicate_daily_bar_identity(tmp_path):
+    from sqlalchemy import text
+    from upgrade_db import create_indexes
+
+    test_engine = _legacy_schema_engine(tmp_path)
+    try:
+        with test_engine.begin() as conn:
+            conn.execute(text("""
+                INSERT INTO daily_bars(code, trade_date, adjust_type, source)
+                VALUES
+                    ('sh600000', '2026-12-16', 'qfq', 'baostock'),
+                    ('sh600000', '2026-12-16', 'qfq', 'baostock')
+            """))
+        with pytest.raises(RuntimeError, match="重复行情"):
+            with test_engine.begin() as conn:
+                create_indexes(conn)
+    finally:
+        test_engine.dispose()
