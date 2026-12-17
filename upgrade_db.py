@@ -193,20 +193,32 @@ def create_indexes(conn):
             + str(duplicates)
         )
 
-    conn.execute(
-        text(
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS
-            uq_daily_bars_identity
-            ON daily_bars (
-                code,
-                trade_date,
-                adjust_type,
-                source
-            )
-            """
-        )
+    identity_columns = ("code", "trade_date", "adjust_type", "source")
+    inspector = inspect(conn)
+    has_identity_constraint = any(
+        tuple(item.get("column_names") or ()) == identity_columns
+        for item in inspector.get_unique_constraints("daily_bars")
     )
+    has_identity_index = any(
+        item.get("unique")
+        and tuple(item.get("column_names") or ()) == identity_columns
+        for item in inspector.get_indexes("daily_bars")
+    )
+    if not has_identity_constraint and not has_identity_index:
+        conn.execute(
+            text(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS
+                uq_daily_bars_identity
+                ON daily_bars (
+                    code,
+                    trade_date,
+                    adjust_type,
+                    source
+                )
+                """
+            )
+        )
 
     conn.execute(
         text(
