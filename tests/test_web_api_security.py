@@ -221,7 +221,7 @@ def test_system_status_reports_storage_without_exposing_database_path(
     assert result["database"]["available"] is True
     assert result["database"]["size_bytes"] > 0
     assert result["database"]["free_disk_bytes"] > 0
-    assert result["scheduler"]["enabled"] is True
+    assert result["scheduler"]["configured"] is True
     assert result["scheduler"]["backup_export_configured"] is True
     assert str(database) not in str(result)
 
