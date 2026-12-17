@@ -53,49 +53,96 @@ class Portfolio:
         self.realized_trades: list[dict] = []
         self.dividend_receivables: dict[str, dict] = {}
 
+    @staticmethod
+    def _validated_fill(fill: Fill) -> tuple[str, int, float, float, float, float]:
+        if not isinstance(fill, Fill):
+            raise ValueError("成交记录类型无效")
+        code = _require_action_code(fill.code, "成交证券代码")
+        quantity = _require_action_quantity(fill.quantity, "成交数量", allow_zero=False)
+        _require_action_date(fill.trade_date, "成交日期")
+        price = _require_action_number(fill.price, "成交价格", minimum=0, minimum_inclusive=False)
+        gross = _require_action_number(fill.gross_amount, "成交金额", minimum=0)
+        commission = _require_action_number(fill.commission, "佣金", minimum=0)
+        stamp = _require_action_number(fill.stamp_duty, "印花税", minimum=0)
+        transfer = _require_action_number(fill.transfer_fee, "过户费", minimum=0)
+        net_cash = _require_action_number(fill.net_cash_change, "成交现金变动")
+        expected_gross = price * quantity
+        if not isfinite(expected_gross) or abs(gross - expected_gross) > max(0.01, expected_gross * 1e-10):
+            raise ValueError("成交金额与价格/数量不一致")
+        return code, quantity, price, gross, commission, stamp + transfer
+
     def apply_buy(self, fill: Fill):
-        pos = self.positions.setdefault(fill.code, Position(code=fill.code))
-        was_flat = pos.quantity == 0
-        total_cost = fill.gross_amount + fill.commission + fill.transfer_fee
-        old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
-        new_economic_quantity = old_economic_quantity + fill.quantity
-        pos.average_cost = (
-            (pos.average_cost * old_economic_quantity + total_cost) / new_economic_quantity
-            if new_economic_quantity else 0.0
+        code, quantity, price, gross, commission, transfer = self._validated_fill(fill)
+        pos = self.positions.get(code)
+        old_quantity = pos.quantity if pos is not None else 0
+        pending_quantity = pos.pending_bonus_quantity if pos is not None else 0
+        old_cost = pos.average_cost if pos is not None else 0.0
+        old_economic_quantity = old_quantity + pending_quantity
+        new_quantity = old_quantity + quantity
+        new_economic_quantity = old_economic_quantity + quantity
+        total_cost = gross + commission + transfer
+        new_average_cost = (
+            (old_cost * old_economic_quantity + total_cost) / new_economic_quantity
         )
-        pos.quantity += fill.quantity
+        new_cash = self.cash + fill.net_cash_change
+        if not all(isfinite(value) for value in (
+            total_cost, new_average_cost, new_cash
+        )) or new_cash < -1e-7:
+            raise ValueError("买入成交后现金/持仓成本无效")
+        if pos is None:
+            pos = Position(code=code)
+            self.positions[code] = pos
+        was_flat = pos.quantity == 0
+        pos.average_cost = new_average_cost
+        pos.quantity = new_quantity
         if was_flat or pos.buy_date is None:
             pos.buy_date = fill.trade_date
-        pos.last_price = fill.price
+        pos.last_price = price
         pos.last_price_date = fill.trade_date
         pos.stale_sessions = 0
         pos.valuation_status = "fresh"
-        self.cash += fill.net_cash_change
+        self.cash = new_cash
 
     def apply_sell(self, fill: Fill):
-        pos = self.positions.get(fill.code)
-        if pos is None or fill.quantity > pos.sellable_quantity:
+        code, quantity, price, gross, commission, fee_tail = self._validated_fill(fill)
+        stamp = _require_action_number(fill.stamp_duty, "印花税", minimum=0)
+        transfer = _require_action_number(fill.transfer_fee, "过户费", minimum=0)
+        pos = self.positions.get(code)
+        if pos is None or quantity > pos.sellable_quantity or quantity > pos.quantity:
             raise ValueError("卖出数量超过可卖持仓")
-        cost_basis = pos.average_cost * fill.quantity
-        net_proceeds = fill.gross_amount - fill.commission - fill.stamp_duty - fill.transfer_fee
-        self.realized_trades.append({
-            "code": fill.code,
+        cost_basis = pos.average_cost * quantity
+        net_proceeds = gross - commission - stamp - transfer
+        new_cash = self.cash + fill.net_cash_change
+        new_quantity = pos.quantity - quantity
+        new_sellable = pos.sellable_quantity - quantity
+        new_market_value = (
+            (new_quantity + pos.pending_bonus_quantity) * pos.last_price
+        )
+        pnl = net_proceeds - cost_basis
+        realized_return = net_proceeds / cost_basis - 1 if cost_basis else None
+        if not all(isfinite(value) for value in (
+            cost_basis, net_proceeds, new_cash, new_market_value, pnl
+        )) or (realized_return is not None and not isfinite(realized_return)):
+            raise ValueError("卖出成交后现金/成本/损益无效")
+        record = {
+            "code": code,
             "buy_date": pos.buy_date.isoformat() if pos.buy_date else None,
             "sell_date": fill.trade_date.isoformat(),
-            "quantity": fill.quantity,
+            "quantity": quantity,
             "cost_basis": cost_basis,
             "net_proceeds": net_proceeds,
-            "pnl": net_proceeds - cost_basis,
-            "return": (net_proceeds / cost_basis - 1) if cost_basis else None,
+            "pnl": pnl,
+            "return": realized_return,
             "exit_type": "market_sell",
-        })
-        pos.quantity -= fill.quantity
-        pos.sellable_quantity -= fill.quantity
-        self.cash += fill.net_cash_change
+        }
+        self.realized_trades.append(record)
+        pos.quantity = new_quantity
+        pos.sellable_quantity = new_sellable
+        self.cash = new_cash
         if pos.quantity == 0 and pos.pending_bonus_quantity == 0:
-            self.positions.pop(fill.code, None)
+            self.positions.pop(code, None)
         else:
-            pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
+            pos.market_value = new_market_value
 
     def roll_trade_day(self):
         for pos in self.positions.values():
