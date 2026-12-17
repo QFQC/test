@@ -6,6 +6,8 @@ creates a missing source database and verifies every recovery point before use.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +81,41 @@ def backup_database(
     return destination
 
 
+def verify_backup_manifest(backup_path: str | Path) -> dict | None:
+    """Verify an adjacent SHA-256 manifest when one is present."""
+    backup = Path(backup_path).expanduser().resolve()
+    manifest = backup.with_name(backup.name + ".sha256")
+    if not manifest.exists():
+        return None
+    if not manifest.is_file():
+        raise RuntimeError(f"备份校验清单不是普通文件：{manifest}")
+
+    try:
+        content = manifest.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError) as exc:
+        raise RuntimeError(f"无法读取备份校验清单：{manifest}") from exc
+
+    parts = content.split(maxsplit=1)
+    if len(parts) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+        raise RuntimeError(f"备份校验清单格式无效：{manifest}")
+    expected_hash, listed_name = parts
+    if listed_name.lstrip("*") != backup.name:
+        raise RuntimeError(
+            f"备份校验清单文件名与目标不一致：{listed_name!r}"
+        )
+
+    with backup.open("rb") as stream:
+        actual_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    if not hashlib.compare_digest(actual_hash, expected_hash.lower()):
+        raise RuntimeError(f"备份 SHA-256 校验失败：{backup}")
+
+    return {
+        "manifest": str(manifest),
+        "sha256": actual_hash,
+        "verified": True,
+    }
+
+
 def restore_database(
     backup_path: str | Path,
     target_path: str | Path,
@@ -94,6 +131,7 @@ def restore_database(
         raise FileNotFoundError(f"备份文件不存在：{backup}")
     if backup == target:
         raise ValueError("备份文件与目标数据库不能是同一个文件")
+    verify_backup_manifest(backup)
     verify_database(backup)
     target.parent.mkdir(parents=True, exist_ok=True)
 
