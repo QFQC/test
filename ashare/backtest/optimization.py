@@ -44,9 +44,13 @@ def _normalize_space(parameter_space: Mapping[str, Sequence[Any]]) -> dict[str, 
         if not candidates:
             raise ValueError(f"参数 {key!r} 的候选值不能为空")
         for value in candidates:
+            if isinstance(value, Decimal):
+                if not value.is_finite():
+                    raise ValueError(f"参数 {key!r} 包含 NaN/Inf")
+                raise ValueError(f"参数 {key!r} 的 Decimal 候选值不受支持，请使用 int/float")
             if isinstance(value, (dict, list, set, tuple, complex)):
                 raise ValueError(f"参数 {key!r} 的候选值必须是实数或其他标量")
-            if isinstance(value, (Real, Decimal)):
+            if isinstance(value, Real):
                 try:
                     finite = math.isfinite(float(value))
                 except (TypeError, ValueError, OverflowError) as exc:
