@@ -62,3 +62,26 @@ def test_quality_rejects_null_identifiers_including_pandas_nan():
     assert "股票代码为空" in result["results"][0]["issues"]
     assert "数据源为空" in result["results"][1]["issues"]
     assert "复权类型为空" in result["results"][2]["issues"]
+
+
+
+def test_duplicate_identity_is_reported_separately_from_required_fields():
+    import json
+
+    from ashare.database import DataQuality, SessionLocal
+
+    frame = pd.DataFrame([_row(), _row()])
+    session = SessionLocal()
+    try:
+        with session.begin():
+            result = check_daily_bars(frame, session=session)
+
+        records = session.query(DataQuality).order_by(DataQuality.id).all()
+        assert result["failed"] == 2
+        assert len(records) == 2
+        for record in records:
+            checks = json.loads(record.checks_json)
+            assert checks["duplicate_identity"] is False
+            assert checks["required_fields"] is True
+    finally:
+        session.close()

@@ -303,11 +303,14 @@ def check_daily_bars(
                         "numeric_fields": True,
                         "ohlc_relationship": True,
                         "non_negative_volume_amount": True,
+                        "duplicate_identity": True,
                     }
 
                     if result["issues"]:
                         for issue in result["issues"]:
-                            if "缺失" in issue or "不是有效" in issue:
+                            if "重复记录" in issue:
+                                checks["duplicate_identity"] = False
+                            elif "缺失" in issue or "不是有效" in issue:
                                 checks["numeric_fields"] = False
                             elif "OHLC" in issue or "价格" in issue:
                                 checks["ohlc_relationship"] = False
