@@ -36,7 +36,7 @@
 
 5. **Research and backtesting**
    - Test factor registry, factor input validation, strategy signal generation, risk filters, and no-look-ahead restrictions.
-   - Test effective-dated fee schedule loading, overlap/gap rejection, first-fill order fee locking, and checkpoint persistence.
+   - Test source-attributed effective-dated fee schedule loading, overlap/gap rejection, first-fill order fee locking, and checkpoint persistence.
    - Reject malformed/non-finite historical factor numerics and out-of-range factor coverage/count fields while preserving explicitly missing factor values.
    - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume, including pending bonus shares and unpaid dividend receivables across physical/sleeve ledgers.
    - Test historical limit-rule precedence (exact daily prices, ST-specific rules, wildcard rules), IPO no-limit windows, overlapping periods, and fail-closed gaps.
