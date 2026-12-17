@@ -220,6 +220,18 @@ def _load_parent_state(task_id):
         session.close()
 
 
+def _quality_scopes(plan):
+    """Return per-group quality ranges; incremental groups may start on different dates."""
+    return [
+        (
+            [code.replace(".", "") for code in group["codes"]],
+            date.fromisoformat(group["start_date"]),
+            date.fromisoformat(group["end_date"]),
+        )
+        for group in plan["groups"] if group.get("codes")
+    ]
+
+
 def _execute_daily_stage(
     task_id, worker_id, lease_version, options, state,
     plan_daily_bar_update, collect_daily_bars,
@@ -489,14 +501,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # Stage 4: read-only quality audit over the planned symbols and date range.
     start("data_quality")
     quality_rows = []
-    quality_scopes = [
-        (
-            [code.replace(".", "") for code in group["codes"]],
-            date.fromisoformat(group["start_date"]),
-            date.fromisoformat(group["end_date"]),
-        )
-        for group in plan["groups"] if group.get("codes")
-    ]
+    quality_scopes = _quality_scopes(plan)
     if quality_scopes:
         session = SessionLocal()
         try:
