@@ -1,0 +1,71 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from ashare.backtest.event_calendar import validate_event_calendar_dates
+from ashare.backtest.models import BacktestError
+
+
+def test_event_calendar_accepts_events_on_exchange_sessions():
+    calendar = [date(2026, 12, 14), date(2026, 12, 15)]
+    actions = pd.DataFrame([{
+        "code": "sh600000",
+        "record_date": pd.Timestamp("2026-12-14"),
+        "cash_pay_date": pd.Timestamp("2026-12-15"),
+        "share_credit_date": pd.NaT,
+        "share_ex_date": pd.NaT,
+        "rights_pay_date": pd.NaT,
+        "rights_credit_date": pd.NaT,
+        "split_effective_date": pd.NaT,
+    }])
+
+    assert validate_event_calendar_dates(
+        calendar, date(2026, 12, 14), date(2026, 12, 15),
+        corporate_actions=actions,
+    )
+
+
+def test_event_calendar_rejects_non_session_delisting_settlement():
+    settlements = pd.DataFrame([{
+        "code": "sh600000",
+        "settlement_date": pd.Timestamp("2026-12-13"),
+    }])
+
+    with pytest.raises(BacktestError, match="不是交易日"):
+        validate_event_calendar_dates(
+            [date(2026, 12, 14)],
+            date(2026, 12, 12),
+            date(2026, 12, 16),
+            delisting_settlements=settlements,
+        )
+
+
+def test_event_calendar_rejects_non_session_share_exchange():
+    reorganizations = pd.DataFrame([{
+        "event_id": "reorg-001",
+        "source_code": "sh600000",
+        "effective_date": pd.Timestamp("2026-12-13"),
+    }])
+
+    with pytest.raises(BacktestError, match="reorg-001"):
+        validate_event_calendar_dates(
+            [date(2026, 12, 14)],
+            date(2026, 12, 12),
+            date(2026, 12, 16),
+            security_reorganizations=reorganizations,
+        )
+
+
+def test_event_calendar_ignores_dates_outside_requested_period():
+    settlements = pd.DataFrame([{
+        "code": "sh600000",
+        "settlement_date": pd.Timestamp("2026-12-13"),
+    }])
+
+    assert validate_event_calendar_dates(
+        [date(2026, 12, 14)],
+        date(2026, 12, 14),
+        date(2026, 12, 16),
+        delisting_settlements=settlements,
+    )
