@@ -38,7 +38,7 @@
    - Test factor registry, factor input validation, strategy signal generation, risk filters, and no-look-ahead restrictions.
    - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume.
    - Verify corporate-action, delisting-settlement, and share-exchange event dates are valid exchange sessions; reject non-session dates rather than silently skipping events.
-   - Verify strict corporate-action mode requires a source coverage manifest, complete date range, and all requested securities; record that provider completeness remains an external attestation.
+   - Verify strict corporate-action mode requires a source coverage manifest, matching CSV SHA-256, complete date range, and all requested securities; record that provider completeness remains an external attestation.
    - Test optimization registration, experiment association, and result integrity.
 
 6. **API and dashboard**
