@@ -164,7 +164,9 @@ def calculate_factors(
         definitions[name] = definition
 
         raw_column = f"{name}_raw"
-        if raw_column in result.columns or name in result.columns:
+        if raw_column in result.columns or (
+            name in result.columns and name not in definition.requires
+        ):
             raise ValueError(
                 f"输出字段冲突：{name}"
             )
