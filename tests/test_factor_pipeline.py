@@ -106,3 +106,33 @@ def test_multiple_fundamental_factors_preserve_raw_values():
     assert result["roe_raw"].tolist() == [10.0, 20.0]
     assert result["profit_growth"].tolist() == [5.0, 15.0]
     assert result["profit_growth_raw"].tolist() == [5.0, 15.0]
+
+def test_fundamental_factor_rejects_same_day_publication_without_timestamp():
+    frame = pd.DataFrame({
+        "code": ["sh600000"],
+        "trade_date": [date(2026, 12, 16)],
+        "report_publish_date": [date(2026, 12, 16)],
+        "roe": [12.5],
+    })
+    with pytest.raises(ValueError, match="无法确认收盘前可用"):
+        calculate_factors(frame, factors=["roe"], normalize=False)
+
+
+def test_backtest_factor_loader_rejects_same_day_fundamental_publication(tmp_path):
+    from ashare.backtest.engine import _load_factor_data
+    from ashare.backtest.models import BacktestError
+
+    path = tmp_path / "factors.csv"
+    pd.DataFrame({
+        "code": ["sh600000"],
+        "trade_date": ["2026-12-16"],
+        "report_publish_date": ["2026-12-16"],
+        "roe": [12.5],
+    }).to_csv(path, index=False)
+
+    with pytest.raises(BacktestError, match="无法确认收盘前可用"):
+        _load_factor_data(
+            path, ["sh600000"], date(2026, 12, 16),
+            date(2026, 12, 16), "mid_fundamental_trend",
+        )
+
