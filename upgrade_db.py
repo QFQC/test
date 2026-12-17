@@ -9,7 +9,7 @@ A股量化数据库升级程序
 5. 支持重复执行，不重复添加字段和数据表
 """
 
-import shutil
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 
@@ -31,14 +31,35 @@ def backup_database():
     backup_dir = db_path.parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
+    # Include microseconds so two upgrades in the same second never
+    # overwrite an earlier recovery point.
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup_path = (
         backup_dir /
         f"ashare_before_upgrade_{timestamp}.db"
     )
 
-    shutil.copy2(db_path, backup_path)
+    source = sqlite3.connect(str(db_path))
+    destination = sqlite3.connect(str(backup_path))
+    try:
+        # SQLite's online backup API includes committed WAL content;
+        # copying only the main .db file can silently omit recent data.
+        source.backup(destination)
+        integrity = destination.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()
+        if not integrity or integrity[0] != "ok":
+            raise RuntimeError(
+                f"数据库备份完整性检查失败：{integrity!r}"
+            )
+    except Exception:
+        destination.close()
+        source.close()
+        backup_path.unlink(missing_ok=True)
+        raise
+    else:
+        destination.close()
+        source.close()
 
     print("数据库备份成功：")
     print(backup_path)
