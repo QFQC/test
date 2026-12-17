@@ -7,6 +7,12 @@ import database_admin
 from database_admin import backup_database, restore_database, verify_database
 
 
+def write_manifest(path):
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_name(path.name + ".sha256").write_text(
+        f"{digest}  {path.name}\\n", encoding="ascii"
+    )
+
 def make_database(path, value):
     connection = sqlite3.connect(path)
     try:
@@ -75,6 +81,7 @@ def test_restore_preserves_pre_restore_recovery_point(tmp_path):
     backup = tmp_path / "backup.db"
     target = tmp_path / "target.db"
     make_database(backup, 10)
+    write_manifest(backup)
     make_database(target, 20)
 
     recovery_point = restore_database(backup, target, confirm=True)
@@ -89,6 +96,7 @@ def test_restore_refuses_nonempty_wal(tmp_path):
     backup = tmp_path / "backup.db"
     target = tmp_path / "target.db"
     make_database(backup, 10)
+    write_manifest(backup)
     make_database(target, 20)
     original_bytes = target.read_bytes()
     (tmp_path / "target.db-wal").write_bytes(b"active wal")
@@ -103,6 +111,7 @@ def test_restore_refuses_nonempty_rollback_journal(tmp_path):
     backup = tmp_path / "backup.db"
     target = tmp_path / "target.db"
     make_database(backup, 10)
+    write_manifest(backup)
     make_database(target, 20)
     original_bytes = target.read_bytes()
     (tmp_path / "target.db-journal").write_bytes(b"active rollback journal")
@@ -113,10 +122,39 @@ def test_restore_refuses_nonempty_rollback_journal(tmp_path):
     assert target.read_bytes() == original_bytes
 
 
+
+def test_restore_rejects_backup_without_manifest_by_default(tmp_path):
+    backup = tmp_path / "legacy.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+
+    with pytest.raises(RuntimeError, match="缺少 SHA-256"):
+        restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 20
+
+
+def test_restore_requires_explicit_opt_in_for_legacy_backup(tmp_path):
+    backup = tmp_path / "legacy.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    make_database(target, 20)
+
+    restore_database(
+        backup,
+        target,
+        confirm=True,
+        allow_legacy_unverified=True,
+    )
+
+    assert read_value(target) == 10
+
 def test_restore_refuses_invalid_backup(tmp_path):
     backup = tmp_path / "invalid.db"
     target = tmp_path / "target.db"
     backup.write_bytes(b"not a sqlite database")
+    write_manifest(backup)
     make_database(target, 20)
 
     with pytest.raises(sqlite3.DatabaseError):

@@ -153,6 +153,7 @@ def restore_database(
     target_path: str | Path,
     *,
     confirm: bool = False,
+    allow_legacy_unverified: bool = False,
 ) -> Path:
     """Restore a verified backup atomically, preserving the current target first."""
     if not confirm:
@@ -163,7 +164,12 @@ def restore_database(
         raise FileNotFoundError(f"备份文件不存在：{backup}")
     if backup == target:
         raise ValueError("备份文件与目标数据库不能是同一个文件")
-    verify_backup_manifest(backup)
+    manifest_result = verify_backup_manifest(backup)
+    if manifest_result is None and not allow_legacy_unverified:
+        raise RuntimeError(
+            "备份缺少 SHA-256 校验清单；如确需恢复旧版备份，"
+            "必须显式启用 allow_legacy_unverified。"
+        )
     verify_database(backup)
     target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -214,6 +220,11 @@ def main() -> int:
     restore_parser.add_argument("--backup", required=True)
     restore_parser.add_argument("--database", required=True)
     restore_parser.add_argument("--confirm", action="store_true")
+    restore_parser.add_argument(
+        "--allow-legacy-unverified-backup",
+        action="store_true",
+        help="显式允许恢复没有 SHA-256 清单的旧版备份（不推荐）",
+    )
 
     args = parser.parse_args()
     if args.command == "backup":
@@ -221,7 +232,12 @@ def main() -> int:
     elif args.command == "verify":
         print(verify_database(args.database))
     else:
-        print(restore_database(args.backup, args.database, confirm=args.confirm))
+        print(restore_database(
+            args.backup,
+            args.database,
+            confirm=args.confirm,
+            allow_legacy_unverified=args.allow_legacy_unverified_backup,
+        ))
     return 0
 
 
