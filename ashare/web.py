@@ -157,7 +157,7 @@ async def request_logging_middleware(request: Request, call_next):
             "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
             "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
         )
-        if request.url.path == "/" or request.url.path.startswith("/api/"):
+        if request.url.path in {"/", "/metrics"} or request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
     except Exception:
