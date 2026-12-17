@@ -56,7 +56,7 @@ def test_legacy_provider_adapter_rejects_unsupported_market():
 
     with pytest.raises(ValueError, match="沪深 A 股"):
         legacy_provider.data_provider.get_daily_history(
-            "830001",
+            "bj830001",
             start_date="20200101",
             end_date="20200131",
         )
