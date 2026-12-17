@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 import pandas as pd
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.requests import Request
-from sqlalchemy import func, text
+from sqlalchemy import func, or_, text
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from ashare.database import (
@@ -486,6 +486,12 @@ def valuation_snapshot_coverage(
         ).filter(
             DailyBar.source == "baostock",
             DailyBar.adjust_type == "none",
+            or_(
+                DailyBar.pe_ttm.is_not(None),
+                DailyBar.pb_mrq.is_not(None),
+                DailyBar.ps_ttm.is_not(None),
+                DailyBar.pcf_ncf_ttm.is_not(None),
+            ),
         )
         if start_date:
             query = query.filter(DailyBar.trade_date >= start_date)
