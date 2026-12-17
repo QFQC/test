@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -101,4 +101,43 @@ def test_multi_strategy_checkpoint_preserves_unpaid_receivables():
     assert restored.total_dividend_receivables() == pytest.approx(100)
     assert restored.settle_cash_receivable(
         "div-001", date(2026, 12, 18)
+    ) == pytest.approx(100)
+
+
+def test_dividend_receivables_reject_datetime_and_preserve_state():
+    portfolio = Portfolio(1000)
+    with pytest.raises(ValueError, match="纯日期"):
+        portfolio.accrue_cash_dividend(
+            "div-datetime", "sh600000", 100, 0.5, 0, datetime(2026, 12, 18)
+        )
+
+    portfolio.accrue_cash_dividend(
+        "div-date", "sh600000", 100, 0.5, 0, date(2026, 12, 18)
+    )
+    with pytest.raises(ValueError, match="纯日期"):
+        portfolio.settle_cash_dividend(
+            "div-date", datetime(2026, 12, 18)
+        )
+    assert portfolio.total_dividend_receivables == pytest.approx(50)
+    assert portfolio.settle_cash_dividend(
+        "div-date", date(2026, 12, 18)
+    ) == pytest.approx(50)
+
+
+def test_sleeve_receivable_invalid_settlement_date_does_not_consume_receivable():
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 0.6, "beta": 0.4}
+    )
+    ledger.register_cash_receivable(
+        "div-date", 100, {"alpha": 60, "beta": 40}
+    )
+
+    with pytest.raises(ValueError, match="纯日期"):
+        ledger.settle_cash_receivable(
+            "div-date", datetime(2026, 12, 18)
+        )
+
+    assert ledger.total_dividend_receivables() == pytest.approx(100)
+    assert ledger.settle_cash_receivable(
+        "div-date", date(2026, 12, 18)
     ) == pytest.approx(100)
