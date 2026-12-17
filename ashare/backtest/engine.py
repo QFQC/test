@@ -154,7 +154,7 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 19
+ENGINE_SEMANTICS_VERSION = 20
 
 
 def _infer_board(code, metadata):
