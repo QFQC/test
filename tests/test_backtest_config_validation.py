@@ -64,3 +64,17 @@ def test_corporate_action_strict_is_opt_in_and_requires_a_source_path():
         corporate_actions_path="data/corporate_actions.csv",
     )
     assert strict.corporate_action_strict is True
+
+
+def test_backtest_cli_defaults_to_the_documented_backtest_config():
+    from ashare.backtest.cli import build_parser
+
+    args = build_parser().parse_args([])
+    assert args.config == "config/backtest.example.yaml"
+
+
+def test_optimizer_cli_defaults_to_the_documented_backtest_config():
+    import run_backtest_optimization as optimizer_cli
+
+    args = optimizer_cli.build_parser().parse_args(["--search-space", "space.json"])
+    assert args.config == "config/backtest.example.yaml"
