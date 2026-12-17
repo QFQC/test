@@ -384,3 +384,11 @@ def test_append_event_rejects_non_dict_payload():
     finally:
         session.rollback()
         session.close()
+
+
+def test_event_rebuild_requires_created_event_first():
+    with pytest.raises(MarketRefreshEventError, match="以 created 事件开始"):
+        rebuild_state([
+            {"event_type": "parent_status", "payload": {"status": "running"}},
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+        ])
