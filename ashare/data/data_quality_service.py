@@ -155,11 +155,17 @@ def check_daily_bars(
     duplicate_keys = set()
     seen_keys = set()
 
-    for code, trade_date in zip(frame["code"], date_keys):
+    for position, (_, row) in enumerate(frame.iterrows()):
+        trade_date = date_keys[position]
         if trade_date is None:
             continue
 
-        key = (str(code).strip(), trade_date)
+        key = (
+            str(row.get("code", "")).strip(),
+            trade_date,
+            str(row.get("source", "")).strip(),
+            str(row.get("adjust_type", "")).strip(),
+        )
         if key in seen_keys:
             duplicate_keys.add(key)
         seen_keys.add(key)
@@ -183,6 +189,8 @@ def check_daily_bars(
         duplicate_key = (
             str(row.get("code", "")).strip(),
             trade_date,
+            str(row.get("source", "")).strip(),
+            str(row.get("adjust_type", "")).strip(),
         )
 
         check = _check_one_row(
