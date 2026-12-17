@@ -104,7 +104,7 @@ python database_admin.py backup --database .\data\ashare.db
 python database_admin.py backup --database .\data\ashare.db --backup-dir .\_backup_manual
 ```
 
-恢复是破坏性维护操作。必须先停止所有使用该数据库的进程，并确认目标数据库路径与备份文件；恢复前程序会验证备份、拒绝非空 WAL，并在目标库存在时先创建当前库恢复点：
+恢复是破坏性维护操作。必须先停止所有使用该数据库的进程，并确认目标数据库路径与备份文件；若备份旁存在 `.sha256` 清单，程序会先校验文件名和 SHA-256，再验证 SQLite 完整性；恢复时还会拒绝非空 WAL，并在目标库存在时先创建当前库恢复点：
 
 ```powershell
 python database_admin.py restore --backup .\data\backups\ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database .\data\ashare.db --confirm
