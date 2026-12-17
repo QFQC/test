@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from pathlib import Path
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_MISSED
@@ -74,6 +75,66 @@ def run_market_refresh_job() -> dict:
         },
     )
     return result
+
+
+def recover_stale_market_refreshes() -> dict:
+    """Resume parent refresh tasks whose worker heartbeat expired during a crash."""
+    from ashare.database import CollectTask, SessionLocal
+    from ashare.data.market_refresh_service import (
+        STALE_SECONDS,
+        resume_market_refresh,
+    )
+
+    stale_before = now_shanghai_naive() - timedelta(seconds=STALE_SECONDS)
+    session = SessionLocal()
+    try:
+        candidates = session.query(CollectTask.id).filter(
+            CollectTask.task_type == "market_refresh",
+            CollectTask.status.in_(("running", "resuming")),
+            (
+                (CollectTask.heartbeat_at.is_(None))
+                | (CollectTask.heartbeat_at <= stale_before)
+            ),
+        ).order_by(CollectTask.id.asc()).all()
+        task_ids = [row[0] for row in candidates]
+    finally:
+        session.close()
+
+    resumed = []
+    failed = []
+    for task_id in task_ids:
+        try:
+            result = resume_market_refresh(task_id)
+            resumed.append({
+                "task_id": task_id,
+                "status": result.get("status"),
+            })
+        except Exception as exc:
+            failed.append({
+                "task_id": task_id,
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            logger.error(
+                "market_refresh_recovery_failed",
+                extra={
+                    "task_id": task_id,
+                    "exception": f"{type(exc).__name__}: {exc}",
+                },
+            )
+
+    summary = {
+        "candidate_count": len(task_ids),
+        "resumed": resumed,
+        "failed": failed,
+    }
+    logger.info(
+        "market_refresh_recovery_finished",
+        extra={
+            "success_count": len(resumed),
+            "failed_count": len(failed),
+        },
+    )
+    return summary
 
 
 def run_database_backup_job() -> dict:
@@ -235,6 +296,13 @@ def main(argv=None) -> int:
         return 0
 
     lock_stream = _acquire_scheduler_lock()
+    try:
+        recover_stale_market_refreshes()
+    except Exception as exc:
+        logger.error(
+            "market_refresh_recovery_startup_failed",
+            extra={"exception": f"{type(exc).__name__}: {exc}"},
+        )
     scheduler = build_scheduler()
     logger.info(
         "scheduler_started",
