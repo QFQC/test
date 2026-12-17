@@ -2,7 +2,13 @@ import math
 
 import pytest
 
-from ashare.backtest.commission import FeeSchedule
+from datetime import date
+
+import pandas as pd
+
+from ashare.backtest.commission import (
+    FeeSchedule, load_historical_fee_schedules, resolve_historical_fee_schedule,
+)
 
 
 def test_buy_and_sell_fees_apply_stamp_duty_only_to_sell():
@@ -47,3 +53,63 @@ def test_fee_calculation_rejects_unknown_side(side):
 def test_fee_schedule_rejects_invalid_rates(field, value):
     with pytest.raises(ValueError):
         FeeSchedule(**{field: value})
+
+
+
+def _historical_fee_row(**overrides):
+    row = {
+        "effective_from": "2020-01-01",
+        "effective_to": "2025-12-31",
+        "commission_rate": 0.0003,
+        "min_commission": 5.0,
+        "stamp_duty_rate": 0.0005,
+        "transfer_fee_rate": 0.00001,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_historical_fee_schedule_loads_effective_dated_rates(tmp_path):
+    path = tmp_path / "fees.csv"
+    pd.DataFrame([
+        _historical_fee_row(effective_to="2023-08-27", stamp_duty_rate=0.001),
+        _historical_fee_row(
+            effective_from="2023-08-28", stamp_duty_rate=0.0005
+        ),
+    ]).to_csv(path, index=False)
+
+    schedules = load_historical_fee_schedules(
+        path, date(2023, 1, 1), date(2024, 12, 31)
+    )
+    before = resolve_historical_fee_schedule(date(2023, 8, 27), schedules)
+    after = resolve_historical_fee_schedule(date(2023, 8, 28), schedules)
+
+    assert before.stamp_duty_rate == pytest.approx(0.001)
+    assert after.stamp_duty_rate == pytest.approx(0.0005)
+
+
+def test_historical_fee_schedule_rejects_overlapping_periods(tmp_path):
+    path = tmp_path / "fees.csv"
+    pd.DataFrame([
+        _historical_fee_row(effective_to="2024-06-30"),
+        _historical_fee_row(effective_from="2024-06-30"),
+    ]).to_csv(path, index=False)
+
+    with pytest.raises(Exception, match="有效期存在重叠"):
+        load_historical_fee_schedules(
+            path, date(2024, 1, 1), date(2024, 12, 31)
+        )
+
+
+def test_historical_fee_schedule_gaps_fail_closed(tmp_path):
+    path = tmp_path / "fees.csv"
+    pd.DataFrame([
+        _historical_fee_row(effective_to="2024-06-30"),
+        _historical_fee_row(effective_from="2024-07-02"),
+    ]).to_csv(path, index=False)
+
+    schedules = load_historical_fee_schedules(
+        path, date(2024, 1, 1), date(2024, 12, 31)
+    )
+    with pytest.raises(Exception, match="未唯一覆盖成交日期"):
+        resolve_historical_fee_schedule(date(2024, 7, 1), schedules)
