@@ -563,7 +563,7 @@ class BaostockProvider:
         """Fetch a point-in-time all-market daily snapshot from Baostock."""
         from datetime import date, datetime
 
-        query = getattr(self.bs, "query_daily_history_k_AStock", None)
+        query = getattr(bs, "query_daily_history_k_AStock", None)
         if not callable(query):
             raise RuntimeError(
                 "当前 Baostock SDK 不支持 query_daily_history_k_AStock；请升级 SDK。"
@@ -574,9 +574,16 @@ class BaostockProvider:
             trade_date = datetime.strptime(trade_date.strip(), "%Y-%m-%d").date()
         if not isinstance(trade_date, date):
             raise ValueError("trade_date 必须是 date 或 YYYY-MM-DD")
+        if not self.logged_in:
+            raise RuntimeError("请先登录 Baostock")
 
-        result = query(date=trade_date.strftime("%Y-%m-%d"))
-        frame = self._query_dataframe(result, f"全市场估值快照 {trade_date}")
+        result = self._execute_query(
+            lambda: query(date=trade_date.strftime("%Y-%m-%d")),
+            f"全市场估值快照 {trade_date}",
+        )
+        frame = self._query_dataframe(
+            result, f"全市场估值快照 {trade_date}"
+        )
         output_columns = [
             "code", "trade_date", "open", "high", "low", "close",
             "volume", "amount", "preclose", "turn", "tradestatus", "pct_chg",
@@ -586,7 +593,11 @@ class BaostockProvider:
         if frame.empty:
             return pd.DataFrame(columns=output_columns)
 
-        required = {"date", "code", "open", "high", "low", "close", "volume", "amount"}
+        required = {
+            "date", "code", "open", "high", "low", "close", "volume", "amount",
+            "preclose", "turn", "tradestatus", "pctChg",
+            "peTTM", "pbMRQ", "psTTM", "pcfNcfTTM", "isST",
+        }
         missing = sorted(required - set(frame.columns))
         if missing:
             raise ValueError(f"Baostock 全市场快照缺少字段：{missing}")
@@ -599,25 +610,43 @@ class BaostockProvider:
             "pcfNcfTTM": "pcf_ncf_ttm",
             "isST": "is_st",
         })
-        frame["code"] = (
-            frame["code"].astype(str).str.lower().str.replace(".", "", regex=False)
-        )
-        frame["trade_date"] = pd.to_datetime(frame["date"], errors="raise").dt.date
+        from ashare.data.stock_service import normalize_stock_code
+
+        frame["code"] = frame["code"].map(normalize_stock_code)
+        frame["trade_date"] = pd.to_datetime(
+            frame["date"], errors="raise"
+        ).dt.date
+        if (frame["trade_date"] != trade_date).any():
+            raise ValueError(
+                f"Baostock 全市场快照日期与请求日期不一致：{trade_date}"
+            )
+        if frame["code"].duplicated().any():
+            raise ValueError("Baostock 全市场快照存在重复股票代码")
+
         numeric_columns = [
             "open", "high", "low", "close", "volume", "amount", "preclose",
             "turn", "tradestatus", "pct_chg", "pe_ttm", "pb_mrq",
             "ps_ttm", "pcf_ncf_ttm", "is_st",
         ]
         for column in numeric_columns:
-            if column not in frame.columns:
-                frame[column] = None
-                continue
             raw = frame[column]
             parsed = pd.to_numeric(raw, errors="coerce")
-            invalid = raw.notna() & raw.astype(str).str.strip().ne("") & parsed.isna()
+            invalid = (
+                raw.notna()
+                & raw.astype(str).str.strip().ne("")
+                & parsed.isna()
+            )
             if invalid.any():
-                raise ValueError(f"Baostock 全市场快照字段 {column} 包含非数字内容")
+                raise ValueError(
+                    f"Baostock 全市场快照字段 {column} 包含非数字内容"
+                )
             frame[column] = parsed
+
+        for column in ("tradestatus", "is_st"):
+            if not frame[column].dropna().isin([0, 1]).all():
+                raise ValueError(
+                    f"Baostock 全市场快照字段 {column} 仅允许 0 或 1"
+                )
         frame["source"] = self.SOURCE
         frame["adjust_type"] = "none"
         return frame[output_columns].copy()
