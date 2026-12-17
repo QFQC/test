@@ -33,7 +33,7 @@ def test_equal_weight_respects_stock_portfolio_industry_cash_and_lot_caps():
         lot_size=100, industry_by_code={"A": "银行", "B": "银行", "C": "医药"},
         max_industry_weight=0.30,
     )
-    assert result == {"A": 3000, "C": 3000}
+    assert result == {"A": 2000, "B": 1000, "C": 2000}
     assert all(qty % 100 == 0 for qty in result.values())
 
 
