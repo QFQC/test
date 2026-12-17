@@ -4,7 +4,7 @@ import pytest
 
 from ashare.backtest.portfolio import Portfolio
 from ashare.backtest.models import Position
-from ashare.backtest.checkpoint import _assert_positions
+from ashare.backtest.checkpoint import _assert_positions, _assert_receivables
 from ashare.backtest.multi_strategy import StrategySleeveLedger
 
 
@@ -165,3 +165,24 @@ def test_checkpoint_reconciliation_includes_pending_bonus_shares():
     )
 
     _assert_positions(portfolio, ledger)
+
+
+
+def test_checkpoint_reconciliation_checks_dividend_receivables():
+    portfolio = Portfolio(1000)
+    portfolio.accrue_cash_dividend(
+        "div-001", "sh600000", 100, 0.5, 0.1, date(2026, 12, 18)
+    )
+    ledger = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    ledger.register_cash_receivable("div-001", 45, {"alpha": 100})
+
+    _assert_receivables(portfolio, ledger)
+
+    mismatched = StrategySleeveLedger(
+        initial_cash=1000, strategy_weights={"alpha": 1.0}
+    )
+    mismatched.register_cash_receivable("div-001", 44, {"alpha": 100})
+    with pytest.raises(Exception, match="股利应收账本不一致"):
+        _assert_receivables(portfolio, mismatched)
