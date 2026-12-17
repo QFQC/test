@@ -109,3 +109,36 @@ def test_readiness_fails_closed_when_migrations_are_unavailable(monkeypatch):
 
     assert response.status_code == 503
     assert response.json()["detail"] == "database_unavailable: RuntimeError"
+
+
+
+def test_api_response_includes_security_headers_and_no_store(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    response = TestClient(web.app).get(
+        "/api/v1/stocks",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_api_rejects_oversized_and_invalid_content_length(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+
+    oversized = client.get(
+        "/api/v1/stocks",
+        headers={"Content-Length": str(web.MAX_API_CONTENT_LENGTH + 1)},
+    )
+    invalid = client.get(
+        "/api/v1/stocks",
+        headers={"Content-Length": "not-a-number"},
+    )
+
+    assert oversized.status_code == 413
+    assert invalid.status_code == 400
