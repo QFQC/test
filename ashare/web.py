@@ -74,6 +74,11 @@ class StrategyRunRequest(BaseModel):
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
+
+
+
+class _RequestBodyTooLarge(Exception):
+    pass
 HTTP_REQUESTS = Counter(
     "stock1_http_requests_total",
     "Total HTTP requests handled by Stock1.",
@@ -141,7 +146,27 @@ async def request_logging_middleware(request: Request, call_next):
                     response.headers["X-Request-ID"] = request_id
                     return response
 
-        response = await call_next(request)
+            received_bytes = 0
+            original_receive = request._receive
+
+            async def limited_receive():
+                nonlocal received_bytes
+                message = await original_receive()
+                if message.get("type") == "http.request":
+                    received_bytes += len(message.get("body", b""))
+                    if received_bytes > MAX_API_CONTENT_LENGTH:
+                        raise _RequestBodyTooLarge
+                return message
+
+            request._receive = limited_receive
+
+        try:
+            response = await call_next(request)
+        except _RequestBodyTooLarge:
+            response = JSONResponse(
+                status_code=413,
+                content={"detail": "API request body exceeds the 256 KiB limit."},
+            )
         status_code = response.status_code
         response.headers["X-Request-ID"] = request_id
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
