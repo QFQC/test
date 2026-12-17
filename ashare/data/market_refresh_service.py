@@ -401,73 +401,81 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             "stage_finished", {"result": result},
         )
 
-    # Stage 1: stock master and industry.
-    start("stock_basic")
-    with BaostockProvider() as provider:
-        basic = provider.query_stock_basic()
+    if "stock_basic" in state.get("finished_stages", []):
+        stage_results["stock_basic"] = state["stage_results"].get("stock_basic", {})
+        if stage_results["stock_basic"].get("industry_error"):
+            warnings.append("行业分类刷新失败：" + stage_results["stock_basic"]["industry_error"])
+    else:
+        # Stage 1: stock master and industry.
+        start("stock_basic")
+        with BaostockProvider() as provider:
+            basic = provider.query_stock_basic()
+            try:
+                industry = provider.query_stock_industry()
+                industry_error = None
+            except Exception as exc:
+                industry = None
+                industry_error = str(exc)
+
+        session = SessionLocal()
         try:
-            industry = provider.query_stock_industry()
-            industry_error = None
-        except Exception as exc:
-            industry = None
-            industry_error = str(exc)
+            with session.begin():
+                validate_task_lease(session, task_id, worker_id, lease_version)
+                stock_result = sync_stock_basic(basic, industry_df=industry, session=session)
+                _append_stage_event(session, task_id, "stock_basic", "stage_finished", {
+                    "result": {
+                        "processed": stock_result["processed"],
+                        "industry_available": industry is not None,
+                        "industry_error": industry_error,
+                    },
+                })
+        finally:
+            session.close()
+        if industry_error:
+            warnings.append("行业分类刷新失败：" + industry_error)
+        stage_results["stock_basic"] = {
+            "processed": stock_result["processed"],
+            "industry_available": industry is not None,
+            "industry_error": industry_error,
+        }
 
-    session = SessionLocal()
-    try:
-        with session.begin():
-            validate_task_lease(session, task_id, worker_id, lease_version)
-            stock_result = sync_stock_basic(basic, industry_df=industry, session=session)
-            _append_stage_event(session, task_id, "stock_basic", "stage_finished", {
-                "result": {
-                    "processed": stock_result["processed"],
-                    "industry_available": industry is not None,
-                    "industry_error": industry_error,
-                },
-            })
-    finally:
-        session.close()
-    if industry_error:
-        warnings.append("行业分类刷新失败：" + industry_error)
-    stage_results["stock_basic"] = {
-        "processed": stock_result["processed"],
-        "industry_available": industry is not None,
-        "industry_error": industry_error,
-    }
-
-    # Stage 2: calendar must finish before an implicit daily plan is generated.
-    start("trade_calendar")
-    calendar_start = date.fromisoformat(str(options["calendar_start_date"]))
-    calendar_end = date.fromisoformat(str(options["calendar_end_date"]))
-    if calendar_start > calendar_end:
-        raise ValueError("calendar_start_date 不能晚于 calendar_end_date")
-    with BaostockProvider() as provider:
-        calendar = provider.query_trade_dates(
-            start_date=calendar_start.isoformat(),
-            end_date=calendar_end.isoformat(),
-        )
-    if calendar is None or calendar.empty:
-        raise RuntimeError("Baostock 未返回交易日历，拒绝继续")
-    session = SessionLocal()
-    try:
-        with session.begin():
-            validate_task_lease(session, task_id, worker_id, lease_version)
-            calendar_result = sync_trade_calendar(
-                calendar, market="CN", source=SOURCE, session=session
+    if "trade_calendar" in state.get("finished_stages", []):
+        stage_results["trade_calendar"] = state["stage_results"].get("trade_calendar", {})
+    else:
+        # Stage 2: calendar must finish before an implicit daily plan is generated.
+        start("trade_calendar")
+        calendar_start = date.fromisoformat(str(options["calendar_start_date"]))
+        calendar_end = date.fromisoformat(str(options["calendar_end_date"]))
+        if calendar_start > calendar_end:
+            raise ValueError("calendar_start_date 不能晚于 calendar_end_date")
+        with BaostockProvider() as provider:
+            calendar = provider.query_trade_dates(
+                start_date=calendar_start.isoformat(),
+                end_date=calendar_end.isoformat(),
             )
-            _append_stage_event(session, task_id, "trade_calendar", "stage_finished", {
-                "result": {
-                    "processed": calendar_result["processed"],
-                    "start_date": calendar_result["start_date"].isoformat(),
-                    "end_date": calendar_result["end_date"].isoformat(),
-                },
-            })
-    finally:
-        session.close()
-    stage_results["trade_calendar"] = {
-        "processed": calendar_result["processed"],
-        "start_date": calendar_result["start_date"].isoformat(),
-        "end_date": calendar_result["end_date"].isoformat(),
-    }
+        if calendar is None or calendar.empty:
+            raise RuntimeError("Baostock 未返回交易日历，拒绝继续")
+        session = SessionLocal()
+        try:
+            with session.begin():
+                validate_task_lease(session, task_id, worker_id, lease_version)
+                calendar_result = sync_trade_calendar(
+                    calendar, market="CN", source=SOURCE, session=session
+                )
+                _append_stage_event(session, task_id, "trade_calendar", "stage_finished", {
+                    "result": {
+                        "processed": calendar_result["processed"],
+                        "start_date": calendar_result["start_date"].isoformat(),
+                        "end_date": calendar_result["end_date"].isoformat(),
+                    },
+                })
+        finally:
+            session.close()
+        stage_results["trade_calendar"] = {
+            "processed": calendar_result["processed"],
+            "start_date": calendar_result["start_date"].isoformat(),
+            "end_date": calendar_result["end_date"].isoformat(),
+        }
 
     # Stage 3: reuse the persisted plan and reconcile exact linked child tasks.
     start("daily_bars")
