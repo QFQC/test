@@ -156,6 +156,11 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert connection.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM collect_tasks").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 5
+        bootstrap_record = connection.execute(
+            "SELECT backup_path FROM schema_migration_bootstrap WHERE id=1"
+        ).fetchone()
+        assert bootstrap_record is not None
+        assert bootstrap_record[0] == str(bootstrap_backups[0])
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
