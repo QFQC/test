@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_production_image_uses_documented_non_root_uid():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "groupadd --system --gid 10001 stock1" in dockerfile
+    assert "useradd --system --uid 10001 --gid 10001" in dockerfile
+    assert "USER stock1" in dockerfile
+
+
+def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+
+    api = compose["services"]["stock1"]
+    scheduler = compose["services"]["scheduler"]
+
+    assert api["ports"] == ["127.0.0.1:\${STOCK1_PORT:-8000}:8000"]
+    assert api["read_only"] is True
+    assert "no-new-privileges:true" in api["security_opt"]
+    assert "ALL" in api["cap_drop"]
+    assert any(
+        isinstance(volume, str) and volume.endswith(":/external-backups:ro")
+        for volume in api["volumes"]
+    )
+    assert any(
+        isinstance(volume, str) and volume.endswith(":/external-backups")
+        for volume in scheduler["volumes"]
+    )
+    assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
+
+
+def test_reverse_proxy_enforces_tls_security_and_request_limits():
+    nginx = (ROOT / "deploy" / "nginx" / "stock1.conf").read_text(
+        encoding="utf-8"
+    )
+
+    for directive in (
+        "ssl_protocols TLSv1.2 TLSv1.3",
+        "Strict-Transport-Security",
+        "X-Content-Type-Options",
+        "X-Frame-Options",
+        "Content-Security-Policy",
+        "client_max_body_size 1m",
+        "limit_req zone=stock1_api",
+        "proxy_read_timeout 120s",
+    ):
+        assert directive in nginx
+
+
+def test_full_regression_workflow_is_manual_during_feature_development():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "workflow_dispatch:" in workflow
+    assert "\npush:" not in workflow
+    assert "\npull_request:" not in workflow
