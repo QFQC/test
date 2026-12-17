@@ -1124,6 +1124,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <div class="panel"><div class="label">质量异常（最近）</div><div class="metric" id="qualityFailures">—</div></div>
 <div class="panel"><div class="label">最新行情日期</div><div class="metric" id="latestDate">—</div></div>
 <div class="panel"><div class="label">运行环境 / 存储</div><div class="metric" id="runtimeStatus">—</div><div class="muted" id="runtimeDetail">连接 API 后加载</div></div>
+<div class="panel"><div class="label">点时估值快照覆盖</div><div class="metric" id="valuationCoverage">—</div><div class="muted" id="valuationDetail">连接 API 后加载</div></div>
 </section>
 <section class="panel"><h2>股票主数据</h2><input id="stockQuery" type="search" placeholder="按股票代码或名称搜索"><button id="searchStocks">搜索</button><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
@@ -1161,7 +1162,7 @@ function formatBytes(value){if(value===null||value===undefined)return "未知";c
 async function refresh(){
  el("message").textContent="正在连接…";el("message").className="muted";
  try{
-  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches,quality,latest,system]=await Promise.all([
+  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches,quality,latest,system,valuation]=await Promise.all([
    request("/api/v1/stocks?page=1&page_size=20"+(el("stockQuery").value.trim()?"&q="+encodeURIComponent(el("stockQuery").value.trim()):"")),
    request("/api/v1/collect/tasks?limit=20"),
    request("/api/v1/strategies"),request("/api/v1/factors"),
@@ -1170,12 +1171,15 @@ async function refresh(){
    request("/api/v1/backtests/optimization-batches?limit=20"),
    request("/api/v1/data-quality?status=failed&limit=50"),
    request("/api/v1/market/latest-date"),
-   request("/api/v1/system/status")]);
+   request("/api/v1/system/status"),
+   request("/api/v1/market/valuation-coverage?limit=120")]);
   el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   el("latestDate").textContent=latest.latest_trade_date||"无数据";
   el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
   el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
+  el("valuationCoverage").textContent=valuation.days_available.toLocaleString()+" 个交易日";
+  el("valuationDetail").textContent="最新 "+(valuation.latest_returned_date||"尚未回填")+" · 展示 "+valuation.days_returned+" 日"+(valuation.truncated?"（结果已截断）":"");
   if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}
   const sr=el("stockRows");sr.replaceChildren();
   for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
