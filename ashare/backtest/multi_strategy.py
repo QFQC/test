@@ -126,28 +126,53 @@ def allocate_strategy_budgets(total_equity: float, available_cash: float,
 def resolve_signal_conflicts(signals_by_strategy: Mapping[str, Iterable[Any]],
                              strategies: Iterable[StrategySpec], *,
                              conflict_policy: str = "sell_wins") -> list[MergedSignal]:
-    """Merge same-code signals deterministically before shared-account orders.
-
-    Signal objects must expose code/action/signal_date/execute_date and may expose
-    target_weight/reason. Duplicate code+strategy signals are rejected to avoid
-    silently double-counting one strategy's vote.
-    """
+    """Merge validated same-code signals deterministically before shared-account orders."""
     if conflict_policy not in ("sell_wins", "buy_wins", "weighted_vote"):
         raise ValueError("不支持的信号冲突策略")
+    if not isinstance(signals_by_strategy, Mapping):
+        raise BacktestError("signals_by_strategy 必须是映射")
     specs = tuple(strategies)
-    by_name = {x.name: x for x in specs}
-    unknown = set(signals_by_strategy) - set(by_name)
-    if unknown:
-        raise BacktestError(f"信号包含未配置策略：{sorted(unknown)}")
+    if any(not isinstance(item, StrategySpec) for item in specs):
+        raise BacktestError("strategies 中的元素必须是 StrategySpec")
+    names = [item.name for item in specs]
+    if len(set(names)) != len(names):
+        raise BacktestError("策略名称不能重复")
+    by_name = {item.name: item for item in specs}
+    for name in signals_by_strategy:
+        if not isinstance(name, str) or name not in by_name:
+            raise BacktestError(f"信号包含未配置策略：{name!r}")
+
     grouped: dict[str, list[tuple[str, Any, float]]] = {}
     seen = set()
     for name, signals in signals_by_strategy.items():
+        if isinstance(signals, (str, bytes)):
+            raise BacktestError(f"策略 {name} 的信号必须是信号对象序列")
+        try:
+            iterator = iter(signals)
+        except TypeError as exc:
+            raise BacktestError(f"策略 {name} 的信号必须可迭代") from exc
         spec = by_name[name]
-        for signal in signals:
-            code = str(signal.code).strip()
-            action = str(signal.action).lower()
-            if not code or action not in ("buy", "sell"):
+        for signal in iterator:
+            code_value = getattr(signal, "code", None)
+            action_value = getattr(signal, "action", None)
+            signal_date = getattr(signal, "signal_date", None)
+            execute_date = getattr(signal, "execute_date", None)
+            reason = getattr(signal, "reason", "")
+            if (not isinstance(code_value, str) or not code_value.strip()
+                    or not isinstance(action_value, str)
+                    or action_value.strip().lower() not in ("buy", "sell")
+                    or type(signal_date) is not date or type(execute_date) is not date
+                    or execute_date <= signal_date
+                    or not isinstance(reason, str)):
                 raise BacktestError(f"策略 {name} 返回了无效信号")
+            code = code_value.strip()
+            action = action_value.strip().lower()
+            target_weight = getattr(signal, "target_weight", None)
+            if target_weight is not None:
+                if (isinstance(target_weight, bool) or not isinstance(target_weight, Real)
+                        or not isfinite(float(target_weight))
+                        or not 0 <= float(target_weight) <= 1):
+                    raise BacktestError(f"策略 {name} 的 target_weight 必须是 [0,1] 内的有限数值")
             key = (name, code)
             if key in seen:
                 raise BacktestError(f"策略 {name} 对 {code} 返回重复信号")
@@ -157,38 +182,43 @@ def resolve_signal_conflicts(signals_by_strategy: Mapping[str, Iterable[Any]],
     merged = []
     for code in sorted(grouped):
         entries = grouped[code]
-        dates = {(x.signal_date, x.execute_date) for _, x, _ in entries}
+        dates = {(item.signal_date, item.execute_date) for _, item, _ in entries}
         if len(dates) != 1:
             raise BacktestError(f"股票 {code} 的策略信号日期不一致")
-        actions = {str(x.action).lower() for _, x, _ in entries}
+        actions = {item.action.strip().lower() for _, item, _ in entries}
         if len(actions) == 1:
             action = next(iter(actions))
             selected = entries
         elif conflict_policy == "sell_wins":
             action = "sell"
-            selected = [x for x in entries if str(x[1].action).lower() == action]
+            selected = [entry for entry in entries if entry[1].action.strip().lower() == action]
         elif conflict_policy == "buy_wins":
             action = "buy"
-            selected = [x for x in entries if str(x[1].action).lower() == action]
+            selected = [entry for entry in entries if entry[1].action.strip().lower() == action]
         else:
-            votes = {a: sum(w for _, sig, w in entries if str(sig.action).lower() == a)
-                     for a in ("buy", "sell")}
+            votes = {side: sum(weight for _, sig, weight in entries
+                               if sig.action.strip().lower() == side)
+                     for side in ("buy", "sell")}
             if votes["buy"] == votes["sell"]:
                 continue
             action = "buy" if votes["buy"] > votes["sell"] else "sell"
-            selected = [x for x in entries if str(x[1].action).lower() == action]
-        total = sum(w for _, _, w in selected)
+            selected = [entry for entry in entries
+                        if entry[1].action.strip().lower() == action]
+        total = sum(weight for _, _, weight in selected)
         allocations = {name: weight / total for name, _, weight in selected}
         targets = [(float(sig.target_weight), weight) for _, sig, weight in selected
                    if getattr(sig, "target_weight", None) is not None]
-        target = (sum(v * w for v, w in targets) / sum(w for _, w in targets)
+        target = (sum(value * weight for value, weight in targets) / sum(weight for _, weight in targets)
                   if targets and action == "buy" else None)
-        reason = "; ".join(f"{name}:{getattr(sig, 'reason', '')}".rstrip(": ")
-                            for name, sig, _ in selected)
+        reason = "; ".join(
+            f"{name}:{getattr(sig, 'reason', '')}".rstrip(": ")
+            for name, sig, _ in selected
+        )
         signal_date, execute_date = next(iter(dates))
-        merged.append(MergedSignal(code, action, signal_date, execute_date,
-                                   target, reason, tuple(name for name, _, _ in selected),
-                                   allocations))
+        merged.append(MergedSignal(
+            code, action, signal_date, execute_date, target, reason,
+            tuple(name for name, _, _ in selected), allocations,
+        ))
     return merged
 
 
