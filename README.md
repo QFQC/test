@@ -84,6 +84,8 @@ python run_backtest.py --help
 
 默认执行行情口径为未复权 `none`；使用复权价格近似成交必须显式启用 `allow_adjusted_execution`。回测采用 T 日收盘生成信号、下一交易日开盘尝试成交的时序；撮合使用日线 OHLCV 和参与率近似，不等同于逐笔委托簿或真实成交回放。撮合会拒绝包含 NaN/无穷大或无效涨跌停价的行情输入。若基本面数据没有公告时刻，策略截面和回测加载器只接受公告日期严格早于信号交易日的记录，同日公告一律排除，避免把收盘后披露误用于当日收盘信号。佣金、最低佣金、印花税和过户费目前按单次回测配置使用固定费率，不会自动按历史政策变更分段计费；跨越费率调整年份的回测应显式核对费率假设。
 
+仓位控制支持等权和波动率风险预算两种模式：`position_sizing_mode` 可设为 `equal_weight` 或 `risk_budget`；`max_position`、`max_single_weight`、`max_industry_weight` 分别限制组合、单股和行业暴露。风险预算模式根据历史收益波动率估算目标权重，波动率数据缺失或为零时回退到等权。行业上限只有在配置并成功加载历史行业分类文件时才启用；缺少历史行业数据时不会假装具备行业约束。报告包含组合暴露、集中度、行业风险和已实现交易归因。
+
 回测会尝试读取可选的历史数据文件：
 
 - 历史证券状态（停牌、退市、ST）
@@ -118,13 +120,34 @@ python run_backtest.py --config config/backtest.example.yaml --output reports
 python run_backtest_optimization.py --help
 ```
 
-支持网格搜索、样本外 holdout 和 walk-forward。参数搜索空间使用 JSON 文件。优化会重复执行回测，属于计算任务，不应在只做静态开发检查时启动。
+示例搜索空间见 `config/search_space.example.json`，参数名和值必须符合所选策略的参数校验规则。支持网格搜索、样本外 holdout 和 walk-forward：
 
-回测任务注册表使用文件系统 JSON，不依赖行情数据库：
+```powershell
+# 网格搜索
+python run_backtest_optimization.py --config config/backtest.example.yaml --search-space config/search_space.example.json --output reports\optimization
+
+# 样本内选择参数，样本外区间只验证一次
+python run_backtest_optimization.py --config config/backtest.example.yaml --search-space config/search_space.example.json --train-end 2024-12-31 --output reports\holdout
+
+# 滚动 Walk-forward
+python run_backtest_optimization.py --config config/backtest.example.yaml --search-space config/search_space.example.json --walk-forward --train-window-days 504 --test-window-days 63 --step-days 63 --output reports\walk_forward
+```
+
+优化会重复执行回测，属于计算任务；必须先确认行情库、历史状态、公司行为和费率口径。网格搜索只在指定样本内选优；Holdout 和 Walk-forward 用于样本外检查，仍不能消除过拟合或保证未来收益。
+
+如需将每次试验登记到 JSON 实验注册表，同时提供 `--task-store` 和 `--experiment-id`：
+
+```powershell
+python run_backtest_optimization.py --config config/backtest.example.yaml --search-space config/search_space.example.json --task-store .\backtest_tasks --experiment-id ma-research-2025 --batch-id ma-grid-001 --tags research,ma --output reports\ma-grid-001
+```
+
+任务和优化批次登记不依赖行情数据库。可查看批次、单个批次详情并执行只读一致性审计：
 
 ```powershell
 python -m ashare.backtest.registry_cli --store .\backtest_tasks list
-python -m ashare.backtest.registry_cli --store .\backtest_tasks audit
+python -m ashare.backtest.registry_cli --store .\backtest_tasks optimization-batches --experiment-id ma-research-2025
+python -m ashare.backtest.registry_cli --store .\backtest_tasks optimization-show ma-grid-001
+python -m ashare.backtest.registry_cli --store .\backtest_tasks audit --strict
 ```
 
 ## 自动化测试
