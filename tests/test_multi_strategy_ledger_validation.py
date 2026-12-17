@@ -219,3 +219,27 @@ def test_sell_fill_failure_rolls_back_all_sleeve_state(monkeypatch):
             total_cost_basis=1000,
         )
     assert ledger.export_state() == before
+
+
+def test_buy_fill_failure_rolls_back_all_sleeve_state(monkeypatch):
+    ledger = _ledger()
+    before = ledger.export_state()
+
+    def fail_after_mutation(staged, *args, **kwargs):
+        staged.cash_by_strategy["alpha"] = -999999.0
+        staged._positions["sh600000"] = {
+            "alpha": __import__(
+                "ashare.backtest.multi_strategy", fromlist=["_SleevePosition"]
+            )._SleevePosition(quantity=100, cost_basis=1000.0)
+        }
+        raise RuntimeError("injected buy ledger failure")
+
+    monkeypatch.setattr(
+        StrategySleeveLedger, "_register_buy_fill_inplace",
+        fail_after_mutation,
+    )
+    with pytest.raises(RuntimeError, match="injected"):
+        ledger.register_buy_fill(
+            "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+        )
+    assert ledger.export_state() == before
