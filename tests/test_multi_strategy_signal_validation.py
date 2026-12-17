@@ -72,3 +72,19 @@ def test_signal_conflict_resolution_keeps_valid_weighted_buy_signal():
     assert result[0].action == "buy"
     assert result[0].target_weight == pytest.approx(0.5)
     assert result[0].strategy_allocations == {"alpha": 1.0}
+
+
+def test_signal_conflicts_normalize_extreme_weights_without_overflow():
+    strategies = [StrategySpec("alpha", 1e308), StrategySpec("beta", 1e308)]
+    result = resolve_signal_conflicts(
+        {"alpha": [_signal(target_weight=0.2)],
+         "beta": [_signal(target_weight=0.8)]},
+        strategies,
+        conflict_policy="weighted_vote",
+    )
+    assert len(result) == 1
+    assert result[0].action == "buy"
+    assert result[0].strategy_allocations == {
+        "alpha": pytest.approx(0.5), "beta": pytest.approx(0.5)
+    }
+    assert result[0].target_weight == pytest.approx(0.5)
