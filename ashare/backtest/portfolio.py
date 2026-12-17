@@ -478,6 +478,8 @@ class Portfolio:
         old_pending = pos.pending_bonus_quantity
         old_economic_quantity = old_qty + old_pending
         exact_economic_quantity = old_economic_quantity * ratio
+        if not isfinite(exact_economic_quantity):
+            raise ValueError(f"{code} 拆并股后持仓数量超出有限数值范围")
         new_economic_quantity = round(exact_economic_quantity)
         fractional = exact_economic_quantity - new_economic_quantity
         if abs(fractional) > 1e-8:
@@ -487,6 +489,8 @@ class Portfolio:
             )
 
         exact_pending = old_pending * ratio
+        if not isfinite(exact_pending):
+            raise ValueError(f"{code} 拆并股后待到账数量超出有限数值范围")
         new_pending = round(exact_pending)
         if abs(exact_pending - new_pending) > 1e-8:
             raise ValueError(
@@ -495,6 +499,8 @@ class Portfolio:
             )
         new_qty = new_economic_quantity - new_pending
         exact_sellable = pos.sellable_quantity * ratio
+        if not isfinite(exact_sellable):
+            raise ValueError(f"{code} 拆并股后可卖数量超出有限数值范围")
         new_sellable = round(exact_sellable)
         if abs(exact_sellable - new_sellable) > 1e-8:
             raise ValueError(
