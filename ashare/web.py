@@ -757,7 +757,7 @@ DASHBOARD_HTML = """<!doctype html>
 main{max-width:1100px;margin:36px auto;padding:0 20px}h1{font-size:25px;margin:0 0 6px}.muted{color:var(--muted)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin:16px 0}
 input,button{font:inherit;border-radius:8px;border:1px solid var(--line);padding:10px 12px;background:#101923;color:var(--text)}
-input{min-width:260px;max-width:100%}button{background:#1e4f75;border-color:#2b6b9b;cursor:pointer}
+input,select{min-width:220px;max-width:100%}button{background:#1e4f75;border-color:#2b6b9b;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101923;padding:12px;border-radius:8px;max-height:420px;overflow:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
 .metric{font-size:26px;font-weight:650}.label{color:var(--muted);font-size:13px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid var(--line)}th{color:var(--muted)}
@@ -786,10 +786,30 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <section class="panel"><h2>数据源状态</h2><div class="scroll"><table><thead><tr><th>来源</th><th>提供方</th><th>启用</th><th>状态</th><th>最近成功</th></tr></thead><tbody id="sourceRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th></tr></thead><tbody id="runRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
 <section class="panel"><h2>策略与因子目录</h2><div id="catalog" class="muted">连接 API 后加载</div></section>
+<section class="panel">
+<h2>策略信号研究（仅生成信号，不下单）</h2>
+<select id="strategySelect"><option value="">连接 API 后加载策略</option></select>
+<input id="signalDate" type="date" aria-label="信号日期">
+<input id="executeDate" type="date" aria-label="执行日期（可选）">
+<input id="signalCodes" type="text" placeholder="股票代码，逗号分隔，最多 50 只">
+<input id="signalFactors" type="text" placeholder="可选因子名称，逗号分隔">
+<button id="runStrategy">生成策略信号</button>
+<pre id="signalResult">填写日期和股票代码后运行</pre>
+</section>
+<section class="panel">
+<h2>因子截面计算</h2>
+<input id="factorDate" type="date" aria-label="因子日期">
+<input id="factorCodes" type="text" placeholder="股票代码，逗号分隔">
+<input id="factorNames" type="text" placeholder="因子名称，逗号分隔">
+<button id="calculateFactors">计算因子</button>
+<pre id="factorResult">填写日期、股票代码和因子名称</pre>
+</section>
 </main>
 <script>
 const el=id=>document.getElementById(id);
 async function request(path){const key=el("key").value;const r=await fetch(path,{headers:{"X-API-Key":key}});if(!r.ok)throw new Error((await r.text()).slice(0,240));return r.json()}
+async function post(path,payload){const r=await fetch(path,{method:"POST",headers:{"X-API-Key":el("key").value,"Content-Type":"application/json"},body:JSON.stringify(payload)});if(!r.ok)throw new Error((await r.text()).slice(0,400));return r.json()}
+function csv(id){return el(id).value.split(",").map(x=>x.trim()).filter(Boolean)}
 function cell(row,value){const td=document.createElement("td");td.textContent=value??"";row.appendChild(td)}
 async function refresh(){
  el("message").textContent="正在连接…";el("message").className="muted";
@@ -812,14 +832,34 @@ async function refresh(){
   const rr=el("runRows");rr.replaceChildren();
   for(const item of runs.items){const row=document.createElement("tr");[item.run_id,item.strategy_name,item.status,item.total_return,item.max_drawdown,item.sharpe_ratio,item.trade_count].forEach(v=>cell(row,v));rr.appendChild(row)}
   el("catalog").textContent="已登记策略 "+strategies.items.length+" 个；因子 "+factors.items.length+" 个；实验 "+experiments.items.length+" 个；优化批次 "+batches.items.length+" 个。";
+  const selector=el("strategySelect");const selected=selector.value;selector.replaceChildren();
+  for(const strategy of strategies.items){const option=document.createElement("option");option.value=strategy.name;option.textContent=strategy.name+" · "+strategy.category;selector.appendChild(option)}
+  if(strategies.items.some(item=>item.name===selected))selector.value=selected;
   el("message").textContent="数据已刷新";el("message").className="muted";
  }catch(e){el("message").textContent=e.message;el("message").className="error"}
+}
+async function runStrategy(){
+ try{
+  const codes=csv("signalCodes");const factors=csv("signalFactors");
+  if(!el("strategySelect").value||!el("signalDate").value||!codes.length)throw new Error("请先选择策略、信号日期并填写股票代码");
+  const payload={strategy_name:el("strategySelect").value,signal_date:el("signalDate").value,execute_date:el("executeDate").value||null,codes,factors,lookback_days:365,apply_risk_filter:true};
+  const result=await post("/api/v1/strategies/run",payload);
+  el("signalResult").textContent=JSON.stringify(result,null,2);
+ }catch(e){el("signalResult").textContent=e.message}
+}
+async function calculateFactors(){
+ try{
+  const codes=csv("factorCodes");const factors=csv("factorNames");
+  if(!el("factorDate").value||!codes.length||!factors.length)throw new Error("请填写因子日期、股票代码和因子名称");
+  const result=await post("/api/v1/analysis/factors/calculate",{codes,factors,signal_date:el("factorDate").value,lookback_days:365});
+  el("factorResult").textContent=JSON.stringify(result,null,2);
+ }catch(e){el("factorResult").textContent=e.message}
 }
 async function health(){
  try{await fetch("/health/live").then(r=>{if(!r.ok)throw Error();});el("live").textContent="正常"}catch{el("live").textContent="异常"}
  try{await fetch("/health/ready").then(r=>{if(!r.ok)throw Error();});el("ready").textContent="正常"}catch{el("ready").textContent="不可用"}
 }
-el("connect").addEventListener("click",refresh);el("searchStocks").addEventListener("click",refresh);health();
+el("connect").addEventListener("click",refresh);el("searchStocks").addEventListener("click",refresh);el("runStrategy").addEventListener("click",runStrategy);el("calculateFactors").addEventListener("click",calculateFactors);health();
 </script></body></html>"""
 
 
