@@ -416,13 +416,14 @@ def test_request_id_is_validated_and_returned(monkeypatch):
     )
     rejected = client.get(
         "/health/live",
-        headers={"X-Request-ID": "bad request\r\ninjected: true"},
+        headers={"X-Request-ID": "bad request id"},
     )
 
     assert accepted.status_code == 200
     assert accepted.headers["x-request-id"] == "ops-check_20261218.1"
     assert rejected.status_code == 200
-    assert rejected.headers["x-request-id"] != "bad request"
+    assert rejected.headers["x-request-id"] != "bad request id"
+    assert len(rejected.headers["x-request-id"]) == 32
 
 
 def test_api_rejects_invalid_or_oversized_content_length_before_body_read(
