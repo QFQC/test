@@ -522,6 +522,10 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                     "close": row.close,
                     "volume": row.volume,
                     "amount": row.amount,
+                    "preclose": row.preclose,
+                    "turn": row.turn,
+                    "tradestatus": row.tradestatus,
+                    "pct_chg": row.pct_chg,
                     "source": row.source,
                     "adjust_type": row.adjust_type,
                 } for row in rows)
