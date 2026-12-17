@@ -99,4 +99,26 @@ class StrategyContext:
             data["trade_date"].dt.date == self.signal_date
         ]
 
+        fundamental_columns = {
+            "pe_ttm", "pb", "roe", "revenue_growth",
+            "profit_growth", "debt_ratio",
+        }
+        has_fundamental_values = bool(
+            fundamental_columns.intersection(data.columns)
+        )
+        if has_fundamental_values and "report_publish_date" not in data.columns:
+            raise ValueError(
+                "基本面因子必须提供 report_publish_date，避免未来函数"
+            )
+
+        if "report_publish_date" in data.columns:
+            data["report_publish_date"] = pd.to_datetime(
+                data["report_publish_date"], errors="coerce"
+            )
+            if data["report_publish_date"].isna().any():
+                raise ValueError("因子数据包含无效 report_publish_date")
+            data = data[
+                data["report_publish_date"].dt.date <= self.signal_date
+            ]
+
         return data.copy()
