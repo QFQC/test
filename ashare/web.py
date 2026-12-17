@@ -874,7 +874,7 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <pre id="signalResult">填写日期和股票代码后运行</pre>
 </section>
 <section class="panel">
-<h2>因子截面计算</h2>
+<h2>因子计算（原始值/方向调整值）</h2>
 <input id="factorDate" type="date" aria-label="因子日期">
 <input id="factorCodes" type="text" placeholder="股票代码，逗号分隔">
 <input id="factorNames" type="text" placeholder="因子名称，逗号分隔">
