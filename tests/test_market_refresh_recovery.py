@@ -54,7 +54,7 @@ def _create_parent_and_state(child_status="completed", heartbeat=None):
             task_type="market_refresh",
             source="baostock",
             status="running",
-            total_count=6,
+            total_count=7,
             worker_id="parent-worker",
             heartbeat_at=now_shanghai_naive(),
             lease_version=1,
