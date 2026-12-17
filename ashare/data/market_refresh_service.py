@@ -134,6 +134,15 @@ def create_market_refresh(options=None):
     session = SessionLocal()
     try:
         with session.begin():
+            active_task_id = session.query(CollectTask.id).filter(
+                CollectTask.task_type == PARENT_TASK_TYPE,
+                CollectTask.status.in_(("running", "resuming")),
+            ).order_by(CollectTask.id.asc()).limit(1).scalar()
+            if active_task_id is not None:
+                raise RuntimeError(
+                    f"已有行情刷新父任务正在执行：{active_task_id}；"
+                    "请先恢复或确认该任务已结束，禁止并行创建全市场刷新任务"
+                )
             task = CollectTask(
                 task_type=PARENT_TASK_TYPE,
                 source=SOURCE,
