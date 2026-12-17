@@ -859,13 +859,21 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 if cash_date == day and float(event.cash_per_share) > 0 and not entitlement.get("cash_paid", False):
                     gross_amount = float(entitlement["quantity"]) * float(event.cash_per_share)
                     tax_amount = gross_amount * float(event.cash_tax_rate)
-                    amount = portfolio.apply_cash_dividend(code, entitlement["quantity"], float(event.cash_per_share) * (1.0 - float(event.cash_tax_rate)))
-                    if sleeve_ledger is not None:
-                        sleeve_ledger.register_cash_income(
-                            code, amount, entitlement.get("sleeve_quantities", {}), day
-                        )
+                    event_id = str(event.event_id)
+                    amount = portfolio.settle_cash_dividend(event_id, day)
+                    if sleeve_ledger is not None and amount > 0:
+                        sleeve_amount = sleeve_ledger.settle_cash_receivable(event_id, day)
+                        if abs(sleeve_amount - amount) > 0.01:
+                            raise BacktestError(
+                                f"{code} 策略袖套派息金额与组合应收结算不平"
+                            )
                     entitlement["cash_paid"] = True
-                    action_log.append({"code": code, "date": day.isoformat(), "type": "cash_dividend", "gross_amount": gross_amount, "tax_amount": tax_amount, "net_amount": amount, "tax_rate": float(event.cash_tax_rate)})
+                    action_log.append({
+                        "event_id": event_id, "code": code, "date": day.isoformat(),
+                        "type": "cash_dividend", "gross_amount": gross_amount,
+                        "tax_amount": tax_amount, "net_amount": amount,
+                        "tax_rate": float(event.cash_tax_rate),
+                    })
                 if share_date == day and float(event.share_ratio) > 0 and not entitlement.get("shares_credited", False):
                     if not entitlement.get("shares_ex_adjusted", False):
                         raise BacktestError(
@@ -1048,11 +1056,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             for row in sleeve_ledger.snapshot()
                             if row["code"] == str(event.code)
                         }
+                    eligible_quantity = (
+                        pos.quantity + pos.pending_bonus_quantity
+                        if pos is not None else 0
+                    )
                     action_entitlements[int(idx)] = {
-                        "quantity": (
-                            pos.quantity + pos.pending_bonus_quantity
-                            if pos is not None else 0
-                        ),
+                        "quantity": eligible_quantity,
                         "average_cost": pos.average_cost if pos is not None else 0.0,
                         "sleeve_quantities": sleeve_quantities,
                         "cash_paid": False,
@@ -1064,6 +1073,30 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         "split_applied": False,
                         "rights_quantity": 0,
                     }
+                    if float(event.cash_per_share) > 0 and eligible_quantity > 0:
+                        event_id = str(event.event_id)
+                        receivable_amount = portfolio.accrue_cash_dividend(
+                            event_id, str(event.code), int(eligible_quantity),
+                            float(event.cash_per_share), float(event.cash_tax_rate),
+                            event.cash_pay_date.date(),
+                        )
+                        if sleeve_ledger is not None and receivable_amount > 0:
+                            sleeve_allocations = sleeve_ledger.register_cash_receivable(
+                                event_id, receivable_amount, sleeve_quantities
+                            )
+                            if abs(sum(sleeve_allocations.values()) - receivable_amount) > 0.01:
+                                raise BacktestError(
+                                    f"{event.code} 股利应收无法完整分配到策略袖套"
+                                )
+                        action_log.append({
+                            "event_id": event_id, "code": str(event.code),
+                            "date": day.isoformat(), "type": "cash_dividend_receivable",
+                            "quantity": int(eligible_quantity),
+                            "gross_amount": int(eligible_quantity) * float(event.cash_per_share),
+                            "tax_amount": int(eligible_quantity) * float(event.cash_per_share) * float(event.cash_tax_rate),
+                            "net_amount": receivable_amount,
+                            "cash_pay_date": event.cash_pay_date.date().isoformat(),
+                        })
 
         prices = {code: float(bar["close"]) for code, bar in day_exec.items()}
         day_statuses = {}
@@ -1085,6 +1118,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             if abs(sleeve_cash_total - portfolio.cash) > 0.05:
                 raise BacktestError(
                     f"策略虚拟现金与组合实盘现金不平：{sleeve_cash_total:.2f} != {portfolio.cash:.2f}"
+                )
+            sleeve_receivables_total = sleeve_ledger.total_dividend_receivables()
+            if abs(sleeve_receivables_total - valuation["dividend_receivables"]) > 0.05:
+                raise BacktestError(
+                    "策略虚拟股利应收与组合股利应收不平："
+                    f"{sleeve_receivables_total:.2f} != {valuation['dividend_receivables']:.2f}"
                 )
             if abs(sleeve_market_total - valuation["market_value"]) > 0.05:
                 raise BacktestError(
