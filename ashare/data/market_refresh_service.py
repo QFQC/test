@@ -497,7 +497,7 @@ def resume_market_refresh(task_id):
         state = rebuild_state(read_events(session, task_id))
     finally:
         session.close()
-    if state["child_tasks"] and state["stage"] == "daily_bars":
+    if state["child_tasks"]:
         _set_status(
             task_id, worker_id, lease_version, "interrupted",
             error="检测到已关联日线子任务；需先核对子任务状态，当前版本禁止自动重建日线计划",
