@@ -30,6 +30,8 @@ backtest_tasks/
 _build_*/
 
 # Local backups, temporary patch extraction and generated patch archives
+data/backups/
+*.sha256
 _backup_*/
 _patch_*/
 *_patch.zip
