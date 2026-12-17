@@ -616,6 +616,27 @@ def assert_schema_migrated(db_engine=None) -> dict:
             raise RuntimeError(
                 "Database migration registry is incomplete or lacks its bootstrap recovery point."
             )
+    database_location = target_engine.url.database
+    if database_location and database_location != ":memory:":
+        # The runner compares the recorded SHA-256 values with the migration
+        # source files currently shipped with this application. A database
+        # with drifted or unknown migrations must not enter service.
+        from migrate import migration_status
+
+        migration_states = migration_status(Path(database_location))
+        invalid_states = [
+            item for item in migration_states
+            if item["status"] != "applied"
+        ]
+        if invalid_states:
+            details = ", ".join(
+                f"{item['version']}={item['status']}"
+                for item in invalid_states
+            )
+            raise RuntimeError(
+                "Database migration registry is not current: " + details
+            )
+
     return {
         "migration_count": int(migration_count),
         "bootstrap_backup_path": str(bootstrap_path),
