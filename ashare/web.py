@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 import pandas as pd
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.requests import Request
 from sqlalchemy import func, text
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -71,6 +71,7 @@ class StrategyRunRequest(BaseModel):
 
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+MAX_API_CONTENT_LENGTH = 256 * 1024
 HTTP_REQUESTS = Counter(
     "stock1_http_requests_total",
     "Total HTTP requests handled by Stock1.",
@@ -116,9 +117,46 @@ async def request_logging_middleware(request: Request, call_next):
     started = time.perf_counter()
     status_code = 500
     try:
+        if request.url.path.startswith("/api/v1/"):
+            raw_length = request.headers.get("content-length")
+            if raw_length is not None:
+                try:
+                    content_length = int(raw_length)
+                except ValueError:
+                    response = JSONResponse(
+                        status_code=400,
+                        content={"detail": "Invalid Content-Length header."},
+                    )
+                    status_code = response.status_code
+                    response.headers["X-Request-ID"] = request_id
+                    return response
+                if content_length < 0 or content_length > MAX_API_CONTENT_LENGTH:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={"detail": "API request body exceeds the 256 KiB limit."},
+                    )
+                    status_code = response.status_code
+                    response.headers["X-Request-ID"] = request_id
+                    return response
+
         response = await call_next(request)
         status_code = response.status_code
         response.headers["X-Request-ID"] = request_id
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=()",
+        )
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        )
+        if request.url.path == "/" or request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
     except Exception:
         logger.exception(
