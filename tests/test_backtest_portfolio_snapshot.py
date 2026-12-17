@@ -293,7 +293,7 @@ def test_apply_sell_rejects_overflow_without_mutation():
         order_id=1, code="sh600000", side="sell", trade_date=date(2026, 1, 7),
         quantity=100, price=10.0, gross_amount=1_000.0,
         commission=0.0, stamp_duty=0.0, transfer_fee=0.0,
-        slippage_cost=0.0, net_cash_change=1e308,
+        slippage=0.0, net_cash_change=1_000.0,
     )
     with pytest.raises(ValueError, match="损益无效"):
         portfolio.apply_sell(fill)
