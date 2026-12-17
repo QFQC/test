@@ -903,7 +903,8 @@ class StrategySleeveLedger:
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
         """Restore a ledger checkpoint after strict structural and numeric validation."""
-        if not isinstance(state, Mapping) or state.get("schema_version") != 1:
+        if (not isinstance(state, Mapping) or isinstance(state.get("schema_version"), bool)
+                or state.get("schema_version") != 1):
             raise BacktestError("策略账本快照版本无效或不受支持")
         def snapshot_real(value: Any, field_name: str, *, allow_negative: bool = False) -> float:
             try:

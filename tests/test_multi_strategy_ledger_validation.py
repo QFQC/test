@@ -80,3 +80,34 @@ def test_restore_rejects_string_numeric_cash_without_mutating_existing_ledger():
     with pytest.raises(BacktestError):
         ledger.restore_state(state)
     assert ledger.export_state() == before
+
+
+def test_restore_rejects_non_string_position_identity_without_mutation():
+    ledger = _ledger()
+    before = ledger.export_state()
+    state = before | {
+        "cash_by_strategy": {"alpha": 1000.0},
+        "positions": [{
+            "code": 600000, "strategy_name": "alpha", "quantity": 100,
+            "sellable_quantity": 0, "cost_basis": 1000.0,
+        }],
+    }
+    with pytest.raises(BacktestError):
+        ledger.restore_state(state)
+    assert ledger.export_state() == before
+
+
+def test_restore_rejects_boolean_schema_version_without_mutation():
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(BacktestError):
+        ledger.restore_state(before | {"schema_version": True})
+    assert ledger.export_state() == before
+
+
+def test_restore_rejects_non_string_strategy_cash_key_without_mutation():
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(BacktestError):
+        ledger.restore_state(before | {"cash_by_strategy": {1: 1000.0}})
+    assert ledger.export_state() == before
