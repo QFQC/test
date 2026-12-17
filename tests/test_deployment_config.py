@@ -68,3 +68,11 @@ def test_full_regression_workflow_is_manual_during_feature_development():
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
     assert "\npull_request:" not in workflow
+
+
+
+def test_production_docker_image_disables_implicit_database_initialization():
+    from pathlib import Path
+
+    dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+    assert "STOCK1_DATABASE_AUTO_INIT=false" in dockerfile
