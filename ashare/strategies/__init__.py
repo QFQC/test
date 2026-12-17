@@ -26,3 +26,5 @@ from ashare.strategies.short_volume_price import VolumePriceResonanceStrategy
 from ashare.strategies.short_trend_pullback import TrendPullbackStrategy
 from ashare.strategies.mid_multi_factor import MultiFactorStrategy
 from ashare.strategies.mid_fundamental_trend import FundamentalTrendStrategy
+
+from ashare.strategies.mid_valuation_quality import ValuationQualityStrategy
