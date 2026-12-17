@@ -16,9 +16,10 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from starlette.requests import Request
 from sqlalchemy import text
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from ashare.database import (
     CollectTask,
@@ -33,6 +34,16 @@ from ashare.observability import configure_logging, request_id_context
 
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+HTTP_REQUESTS = Counter(
+    "stock1_http_requests_total",
+    "Total HTTP requests handled by Stock1.",
+    ("method", "route", "status_code"),
+)
+HTTP_REQUEST_DURATION = Histogram(
+    "stock1_http_request_duration_seconds",
+    "HTTP request duration in seconds.",
+    ("method", "route"),
+)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -73,6 +84,11 @@ async def request_logging_middleware(request: Request, call_next):
         )
         raise
     finally:
+        duration = time.perf_counter() - started
+        route = request.scope.get("route")
+        metric_route = getattr(route, "path", "unmatched")
+        HTTP_REQUESTS.labels(request.method, metric_route, str(status_code)).inc()
+        HTTP_REQUEST_DURATION.labels(request.method, metric_route).observe(duration)
         logger.info(
             "http_request",
             extra={
@@ -80,7 +96,7 @@ async def request_logging_middleware(request: Request, call_next):
                 "method": request.method,
                 "path": request.url.path,
                 "status_code": status_code,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                "duration_ms": round(duration * 1000, 2),
             },
         )
         request_id_context.reset(token)
@@ -124,6 +140,11 @@ def readiness():
         "sqlite_foreign_keys": True,
         "busy_timeout_ms": int(busy_timeout),
     }
+
+
+@app.get("/metrics", dependencies=[Depends(require_api_key)], include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
