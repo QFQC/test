@@ -297,6 +297,13 @@ class SimulatedBroker:
                 )
                 return None
 
+        participation = float(self.config.max_participation_rate)
+        volume_capacity = int(volume * participation)
+        volume_capacity = volume_capacity // self.config.lot_size * self.config.lot_size
+        if volume_capacity <= 0:
+            self._defer_or_reject(order, "成交量参与率对应的可成交数量不足一手")
+            return None
+
         if order.fee_schedule is not None:
             fee_schedule = FeeSchedule(**order.fee_schedule)
         elif self.historical_fee_schedules is not None:
@@ -305,13 +312,6 @@ class SimulatedBroker:
             )
         else:
             fee_schedule = self.fees
-
-        participation = float(self.config.max_participation_rate)
-        volume_capacity = int(volume * participation)
-        volume_capacity = volume_capacity // self.config.lot_size * self.config.lot_size
-        if volume_capacity <= 0:
-            self._defer_or_reject(order, "成交量参与率对应的可成交数量不足一手")
-            return None
 
         slippage = float(self.config.slippage_rate)
         price = open_price * (1 + slippage if order.side == "buy" else 1 - slippage)
