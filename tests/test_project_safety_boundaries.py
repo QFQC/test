@@ -36,9 +36,10 @@ def test_backtest_loader_connection_rejects_writes(tmp_path, monkeypatch):
 
 def test_forbidden_eastmoney_history_endpoint_is_absent_from_runtime():
     root = Path(__file__).resolve().parents[1]
-    runtime_root = root / "ashare"
     offenders = []
-    for path in runtime_root.rglob("*.py"):
+    for path in root.rglob("*.py"):
+        if "tests" in path.relative_to(root).parts:
+            continue
         source = path.read_text(encoding="utf-8-sig")
         if "stock_zh_a_hist_em" in source or "import akshare" in source:
             offenders.append(path.relative_to(root).as_posix())
