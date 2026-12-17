@@ -73,3 +73,18 @@ jobs:
 
       - name: Run isolated project regression suite
         run: pytest -q tests
+
+  deployment-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout development source
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        env:
+          STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
+          STOCK1_BACKUP_HOST_DIR: ./ci-backups
+        run: docker compose config --quiet
+
+      - name: Build production container image
+        run: docker build --pull -t stock1:ci .
