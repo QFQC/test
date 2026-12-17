@@ -28,7 +28,12 @@ def _decode(message):
         return None
     if value.get("event_schema_version") != EVENT_SCHEMA_VERSION:
         return None
-    if value.get("event_type") is None or value.get("sequence") is None:
+    if not isinstance(value.get("event_type"), str) or not value["event_type"]:
+        return None
+    sequence = value.get("sequence")
+    if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+        return None
+    if not isinstance(value.get("payload", {}), dict):
         return None
     return value
 
