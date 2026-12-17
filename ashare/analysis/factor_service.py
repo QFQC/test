@@ -32,8 +32,8 @@ MID_TERM_WEIGHTS = {
     "roe": 0.15,
     "profit_growth": 0.10,
     "revenue_growth": 0.10,
-    "pe_ttm": 0.075,
-    "pb": 0.025,
+    "market_pe_ttm": 0.075,
+    "market_pb_mrq": 0.025,
     "atr_pct": 0.05,
 }
 
