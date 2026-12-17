@@ -33,6 +33,7 @@ class BacktestConfig:
     benchmark_code: Optional[str] = None
     commission_rate: float = 0.0003
     min_commission: float = 5.0
+    historical_fee_schedule_path: Optional[str] = None
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
     slippage_rate: float = 0.001
@@ -135,7 +136,7 @@ class BacktestConfig:
             or self.min_listing_days < 0
         ):
             raise ValueError('min_listing_days 必须是非负整数')
-        for name in ('factor_data_path', 'security_status_path', 'corporate_actions_path', 'delisting_settlements_path', 'security_reorganizations_path', 'historical_price_limits_path', 'historical_limit_rules_path', 'industry_data_path'):
+        for name in ('factor_data_path', 'security_status_path', 'corporate_actions_path', 'delisting_settlements_path', 'security_reorganizations_path', 'historical_price_limits_path', 'historical_limit_rules_path', 'industry_data_path', 'historical_fee_schedule_path'):
             value = getattr(self, name)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ValueError(f'{name} 必须是非空文件路径字符串')
