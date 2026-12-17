@@ -845,6 +845,20 @@ class StrategySleeveLedger:
                              target_total_quantity: int, fractional_cash: float,
                              trade_date: date,
                              target_sellable_quantity: int | None = None) -> None:
+        """Apply a share exchange atomically across sleeve positions and cash."""
+        staged = deepcopy(self)
+        staged._apply_share_exchange_inplace(
+            source_code, target_code, exchange_ratio, target_total_quantity,
+            fractional_cash, trade_date, target_sellable_quantity,
+        )
+        self.__dict__.clear()
+        self.__dict__.update(staged.__dict__)
+
+    def _apply_share_exchange_inplace(
+        self, source_code: str, target_code: str, exchange_ratio: float,
+        target_total_quantity: int, fractional_cash: float, trade_date: date,
+        target_sellable_quantity: int | None = None,
+    ) -> None:
         """Move sleeve ownership across a share-only code exchange."""
         ratio = _require_ledger_real(exchange_ratio, "换股比例", minimum=1e-300)
         source_key = _require_ledger_code(source_code)
@@ -865,6 +879,7 @@ class StrategySleeveLedger:
         ):
             raise ValueError("target_sellable_quantity 必须在 [0, target_total_quantity] 范围内")
         source_book = self._positions.get(source_key, {})
+        realized_start = len(self.realized)
         if not source_book:
             if target_total_quantity > 0:
                 raise BacktestError(f"{source_key} 换股后缺少策略虚拟持仓")
@@ -949,9 +964,8 @@ class StrategySleeveLedger:
                 target.cost_basis += transferred_cost
         if positive_fraction_names:
             residue_cash = cash_total - sum(
-                row["net_proceeds"] for row in self.realized
+                row["net_proceeds"] for row in self.realized[realized_start:]
                 if row.get("event_type") == "share_exchange_fractional_cash"
-                and row.get("code") == source_key and row.get("trade_date") == trade_date.isoformat()
             )
             if abs(residue_cash) > 1e-10:
                 for row in reversed(self.realized):
