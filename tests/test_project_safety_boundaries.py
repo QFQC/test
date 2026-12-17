@@ -1,0 +1,46 @@
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from ashare.backtest import data_loader
+
+
+def test_backtest_loader_uses_sqlite_readonly_uri():
+    source = Path(data_loader.__file__).read_text(encoding="utf-8")
+    assert "?mode=ro" in source
+    assert "uri=True" in source
+    assert "from ashare.database" not in source
+    assert "import ashare.database" not in source
+
+
+def test_backtest_loader_connection_rejects_writes(tmp_path, monkeypatch):
+    db_path = tmp_path / "readonly_test.db"
+    setup = sqlite3.connect(db_path)
+    try:
+        setup.execute("CREATE TABLE sample (value INTEGER)")
+        setup.execute("INSERT INTO sample(value) VALUES (1)")
+        setup.commit()
+    finally:
+        setup.close()
+
+    monkeypatch.setattr(data_loader, "_database_path", lambda: db_path)
+    conn = data_loader._readonly_connection()
+    try:
+        assert conn.execute("SELECT value FROM sample").fetchone()["value"] == 1
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("INSERT INTO sample(value) VALUES (2)")
+    finally:
+        conn.close()
+
+
+def test_forbidden_eastmoney_history_endpoint_is_absent_from_runtime():
+    root = Path(__file__).resolve().parents[1]
+    runtime_roots = (root / "ashare" / "data", root / "ashare" / "backtest")
+    offenders = []
+    for folder in runtime_roots:
+        for path in folder.rglob("*.py"):
+            source = path.read_text(encoding="utf-8-sig")
+            if "stock_zh_a_hist_em" in source:
+                offenders.append(path.relative_to(root).as_posix())
+    assert offenders == []
