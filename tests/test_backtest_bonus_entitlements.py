@@ -3,7 +3,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from ashare.backtest.models import BacktestError, Position
+from ashare.backtest.models import BacktestError, Order, Position
 from ashare.backtest.portfolio import Portfolio
 from ashare.backtest.market_events import load_corporate_actions, resolve_share_ex_date
 
@@ -184,9 +184,10 @@ def test_pending_sell_orders_expand_when_bonus_shares_become_tradable():
     from ashare.backtest.engine import _resize_pending_sell_orders_after_bonus
 
     position = SimpleNamespace(sellable_quantity=150)
-    order = SimpleNamespace(
-        code="sh600000", side="sell", quantity=100, filled_quantity=20,
-        remaining_quantity=80, strategy_sell_names=None,
+    order = Order(
+        order_id=1, code="sh600000", side="sell",
+        signal_date=date(2025, 1, 2), execute_date=date(2025, 1, 3),
+        quantity=100, filled_quantity=20,
     )
 
     assert _resize_pending_sell_orders_after_bonus(
