@@ -13,6 +13,8 @@ on:
       - "requirements*.txt"
       - "config/**/*.yaml"
       - "config/*.yaml"
+      - "config/**/*.json"
+      - "config/*.json"
       - "README.md"
       - ".github/workflows/project-ci.yml"
   workflow_dispatch:
