@@ -7,11 +7,10 @@ from __future__ import annotations
 
 import hmac
 import os
-import logging
 import re
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
