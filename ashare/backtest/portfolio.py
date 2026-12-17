@@ -507,6 +507,13 @@ class Portfolio:
         )
         new_last_price = pos.last_price / ratio if pos.last_price > 0 else pos.last_price
         new_market_value = new_economic_quantity * new_last_price
+        if new_sellable < 0 or new_sellable > new_qty:
+            raise ValueError(f"{code} 拆并股后的可卖数量超出实际持仓")
+        if not all(isfinite(value) for value in (
+            exact_economic_quantity, old_total_cost, new_average_cost,
+            new_last_price, new_market_value,
+        )):
+            raise ValueError(f"{code} 拆并股后成本/价格/市值超出有限数值范围")
 
         # All calculations and fractional-entitlement checks finish before mutation.
         pos.quantity = new_qty
