@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 from datetime import timedelta
@@ -151,6 +153,31 @@ def run_database_backup_job() -> dict:
 
     backup = backup_database(database, backup_dir)
     verification = verify_database(backup)
+    exported_backup = None
+    exported_sha256 = None
+    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+    if export_dir_value:
+        export_dir = Path(export_dir_value).expanduser().resolve()
+        export_dir.mkdir(parents=True, exist_ok=True)
+        exported_backup = export_dir / backup.name
+        if exported_backup.resolve() == backup.resolve():
+            raise ValueError("backup export destination must differ from local backup")
+        try:
+            shutil.copy2(backup, exported_backup)
+            verify_database(exported_backup)
+            with exported_backup.open("rb") as stream:
+                exported_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+            manifest = exported_backup.with_name(exported_backup.name + ".sha256")
+            temporary_manifest = manifest.with_name(manifest.name + ".tmp")
+            with temporary_manifest.open("w", encoding="ascii", newline="\\n") as stream:
+                stream.write(f"{exported_sha256}  {exported_backup.name}\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary_manifest.replace(manifest)
+        except Exception:
+            exported_backup.unlink(missing_ok=True)
+            raise
+
     cutoff = time.time() - retention_days * 86400
     removed = 0
     for candidate in backup_dir.glob(f"{database.stem}_backup_*.db"):
@@ -159,14 +186,35 @@ def run_database_backup_job() -> dict:
                 candidate.unlink()
                 removed += 1
 
+    exported_removed = 0
+    if export_dir_value:
+        for candidate in export_dir.glob(f"{database.stem}_backup_*.db"):
+            if candidate.is_file() and not candidate.is_symlink():
+                if candidate.stat().st_mtime < cutoff:
+                    candidate.unlink()
+                    candidate.with_name(candidate.name + ".sha256").unlink(missing_ok=True)
+                    exported_removed += 1
+
     result = {
         "database": str(database),
         "backup": str(backup),
         "verification": verification,
+        "exported_backup": str(exported_backup) if exported_backup else None,
+        "exported_sha256": exported_sha256,
         "retention_days": retention_days,
         "expired_backups_removed": removed,
+        "expired_exports_removed": exported_removed,
     }
-    logger.info("database_backup_finished", extra={"backup": str(backup), "expired_backups_removed": removed})
+    logger.info(
+        "database_backup_finished",
+        extra={
+            "backup": str(backup),
+            "exported_backup": str(exported_backup) if exported_backup else None,
+            "sha256": exported_sha256,
+            "expired_backups_removed": removed,
+            "expired_exports_removed": exported_removed,
+        },
+    )
     return result
 
 

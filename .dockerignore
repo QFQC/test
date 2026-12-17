@@ -20,3 +20,4 @@ _patch_*
 *.sqlite3
 *.bak
 *.zip
+external-backups

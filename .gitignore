@@ -35,3 +35,6 @@ _patch_*/
 *_patch.zip
 *.bak
 *.log
+
+# External backup export directory (keep outside Git)
+external-backups/
