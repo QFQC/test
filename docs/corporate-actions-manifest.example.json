@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "source": "REPLACE_WITH_VERIFIABLE_PROVIDER_OR_DATASET",
+  "coverage_start": "2010-01-01",
+  "coverage_end": "2026-12-31",
+  "coverage_complete": false,
+  "covered_codes": [
+    "*"
+  ]
+}
