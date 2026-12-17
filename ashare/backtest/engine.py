@@ -43,20 +43,31 @@ from ashare.backtest.multi_strategy import (
     build_strategy_equity_summary,
 )
 
-def _publish_staged_account_state(portfolio, sleeve_ledger, portfolio_action, sleeve_action=None):
-    """Apply paired physical/sleeve mutations to copies and publish only on success."""
+def _publish_staged_account_state(
+    portfolio, sleeve_ledger, portfolio_action, sleeve_action=None,
+    risk_manager=None, risk_action=None,
+):
+    """Stage physical, sleeve and risk state together; publish only on success."""
     staged_portfolio = deepcopy(portfolio)
     staged_ledger = deepcopy(sleeve_ledger) if sleeve_ledger is not None else None
+    staged_risk = deepcopy(risk_manager) if risk_manager is not None else None
     outcome = portfolio_action(staged_portfolio)
     if staged_ledger is not None:
         if sleeve_action is None:
             raise BacktestError("多策略公司行为缺少对应的袖套账本更新")
         sleeve_action(staged_ledger, outcome, staged_portfolio)
+    if staged_risk is not None:
+        if risk_action is None:
+            raise BacktestError("公司行为缺少对应的风控状态更新")
+        risk_action(staged_risk, outcome, staged_portfolio)
     portfolio.__dict__.clear()
     portfolio.__dict__.update(staged_portfolio.__dict__)
     if staged_ledger is not None:
         sleeve_ledger.__dict__.clear()
         sleeve_ledger.__dict__.update(staged_ledger.__dict__)
+    if staged_risk is not None:
+        risk_manager.__dict__.clear()
+        risk_manager.__dict__.update(staged_risk.__dict__)
     return outcome
 
 
@@ -1023,11 +1034,15 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             day, sellable=False,
                         ),
                         _reconcile_bonus_ex,
+                        risk_manager=risk_manager,
+                        risk_action=lambda staged_risk, outcome, staged: (
+                            staged_risk.adjust_price_scale(
+                                code,
+                                before_economic_quantity / (before_economic_quantity + outcome),
+                            )
+                            if outcome > 0 and before_economic_quantity > 0 else None
+                        ),
                     )
-                    if shares > 0 and before_economic_quantity > 0:
-                        risk_manager.adjust_price_scale(
-                            code, before_economic_quantity / (before_economic_quantity + shares)
-                        )
                     entitlement["bonus_shares_quantity"] = shares
                     entitlement["shares_ex_adjusted"] = True
                     action_log.append({
@@ -1176,13 +1191,13 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             code, float(event.split_ratio), day
                         ),
                         _apply_split_to_ledger,
+                        risk_manager=risk_manager,
+                        risk_action=lambda staged_risk, outcome, staged: (
+                            staged_risk.adjust_price_scale(code, 1.0 / float(event.split_ratio))
+                            if outcome["old_quantity"] > 0 and outcome["new_quantity"] > 0
+                            else staged_risk.high_watermarks.pop(code, None)
+                        ),
                     )
-                    if adjusted["old_quantity"] > 0 and adjusted["new_quantity"] > 0:
-                        risk_manager.adjust_price_scale(
-                            code, 1.0 / float(event.split_ratio)
-                        )
-                    else:
-                        risk_manager.high_watermarks.pop(code, None)
                     entitlement["split_applied"] = True
                     action_log.append({"code": code, "date": day.isoformat(), "type": "split_or_consolidation", **adjusted})
 
