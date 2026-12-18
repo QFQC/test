@@ -29,6 +29,13 @@ jobs:
           STOCK1_BACKUP_HOST_DIR: ./ci-backups
         run: docker compose config --quiet
 
+      - name: Validate Nginx Proxy Manager Compose integration
+        env:
+          STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
+          STOCK1_BACKUP_HOST_DIR: ./ci-backups
+          STOCK1_PROXY_NETWORK: ci-npm-network
+        run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
+
       - name: Build production container image
         run: docker build --pull -t stock1:ci .
 
@@ -120,14 +127,3 @@ jobs:
             http://127.0.0.1:18000/api/v1/system/status)"
           test "$unauthorized_status" = "401"
 
-      - name: Validate Nginx TLS reverse-proxy configuration
-        run: |
-          mkdir -p /tmp/stock1-nginx-certs
-          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
-            -keyout /tmp/stock1-nginx-certs/privkey.pem \
-            -out /tmp/stock1-nginx-certs/fullchain.pem \
-            -subj "/CN=stock1.example.com"
-          docker run --rm \
-            -v "$PWD/deploy/nginx/stock1.conf:/etc/nginx/conf.d/default.conf:ro" \
-            -v "/tmp/stock1-nginx-certs:/etc/letsencrypt/live/stock1.example.com:ro" \
-            nginx:stable-alpine nginx -t
