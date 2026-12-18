@@ -1,6 +1,8 @@
 from pathlib import Path
 import hashlib
 
+import pytest
+
 from ashare.data.backup_manifest import verify_backup_manifest
 
 
@@ -99,3 +101,42 @@ def test_backup_freshness_checks_newest_export_even_if_older_backup_is_valid(
     assert result["status"] == "corrupt"
     assert result["filename"] == newer.name
     assert result["manifest_valid"] is False
+
+
+def test_manifest_verification_rejects_symlinked_backup(tmp_path):
+    target = tmp_path / "real-snapshot.db"
+    target.write_bytes(b"sqlite snapshot")
+    link = tmp_path / "snapshot.db"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+    result = verify_backup_manifest(link)
+    assert result == {
+        "valid": False,
+        "reason": "backup_missing_or_unsafe",
+        "sha256": None,
+    }
+
+
+def test_manifest_verification_rejects_symlinked_manifest(tmp_path):
+    backup = tmp_path / "snapshot.db"
+    backup.write_bytes(b"sqlite snapshot")
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    real_manifest = tmp_path / "real.sha256"
+    real_manifest.write_text(
+        f"{digest}  {backup.name}\n", encoding="ascii"
+    )
+    manifest_link = Path(str(backup) + ".sha256")
+    try:
+        manifest_link.symlink_to(real_manifest)
+    except OSError as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+    result = verify_backup_manifest(backup, manifest_link)
+    assert result == {
+        "valid": False,
+        "reason": "manifest_missing_or_unsafe",
+        "sha256": None,
+    }
