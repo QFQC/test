@@ -635,6 +635,17 @@ def check_backup_freshness() -> dict:
         )
         return {"status": "corrupt", **details}
 
+    if snapshot_check.get("reason") == "snapshot_verification_failed" and snapshot_check.get("sqlite_integrity") is None:
+        details["verification_exception_type"] = snapshot_check.get(
+            "sqlite_exception_type", "VerificationUnavailable"
+        )
+        _send_alert(
+            "backup_export_verification_unavailable",
+            "外部SQLite备份清单有效，但暂时无法完成数据库完整性验证",
+            details,
+        )
+        return {"status": "unverified", **details}
+
     details["sqlite_integrity"] = snapshot_check.get("sqlite_integrity")
     details["foreign_key_violations"] = snapshot_check.get(
         "foreign_key_violations", 0
