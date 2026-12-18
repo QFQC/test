@@ -142,9 +142,23 @@ def _snapshot_options(options):
     return value
 
 
-def _persist_market_quality_audit(quality_rows, check_daily_bars):
-    """Persist the quality report while leaving source market bars untouched."""
-    return check_daily_bars(pd.DataFrame(quality_rows), persist=True)
+def _persist_market_quality_audit(
+    task_id, worker_id, lease_version, quality_rows, check_daily_bars
+):
+    """Persist a quality batch only while the parent lease is still owned."""
+    session = SessionLocal()
+    try:
+        with session.begin():
+            return check_daily_bars(
+                pd.DataFrame(quality_rows),
+                persist=True,
+                session=session,
+                before_persist=lambda: validate_task_lease(
+                    session, task_id, worker_id, lease_version
+                ),
+            )
+    finally:
+        session.close()
 
 
 def _daily_plan_options(options):
@@ -808,7 +822,8 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
         quality_totals = {"total": 0, "passed": 0, "failed": 0}
         for quality_batch in _iter_market_quality_audit_batches(_quality_scopes(plan)):
             batch_result = _persist_market_quality_audit(
-                quality_batch, check_daily_bars
+                task_id, worker_id, lease_version,
+                quality_batch, check_daily_bars,
             )
             for key in quality_totals:
                 quality_totals[key] += int(batch_result.get(key, 0))
