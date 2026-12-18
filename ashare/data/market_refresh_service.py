@@ -77,6 +77,8 @@ def _snapshot_options(options):
         raise ValueError("include_current_trade_day 必须是布尔值")
     if value["include_current_trade_day"] and value["mode"] != "incremental":
         raise ValueError("include_current_trade_day 仅适用于 incremental 模式")
+    if value["include_current_trade_day"] and value.get("end_date") is not None:
+        raise ValueError("include_current_trade_day 不能与显式 end_date 同时使用")
 
     if value["scope"] not in ("all", "pool", "codes"):
         raise ValueError("scope 仅支持 all、pool、codes")
