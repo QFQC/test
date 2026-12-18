@@ -118,8 +118,6 @@ def backup_database(
     ) as staging_directory:
         temporary = Path(staging_directory) / destination.name
         manifest_temporary = Path(staging_directory) / (destination.name + ".sha256")
-        published_database = False
-        published_manifest = False
         try:
             _online_copy(source, temporary)
             _restrict_file_permissions(temporary)
@@ -141,9 +139,7 @@ def backup_database(
             # inside destination_dir), atomic, and never replaces an existing
             # recovery point. Publish the manifest only after the DB link.
             os.link(temporary, destination)
-            published_database = True
             os.link(manifest_temporary, manifest)
-            published_manifest = True
             _fsync_directory(destination_dir)
         except Exception:
             # Do not unlink published names after a failure. A path identity
