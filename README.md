@@ -271,7 +271,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 会在推送到 `development` 时自动运行，也支持通过 `workflow_dispatch` 手动选择发布分支。集中开发期间，`dev-1.1.0` 的功能提交不会逐次触发完整回归；功能冻结后应手动选择该分支，对固定候选 SHA 统一验收。阻塞性 V1.1.0 工作流包含 Linux 测试套件（明确排除六个延期的 V2 回测/账务测试文件）、Windows 四分片测试、Docker Compose/镜像/备份恢复 smoke 和 Nginx 配置验证；六个延期文件另在 `continue-on-error` 的独立证据任务中运行，不作为 V1.1.0 阻塞门禁。若需要运行完整 `pytest -q tests`，应在隔离环境中单独执行并记录结果。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
@@ -288,4 +288,4 @@ GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `work
 系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
 
 
-最终统一回归与上线验收门禁见 `docs/validation-plan.md`。手动触发的项目 CI 包含 Linux/Windows Python 3.13 依赖一致性检查和全量测试，以及 Docker Compose 配置校验、生产镜像构建和 Nginx TLS 反向代理配置语法检查；CI 未实际运行前，不视为验收通过。
+最终统一回归与上线验收门禁见 `docs/validation-plan.md` 和 `deploy/PRODUCTION_ACCEPTANCE.md`。项目 CI 的阻塞门禁包含 Linux/Windows Python 3.13 测试、Docker Compose 配置校验、生产镜像构建与备份/恢复 smoke、Nginx TLS 反向代理配置语法检查；延期的 V2 测试在独立非阻塞任务中运行。CI 未针对冻结候选 SHA 实际运行并留存证据前，不视为验收通过。
