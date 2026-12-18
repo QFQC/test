@@ -200,3 +200,8 @@ application-level recovery exercise and measured recovery time objective.
   Only regular files with exactly one hard link are accepted; hard-link aliases,
   FIFOs and other special files are rejected. Focused regression coverage is
   present; final acceptance still requires the frozen-candidate CI run.
+- Scheduler lock acquisition also compares the post-open path entry from
+  `lstat` with the pinned descriptor identity before permission changes or
+  locking. This closes the pre-check/open symlink replacement window on
+  platforms without `O_NOFOLLOW`; a focused race regression is present and
+  awaits the frozen-candidate CI run.
