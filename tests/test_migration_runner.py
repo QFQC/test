@@ -1,3 +1,4 @@
+import os
 import sqlite3
 
 import pytest
@@ -223,3 +224,49 @@ def test_migration_lock_releases_after_exception(tmp_path):
 
     with migrate._migration_lock(database):
         pass
+
+
+def test_migration_lock_rejects_symlink_without_touching_target(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"preserve")
+    lock_path = database.with_name(database.name + ".migration.lock")
+    lock_path.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="符号链接"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert target.read_bytes() == b"preserve"
+    assert lock_path.is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hard-link semantics")
+def test_migration_lock_rejects_hardlinked_file(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"preserve")
+    lock_path = database.with_name(database.name + ".migration.lock")
+    os.link(target, lock_path)
+
+    with pytest.raises(RuntimeError, match="硬链接"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert target.read_bytes() == b"preserve"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX FIFO semantics")
+def test_migration_lock_rejects_fifo(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    lock_path = database.with_name(database.name + ".migration.lock")
+    os.mkfifo(lock_path)
+
+    with pytest.raises(RuntimeError, match="普通文件"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert lock_path.exists()
