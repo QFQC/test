@@ -62,12 +62,16 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
         )
         return False
 
-    parsed = urlsplit(endpoint)
-    if (
-        parsed.scheme != "https" or not parsed.hostname
-        or parsed.username is not None or parsed.password is not None
-        or parsed.fragment
-    ):
+    try:
+        parsed = urlsplit(endpoint)
+        valid_endpoint = (
+            parsed.scheme == "https" and bool(parsed.hostname)
+            and parsed.username is None and parsed.password is None
+            and not parsed.fragment
+        )
+    except ValueError:
+        valid_endpoint = False
+    if not valid_endpoint:
         logger.error(
             "alert_configuration_invalid",
             extra={"alert_event": event_name},
