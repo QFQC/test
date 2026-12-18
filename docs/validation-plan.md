@@ -6,6 +6,7 @@
 - During implementation, run only tests affected by the changed module, API contract, schema, or deployment configuration.
 - Run the complete V1.0.0 regression gate after in-scope feature work is integrated and frozen.
 - Reuse successful evidence for an unchanged commit and environment. Repeat a check only when its relevant code, dependency, image, schema, or target environment changes.
+- Documentation-only edits do not require a local regression run under the project workflow; review the rendered text, links, paths, and consistency instead. However, the current `project-ci.yml` has no documentation path filters: a PR targeting `development` or a push to `development` still triggers the automated acceptance workflow. Keep documentation-only changes off `development` until that workflow is deliberately changed in a separately authorized CI-configuration task; do not claim that GitHub Actions is skipped for documentation changes.
 - Never describe an unexecuted test or an inspection-only check as passed.
 
 ## Supported deployment and validation environment
