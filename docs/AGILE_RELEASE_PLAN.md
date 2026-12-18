@@ -34,17 +34,18 @@ V1.0.0 is a single-node, self-hosted A-share research service. It is read-only a
 
 Items above are not silently considered complete. They remain visible in the follow-up backlog and must not be enabled in production until validated.
 
-## V1.0.1 — operational hardening
-- Scheduler single-instance, graceful shutdown, startup and stale-task recovery under controlled interruption.
-- Scheduled market refresh and daily backup, backup export to separate storage, freshness alert and webhook delivery.
-- Production host monitoring, log collection, disk-space alert and rollback rehearsal.
-- Market refresh integration scenarios covering idempotent replay, lease fencing, partial failure and data coverage.
+## V1.1.0 — automation and quantitative research operations
+V1.0.1 is not a separate production milestone; its operational hardening work is
+folded into V1.1.0 so the next release has one coherent acceptance gate.
 
-## V1.1.0 — research and data completeness
-- Strategy/factor API end-to-end coverage and point-in-time/no-lookahead acceptance.
-- Historical valuation/ST snapshot coverage and backfill operational workflow.
-- Data-quality policy and research-consumption semantics, missing-data coverage and deterministic ranking.
-- Research usability improvements driven by first-release feedback.
+- Automated incremental market-data refresh, bounded retries, task recovery and partial-failure visibility.
+- Scheduled SQLite online backups, integrity/checksum verification, retention, external export and restore rehearsal.
+- Single-instance scheduler, graceful shutdown, missed-run handling and explicit opt-in controls.
+- Data-quality coverage summaries, deterministic issue ranking, missing-data visibility and failed-row exclusion in research.
+- Factor/strategy usability improvements with point-in-time and no-lookahead acceptance.
+- Structured monitoring, webhook alerts, backup freshness and operational runbooks.
+
+Detailed scope and acceptance criteria: [V1.1.0 release plan](V1_1_0_RELEASE_PLAN.md).
 
 ## V1.2.0 — scale and reliability
 - Longer-running scheduler/backup soak, recovery drills and operational dashboards.
@@ -57,7 +58,8 @@ Items above are not silently considered complete. They remain visible in the fol
 - Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
 
 ## Release operating rules
-- Keep all feature integration on `development`; tag only an exact, validated commit.
+- V1.0.0 work is based on `development`; V1.1.0 work is isolated on `dev-1.1.0` and targets `development` only through a reviewed pull request after acceptance.
+- Later version branches use the `dev-<version>` naming convention.
 - Each iteration has a narrow scope, focused tests and a mergeable increment.
 - Do not run the scheduler or live data collection against a production database as part of CI.
 - A feature marked deferred is not advertised as available; a manual procedure is not described as automated.
