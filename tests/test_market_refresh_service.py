@@ -367,3 +367,25 @@ def test_daily_plan_options_preserves_manual_date_rules_without_scheduler_flag()
     })
 
     assert options["end_date"] is None
+
+
+
+def test_market_quality_audit_persists_report_without_mutating_source_rows():
+    calls = []
+
+    def fake_check(frame, *, persist):
+        calls.append((frame.copy(), persist))
+        return {"total": len(frame), "passed": len(frame), "failed": 0}
+
+    rows = [{
+        "code": "sh600000",
+        "trade_date": date(2026, 12, 17),
+        "close": 10.0,
+    }]
+
+    result = service._persist_market_quality_audit(rows, fake_check)
+
+    assert result == {"total": 1, "passed": 1, "failed": 0}
+    assert calls[0][1] is True
+    assert calls[0][0]["code"].tolist() == ["sh600000"]
+    assert rows[0]["close"] == 10.0
