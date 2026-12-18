@@ -1141,6 +1141,7 @@ def market_data_coverage(
     source: str = Query(default="baostock", min_length=1, max_length=30),
     adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
     sample_limit: int = Query(default=100, ge=1, le=500),
+    market: str = Query(default="cn", min_length=1, max_length=10),
 ):
     """Return exchange-calendar-based market data coverage."""
     from ashare.database import now_shanghai_naive
@@ -1154,7 +1155,7 @@ def market_data_coverage(
     try:
         try:
             return summarize_market_coverage(session,start_date=resolved_start,end_date=resolved_end,
-                source=source,adjust_type=adjust_type,sample_limit=sample_limit)
+                source=source,adjust_type=adjust_type,sample_limit=sample_limit,market=market)
         except ValueError as exc:
             raise HTTPException(status_code=422,detail=str(exc)) from exc
     finally:
