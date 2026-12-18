@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 import time
+import threading
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -77,7 +78,7 @@ MAX_API_CONTENT_LENGTH = 256 * 1024
 
 # Factor and strategy calculations materialize multiple pandas frames per request.
 # Keep only one such request active in the default low-memory single-process API.
-_COMPUTE_REQUEST_SLOTS = __import__("threading").BoundedSemaphore(value=1)
+_COMPUTE_REQUEST_SLOTS = threading.BoundedSemaphore(value=1)
 
 
 def require_compute_slot():
