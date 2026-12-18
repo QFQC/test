@@ -736,7 +736,7 @@ def test_backup_writes_manifest_with_one_real_trailing_newline(tmp_path):
     manifest = Path(str(backup) + ".sha256")
     raw = manifest.read_bytes()
 
-    assert raw.endswith(b"\\n")
-    assert raw.count(b"\\n") == 1
-    assert b"\\\\n" not in raw
+    assert raw.endswith(b"\n")
+    assert raw.count(b"\n") == 1
+    assert b"\\n" not in raw
     assert verify_backup_manifest(backup)["verified"] is True
