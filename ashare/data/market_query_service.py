@@ -140,6 +140,15 @@ def get_daily_bars(
                 valuation_query = valuation_query.filter(DailyBar.trade_date >= start)
             if end:
                 valuation_query = valuation_query.filter(DailyBar.trade_date <= end)
+            if exclude_failed_quality:
+                failed_valuation = session.query(DataQuality.id).filter(
+                    DataQuality.code == DailyBar.code,
+                    DataQuality.trade_date == DailyBar.trade_date,
+                    DataQuality.source == DailyBar.source,
+                    DataQuality.adjust_type == DailyBar.adjust_type,
+                    DataQuality.quality_status == "failed",
+                ).exists()
+                valuation_query = valuation_query.filter(~failed_valuation)
             valuation_rows = valuation_query.all()
             valuation_map = {
                 (row.code, row.trade_date): row
