@@ -265,7 +265,10 @@ class Portfolio:
             if (not code or code in restored or isinstance(qty, bool) or not isinstance(qty, int)
                     or isinstance(sellable, bool) or not isinstance(sellable, int)
                     or isinstance(pending_bonus, bool) or not isinstance(pending_bonus, int)
-                    or qty <= 0 or sellable < 0 or sellable > qty or pending_bonus < 0
+                    or qty <= 0 or qty > 2**63 - 1
+                    or sellable < 0 or sellable > qty or sellable > 2**63 - 1
+                    or pending_bonus < 0 or pending_bonus > 2**63 - 1
+                    or qty + pending_bonus > 2**63 - 1
                     or isinstance(stale_sessions, bool) or not isinstance(stale_sessions, int)
                     or stale_sessions < 0
                     or not isinstance(valuation_status, str) or not valuation_status.strip()):
