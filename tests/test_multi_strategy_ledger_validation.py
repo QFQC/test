@@ -984,3 +984,18 @@ def test_strategy_roll_trade_day_releases_all_valid_sleeves():
 
     assert ledger._positions["sh600000"]["alpha"].sellable_quantity == 100
     assert ledger._positions["sh600000"]["beta"].sellable_quantity == 200
+
+
+
+def test_strategy_roll_trade_day_rejects_aggregate_quantity_overflow_atomically():
+    ledger = StrategySleeveLedger(2000.0, {"alpha": 1, "beta": 1})
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=2**63 - 1, sellable_quantity=0, cost_basis=500.0),
+        "beta": _SleevePosition(quantity=1, sellable_quantity=0, cost_basis=500.0),
+    }
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="合计持仓数量超过 int64"):
+        ledger.roll_trade_day()
+
+    assert ledger.export_state() == before
