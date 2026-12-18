@@ -175,7 +175,7 @@ def _safe_write_log(task_id, level, code, message):
     try:
         _write_log(task_id, level, code, message)
     except Exception as exc:
-        print(f"日志写入失败：{exc}")
+        print(f"日志写入失败：{type(exc).__name__}")
 
 
 
@@ -1058,7 +1058,16 @@ def get_task_detail(task_id, *, log_limit=None):
                 {
                     "level": log.level,
                     "code": log.code,
-                    "message": log.message,
+                    "message": (
+                        "log details redacted"
+                        if str(log.level or "").upper() in {
+                            "WARNING", "WARN", "ERROR", "CRITICAL"
+                        }
+                        else log.message
+                    ),
+                    "has_error_details": str(log.level or "").upper() in {
+                        "WARNING", "WARN", "ERROR", "CRITICAL"
+                    },
                     "created_at": log.created_at,
                 }
                 for log in logs

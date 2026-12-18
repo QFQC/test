@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from ashare.database import (
+    CollectLog,
     CollectTask,
     CollectTaskItem,
     SessionLocal,
@@ -754,6 +755,14 @@ def test_child_task_detail_redacts_raw_error_message():
             error_message=secret,
         )
         session.add(task)
+        session.flush()
+        session.add(CollectLog(
+            task_id=task.id,
+            level="ERROR",
+            source="baostock",
+            code="sh.600000",
+            message=secret,
+        ))
         session.commit()
         task_id = task.id
     finally:
@@ -762,4 +771,6 @@ def test_child_task_detail_redacts_raw_error_message():
     detail = get_task_detail(task_id)
     assert detail["task"]["has_error"] is True
     assert detail["task"]["error_message"] == "error details redacted"
+    assert detail["logs"][0]["message"] == "log details redacted"
+    assert detail["logs"][0]["has_error_details"] is True
     assert secret not in repr(detail)
