@@ -154,7 +154,7 @@ def test_manifest_verification_rejects_hard_linked_artifacts_without_mutation(
     backup.write_bytes(b"sqlite snapshot")
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     manifest = Path(str(backup) + ".sha256")
-    manifest.write_text(f"{digest}  {backup.name}\\n", encoding="ascii")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
 
     target = tmp_path / f"external-{artifact}"
     candidate = backup if artifact == "backup" else manifest
@@ -188,7 +188,7 @@ def test_manifest_verification_rejects_fifo_artifacts_without_blocking(
     backup.write_bytes(b"sqlite snapshot")
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     manifest = Path(str(backup) + ".sha256")
-    manifest.write_text(f"{digest}  {backup.name}\\n", encoding="ascii")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
     candidate = backup if artifact == "backup" else manifest
     candidate.unlink()
     os.mkfifo(candidate)
