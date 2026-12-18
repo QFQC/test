@@ -11,6 +11,7 @@ from ashare.database import (
 
 
 # 租约参数
+TASK_LEASE_STALE_SECONDS = 120
 HEARTBEAT_INTERVAL_SECONDS = 30
 MAX_HEARTBEAT_FAILURES = 2
 
