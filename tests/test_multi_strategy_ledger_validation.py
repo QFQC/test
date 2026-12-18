@@ -720,3 +720,23 @@ def test_restore_accepts_empty_code_for_cash_dividend_receivable_settlement():
     ledger.restore_state(state)
 
     assert ledger.realized[0]["event_type"] == "cash_dividend"
+
+
+def test_restore_round_trips_fractional_share_exchange_cash_event():
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 3, 30.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.apply_share_exchange(
+        "sh600000", "sh600001", 0.5, 1, 12.0, date(2025, 1, 3)
+    )
+
+    state = ledger.export_state()
+    restored = _ledger()
+    restored.restore_state(state)
+
+    assert restored.export_state() == state
+    event = restored.realized[0]
+    assert event["event_type"] == "share_exchange_fractional_cash"
+    assert event["quantity"] == pytest.approx(0.5)
+    assert event["target_code"] == "sh600001"
