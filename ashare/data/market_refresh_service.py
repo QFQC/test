@@ -20,6 +20,7 @@ from ashare.database import (
 from ashare.data.task_lease import (
     TaskLeaseHeartbeat,
     TaskLeaseLostError,
+    TASK_LEASE_STALE_SECONDS,
     validate_task_lease,
 )
 from ashare.data.market_refresh_events import (
@@ -31,7 +32,7 @@ from ashare.data.market_refresh_events import (
 
 PARENT_TASK_TYPE = "market_refresh"
 SOURCE = "baostock"
-STALE_SECONDS = 120
+STALE_SECONDS = TASK_LEASE_STALE_SECONDS
 
 
 def _today():

@@ -1,8 +1,8 @@
 """Read-only operational summaries for durable market refresh parent tasks."""
-from datetime import timedelta
-
 from sqlalchemy import func
+from datetime import timedelta
 from ashare.database import CollectTask, now_shanghai_naive
+from ashare.data.task_lease import TASK_LEASE_STALE_SECONDS
 
 
 def summarize_refresh_operations(session, *, recent_limit=10):
@@ -33,7 +33,7 @@ def summarize_refresh_operations(session, *, recent_limit=10):
         .scalar()
     )
     stale_heartbeat_before = (
-        now_shanghai_naive() - timedelta(seconds=120)
+        now_shanghai_naive() - timedelta(seconds=TASK_LEASE_STALE_SECONDS)
     )
     active_stale_heartbeat_count = (
         session.query(func.count(CollectTask.id))
