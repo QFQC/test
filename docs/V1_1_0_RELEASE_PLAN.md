@@ -107,6 +107,9 @@ they are feature-development milestones, not release acceptance:
   counts and an explicit data-coverage ratio.
 - External backup freshness monitoring verifies the SHA-256 manifest contents
   and filename binding, not merely the presence of a sidecar file.
+- Webhook alert delivery now deduplicates identical event/details within a
+  configurable bounded cooldown, keeps distinct task failures independent,
+  avoids suppressing failed deliveries, and caps in-memory dedupe state.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore

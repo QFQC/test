@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import signal
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -28,6 +29,10 @@ from ashare.observability import configure_logging
 
 TZ = ZoneInfo("Asia/Shanghai")
 logger = configure_logging("stock1.scheduler")
+_ALERT_STATE_LOCK = threading.Lock()
+_ALERT_LAST_SENT: dict[str, float] = {}
+_ALERT_IN_FLIGHT: set[str] = set()
+_ALERT_CACHE_LIMIT = 2048
 
 
 def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -82,12 +87,39 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
         timeout = _bounded_float(
             "STOCK1_ALERT_TIMEOUT_SECONDS", 5.0, 1.0, 15.0
         )
+        cooldown = _bounded_int(
+            "STOCK1_ALERT_DEDUPE_SECONDS", 300, 30, 86400
+        )
     except ValueError:
         logger.error(
             "alert_configuration_invalid",
             extra={"alert_event": event_name},
         )
         return False
+
+    # Dedupe by event and structured details, so repeated recovery failures
+    # for one task are suppressed without hiding failures for other tasks.
+    key_material = json.dumps(
+        {"event": event_name, "details": details or {}},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
+    ).encode("utf-8")
+    alert_key = hashlib.sha256(key_material).hexdigest()
+    now_monotonic = time.monotonic()
+    with _ALERT_STATE_LOCK:
+        expired = [
+            key for key, sent_at in _ALERT_LAST_SENT.items()
+            if now_monotonic - sent_at >= cooldown
+        ]
+        for key in expired:
+            _ALERT_LAST_SENT.pop(key, None)
+        if alert_key in _ALERT_LAST_SENT or alert_key in _ALERT_IN_FLIGHT:
+            logger.info(
+                "alert_suppressed_duplicate",
+                extra={"alert_event": event_name},
+            )
+            return True
+        _ALERT_IN_FLIGHT.add(alert_key)
+
     payload = json.dumps({
         "source": "stock1",
         "severity": "error",
@@ -107,11 +139,13 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
         def redirect_request(self, req, fp, code, msg, headers, new_url):
             return None
 
+    delivered = False
     try:
         opener = build_opener(HTTPSHandler(), _NoRedirect)
         with opener.open(request, timeout=timeout) as response:
             if not 200 <= response.status < 300:
                 raise RuntimeError("webhook returned a non-success status")
+        delivered = True
         logger.info(
             "alert_delivered",
             extra={"alert_event": event_name},
@@ -128,6 +162,14 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
             },
         )
         return False
+    finally:
+        with _ALERT_STATE_LOCK:
+            _ALERT_IN_FLIGHT.discard(alert_key)
+            if delivered:
+                _ALERT_LAST_SENT[alert_key] = time.monotonic()
+                while len(_ALERT_LAST_SENT) > _ALERT_CACHE_LIMIT:
+                    oldest = min(_ALERT_LAST_SENT, key=_ALERT_LAST_SENT.get)
+                    _ALERT_LAST_SENT.pop(oldest, None)
 
 
 def _database_path() -> Path:

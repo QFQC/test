@@ -634,3 +634,61 @@ def test_scheduler_registers_backup_freshness_monitor():
     assert job is not None
     assert job.max_instances == 1
     assert job.coalesce is True
+
+
+def test_send_alert_deduplicates_same_event_and_details(monkeypatch):
+    captured = []
+
+    class FakeResponse:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            captured.append(request.data)
+            return FakeResponse()
+
+    monkeypatch.setenv("STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook")
+    monkeypatch.setenv("STOCK1_ALERT_DEDUPE_SECONDS", "300")
+    monkeypatch.setattr(scheduler, "build_opener", lambda *handlers: FakeOpener())
+    scheduler._ALERT_LAST_SENT.clear()
+    scheduler._ALERT_IN_FLIGHT.clear()
+
+    details = {"task_id": "dedupe-task-1", "exception_type": "RuntimeError"}
+    assert scheduler._send_alert("recovery_failed", "恢复失败", details)
+    assert scheduler._send_alert("recovery_failed", "恢复失败", details)
+    assert scheduler._send_alert(
+        "recovery_failed", "恢复失败",
+        {"task_id": "dedupe-task-2", "exception_type": "RuntimeError"},
+    )
+
+    assert len(captured) == 2
+
+
+def test_send_alert_does_not_dedupe_failed_delivery(monkeypatch):
+    attempts = []
+
+    class FakeResponse:
+        status = 503
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            attempts.append(request.data)
+            return FakeResponse()
+
+    monkeypatch.setenv("STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook")
+    monkeypatch.setattr(scheduler, "build_opener", lambda *handlers: FakeOpener())
+    scheduler._ALERT_LAST_SENT.clear()
+    scheduler._ALERT_IN_FLIGHT.clear()
+
+    assert not scheduler._send_alert("delivery_retry_test", "test")
+    assert not scheduler._send_alert("delivery_retry_test", "test")
+    assert len(attempts) == 2
+    assert not scheduler._ALERT_IN_FLIGHT
