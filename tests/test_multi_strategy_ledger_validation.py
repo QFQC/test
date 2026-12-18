@@ -740,3 +740,19 @@ def test_restore_round_trips_fractional_share_exchange_cash_event():
     assert event["event_type"] == "share_exchange_fractional_cash"
     assert event["quantity"] == pytest.approx(0.5)
     assert event["target_code"] == "sh600001"
+
+
+@pytest.mark.parametrize("field", ["quantity", "sellable_quantity"])
+def test_restore_rejects_position_quantities_above_signed_64_bit_range(field):
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    state = ledger.export_state()
+    state["positions"][0][field] = 2**63
+
+    restored = _ledger()
+    before = restored.export_state()
+    with pytest.raises(BacktestError, match="持仓数量/成本无效"):
+        restored.restore_state(state)
+    assert restored.export_state() == before
