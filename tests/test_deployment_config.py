@@ -101,3 +101,11 @@ def test_scheduler_calendar_start_date_is_documented_in_env_example():
     assert compose["services"]["scheduler"]["environment"][
         "STOCK1_CALENDAR_START_DATE"
     ] == "${STOCK1_CALENDAR_START_DATE:-2020-01-01}"
+
+
+def test_scheduler_compose_passes_alert_dedupe_cooldown():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    scheduler = compose["services"]["scheduler"]
+    assert scheduler["environment"]["STOCK1_ALERT_DEDUPE_SECONDS"] == (
+        "${STOCK1_ALERT_DEDUPE_SECONDS:-300}"
+    )
