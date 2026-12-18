@@ -45,7 +45,8 @@ def test_factor_api_reports_requested_universe_coverage(monkeypatch):
 
 def test_strategy_api_reports_requested_universe_coverage(monkeypatch):
     import ashare.strategies.strategy_context as strategy_context
-    import ashare.strategies.strategy_registry as strategy_registry_module
+    from importlib import import_module
+    strategy_registry_module = import_module("ashare.strategies.strategy_registry")
     import ashare.strategies.strategy_service as strategy_service
 
     monkeypatch.setattr(web, "_load_market_frame", _load_market_frame)
