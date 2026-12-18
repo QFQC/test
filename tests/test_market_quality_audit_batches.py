@@ -70,4 +70,8 @@ def test_market_quality_audit_rejects_invalid_batch_sizes():
 
     for kwargs in ({"batch_size": 0}, {"batch_size": True}, {"code_batch_size": -1}):
         with pytest.raises(ValueError, match="batch_size|code_batch_size"):
-            market_refresh_service._iter_market_quality_audit_batches([], **kwargs)
+            list(
+                market_refresh_service._iter_market_quality_audit_batches(
+                    [], **kwargs
+                )
+            )
