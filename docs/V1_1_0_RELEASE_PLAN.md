@@ -1,0 +1,94 @@
+# V1.1.0 — Automation and research operations
+
+## Release objective
+
+V1.1.0 turns the V1.0.0 read-only A-share research service into an observable,
+recoverable daily research platform. It improves repeatability of data
+maintenance and research without introducing brokerage connectivity, real
+orders, or production-account access.
+
+Development is isolated on `dev-1.1.0`. Do not commit V1.1.0 work directly to
+`development`; integrate only through a reviewed pull request after the
+version's release gates pass.
+
+## Scope
+
+### P0 — required for V1.1.0
+
+1. **Automated market-data maintenance**
+   - Safe incremental refresh for active A-share universe.
+   - Explicit schedule configuration, idempotent task creation, bounded
+     provider retries, lease-based recovery and visible partial-failure state.
+   - Preserve manual historical backfill and resume workflows.
+2. **Automated database backup**
+   - Scheduled SQLite online backup, integrity and foreign-key verification.
+   - SHA-256 manifest, retention policy, export to separately mounted storage,
+     and freshness status.
+   - Restore rehearsal against a disposable database copy; never restore over
+     a live application database.
+3. **Task scheduler and operations**
+   - Single-instance lock, graceful shutdown, missed-run handling, stale-task
+     recovery, bounded concurrency and explicit enable/disable controls.
+   - Scheduler remains opt-in until production acceptance is complete.
+4. **Data-quality coverage and policy**
+   - Aggregate pass/fail/other status counts over a bounded date range.
+   - Deterministic issue ranking, explicit sample truncation, source and
+     adjustment filters, and missing/failed data visibility.
+   - Research endpoints must exclude failed-quality bars and disclose
+     incomplete coverage rather than silently treating it as complete.
+
+### P1 — included when P0 gates are green
+
+5. **Quantitative research usability**
+   - Improve factor/strategy catalog discoverability and response metadata.
+   - Preserve point-in-time inputs, signal-date restrictions, deterministic
+     ranking, and explicit excluded-symbol/coverage reporting.
+   - Persisted research artifacts, if introduced, must be reproducible and
+     must not imply an order was submitted.
+6. **Monitoring and alerts**
+   - Structured operational status for refresh, backup, scheduler and quality.
+   - HTTPS webhook alerts for failed/missed jobs, partial refreshes, recovery
+     failures and stale/missing exported backups.
+   - Never log webhook secrets, API keys, account data or full database paths.
+
+## Explicit exclusions
+
+- No brokerage credentials, broker API connections, live orders or access to
+  real trading accounts.
+- No expansion of deep backtest, order/fill lifecycle, multi-strategy ledger,
+  simulated brokerage or portfolio accounting hardening; these remain V2.0.0.
+- No automatic enabling of the scheduler on the production host.
+- No destructive database migration, history deletion or live restore as part
+  of CI.
+
+## Delivery sequence
+
+1. Data-quality summary service and authenticated API, with deterministic
+   bounded issue aggregation.
+2. Coverage and research-consumption semantics; verify failed-quality rows
+   cannot leak into factor/strategy calculations.
+3. Scheduler configuration, task recovery and observability acceptance.
+4. Scheduled backup, export verification, retention and restore rehearsal.
+5. Monitoring and alert integration, including secret-safe failure paths.
+6. End-to-end release acceptance, documentation, deployment and rollback
+   instructions.
+
+## Quality gates
+
+- Linux and Windows supported Python regression suites pass.
+- New tests cover empty ranges, malformed stored issue JSON, deterministic
+  ordering, bounded scans, date/source/adjustment filters and authentication.
+- No-lookahead and point-in-time research tests pass.
+- Scheduler tests use isolated temporary databases and mocked clocks/providers;
+  CI must not contact Baostock or mutate production data.
+- Backup/restore tests use disposable databases and verify SQLite integrity,
+  foreign keys and checksums.
+- API routes remain authenticated and read-only.
+- Deployment smoke, configuration validation, secret checks and rollback
+  rehearsal pass before a production rollout.
+
+## Version acceptance record
+
+Each increment records its branch commit, focused tests, full CI result,
+remaining limitations and operational prerequisites. A feature is not called
+complete solely because its code or documentation exists.
