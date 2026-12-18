@@ -194,7 +194,9 @@ application-level recovery exercise and measured recovery time objective.
   the frozen-candidate full regression run.
 
 
-- Scheduler process-lock acquisition now refuses symlink lock files and uses
-  POSIX no-follow open semantics where available, preventing a configured lock
-  path from silently redirecting writes to another file. Focused regression
-  coverage is present; final acceptance still requires the frozen-commit CI run.
+- Scheduler process-lock acquisition refuses symlinks, opens POSIX lock
+  candidates with non-blocking/no-follow semantics where available, and checks
+  the opened descriptor with `fstat` before changing permissions or locking.
+  Only regular files with exactly one hard link are accepted; hard-link aliases,
+  FIFOs and other special files are rejected. Focused regression coverage is
+  present; final acceptance still requires the frozen-candidate CI run.
