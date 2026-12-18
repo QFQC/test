@@ -196,7 +196,7 @@ def test_backup_manifest_is_removed_when_manifest_publication_fails(
     original_replace = Path.replace
 
     def fail_manifest_replace(path, target):
-        if str(path).endswith(".sha256.tmp"):
+        if str(path).endswith(".sha256"):
             raise OSError("simulated manifest publication failure")
         return original_replace(path, target)
 
@@ -756,3 +756,31 @@ def test_backup_database_rejects_symlink_source(tmp_path):
 
     assert read_value(source) == 123
     assert not (tmp_path / "backups").exists()
+
+
+def test_backup_refuses_timestamp_collision_without_overwriting_recovery_point(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.db"
+    make_database(source, 1)
+
+    class FixedDateTime:
+        @staticmethod
+        def now():
+            from datetime import datetime
+            return datetime(2026, 12, 18, 12, 0, 0, 123456)
+
+    monkeypatch.setattr(database_admin, "datetime", FixedDateTime)
+    backup_dir = tmp_path / "backups"
+    first = backup_database(source, backup_dir)
+    original = first.read_bytes()
+    manifest = first.with_name(first.name + ".sha256")
+    original_manifest = manifest.read_bytes()
+
+    make_database(source, 2)
+    with pytest.raises(FileExistsError):
+        backup_database(source, backup_dir)
+
+    assert first.read_bytes() == original
+    assert manifest.read_bytes() == original_manifest
+    assert read_value(first) == 1

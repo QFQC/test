@@ -107,6 +107,24 @@ def backup_database(
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
     manifest = destination.with_name(destination.name + ".sha256")
+
+    # Reserve both final names exclusively before staging. This prevents a
+    # timestamp collision or concurrent backup from replacing an existing
+    # recovery point, and ensures failure cleanup only ever removes names
+    # created by this invocation.
+    destination_fd = os.open(
+        str(destination), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    )
+    os.close(destination_fd)
+    try:
+        manifest_fd = os.open(
+            str(manifest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+        )
+        os.close(manifest_fd)
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+
     import tempfile
 
     # SQLite opens its destination by path. Keep both database and manifest
