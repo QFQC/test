@@ -997,3 +997,63 @@ def test_backup_export_failure_preserves_expired_recovery_points(
     assert expired_export.exists()
     assert expired_export_manifest.exists()
     assert new_backup.exists()
+
+
+def test_send_alert_suppresses_concurrent_duplicate_delivery(monkeypatch):
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+    requests = []
+
+    class FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class BlockingOpener:
+        def open(self, request, timeout):
+            requests.append(request.data)
+            entered.set()
+            assert release.wait(timeout=2)
+            return FakeResponse()
+
+    monkeypatch.setenv(
+        "STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook"
+    )
+    monkeypatch.setenv("STOCK1_ALERT_DEDUPE_SECONDS", "300")
+    monkeypatch.setattr(
+        scheduler, "build_opener", lambda *handlers: BlockingOpener()
+    )
+    scheduler._ALERT_LAST_SENT.clear()
+    scheduler._ALERT_IN_FLIGHT.clear()
+
+    result = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            scheduler._send_alert(
+                "concurrent_failure", "failure", {"task_id": "same-task"}
+            )
+        )
+    )
+    worker.start()
+    try:
+        assert entered.wait(timeout=2)
+        # The first request is still blocked inside the HTTP opener. The
+        # second identical call must observe the in-flight reservation.
+        assert scheduler._send_alert(
+            "concurrent_failure", "failure", {"task_id": "same-task"}
+        )
+        assert len(requests) == 1
+    finally:
+        release.set()
+        worker.join(timeout=2)
+
+    assert not worker.is_alive()
+    assert result == [True]
+    assert len(requests) == 1
+    assert not scheduler._ALERT_IN_FLIGHT
