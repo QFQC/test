@@ -1,6 +1,7 @@
 import pandas as pd
 
 from ashare.strategies.strategy_base import BaseStrategy
+from ashare.strategies.strategy_registry import register_strategy
 from ashare.strategies.strategy_utils import (
     prepare_market_data,
     calculate_market_indicators,
@@ -11,6 +12,7 @@ from ashare.strategies.strategy_utils import (
 )
 
 
+@register_strategy
 class ValuationQualityStrategy(BaseStrategy):
     """Point-in-time valuation plus price-trend strategy; no external factor CSV."""
 

@@ -87,7 +87,7 @@ def test_full_acceptance_workflow_is_manual_and_development_only():
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
     assert "\npull_request:" not in workflow
-    assert workflow.count("if: github.ref == 'refs/heads/development'") == 3
+    assert workflow.count("if: github.ref == 'refs/heads/development'") == 4
     assert "timeout-minutes: 45" in workflow
     assert "timeout-minutes: 60" in workflow
 
