@@ -750,3 +750,27 @@ def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypat
     assert result["failed"] == [{"task_id": 42, "exception_type": "RuntimeError"}]
     assert "sensitive" not in repr(result)
     assert alerts == [{"task_id": 42, "exception_type": "RuntimeError"}]
+
+
+def test_backup_job_logs_filenames_without_absolute_storage_paths(
+    monkeypatch, tmp_path, caplog
+):
+    import logging
+
+    _, backup_dir, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = backup_dir / "ashare_backup_20261218_020000_000099.db"
+    backup.write_bytes(b"verified backup")
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: backup
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    with caplog.at_level(logging.INFO, logger="stock1.scheduler"):
+        scheduler.run_database_backup_job()
+
+    assert backup.name in caplog.text
+    assert str(backup_dir) not in caplog.text
