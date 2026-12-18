@@ -338,8 +338,6 @@ def rehearse_restore(
     manifest_result = verify_backup_manifest(backup)
     if manifest_result is None:
         raise RuntimeError("恢复演练要求备份具有 SHA-256 校验清单")
-    source_verification = verify_database(backup)
-
     root = Path(rehearsal_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     if not root.is_dir():
@@ -353,6 +351,7 @@ def rehearse_restore(
         staged_backup = _stage_verified_backup(
             backup, manifest_result, temporary_directory
         )
+        source_verification = verify_database(staged_backup)
         rehearsal_copy = Path(temporary_directory) / "rehearsal.db"
         _online_copy(staged_backup, rehearsal_copy)
         rehearsal_verification = verify_database(rehearsal_copy)
