@@ -730,6 +730,8 @@ def test_backup_uses_private_artifact_staging_directory(monkeypatch, tmp_path):
 
     assert verify_backup_manifest(backup)["verified"] is True
     assert verify_database(backup)["integrity"] == "ok"
+    assert backup.stat().st_nlink == 1
+    assert Path(str(backup) + ".sha256").stat().st_nlink == 1
     assert not observed["parent"].exists()
 
 
