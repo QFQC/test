@@ -39,7 +39,7 @@ def test_baostock_history_maps_adjustment_types(
         "_fetch_all_rows",
         lambda result: [[
             "2026-12-15", "sh.600000", "10", "10.5", "9.8",
-            "10.2", "10000", "102000", expected_flag, "1", "2.0",
+            "10.2", "10.0", "10000", "102000", expected_flag, "1", "2.0",
         ]],
     )
 
