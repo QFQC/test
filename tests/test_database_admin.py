@@ -499,3 +499,18 @@ def test_restore_refuses_nonempty_wal_shared_memory_file(tmp_path):
 
     assert target.read_bytes() == original_bytes
     assert shm_path.read_bytes() == b"active shared memory state"
+
+
+def test_verify_database_rejects_symlink_input(tmp_path):
+    source = tmp_path / "source.db"
+    make_database(source, 55)
+    link = tmp_path / "linked.db"
+    try:
+        link.symlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable")
+
+    with pytest.raises(RuntimeError, match="符号链接"):
+        verify_database(link)
+
+    assert read_value(source) == 55
