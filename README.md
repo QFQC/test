@@ -21,7 +21,7 @@
 | 自动化测试 | `tests/` | 隔离数据库回归测试 |
 | Web/API | `ashare/web.py` | 研究运维看板、健康检查、行情/数据源/任务/回测登记查询，以及无写入/无下单的因子计算和策略信号 API |
 | 定时调度 | `ashare/scheduler.py` | 交易日增量刷新与异常任务恢复（V1.0.0 首发关闭） |
-| CI | `.github/workflows/` | 功能完成后的手动回归与构建工作流 |
+| CI | `.github/workflows/` | 面向 development PR、合并后 Push 和手动触发的隔离验收工作流；当前未配置文档路径排除规则，文档变更也会触发工作流 |
 
 ## 环境
 
