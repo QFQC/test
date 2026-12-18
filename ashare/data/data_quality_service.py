@@ -326,6 +326,7 @@ def check_daily_bars(
                                 DataQuality.adjust_type,
                             ).in_(key_chunk)
                         )
+                        .order_by(DataQuality.id.asc())
                     ).all()
                     for record in existing_rows:
                         identity = (
