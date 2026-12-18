@@ -1,7 +1,6 @@
 """Deterministic end-to-end smoke for the managed backtest CLI and engine."""
 
 import json
-from datetime import date
 
 import pandas as pd
 
@@ -34,6 +33,11 @@ def _market_bars(dates, adjust_type):
 def test_managed_backtest_cli_runs_deterministic_isolated_baseline(
     tmp_path, monkeypatch, capsys
 ):
+    # The production image defaults to explicit schema checks. This fixture
+    # must remain fully detached from every database, including an empty DB.
+    monkeypatch.setenv("STOCK1_DATABASE_AUTO_INIT", "true")
+    monkeypatch.delenv("STOCK1_TASK_STORE_DIR", raising=False)
+
     dates = list(pd.bdate_range("2025-01-02", periods=24).date)
     signal_bars = _market_bars(dates, "qfq")
     execution_bars = _market_bars(dates, "none")
