@@ -778,12 +778,19 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # calendar confirms it is a trading day; holidays fall back to the latest
     # prior session. Manual/history jobs retain their explicit/default date rules.
     daily_options = _daily_plan_options(options)
-    start("daily_bars")
-    plan, daily_result, child_errors = _execute_daily_stage(
-        task_id, worker_id, lease_version, daily_options, state,
-        plan_daily_bar_update, collect_daily_bars,
-    )
-    stage_results["daily_bars"] = daily_result
+    if "daily_bars" in state.get("finished_stages", []):
+        # A completed daily stage is durable work: replay its saved plan/result
+        # instead of re-running collection when a later stage is incomplete.
+        plan = state.get("plan") or {}
+        daily_result = state.get("stage_results", {}).get("daily_bars", {})
+        child_errors = daily_result.get("errors", [])
+    else:
+        start("daily_bars")
+        plan, daily_result, child_errors = _execute_daily_stage(
+            task_id, worker_id, lease_version, daily_options, state,
+            plan_daily_bar_update, collect_daily_bars,
+        )
+        stage_results["daily_bars"] = daily_result
     if child_errors or plan.get("skipped"):
         warnings.append("日线采集存在失败分组或跳过股票")
     if plan.get("planned_count", 0) == 0:
