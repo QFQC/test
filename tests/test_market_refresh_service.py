@@ -466,3 +466,20 @@ def test_market_quality_audit_processes_one_security_per_bounded_batch(monkeypat
     assert all(call[1] is True and call[2] is fake_session for call in calls)
     assert fake_session.expunge_calls == 2
     assert fake_session.closed
+
+
+def test_find_circular_reference_reports_nested_cycle_path():
+    shared = {"value": 1}
+    payload = {"left": shared, "right": shared}
+    assert service._find_circular_reference(payload) is None
+
+    cyclic = {"stage_results": {}}
+    cyclic["stage_results"]["daily_bars"] = cyclic
+    path = service._find_circular_reference(cyclic)
+    assert path == "$['stage_results']['daily_bars'] -> $"
+
+
+def test_find_circular_reference_handles_list_cycles():
+    cyclic = []
+    cyclic.append({"child": cyclic})
+    assert service._find_circular_reference(cyclic) == "$[0]['child'] -> $"
