@@ -32,3 +32,18 @@ def test_manifest_verification_rejects_filename_binding_and_symlinks(tmp_path):
     digest = hashlib.sha256(b"content").hexdigest()
     manifest.write_text(f"{digest}  other.db\n", encoding="ascii")
     assert verify_backup_manifest(backup, manifest)["reason"] == "manifest_format_invalid"
+
+def test_system_status_backup_metadata_detects_corrupt_export(tmp_path):
+    from ashare.web import _latest_backup_export_status
+
+    backup = tmp_path / "ashare_backup_20261218_020000_000001.db"
+    backup.write_bytes(b"modified snapshot")
+    manifest = Path(str(backup) + ".sha256")
+    manifest.write_text(f"{'0' * 64}  {backup.name}\n", encoding="ascii")
+
+    result = _latest_backup_export_status(tmp_path, "ashare", max_age_hours=36)
+
+    assert result["available"] is True
+    assert result["manifest_present"] is True
+    assert result["manifest_valid"] is False
+    assert result["freshness_status"] == "corrupt"
