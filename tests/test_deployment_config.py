@@ -42,7 +42,8 @@ def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwardin
     compose = yaml.safe_load((ROOT / "compose.npm.yaml").read_text(encoding="utf-8"))
     stock1 = compose["services"]["stock1"]
 
-    assert stock1["networks"]["npm-network"]["external"] is True
+    assert compose["networks"]["npm-proxy"]["external"] is True
+    assert compose["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
     deployment_guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
     assert "X-API-Key" in deployment_guide
     assert "NPM" in deployment_guide
@@ -80,7 +81,7 @@ def test_ci_covers_release_and_integration_branches_without_host_python_matrix()
     assert "workflow_dispatch:" in workflow
     assert "      - development" in workflow
     assert "      - dev-1.1.0" in workflow
-    assert "      - 'integration/**'" in workflow
+    assert "startsWith(github.ref, 'refs/heads/integration/')" in workflow
     assert "timeout-minutes: 60" in workflow
     assert "python -m compileall -q ashare" in workflow
     assert "pytest -q tests" in workflow
