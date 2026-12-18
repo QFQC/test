@@ -26,11 +26,19 @@ must have recorded evidence before the release is exposed to users:
 | API/dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
 | Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax |
 | Target host | Persistent-volume ownership, secret handling, TLS/firewall, independent backup destination and rollback sign-off |
-| Regression | Full existing test suite on Linux and Windows with Python 3.13; exact release commit and image digest recorded |
+| Regression | Full V1.0.0 in-scope suite on Linux and Windows with Python 3.13; deterministic baseline smoke retained; exact release commit and image digest recorded |
 
 The V1.0.0 release does not require the scheduler profile to be enabled. Keep
 scheduled jobs disabled until the V1.0.1 operational acceptance below is complete.
 Manual market refresh and operator-triggered backup/restore remain available.
+
+The V1.0.0 blocking regression suite excludes only the explicitly deferred
+advanced backtest/accounting tests and scheduler-operations tests listed in the
+CI workflow. Those tests still run in a separate non-blocking evidence job so
+their failures remain visible and are not silently discarded. The deterministic
+baseline backtest smoke and all shared data, API, migration, recovery, and
+deployment tests remain release-blocking. V2 exclusions do not waive a defect
+that affects V1 shared code or the baseline scenario.
 
 ## V1.0.1 operational acceptance (post-launch)
 
@@ -80,10 +88,20 @@ been integrated into `development`:
 python -m pip install -r requirements-dev.txt
 python -m pip check
 python -m compileall -q ashare
-python -m pytest -q tests
+python -m pytest -q tests \
+  --ignore=tests/test_backtest_bonus_entitlements.py \
+  --ignore=tests/test_backtest_broker_contracts.py \
+  --ignore=tests/test_backtest_dividend_receivables.py \
+  --ignore=tests/test_backtest_engine_account_atomicity.py \
+  --ignore=tests/test_backtest_market_events_validation.py \
+  --ignore=tests/test_multi_strategy_ledger_validation.py \
+  --ignore=tests/test_scheduler_operations.py
 ```
 
-Run the same compile and test commands on Windows with Python 3.13.
+Run the same compile and V1.0.0 in-scope test commands on Windows with Python 3.13.
+The CI workflow also runs the excluded V2/V1.0.1 suites in a separate
+non-blocking evidence job; any shared-code or baseline regression remains a
+release blocker regardless of test-file classification.
 
 Validate the deployment artifacts from the integrated commit:
 
