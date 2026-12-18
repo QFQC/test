@@ -6,18 +6,6 @@ import pytest
 import ashare.scheduler as scheduler
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
     monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", "45")
     built = scheduler.build_scheduler()
@@ -32,7 +20,6 @@ def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
     }
 
 
-
 @pytest.mark.parametrize("value", ["0", "14", "3601", "invalid"])
 def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
     monkeypatch, value
@@ -40,11 +27,6 @@ def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
     monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", value)
     with pytest.raises(ValueError, match="STOCK1_RECOVERY_INTERVAL_SECONDS"):
         scheduler.build_scheduler()
-
-
-
-
-
 
 
 def test_one_shot_market_refresh_holds_and_releases_process_lock(monkeypatch):
@@ -110,7 +92,6 @@ def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
     assert released == [lock]
 
 
-
 def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
     lock = object()
     released = []
@@ -156,7 +137,6 @@ def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
     )
 
 
-
 def test_scheduler_lock_file_is_owner_only_on_posix(monkeypatch, tmp_path):
     import stat
 
@@ -171,10 +151,6 @@ def test_scheduler_lock_file_is_owner_only_on_posix(monkeypatch, tmp_path):
         assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
     finally:
         scheduler._release_scheduler_lock(stream)
-
-
-
-
 
 
 def test_send_alert_posts_json_to_https_webhook(monkeypatch):
@@ -245,7 +221,6 @@ def test_send_alert_rejects_unbounded_timeout(monkeypatch):
     assert not scheduler._send_alert("test", "test")
 
 
-
 def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
     from types import SimpleNamespace
 
@@ -282,7 +257,6 @@ def test_scheduler_job_listener_alerts_missed_runs(monkeypatch):
         "scheduled_job_missed",
         {"job_id": "daily_market_refresh"},
     )]
-
 
 
 def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
@@ -330,13 +304,5 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
             "warning_count": 1,
         },
     )]
-
-
-
-
-
-
-
-
 
 
