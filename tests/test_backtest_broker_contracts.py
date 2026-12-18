@@ -611,3 +611,37 @@ def test_broker_snapshot_rejects_noncanonical_fill_date():
 
     with pytest.raises(ValueError, match="标准 ISO 日期"):
         _broker().restore_state(state)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("signal_date", "20250101"),
+        ("execute_date", "2025-1-2"),
+    ],
+)
+def test_broker_snapshot_rejects_noncanonical_order_dates(field, value):
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100
+    )
+    state = broker.export_state()
+    state["orders"][0][field] = value
+
+    restored = _broker()
+    before = restored.export_state()
+    with pytest.raises(ValueError, match="标准 ISO 日期"):
+        restored.restore_state(state)
+    assert restored.export_state() == before
+
+
+def test_broker_snapshot_rejects_order_quantity_above_signed_64_bit_range():
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100
+    )
+    state = broker.export_state()
+    state["orders"][0]["quantity"] = 2**63
+
+    with pytest.raises(ValueError, match="订单编号/数量无效"):
+        _broker().restore_state(state)
