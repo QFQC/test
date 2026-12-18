@@ -792,3 +792,82 @@ def test_strategy_ledger_rejects_sell_fill_quantity_outside_int64():
         ledger.register_sell_fill(
             "sh600000", 2**63, 0.0, date(2025, 1, 2)
         )
+
+
+@pytest.mark.parametrize("entitlements", [
+    {"alpha": 2**63},
+    {"alpha": 2**63 - 1, "beta": 1},
+])
+def test_entitlement_quantities_reject_int64_overflow(entitlements):
+    with pytest.raises(ValueError, match="int64"):
+        _normalize_entitlement_quantities(entitlements)
+
+
+def test_strategy_share_ratio_rejects_quantity_overflow_atomically():
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    position = ledger._positions["sh600000"]["alpha"]
+    position.quantity = 2**62
+    position.sellable_quantity = 2**62
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="int64"):
+        ledger.apply_share_ratio("sh600000", 2.0)
+
+    assert ledger.export_state() == before
+
+
+def test_strategy_rights_credit_rejects_quantity_overflow_atomically():
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    position = ledger._positions["sh600000"]["alpha"]
+    position.quantity = 2**63 - 1
+    position.sellable_quantity = 2**63 - 1
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="int64"):
+        ledger.apply_rights_credit(
+            "sh600000", 1, 1.0, {"alpha": 1},
+        )
+
+    assert ledger.export_state() == before
+
+
+def test_strategy_share_exchange_rejects_existing_target_quantity_overflow():
+    ledger = _ledger()
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=1, sellable_quantity=1, cost_basis=1.0)
+    }
+    ledger._positions["sh600001"] = {
+        "alpha": _SleevePosition(
+            quantity=2**63 - 1, sellable_quantity=2**63 - 1, cost_basis=1.0
+        )
+    }
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="int64"):
+        ledger.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 1, 0.0, date(2025, 1, 3),
+        )
+
+    assert ledger.export_state() == before
+
+
+def test_strategy_share_exchange_rejects_cash_overflow_atomically():
+    ledger = _ledger()
+    ledger.cash_by_strategy["alpha"] = 1.7e308
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=1, sellable_quantity=1, cost_basis=1.0)
+    }
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="溢出"):
+        ledger.apply_share_exchange(
+            "sh600000", "sh600001", 1.5, 1, 1e308, date(2025, 1, 3),
+        )
+
+    assert ledger.export_state() == before
