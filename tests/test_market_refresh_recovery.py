@@ -899,11 +899,11 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         "_execute_daily_stage",
         lambda *args, **kwargs: (PLAN, {"status": "completed"}, []),
     )
+    def record_stage(task_id, worker_id, lease_version, stage, event, payload):
+        stage_events.append((stage, event))
+
     monkeypatch.setattr(
-        market_refresh_service,
-        "_record_stage",
-        lambda task_id, worker_id, lease_version, stage, event, payload:
-            stage_events.append((stage, event)),
+        market_refresh_service, "_record_stage", record_stage
     )
     monkeypatch.setattr(data_quality_service, "check_daily_bars", quality_check)
     monkeypatch.setattr(
