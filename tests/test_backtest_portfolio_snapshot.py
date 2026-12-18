@@ -845,3 +845,29 @@ def test_share_exchange_rejects_invalid_target_valuation_state_atomically(field,
         )
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("action", ["share_exchange", "rights_credit"])
+def test_portfolio_restores_corporate_action_estimated_valuation(action):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0,
+        last_price=0.0 if action == "rights_credit" else 10.0,
+        market_value=0.0 if action == "rights_credit" else 1_000.0,
+    )
+    if action == "share_exchange":
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 5.0, date(2025, 1, 3),
+        )
+        target_code = "sh600001"
+    else:
+        portfolio.apply_rights_credit(
+            "sh600000", 100, 500.0, date(2025, 1, 3),
+        )
+        target_code = "sh600000"
+
+    assert portfolio.positions[target_code].valuation_status == "corporate_action_estimate"
+    restored = Portfolio(1.0)
+    restored.restore_state(portfolio.export_state())
+    assert restored.export_state() == portfolio.export_state()
