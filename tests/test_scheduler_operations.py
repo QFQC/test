@@ -9,6 +9,13 @@ import pytest
 import database_admin
 import ashare.scheduler as scheduler
 
+def _write_backup_manifest(backup):
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = backup.with_name(backup.name + ".sha256")
+    manifest.write_text(f"{digest}  {backup.name}\\n", encoding="ascii")
+    return manifest
+
+
 
 def _prepare_backup_environment(monkeypatch, tmp_path):
     database = tmp_path / "ashare.db"
@@ -217,11 +224,11 @@ def test_backup_job_prunes_expired_local_and_exported_backups(
     expired_local_manifest = expired_local.with_name(
         expired_local.name + ".sha256"
     )
-    expired_local_manifest.write_text("old checksum\n", encoding="ascii")
+    _write_backup_manifest(expired_local)
     expired_export = export_dir / expired_local.name
     expired_export.write_bytes(b"expired export")
     expired_manifest = export_dir / (expired_local.name + ".sha256")
-    expired_manifest.write_text("old checksum\n", encoding="ascii")
+    _write_backup_manifest(expired_export)
 
     old_timestamp = 1_600_000_000
     os.utime(expired_local, (old_timestamp, old_timestamp))
@@ -968,7 +975,7 @@ def test_backup_retention_only_removes_expired_matching_regular_files(
     expired = backup_dir / "ashare_backup_expired.db"
     expired.write_bytes(b"expired backup")
     expired_manifest = expired.with_name(expired.name + ".sha256")
-    expired_manifest.write_text("expired manifest", encoding="ascii")
+    _write_backup_manifest(expired)
     old_time = time.time() - 3 * 86400
     os.utime(expired, (old_time, old_time))
     os.utime(expired_manifest, (old_time, old_time))
