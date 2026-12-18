@@ -677,3 +677,24 @@ def test_roll_trade_day_releases_all_valid_positions_together():
 
     assert portfolio.positions["sh600000"].sellable_quantity == 100
     assert portfolio.positions["sz000001"].sellable_quantity == 200
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("stale_sessions", 2**63),
+        ("stale_sessions", 10**100),
+        ("valuation_status", "fresh_typo"),
+        ("valuation_status", ""),
+    ],
+)
+def test_portfolio_restore_rejects_invalid_valuation_state(field, value):
+    state = valid_snapshot()
+    state["positions"][0][field] = value
+    portfolio = Portfolio(1.0)
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="持仓数量/价格/成本无效"):
+        portfolio.restore_state(state)
+
+    assert portfolio.export_state() == before
