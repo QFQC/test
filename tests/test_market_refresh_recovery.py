@@ -979,7 +979,7 @@ def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
     state = {
         "options": {"include_current_trade_day": False},
         "plan": PLAN,
-        "finished_stages": ["stock_basic", "trade_calendar", "valuation_snapshot", "data_quality"],
+        "finished_stages": ["stock_basic", "trade_calendar", "daily_bars", "valuation_snapshot", "data_quality"],
         "stage_results": {
             "stock_basic": {"industry_error": None},
             "trade_calendar": {"processed": 20},
