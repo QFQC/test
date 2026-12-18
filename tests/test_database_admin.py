@@ -854,3 +854,28 @@ def test_backup_hardlink_publication_failure_fails_closed(
         assert verify_database(artifacts[0])["integrity"] == "ok"
         assert verify_backup_manifest(artifacts[0]) is None
     assert not list(backup_dir.glob(".stock1-backup-stage-*"))
+
+
+def test_logical_database_hash_uses_newline_byte_delimiters(tmp_path):
+    import hashlib
+
+    database = tmp_path / "logical-hash.db"
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY, value TEXT)")
+        connection.execute("INSERT INTO sample(value) VALUES (?)", ("alpha",))
+        connection.execute("INSERT INTO sample(value) VALUES (?)", ("beta",))
+        connection.commit()
+    finally:
+        connection.close()
+
+    connection = sqlite3.connect(database)
+    digest = hashlib.sha256()
+    try:
+        for statement in connection.iterdump():
+            digest.update(statement.encode("utf-8"))
+            digest.update(b"\n")
+    finally:
+        connection.close()
+
+    assert database_admin._logical_database_sha256(database) == digest.hexdigest()
