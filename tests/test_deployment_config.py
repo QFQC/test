@@ -50,14 +50,13 @@ def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwardin
     assert "stock1" in deployment_guide
 
 
-def test_full_docker_ci_runs_for_ready_prs_or_manual_validation():
+def test_full_docker_regression_is_manual_for_release_candidates_only():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
-    assert "\npull_request:" in workflow
-    assert "      - ready_for_review" in workflow
+    assert "\npull_request:" not in workflow
     assert "\npush:" not in workflow
     assert "docker run --rm" in workflow
     assert "windows-regression:" not in workflow
@@ -79,8 +78,8 @@ def test_ci_covers_release_and_integration_branches_without_host_python_matrix()
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
-    assert "      - development" in workflow
-    assert "      - dev-1.1.0" in workflow
+    assert "github.ref == 'refs/heads/development'" in workflow
+    assert "github.ref == 'refs/heads/dev-1.1.0'" in workflow
     assert "startsWith(github.ref, 'refs/heads/integration/')" in workflow
     assert "timeout-minutes: 60" in workflow
     assert "python -m compileall -q ashare" in workflow
