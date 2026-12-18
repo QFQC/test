@@ -810,7 +810,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             quality_totals[key] += int(batch_result.get(key, 0))
     quality_result = quality_totals
     finish("data_quality", quality_result)
-    if quality["failed"]:
+    if quality_result["failed"]:
         warnings.append("日线数据质量检查发现异常")
 
     # Stage 6: completeness check. Unverifiable is never treated as passed.
