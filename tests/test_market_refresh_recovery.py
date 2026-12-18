@@ -595,3 +595,28 @@ def test_event_rebuild_rejects_noncanonical_child_link_dates():
                 "codes": ["sh.600000"],
             }},
         ])
+
+
+@pytest.mark.parametrize(
+    "status", ["completed", "partial", "failed", "interrupted"]
+)
+def test_event_rebuild_rejects_terminal_parent_status_with_active_stage(status):
+    with pytest.raises(MarketRefreshEventError, match="未结束阶段"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "parent_status", "payload": {"status": status}},
+        ])
+
+
+def test_event_rebuild_accepts_terminal_parent_status_after_stage_failure():
+    state = rebuild_state([
+        {"event_type": "created", "payload": {"options": OPTIONS}},
+        {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+        {"event_type": "stage_failed", "payload": {
+            "stage": "daily_bars", "error": "provider unavailable",
+        }},
+        {"event_type": "parent_status", "payload": {"status": "failed"}},
+    ])
+    assert state["status"] == "failed"
+    assert state["stage_status"]["daily_bars"] == "failed"

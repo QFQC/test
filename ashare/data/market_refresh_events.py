@@ -291,6 +291,14 @@ def rebuild_state(events):
             status = payload.get("status")
             if status not in known_statuses:
                 raise MarketRefreshEventError(f"父任务状态事件包含未知状态：{status!r}")
+            if (
+                status in {"completed", "partial", "failed", "interrupted"}
+                and active_stages
+            ):
+                raise MarketRefreshEventError(
+                    "父任务进入终态时仍有未结束阶段："
+                    + ", ".join(sorted(active_stages))
+                )
             state["status"] = status
     if not created_seen:
         raise MarketRefreshEventError("父任务事件流缺少 created 事件")
