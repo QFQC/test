@@ -47,6 +47,36 @@ def test_backup_job_fails_before_writing_when_capacity_is_insufficient(
     assert backup_calls == []
 
 
+def test_backup_job_fails_before_writing_when_export_capacity_is_insufficient(
+    monkeypatch, tmp_path
+):
+    database, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup_calls = []
+    disk_checks = []
+
+    def disk_usage(path):
+        disk_checks.append(Path(path))
+        # Local storage has enough capacity; only the export filesystem is full.
+        return type("Usage", (), {
+            "free": 10**12 if Path(path) == backup_dir else 1
+        })()
+
+    monkeypatch.setattr(
+        database_admin, "backup_database",
+        lambda *args: backup_calls.append(args),
+    )
+    monkeypatch.setattr(scheduler.shutil, "disk_usage", disk_usage)
+
+    with pytest.raises(RuntimeError, match="Insufficient free space for backup export"):
+        scheduler.run_database_backup_job()
+
+    assert disk_checks == [backup_dir, export_dir]
+    assert backup_calls == []
+    assert database.exists()
+
+
 def test_backup_job_rejects_export_directory_equal_to_local_before_writing(
     monkeypatch, tmp_path
 ):
