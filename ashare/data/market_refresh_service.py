@@ -61,6 +61,7 @@ def _snapshot_options(options):
     allowed_keys = {
         "scope", "pool_id", "codes", "mode", "active_only",
         "calendar_start_date", "calendar_end_date", "start_date", "end_date",
+        "include_current_trade_day",
     }
     unknown_keys = sorted(set(value) - allowed_keys)
     if unknown_keys:
@@ -70,6 +71,14 @@ def _snapshot_options(options):
     value.setdefault("active_only", True)
     value.setdefault("calendar_start_date", "2020-01-01")
     value.setdefault("calendar_end_date", _today().isoformat())
+    value.setdefault("include_current_trade_day", False)
+
+    if not isinstance(value["include_current_trade_day"], bool):
+        raise ValueError("include_current_trade_day 必须是布尔值")
+    if value["include_current_trade_day"] and value["mode"] != "incremental":
+        raise ValueError("include_current_trade_day 仅适用于 incremental 模式")
+    if value["include_current_trade_day"] and value.get("end_date") is not None:
+        raise ValueError("include_current_trade_day 不能与显式 end_date 同时使用")
 
     if value["scope"] not in ("all", "pool", "codes"):
         raise ValueError("scope 仅支持 all、pool、codes")
@@ -130,6 +139,21 @@ def _snapshot_options(options):
     value["calendar_start_date"] = calendar_start.isoformat()
     value["calendar_end_date"] = calendar_end.isoformat()
     return value
+
+
+def _daily_plan_options(options):
+    """Resolve the scheduler's end date after the trade calendar is refreshed."""
+    resolved = dict(options)
+    if resolved.get("include_current_trade_day"):
+        from ashare.data.trade_calendar_service import previous_trade_day
+
+        latest_trade_day = previous_trade_day(
+            _today(), market="CN", include_current=True
+        )
+        if latest_trade_day is None:
+            raise RuntimeError("交易日历中没有可用的最新交易日")
+        resolved["end_date"] = latest_trade_day.isoformat()
+    return resolved
 
 
 def create_market_refresh(options=None):
@@ -574,10 +598,13 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             "end_date": calendar_result["end_date"].isoformat(),
         }
 
-    # Stage 3: reuse the persisted plan and reconcile exact linked child tasks.
+    # Stage 3: scheduled refreshes include today's session when the refreshed
+    # calendar confirms it is a trading day; holidays fall back to the latest
+    # prior session. Manual/history jobs retain their explicit/default date rules.
+    daily_options = _daily_plan_options(options)
     start("daily_bars")
     plan, daily_result, child_errors = _execute_daily_stage(
-        task_id, worker_id, lease_version, options, state,
+        task_id, worker_id, lease_version, daily_options, state,
         plan_daily_bar_update, collect_daily_bars,
     )
     stage_results["daily_bars"] = daily_result

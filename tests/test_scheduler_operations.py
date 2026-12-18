@@ -483,15 +483,19 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
     from ashare.data import market_refresh_service
 
     alerts = []
+    captured_options = {}
     monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
-    monkeypatch.setattr(
-        market_refresh_service,
-        "create_market_refresh",
-        lambda options: {
+
+    def create_parent(options):
+        captured_options.update(options)
+        return {
             "task_id": "parent-123",
             "worker_id": "worker-1",
             "lease_version": 2,
-        },
+        }
+
+    monkeypatch.setattr(
+        market_refresh_service, "create_market_refresh", create_parent
     )
     monkeypatch.setattr(
         market_refresh_service,
@@ -510,6 +514,8 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
     result = scheduler.run_market_refresh_job()
 
     assert result["status"] == "partial"
+    assert captured_options["include_current_trade_day"] is True
+    assert captured_options["calendar_end_date"] == scheduler.now_shanghai_naive().date().isoformat()
     assert alerts == [(
         "market_refresh_incomplete",
         {

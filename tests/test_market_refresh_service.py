@@ -289,3 +289,81 @@ def test_snapshot_options_reject_scope_filters_that_would_be_ignored(
 ):
     with pytest.raises(ValueError, match=message):
         service._snapshot_options(options)
+
+
+
+def test_snapshot_options_validates_include_current_trade_day():
+    result = service._snapshot_options({
+        "scope": "codes",
+        "codes": ["sh600000"],
+        "mode": "incremental",
+        "include_current_trade_day": True,
+    })
+    assert result["include_current_trade_day"] is True
+
+    with pytest.raises(ValueError, match="必须是布尔值"):
+        service._snapshot_options({
+            "scope": "codes",
+            "codes": ["sh600000"],
+            "mode": "incremental",
+            "include_current_trade_day": "true",
+        })
+
+    with pytest.raises(ValueError, match="仅适用于 incremental"):
+        service._snapshot_options({
+            "scope": "codes",
+            "codes": ["sh600000"],
+            "mode": "history",
+            "start_date": "2026-01-01",
+            "include_current_trade_day": True,
+        })
+
+    with pytest.raises(ValueError, match="不能与显式 end_date"):
+        service._snapshot_options({
+            "scope": "codes",
+            "codes": ["sh600000"],
+            "mode": "incremental",
+            "end_date": "2026-12-17",
+            "include_current_trade_day": True,
+        })
+
+
+@pytest.mark.parametrize(
+    ("resolved_trade_day", "expected"),
+    [
+        (date(2026, 12, 18), "2026-12-18"),
+        (date(2026, 12, 17), "2026-12-17"),
+    ],
+)
+def test_daily_plan_options_resolves_current_or_previous_trading_day(
+    monkeypatch, resolved_trade_day, expected
+):
+    from ashare.data import trade_calendar_service
+
+    calls = []
+
+    def fake_previous_trade_day(value, market, include_current):
+        calls.append((value, market, include_current))
+        return resolved_trade_day
+
+    monkeypatch.setattr(service, "_today", lambda: date(2026, 12, 18))
+    monkeypatch.setattr(
+        trade_calendar_service, "previous_trade_day", fake_previous_trade_day
+    )
+
+    options = service._daily_plan_options({
+        "mode": "incremental",
+        "include_current_trade_day": True,
+    })
+
+    assert options["end_date"] == expected
+    assert calls == [(date(2026, 12, 18), "CN", True)]
+
+
+def test_daily_plan_options_preserves_manual_date_rules_without_scheduler_flag():
+    options = service._daily_plan_options({
+        "mode": "incremental",
+        "end_date": None,
+    })
+
+    assert options["end_date"] is None
