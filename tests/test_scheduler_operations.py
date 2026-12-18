@@ -1402,3 +1402,44 @@ def test_scheduler_database_path_rejects_symlink_before_resolving(monkeypatch, t
 
     assert linked.is_symlink()
     assert target.read_bytes() == b"database placeholder"
+
+
+def test_backup_retention_preserves_expired_unverified_orphan_and_bad_manifest(
+    monkeypatch, tmp_path
+):
+    import time
+
+    _, backup_dir, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
+
+    current = backup_dir / "ashare_backup_current.db"
+    current.write_bytes(b"new backup")
+
+    orphan = backup_dir / "ashare_backup_orphan.db"
+    orphan.write_bytes(b"crash orphan without manifest")
+    malformed = backup_dir / "ashare_backup_malformed.db"
+    malformed.write_bytes(b"artifact with invalid manifest")
+    malformed.with_name(malformed.name + ".sha256").write_text(
+        "not-a-valid-manifest\\n", encoding="ascii"
+    )
+
+    old = time.time() - 3 * 86400
+    for path in (orphan, malformed, malformed.with_name(malformed.name + ".sha256")):
+        os.utime(path, (old, old))
+
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: current
+    )
+    monkeypatch.setattr(
+        database_admin, "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    result = scheduler.run_database_backup_job()
+
+    assert result["expired_backups_removed"] == 0
+    assert orphan.exists()
+    assert malformed.exists()
+    assert malformed.with_name(malformed.name + ".sha256").exists()
+    assert current.exists()
