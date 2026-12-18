@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 60
     runs-on: windows-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout selected release branch
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -129,7 +129,7 @@ jobs:
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout selected release branch
         uses: actions/checkout@v4
 
       - name: Validate Docker Compose configuration
@@ -234,7 +234,7 @@ jobs:
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout selected release branch
         uses: actions/checkout@v4
 
       - name: Set up Python
