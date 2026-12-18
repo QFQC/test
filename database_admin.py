@@ -36,7 +36,10 @@ def _restrict_file_permissions(path: str | Path) -> None:
 
 def verify_database(path: str | Path) -> dict:
     """Return SQLite integrity and foreign-key diagnostics for an existing DB."""
-    database = Path(path).expanduser().resolve()
+    database_input = Path(path).expanduser()
+    if database_input.is_symlink():
+        raise RuntimeError("待校验数据库不能是符号链接")
+    database = database_input.resolve()
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在：{database}")
 
