@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: stock1:local
+    image: ${STOCK1_IMAGE:-stock1:local}
     restart: unless-stopped
     logging:
       driver: json-file
@@ -50,7 +50,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: stock1:local
+    image: ${STOCK1_IMAGE:-stock1:local}
     profiles:
       - scheduler
     command: ["python", "-m", "ashare.scheduler"]

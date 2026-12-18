@@ -36,7 +36,7 @@ production deployment or scheduler activation by itself.
 
 ## 3. Deployment and acceptance
 
-1. Build and deploy the immutable image corresponding to the approved candidate.
+1. Set `STOCK1_IMAGE` to an immutable tag containing the approved candidate SHA (for example `stock1:<candidate-sha>`), then build and deploy that exact image. Use the same value for the API and scheduler services; record the resulting image digest. Do not deploy or roll back using the mutable `stock1:local` default.
 2. Apply only the versioned migrations included in that candidate.
 3. Verify the database integrity and foreign keys.
 4. Start the API with the scheduler still disabled.
