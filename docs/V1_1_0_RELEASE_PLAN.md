@@ -132,6 +132,10 @@ they are feature-development milestones, not release acceptance:
 - Restore verification now rejects symlinked backup artifacts and restore targets
   before path resolution, preventing silent path redirection; focused regression
   tests cover both cases.
+- Task-lease heartbeat failures now retain only the exception class in internal
+  failure diagnostics; database-driver exception text is not propagated into
+  lease-loss errors, preventing SQL, connection strings or filesystem paths from
+  leaking through downstream task handling. A regression assertion covers this.
 - The authenticated collection-task list/detail APIs now report error presence
   without returning raw provider/driver exception text in task metadata, the
   reconstructed state, failed-stage events, or warning/error log messages;
