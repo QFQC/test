@@ -19,8 +19,8 @@
    docker compose -f compose.yaml -f compose.npm.yaml logs --tail 100 stock1
    ```
 
-5. Open the configured HTTPS domain in Nginx Proxy Manager (currently `https://stock.wcloude.asia/`). Enter the API key in the dashboard.
-6. Keep the scheduler disabled for the V1.0.0 first release. Scheduled market refresh and task recovery are post-launch operational scope; do not set `STOCK1_SCHEDULER_ENABLED=true` or start the scheduler profile during initial production acceptance. The scheduler only manages market-refresh jobs; SQLite backup scheduling and backup freshness monitoring are not part of the runtime.
+6. Open the configured HTTPS domain in Nginx Proxy Manager (currently `https://stock.wcloude.asia/`). Enter the API key in the dashboard.
+7. Keep the scheduler disabled for the V1.0.0 first release. Scheduled market refresh and task recovery are post-launch operational scope; do not set `STOCK1_SCHEDULER_ENABLED=true` or start the scheduler profile during initial production acceptance. The scheduler only manages market-refresh jobs; SQLite backup scheduling and backup freshness monitoring are not part of the runtime.
 
 The published port is bound to loopback only. This project does not run or configure its own Nginx/Certbot service. Use the existing Nginx Proxy Manager container as the only reverse proxy and TLS endpoint; do not expose the API directly to the public internet. The standalone `deploy/nginx/stock1.conf` file is a reference template only; it is not used by the supported Compose/NPM deployment and must not be deployed as an additional proxy.
 
