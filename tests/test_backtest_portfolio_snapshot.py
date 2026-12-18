@@ -527,3 +527,57 @@ def test_portfolio_buy_rejects_accumulated_int64_quantity_overflow_atomically(
         portfolio.apply_buy(fill)
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("bad_price", [float("nan"), float("inf"), -1.0, True])
+def test_mark_to_market_rejects_invalid_quotes_without_partial_mutation(bad_price):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=9.0, market_value=900.0,
+        stale_sessions=2, valuation_status="stale",
+    )
+    portfolio.positions["sz000001"] = Position(
+        code="sz000001", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="估值价格"):
+        portfolio.mark_to_market(
+            {"sh600000": 11.0, "sz000001": bad_price},
+            date(2026, 1, 7),
+        )
+
+    assert portfolio.export_state() == before
+
+
+def test_mark_to_market_rejects_non_finite_position_value_without_mutation():
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=2**63 - 1, sellable_quantity=0,
+        average_cost=1.0, last_price=1.0, market_value=1.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="有限数值范围"):
+        portfolio.mark_to_market({"sh600000": 1e308}, date(2026, 1, 7))
+
+    assert portfolio.export_state() == before
+
+
+def test_mark_to_market_rejects_invalid_status_without_mutation():
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=9.0, market_value=900.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="证券状态"):
+        portfolio.mark_to_market(
+            {"sh600000": 10.0}, date(2026, 1, 7),
+            statuses={"sh600000": "halted_typo"},
+        )
+
+    assert portfolio.export_state() == before
