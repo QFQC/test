@@ -28,6 +28,9 @@ def get_database_path():
 
 
 def backup_database(db_path, backup_dir=None):
+    db_path = Path(db_path).expanduser()
+    if db_path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not db_path.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{db_path}")
 
