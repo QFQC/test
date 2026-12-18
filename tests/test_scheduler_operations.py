@@ -855,7 +855,7 @@ def test_backup_freshness_reports_unverified_when_snapshot_check_is_unavailable(
     import hashlib
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     backup.with_name(backup.name + ".sha256").write_text(
-        f"{digest}  {backup.name}\\n", encoding="ascii"
+        f"{digest}  {backup.name}\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     import database_admin
