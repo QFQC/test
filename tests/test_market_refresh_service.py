@@ -500,3 +500,10 @@ def test_default_source_registration_uses_parent_lease_transaction(monkeypatch):
         lambda *, session: calls.append(("register", session)),
     )
 
+    service._register_default_sources_with_lease(12, "worker-12", 3)
+
+    assert calls[0] == "begin"
+    assert calls[1] == ("lease", 12, "worker-12", 3)
+    assert calls[2][0] == "register"
+    assert calls[2][1] is not None
+    assert calls[-2:] == [("end", None), "close"]
