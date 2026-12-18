@@ -23,6 +23,19 @@
 
 The published port is bound to loopback only. A sample Nginx TLS reverse-proxy configuration is provided at `deploy/nginx/stock1.conf`; replace the example hostname and certificate paths before use. Add network access controls and do not expose the service directly to the public internet.
 
+## Failure notifications
+
+The scheduler can send JSON alerts for failed or missed scheduled jobs, failed
+market-refresh recovery, startup recovery failures, and failed one-shot
+maintenance commands. Configure `STOCK1_ALERT_WEBHOOK_URL` in the protected
+`.env` file with an HTTPS endpoint that accepts a JSON POST. The payload
+contains the event name, a short message, and non-secret diagnostic identifiers.
+The endpoint is never included in logs; redirects are not followed. Delivery
+uses a bounded timeout configured by `STOCK1_ALERT_TIMEOUT_SECONDS` (1–15
+seconds). If the variable is empty, alerts are disabled and the event remains
+visible in structured logs. Validate the webhook with a non-production receiver
+before relying on it for production incident routing.
+
 ## Operations
 
 - Health: `http://127.0.0.1:8000/health/live` and `/health/ready`.
