@@ -1393,8 +1393,11 @@ el("connect").addEventListener("click",refresh);el("searchStocks").addEventListe
 if __name__ == "__main__":
     import uvicorn
 
+    # Pass the already-imported ASGI app object. Importing the module again
+    # by string would execute its module-level Prometheus metric declarations
+    # twice when launched with python -m ashare.web.
     uvicorn.run(
-        "ashare.web:app",
+        app,
         host=os.getenv("STOCK1_API_HOST", "127.0.0.1"),
         port=int(os.getenv("STOCK1_API_PORT", "8000")),
         reload=False,
