@@ -93,7 +93,7 @@ Each increment records its branch commit, focused tests, full CI result,
 remaining limitations and operational prerequisites. A feature is not called
 complete solely because its code or documentation exists.
 
-## Implementation progress (development branch)
+## Implementation progress (`dev-1.1.0` branch)
 
 The following implementation increments have been committed to `dev-1.1.0`;
 they are feature-development milestones, not release acceptance:
@@ -107,6 +107,10 @@ they are feature-development milestones, not release acceptance:
   counts and an explicit data-coverage ratio.
 - External backup freshness monitoring verifies the SHA-256 manifest contents
   and filename binding, not merely the presence of a sidecar file.
+- A non-destructive `database_admin.py rehearse` command verifies a backup's
+  manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
+  an isolated temporary copy; this is code coverage, not a production restore
+  rehearsal or measured recovery-time acceptance.
 - V1.1.0 full regression remains deferred until feature freeze by request.
 
 
