@@ -670,3 +670,53 @@ def test_share_ratio_rejects_underflow_or_overflow_without_mutation(ratio):
         ledger.apply_share_ratio("sh600000", ratio)
 
     assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"realized_pnl": 99.0},
+        {"cost_basis": 900.0},
+        {"event_type": "unknown_event"},
+        {"code": ""},
+    ],
+)
+def test_restore_rejects_inconsistent_realized_attribution_without_mutation(changes):
+    ledger = _ledger()
+    before = ledger.export_state()
+    row = {
+        "code": "sh600000",
+        "strategy_name": "alpha",
+        "trade_date": "2025-01-03",
+        "quantity": 100,
+        "cost_basis": 1000.0,
+        "net_proceeds": 1100.0,
+        "realized_pnl": 100.0,
+    }
+    row.update(changes)
+    state = before | {"realized": [row]}
+
+    with pytest.raises(BacktestError, match="损益与净收入/成本不一致|事件类型无效|证券代码无效"):
+        ledger.restore_state(state)
+
+    assert ledger.export_state() == before
+
+
+def test_restore_accepts_empty_code_for_cash_dividend_receivable_settlement():
+    ledger = _ledger()
+    state = ledger.export_state() | {
+        "realized": [{
+            "code": "",
+            "strategy_name": "alpha",
+            "trade_date": "2025-01-05",
+            "quantity": 0,
+            "cost_basis": 0.0,
+            "net_proceeds": 10.0,
+            "realized_pnl": 10.0,
+            "event_type": "cash_dividend",
+        }],
+    }
+
+    ledger.restore_state(state)
+
+    assert ledger.realized[0]["event_type"] == "cash_dividend"
