@@ -1,6 +1,8 @@
 """Read-only operational summaries for durable market refresh parent tasks."""
+from datetime import timedelta
+
 from sqlalchemy import func
-from ashare.database import CollectTask
+from ashare.database import CollectTask, now_shanghai_naive
 
 
 def summarize_refresh_operations(session, *, recent_limit=10):
@@ -30,6 +32,19 @@ def summarize_refresh_operations(session, *, recent_limit=10):
         )
         .scalar()
     )
+    stale_heartbeat_before = (
+        now_shanghai_naive() - timedelta(seconds=120)
+    )
+    active_stale_heartbeat_count = (
+        session.query(func.count(CollectTask.id))
+        .filter(
+            CollectTask.task_type == "market_refresh",
+            CollectTask.status.in_(("running", "resuming")),
+            CollectTask.heartbeat_at.is_not(None),
+            CollectTask.heartbeat_at <= stale_heartbeat_before,
+        )
+        .scalar()
+    )
     last_successful_at = (
         session.query(func.max(CollectTask.finished_at))
         .filter(
@@ -46,6 +61,7 @@ def summarize_refresh_operations(session, *, recent_limit=10):
         "status_counts": counts,
         "total_tasks": sum(counts.values()),
         "active_without_heartbeat_count": int(active_without_heartbeat_count or 0),
+        "active_stale_heartbeat_count": int(active_stale_heartbeat_count or 0),
         "recent_limit": recent_limit,
         "recent": [
             {
