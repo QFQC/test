@@ -4,6 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from ashare.database import Base, CollectTask
+from ashare.data import operations_status_service
 from ashare.data.operations_status_service import summarize_refresh_operations
 
 
@@ -18,6 +19,34 @@ def session():
         value.close()
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def test_refresh_operations_summary_reports_stale_active_heartbeat(session, monkeypatch):
+    monkeypatch.setattr(
+        operations_status_service,
+        "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 8, 10),
+    )
+    session.add_all([
+        CollectTask(
+            task_type="market_refresh", source="baostock", status="running",
+            heartbeat_at=datetime(2026, 12, 18, 8, 7),
+        ),
+        CollectTask(
+            task_type="market_refresh", source="baostock", status="running",
+            heartbeat_at=datetime(2026, 12, 18, 8, 9),
+        ),
+        CollectTask(
+            task_type="market_refresh", source="baostock", status="resuming",
+            heartbeat_at=None,
+        ),
+    ])
+    session.commit()
+
+    result = summarize_refresh_operations(session)
+
+    assert result["active_stale_heartbeat_count"] == 1
+    assert result["active_without_heartbeat_count"] == 1
 
 
 def test_refresh_operations_summary_is_bounded_and_excludes_other_tasks(session):
