@@ -629,3 +629,46 @@ def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
     )
 
     assert result["freshness_status"] == "invalid_threshold"
+
+
+def test_strategy_api_coverage_summary_counts_excluded_stale_symbols(monkeypatch):
+    from ashare.strategies.strategy_models import StrategyResult
+    from ashare.strategies import strategy_service
+
+    signal_date = pd.Timestamp("2026-12-16").date()
+    market = pd.DataFrame([
+        {"code": "sh600000", "trade_date": signal_date, "close": 10.0},
+        {"code": "sz000001", "trade_date": pd.Timestamp("2026-12-15").date(), "close": 20.0},
+    ])
+    monkeypatch.setattr(
+        web,
+        "_load_market_frame",
+        lambda *args: (["sh600000", "sz000001"], market.copy()),
+    )
+    monkeypatch.setattr(
+        "ashare.strategies.strategy_registry.strategy_registry.contains",
+        lambda name: True,
+    )
+    monkeypatch.setattr(
+        strategy_service,
+        "run_strategy",
+        lambda **kwargs: StrategyResult(
+            strategy_name="coverage-test",
+            signal_date=signal_date,
+        ),
+    )
+
+    response = web.run_strategy_api(web.StrategyRunRequest(
+        strategy_name="coverage-test",
+        codes=["sh600000", "sz000001"],
+        signal_date=signal_date,
+        apply_risk_filter=False,
+    ))
+
+    assert response["data_coverage_summary"] == {
+        "requested_symbols": 2,
+        "included_symbols": 1,
+        "excluded_symbols": 1,
+        "coverage_rate": 0.5,
+        "excluded_codes": ["sz000001"],
+    }
