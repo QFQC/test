@@ -277,17 +277,19 @@ def test_market_frame_preserves_historical_st_flag_without_current_name_override
     finally:
         session.close()
 
-    monkeypatch.setattr(
-        web,
-        "get_daily_bars",
-        lambda *args, **kwargs: pd.DataFrame([{
+    captured = {}
+
+    def fake_get_daily_bars(*args, **kwargs):
+        captured.update(kwargs)
+        return pd.DataFrame([{
             "code": "sh600000",
             "trade_date": date(2026, 12, 16),
             "close": 10.0,
             "pe_ttm": 8.0,
             "is_st": 0,
-        }]),
-    )
+        }])
+
+    monkeypatch.setattr(web, "get_daily_bars", fake_get_daily_bars)
 
     codes, market = web._load_market_frame(
         ["sh600000"],
@@ -298,6 +300,7 @@ def test_market_frame_preserves_historical_st_flag_without_current_name_override
     )
 
     assert codes == ["sh600000"]
+    assert captured["exclude_failed_quality"] is True
     assert market.loc[0, "is_st"] == 0
     assert "is_st_x" not in market.columns
     assert "is_st_y" not in market.columns
