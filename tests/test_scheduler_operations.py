@@ -23,6 +23,7 @@ def _prepare_backup_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("STOCK1_BACKUP_DIR", str(backup_dir))
     monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
     monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "30")
+    monkeypatch.setenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36")
     return database, backup_dir, export_dir
 
 
