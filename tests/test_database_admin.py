@@ -344,8 +344,8 @@ def test_rehearse_restore_uses_and_removes_isolated_copy_without_touching_source
 
     assert result == {
         "status": "passed",
-        "source_sha256": hashlib.sha256(original_bytes).hexdigest(),
-        "rehearsal_sha256": hashlib.sha256(original_bytes).hexdigest(),
+        "source_logical_sha256": database_admin._logical_database_sha256(backup),
+        "rehearsal_logical_sha256": database_admin._logical_database_sha256(backup),
         "source_integrity": "ok",
         "rehearsal_integrity": "ok",
         "foreign_key_violations": 0,

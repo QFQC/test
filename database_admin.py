@@ -232,6 +232,19 @@ def restore_database(
     return recovery_point or target
 
 
+def _logical_database_sha256(path: str | Path) -> str:
+    """Hash a deterministic SQL dump so SQLite page-layout changes do not matter."""
+    connection = sqlite3.connect(str(Path(path).expanduser().resolve()), timeout=30)
+    digest = hashlib.sha256()
+    try:
+        for statement in connection.iterdump():
+            digest.update(statement.encode("utf-8"))
+            digest.update(b"\\n")
+    finally:
+        connection.close()
+    return digest.hexdigest()
+
+
 def rehearse_restore(
     backup_path: str | Path,
     rehearsal_dir: str | Path,
@@ -262,16 +275,14 @@ def rehearse_restore(
         rehearsal_copy = Path(temporary_directory) / "rehearsal.db"
         _online_copy(backup, rehearsal_copy)
         rehearsal_verification = verify_database(rehearsal_copy)
-        with backup.open("rb") as stream:
-            source_digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        with rehearsal_copy.open("rb") as stream:
-            rehearsal_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        source_digest = _logical_database_sha256(backup)
+        rehearsal_digest = _logical_database_sha256(rehearsal_copy)
         if not hmac.compare_digest(source_digest, rehearsal_digest):
-            raise RuntimeError("恢复演练副本与源备份 SHA-256 不一致")
+            raise RuntimeError("恢复演练副本与源备份逻辑内容不一致")
         return {
             "status": "passed",
-            "source_sha256": source_digest,
-            "rehearsal_sha256": rehearsal_digest,
+            "source_logical_sha256": source_digest,
+            "rehearsal_logical_sha256": rehearsal_digest,
             "source_integrity": source_verification["integrity"],
             "rehearsal_integrity": rehearsal_verification["integrity"],
             "foreign_key_violations": rehearsal_verification["foreign_key_violations"],
