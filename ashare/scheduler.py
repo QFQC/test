@@ -408,6 +408,10 @@ def run_database_backup_job() -> dict:
         if exported_backup.resolve() == backup.resolve():
             raise ValueError("backup export destination must differ from local backup")
         manifest = exported_backup.with_name(exported_backup.name + ".sha256")
+        if os.path.lexists(exported_backup) or os.path.lexists(manifest):
+            raise FileExistsError(
+                f"backup export recovery point already exists: {exported_backup.name}"
+            )
         # Stage inside the destination filesystem. Hard-link publication is
         # atomic and never overwrites an existing export or manifest.
         with tempfile.TemporaryDirectory(
