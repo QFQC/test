@@ -15,6 +15,11 @@ class _UnsafeArtifactError(OSError):
 
 def _open_private_regular_file(path):
     """Open a pinned regular file and reject symlinks, special files and aliases."""
+    path = Path(path)
+    # O_NOFOLLOW is unavailable on some platforms (notably Windows); retain an
+    # explicit symlink guard there while descriptor checks pin the opened file.
+    if path.is_symlink():
+        raise _UnsafeArtifactError("artifact must not be a symbolic link")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(str(path), flags)
