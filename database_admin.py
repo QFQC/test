@@ -170,9 +170,9 @@ def verify_backup_manifest(backup_path: str | Path) -> dict | None:
         # The generated format is one SHA-256 digest, exactly two spaces, and the
         # bound filename. Accept one optional sha256sum binary marker, never an
         # arbitrary run of '*' or additional lines/whitespace.
-        if content.endswith("\\n"):
+        if content.endswith("\n"):
             content = content[:-1]
-        if "\\n" in content or "\\r" in content:
+        if "\n" in content or "\r" in content:
             raise RuntimeError(f"备份校验清单格式无效：{manifest}")
         parts = content.split("  ")
         if (
