@@ -871,3 +871,31 @@ def test_portfolio_restores_corporate_action_estimated_valuation(action):
     restored = Portfolio(1.0)
     restored.restore_state(portfolio.export_state())
     assert restored.export_state() == portfolio.export_state()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("quantity", -1),
+        ("pending_bonus_quantity", 2**63),
+        ("sellable_quantity", 101),
+        ("average_cost", float("nan")),
+        ("average_cost", -1.0),
+        ("last_price", -1.0),
+    ],
+)
+def test_rights_credit_rejects_invalid_existing_position_atomically(field, value):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    setattr(portfolio.positions["sh600000"], field, value)
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError):
+        portfolio.apply_rights_credit(
+            "sh600000", 100, 5.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before

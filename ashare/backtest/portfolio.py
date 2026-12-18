@@ -671,28 +671,55 @@ class Portfolio:
         if quantity == 0:
             return 0
         pos = self.positions.get(code)
-        old_economic_quantity = (
-            pos.quantity + pos.pending_bonus_quantity if pos is not None else 0
+        old_quantity = (
+            _require_action_quantity(pos.quantity, "配股到账前持仓数量")
+            if pos is not None else 0
         )
-        old_cost = pos.average_cost if pos is not None else 0.0
-        old_price = pos.last_price if pos is not None else 0.0
+        old_pending_quantity = (
+            _require_action_quantity(
+                pos.pending_bonus_quantity, "配股到账前待到账股份数量"
+            )
+            if pos is not None else 0
+        )
+        old_sellable_quantity = (
+            _require_action_quantity(pos.sellable_quantity, "配股到账前可卖持仓数量")
+            if pos is not None else 0
+        )
+        if old_sellable_quantity > old_quantity:
+            raise ValueError("配股到账前可卖数量超过实际持仓数量")
+        old_economic_quantity = old_quantity + old_pending_quantity
+        old_cost = (
+            _require_action_number(pos.average_cost, "配股到账前平均成本", minimum=0)
+            if pos is not None else 0.0
+        )
+        old_price = (
+            _require_action_number(pos.last_price, "配股到账前最新价格", minimum=0)
+            if pos is not None else 0.0
+        )
+        new_quantity = old_quantity + quantity
+        new_sellable_quantity = old_sellable_quantity + quantity
         new_economic_quantity = old_economic_quantity + quantity
-        if new_economic_quantity > 2**63 - 1:
-            raise ValueError("配股到账后经济持仓数量超过 int64 上限")
+        if (
+            new_economic_quantity > 2**63 - 1
+            or new_quantity > 2**63 - 1
+            or new_sellable_quantity > new_quantity
+            or new_sellable_quantity > 2**63 - 1
+        ):
+            raise ValueError("配股到账后持仓/可卖数量超过 int64 上限或关系无效")
         total_cost = old_cost * old_economic_quantity + unit_cost * quantity
         new_average_cost = total_cost / new_economic_quantity
         new_last_price = old_price if old_price > 0 else unit_cost
         new_market_value = new_economic_quantity * new_last_price
         if not all(isfinite(value) for value in (
-            total_cost, new_economic_quantity, new_average_cost, new_market_value
+            total_cost, new_average_cost, new_market_value
         )):
             raise ValueError("配股到账后持仓成本/估值超出有限数值范围")
         if pos is None:
             pos = Position(code=code)
             self.positions[code] = pos
         pos.average_cost = new_average_cost
-        pos.quantity += quantity
-        pos.sellable_quantity += quantity
+        pos.quantity = new_quantity
+        pos.sellable_quantity = new_sellable_quantity
         if old_price <= 0:
             pos.last_price = new_last_price
             pos.last_price_date = trade_date
