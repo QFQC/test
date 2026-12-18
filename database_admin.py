@@ -264,8 +264,10 @@ def verify_backup_snapshot(backup_path: str | Path) -> dict:
     import tempfile
 
     try:
+        # The source may be mounted read-only by the API container; stage
+        # on the runtime's private temporary filesystem, not beside the backup.
         with tempfile.TemporaryDirectory(
-            prefix=".stock1-verify-backup-", dir=str(backup.parent)
+            prefix=".stock1-verify-backup-"
         ) as staging_directory:
             staged_backup = _stage_verified_backup(
                 backup, manifest_result, staging_directory
