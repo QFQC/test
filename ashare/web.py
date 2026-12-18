@@ -284,6 +284,7 @@ def _load_market_frame(codes, signal_date, lookback_days, source, adjust_type):
             source=source,
             adjust_type=adjust_type,
             as_dataframe=True,
+            exclude_failed_quality=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
