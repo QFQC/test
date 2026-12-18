@@ -479,6 +479,8 @@ class Portfolio:
             return 0
         old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
         new_economic_quantity = old_economic_quantity + new_shares
+        if new_economic_quantity > 2**63 - 1:
+            raise ValueError("送转股后经济持仓数量超过 int64 上限")
         new_average_cost = (
             pos.average_cost * old_economic_quantity / new_economic_quantity
         )
@@ -515,6 +517,8 @@ class Portfolio:
         new_pending = pos.pending_bonus_quantity - quantity
         new_quantity = pos.quantity + quantity
         new_sellable = pos.sellable_quantity + quantity
+        if new_quantity > 2**63 - 1 or new_sellable > 2**63 - 1:
+            raise ValueError("送转股到账后持仓数量超过 int64 上限")
         new_market_value = (new_quantity + new_pending) * pos.last_price
         if not isfinite(new_market_value):
             raise ValueError("送转股到账后持仓市值超出有限数值范围")
@@ -565,6 +569,8 @@ class Portfolio:
         old_cost = pos.average_cost if pos is not None else 0.0
         old_price = pos.last_price if pos is not None else 0.0
         new_economic_quantity = old_economic_quantity + quantity
+        if new_economic_quantity > 2**63 - 1:
+            raise ValueError("配股到账后经济持仓数量超过 int64 上限")
         total_cost = old_cost * old_economic_quantity + unit_cost * quantity
         new_average_cost = total_cost / new_economic_quantity
         new_last_price = old_price if old_price > 0 else unit_cost
@@ -611,6 +617,8 @@ class Portfolio:
         exact_economic_quantity = old_economic_quantity * ratio
         if not isfinite(exact_economic_quantity):
             raise ValueError(f"{code} 拆并股后持仓数量超出有限数值范围")
+        if exact_economic_quantity > 2**63 - 1:
+            raise ValueError(f"{code} 拆并股后持仓数量超过 int64 上限")
         new_economic_quantity = round(exact_economic_quantity)
         fractional = exact_economic_quantity - new_economic_quantity
         if abs(fractional) > 1e-8:
@@ -644,8 +652,11 @@ class Portfolio:
         )
         new_last_price = pos.last_price / ratio if pos.last_price > 0 else pos.last_price
         new_market_value = new_economic_quantity * new_last_price
-        if new_sellable < 0 or new_sellable > new_qty:
-            raise ValueError(f"{code} 拆并股后的可卖数量超出实际持仓")
+        if (
+            new_sellable < 0 or new_sellable > new_qty
+            or new_sellable > 2**63 - 1
+        ):
+            raise ValueError(f"{code} 拆并股后的可卖数量超出 int64/实际持仓范围")
         if not all(isfinite(value) for value in (
             exact_economic_quantity, old_total_cost, new_average_cost,
             new_last_price, new_market_value,
@@ -739,6 +750,8 @@ class Portfolio:
 
         old_qty = int(source.quantity)
         exact_target_qty = old_qty * exchange_ratio
+        if not isfinite(exact_target_qty) or exact_target_qty > 2**63 - 1:
+            raise ValueError("换股后目标持仓数量超过 int64 上限")
         target_qty = int(exact_target_qty)
         fractional = exact_target_qty - target_qty
         total_cost = float(source.average_cost) * old_qty
@@ -756,6 +769,8 @@ class Portfolio:
             if existing_target is not None else 0
         )
         target_total_quantity = target_economic_quantity + target_qty
+        if target_total_quantity > 2**63 - 1:
+            raise ValueError("换股后目标证券经济持仓数量超过 int64 上限")
         target_had_position = target_economic_quantity > 0
         source_sellable = int(source.sellable_quantity)
         converted_sellable = min(target_qty, int(source_sellable * exchange_ratio))
