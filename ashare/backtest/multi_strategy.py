@@ -287,14 +287,19 @@ def _normalize_entitlement_quantities(values: Mapping[str, int]) -> dict[str, in
     for name, quantity in values.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError("权益归属策略名称必须是非空字符串")
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
-            raise ValueError("权益数量必须是非负整数")
+        if (
+            isinstance(quantity, bool) or not isinstance(quantity, int)
+            or quantity < 0 or quantity > 2**63 - 1
+        ):
+            raise ValueError("权益数量必须是非负 int64 整数")
         normalized_name = name.strip()
         if normalized_name in seen_names:
             raise ValueError(f"权益归属策略名称规范化后重复：{normalized_name}")
         seen_names.add(normalized_name)
         if quantity:
             result[normalized_name] = quantity
+    if sum(result.values()) > 2**63 - 1:
+        raise ValueError("权益总数量超过 int64 上限")
     return result
 
 
@@ -665,8 +670,11 @@ class StrategySleeveLedger:
                 raise BacktestError(
                     f"{code}/{name} 可卖数量换算产生零碎股，需先处理 T+1 权益归属"
                 )
-            if rounded_sellable < 0 or rounded_sellable > rounded:
-                raise BacktestError(f"{code}/{name} 换算后的可卖数量超出持仓")
+            if (
+                rounded_sellable < 0 or rounded_sellable > rounded
+                or rounded > 2**63 - 1 or rounded_sellable > 2**63 - 1
+            ):
+                raise BacktestError(f"{code}/{name} 换算后的持仓/可卖数量超过 int64 范围")
             converted[name] = (int(rounded), int(rounded_sellable))
         for name, (quantity, sellable_quantity) in converted.items():
             pos = book[name]
@@ -729,8 +737,11 @@ class StrategySleeveLedger:
         entitlement_quantities: Mapping[str, int],
     ) -> None:
         """Allocate newly credited rights shares and subscription cost to record-date sleeves."""
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
-            raise ValueError("配股到账数量必须是非负整数")
+        if (
+            isinstance(quantity, bool) or not isinstance(quantity, int)
+            or quantity < 0 or quantity > 2**63 - 1
+        ):
+            raise ValueError("配股到账数量必须是非负 int64 整数")
         key = _require_ledger_code(code)
         cost = _require_ledger_real(total_cost, "配股成本")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
@@ -759,9 +770,18 @@ class StrategySleeveLedger:
             )
             allocated_cost += part_cost
             pos = book.setdefault(name, _SleevePosition())
-            pos.quantity += assigned[name]
-            pos.sellable_quantity += assigned[name]
-            pos.cost_basis += part_cost
+            new_quantity = pos.quantity + assigned[name]
+            new_sellable = pos.sellable_quantity + assigned[name]
+            new_cost_basis = pos.cost_basis + part_cost
+            if (
+                new_quantity > 2**63 - 1
+                or new_sellable > 2**63 - 1
+                or not isfinite(new_cost_basis)
+            ):
+                raise BacktestError(f"{code}/{name} 配股到账后持仓数量/成本溢出")
+            pos.quantity = new_quantity
+            pos.sellable_quantity = new_sellable
+            pos.cost_basis = new_cost_basis
 
     def register_cash_receivable(
         self, event_id: str, amount: float,
@@ -1000,7 +1020,8 @@ class StrategySleeveLedger:
             raise ValueError("换股前后证券代码不能相同")
         if (isinstance(target_total_quantity, bool)
                 or not isinstance(target_total_quantity, int)
-                or target_total_quantity < 0):
+                or target_total_quantity < 0
+                or target_total_quantity > 2**63 - 1):
             raise ValueError("target_total_quantity 必须是非负整数")
         if target_sellable_quantity is not None and (
             isinstance(target_sellable_quantity, bool)
@@ -1016,17 +1037,37 @@ class StrategySleeveLedger:
                 raise BacktestError(f"{source_key} 换股后缺少策略虚拟持仓")
             return
         old_total_qty = sum(p.quantity for p in source_book.values())
+        if old_total_qty > 2**63 - 1:
+            raise BacktestError(f"{source_key} 策略合计持仓数量超过 int64 上限")
         exact_total = old_total_qty * ratio
+        if not isfinite(exact_total) or exact_total > 2**63 - 1:
+            raise BacktestError(f"{source_key} 换股后持仓数量超过 int64 上限")
         target_qty = target_total_quantity
         if target_qty < 0 or target_qty > int(exact_total + 1e-8):
             raise BacktestError("换股后的目标持仓数量与换股比例不一致")
         source_sellable = sum(pos.sellable_quantity for pos in source_book.values())
+        if source_sellable > old_total_qty:
+            raise BacktestError(f"{source_key} 策略可卖数量超过总持仓")
         if target_sellable_quantity is None:
             target_sellable = min(
                 target_qty, int(source_sellable * ratio)
             )
         else:
             target_sellable = target_sellable_quantity
+        if target_sellable > target_qty or target_sellable > 2**63 - 1:
+            raise BacktestError("换股后目标可卖数量超过目标持仓/int64 范围")
+        target_book_before = self._positions.get(target_key, {})
+        target_existing_quantity = sum(pos.quantity for pos in target_book_before.values())
+        target_existing_sellable = sum(
+            pos.sellable_quantity for pos in target_book_before.values()
+        )
+        if (
+            target_existing_quantity + target_qty > 2**63 - 1
+            or target_existing_sellable + target_sellable > 2**63 - 1
+            or target_existing_sellable + target_sellable
+                > target_existing_quantity + target_qty
+        ):
+            raise BacktestError("换股后目标策略合计持仓/可卖数量超过 int64 或账务范围")
         self._positions.pop(source_key, None)
         # Preserve the provider-confirmed physical target total exactly. It may
         # differ from the sum of per-sleeve floored entitlements by a share.
@@ -1070,6 +1111,10 @@ class StrategySleeveLedger:
         fractional = max(0.0, exact_total - target_qty)
         fractional_cost_total = total_cost * fractional / exact_total if exact_total > 0 else 0.0
         cash_total = _require_ledger_real(fractional_cash, "fractional_cash")
+        if not all(isfinite(value) for value in (
+            total_cost, fractional, fractional_cost_total,
+        )):
+            raise BacktestError("换股后策略成本/零碎股数量超出有限数值范围")
         target_book = self._positions.setdefault(target_key, {})
         names = sorted(source_book)
         raw_fraction_parts = {
@@ -1098,22 +1143,42 @@ class StrategySleeveLedger:
             fractional_part = fractional * fractional_weight
             fraction_cost = fractional_cost_total * fractional_weight
             cash_part = cash_total * fractional_weight
+            pnl_part = cash_part - fraction_cost
+            new_cash = self.cash_by_strategy.get(name, 0.0) + cash_part
+            new_qty = assigned.get(name, 0)
+            transferred_cost = pos.cost_basis - fraction_cost
+            target = target_book.get(name, _SleevePosition())
+            new_target_quantity = target.quantity + new_qty
+            new_target_sellable = (
+                target.sellable_quantity + sellable_assigned.get(name, 0)
+            )
+            new_target_cost = target.cost_basis + transferred_cost
+            if not all(isfinite(value) for value in (
+                fractional_part, fraction_cost, cash_part, pnl_part,
+                new_cash, transferred_cost, new_target_cost,
+            )):
+                raise BacktestError(f"{source_key}/{name} 换股现金/成本归因溢出")
+            if (
+                new_target_quantity > 2**63 - 1
+                or new_target_sellable > 2**63 - 1
+                or new_target_sellable > new_target_quantity
+            ):
+                raise BacktestError(f"{target_key}/{name} 换股后持仓/可卖数量超过 int64 范围")
             if fractional_part > 1e-10:
                 self.realized.append({
                     "code": source_key, "target_code": target_key,
                     "strategy_name": name, "trade_date": trade_date.isoformat(),
                     "quantity": fractional_part, "cost_basis": fraction_cost,
-                    "net_proceeds": cash_part, "realized_pnl": cash_part - fraction_cost,
+                    "net_proceeds": cash_part, "realized_pnl": pnl_part,
                     "event_type": "share_exchange_fractional_cash",
                 })
-                self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + cash_part
-            new_qty = assigned.get(name, 0)
-            transferred_cost = pos.cost_basis - fraction_cost
+                self.cash_by_strategy[name] = new_cash
             if new_qty > 0:
-                target = target_book.setdefault(name, _SleevePosition())
-                target.quantity += new_qty
-                target.sellable_quantity += sellable_assigned.get(name, 0)
-                target.cost_basis += transferred_cost
+                target_book[name] = _SleevePosition(
+                    quantity=new_target_quantity,
+                    sellable_quantity=new_target_sellable,
+                    cost_basis=new_target_cost,
+                )
         if positive_fraction_names:
             residue_cash = cash_total - sum(
                 row["net_proceeds"] for row in self.realized[realized_start:]
