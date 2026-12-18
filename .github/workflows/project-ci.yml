@@ -26,7 +26,6 @@ jobs:
       - name: Validate Docker Compose configuration
         env:
           STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
-          STOCK1_BACKUP_HOST_DIR: ./ci-backups
         run: docker compose config --quiet
 
       - name: Validate Nginx Proxy Manager Compose integration
@@ -60,7 +59,7 @@ jobs:
           printf '%s\n' "$image_env" | grep -Fx 'MKL_NUM_THREADS=1'
           printf '%s\n' "$image_env" | grep -Fx 'NUMEXPR_NUM_THREADS=1'
 
-      - name: Smoke-test fresh production database, backup/restore and hardened API runtime
+      - name: Smoke-test fresh production database and hardened API runtime
         env:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
         run: |
@@ -83,13 +82,6 @@ jobs:
             python migrate.py --database data/ashare.db apply
           docker run --rm -v stock1-ci-data:/app/data stock1:ci \
             python database_admin.py verify --database data/ashare.db
-          backup_path="$(docker run --rm -v stock1-ci-data:/app/data stock1:ci \
-            python database_admin.py backup --database data/ashare.db --backup-dir data/ci-backups)"
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
-            python database_admin.py restore --backup "$backup_path" \
-            --database data/restore-smoke.db --confirm
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
-            python database_admin.py verify --database data/restore-smoke.db
 
           docker run -d --name stock1-ci-smoke \
             --read-only --tmpfs /tmp --cap-drop ALL \

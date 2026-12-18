@@ -19,12 +19,13 @@
 
 V1.0.0 is a self-hosted, read-only research service. It includes market-data operations, data quality, research APIs/dashboard, SQLite lifecycle, secure Docker deployment, and basic service observability.
 
-- Keep scheduled jobs disabled for first release. Manual market refresh and operator-triggered backup/restore remain available.
+- Keep scheduled jobs disabled for first release. Manual market refresh remains available.
 - Preserve the existing backtest only as a deterministic research smoke scenario; advanced backtest hardening is not required.
 - Do not connect to a brokerage, submit real orders, or access a production trading account.
+- Database backup, checksum verification and isolated restore are explicitly out of V1.0.0 scope. The current SQLite deployment is not being extended with backup workflows. A later MySQL migration must separately define and validate data durability, recovery and operational safeguards before production adoption.
 
 Explicitly deferred:
-- V1.0.1: scheduler automation and long-running operational acceptance, scheduled refresh/backup, webhook delivery, and extended soak/recovery drills.
+- V1.0.1: scheduler automation and long-running operational acceptance, scheduled refresh, webhook delivery and extended soak/recovery drills.
 - V1.1.x: additional research/data acceptance and enhancements not listed as V1.0.0 mandatory gates.
 - V2.0: deep order/fill lifecycle hardening, comprehensive multi-strategy accounting/reconciliation, expanded corporate-action/T+1 edge cases, and advanced backtest execution features.
 
@@ -51,7 +52,7 @@ python -m pytest -q tests \
 The CI Docker gate also validates:
 - Docker Compose configuration and production image build.
 - Non-root runtime and conservative low-memory numerical defaults.
-- Fresh isolated database initialization, backup/restore, and hardened API smoke behavior.
+- Fresh database initialization and hardened API smoke behavior.
 - Nginx Proxy Manager Compose overlay and external-network integration configuration.
 
 A successful pull-request workflow validates the proposed commit in CI. It does not replace target-host acceptance or operator sign-off.
@@ -64,8 +65,7 @@ Record evidence for the exact release commit and image digest:
 2. **Persistent storage:** verify volume ownership and permissions for UID/GID 10001.
 3. **Secrets and API security:** verify `.env` is outside source control; API key is unique, random, at least 32 bytes, and absent from logs/artifacts; verify unauthorized API requests are rejected.
 4. **Network/TLS:** verify DNS, firewall, real certificate chain/renewal, reverse-proxy reachability, and HTTPS from outside the host.
-5. **Backup and recovery:** verify backup export reaches a separate protected disk or network share; restore a disposable copy of target data and record SQLite integrity and foreign-key results.
-6. **Monitoring and rollback:** verify service logs and basic availability/resource/disk monitoring, documented alert routing for operational failures, and an approved rollback/recovery procedure. Scheduler-specific automated alerts and scheduled operations remain V1.0.1 post-launch scope.
+5. **Monitoring and rollback:** verify service logs and basic availability/resource/disk monitoring, an approved application rollback procedure. Scheduler-specific automated alerts and scheduled operations remain V1.0.1 post-launch scope.
 
 Do not run a target-host soak if it could compete with or interrupt a live historical collection task. Defer it to a safe maintenance window instead.
 
@@ -76,7 +76,7 @@ The release record must include:
 - Python version and dependency install/check output inside the image.
 - Docker-container regression summary, including failures and skips.
 - Image build, base/overlay Compose validation, and target-host NPM/HTTPS evidence.
-- SQLite migration, backup, restore, integrity, and foreign-key evidence.
-- Target-host resource, volume, TLS, secret, backup-destination, rollback evidence, and operator sign-off.
+- SQLite initialization and migration evidence.
+- Target-host resource, volume, TLS, secret, rollback evidence, and operator sign-off.
 
 **GO** only when all mandatory automated and target-host gates have evidence for the same release candidate. A code merge or green CI run alone is not production release approval.
