@@ -331,3 +331,49 @@ def test_restore_rejects_symlinked_backup_manifest(tmp_path):
 
     with pytest.raises(RuntimeError, match="不能是符号链接"):
         verify_backup_manifest(backup)
+
+
+def test_rehearse_restore_uses_and_removes_isolated_copy_without_touching_source(tmp_path):
+    backup = tmp_path / "recovery.db"
+    rehearsal_dir = tmp_path / "rehearsals"
+    make_database(backup, 314)
+    write_manifest(backup)
+    original_bytes = backup.read_bytes()
+
+    result = database_admin.rehearse_restore(backup, rehearsal_dir)
+
+    assert result == {
+        "status": "passed",
+        "source_sha256": hashlib.sha256(original_bytes).hexdigest(),
+        "rehearsal_sha256": hashlib.sha256(original_bytes).hexdigest(),
+        "source_integrity": "ok",
+        "rehearsal_integrity": "ok",
+        "foreign_key_violations": 0,
+        "rehearsal_copy_removed": True,
+    }
+    assert backup.read_bytes() == original_bytes
+    assert list(rehearsal_dir.iterdir()) == []
+
+
+def test_rehearse_restore_requires_manifest_and_leaves_no_artifacts(tmp_path):
+    backup = tmp_path / "legacy.db"
+    rehearsal_dir = tmp_path / "rehearsals"
+    make_database(backup, 7)
+
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        database_admin.rehearse_restore(backup, rehearsal_dir)
+
+    assert not rehearsal_dir.exists()
+
+
+def test_rehearse_restore_rejects_corrupt_manifest(tmp_path):
+    backup = tmp_path / "corrupt.db"
+    make_database(backup, 8)
+    backup.with_name(backup.name + ".sha256").write_text(
+        f"{'0' * 64}  {backup.name}\\n", encoding="ascii"
+    )
+
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        database_admin.rehearse_restore(backup, tmp_path / "rehearsals")
+
+    assert not (tmp_path / "rehearsals").exists()

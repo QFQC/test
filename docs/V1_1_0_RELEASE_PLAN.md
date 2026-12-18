@@ -108,3 +108,22 @@ they are feature-development milestones, not release acceptance:
 - External backup freshness monitoring verifies the SHA-256 manifest contents
   and filename binding, not merely the presence of a sidecar file.
 - V1.1.0 full regression remains deferred until feature freeze by request.
+
+
+## Restore rehearsal operation
+
+Run a non-destructive restore rehearsal against a verified backup before release:
+
+```bash
+python database_admin.py rehearse \\
+  --backup /path/to/ashare_backup_YYYYMMDD_HHMMSS_xxxxxx.db \\
+  --rehearsal-dir /path/to/private/rehearsal-work
+```
+
+The command requires the adjacent SHA-256 manifest, copies the backup into a
+new temporary directory under the supplied rehearsal directory, verifies the
+SQLite integrity and foreign keys, compares the copied bytes by SHA-256, and
+removes the disposable copy on exit. It does not accept a live database target
+and never invokes the production restore operation. This validates the
+recovery artifact and copy path; operators must separately document an
+application-level recovery exercise and measured recovery time objective.

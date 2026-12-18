@@ -232,6 +232,53 @@ def restore_database(
     return recovery_point or target
 
 
+def rehearse_restore(
+    backup_path: str | Path,
+    rehearsal_dir: str | Path,
+) -> dict:
+    """Restore a verified recovery point into an isolated disposable directory.
+
+    This rehearsal never accepts or modifies an application database target.
+    The temporary restored copy is integrity-checked and removed on exit.
+    """
+    backup = Path(backup_path).expanduser().resolve()
+    if not backup.is_file() or backup.is_symlink():
+        raise FileNotFoundError("恢复演练备份必须是存在的普通文件")
+    manifest_result = verify_backup_manifest(backup)
+    if manifest_result is None:
+        raise RuntimeError("恢复演练要求备份具有 SHA-256 校验清单")
+    source_verification = verify_database(backup)
+
+    root = Path(rehearsal_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    if not root.is_dir():
+        raise NotADirectoryError("恢复演练目录必须是目录")
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory(
+        prefix="stock1-restore-rehearsal-", dir=str(root)
+    ) as temporary_directory:
+        rehearsal_copy = Path(temporary_directory) / "rehearsal.db"
+        _online_copy(backup, rehearsal_copy)
+        rehearsal_verification = verify_database(rehearsal_copy)
+        with backup.open("rb") as stream:
+            source_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        with rehearsal_copy.open("rb") as stream:
+            rehearsal_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if not hmac.compare_digest(source_digest, rehearsal_digest):
+            raise RuntimeError("恢复演练副本与源备份 SHA-256 不一致")
+        return {
+            "status": "passed",
+            "source_sha256": source_digest,
+            "rehearsal_sha256": rehearsal_digest,
+            "source_integrity": source_verification["integrity"],
+            "rehearsal_integrity": rehearsal_verification["integrity"],
+            "foreign_key_violations": rehearsal_verification["foreign_key_violations"],
+            "rehearsal_copy_removed": True,
+        }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="SQLite 数据库备份、校验与恢复")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -242,6 +289,12 @@ def main() -> int:
 
     verify_parser = subparsers.add_parser("verify", help="校验数据库完整性")
     verify_parser.add_argument("--database", required=True)
+
+    rehearsal_parser = subparsers.add_parser(
+        "rehearse", help="在临时隔离目录中演练备份恢复，不修改应用数据库"
+    )
+    rehearsal_parser.add_argument("--backup", required=True)
+    rehearsal_parser.add_argument("--rehearsal-dir", required=True)
 
     restore_parser = subparsers.add_parser("restore", help="恢复数据库（要求应用已停止）")
     restore_parser.add_argument("--backup", required=True)
@@ -258,6 +311,8 @@ def main() -> int:
         print(backup_database(args.database, args.backup_dir))
     elif args.command == "verify":
         print(verify_database(args.database))
+    elif args.command == "rehearse":
+        print(rehearse_restore(args.backup, args.rehearsal_dir))
     else:
         print(restore_database(
             args.backup,
