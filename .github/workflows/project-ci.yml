@@ -44,7 +44,7 @@ jobs:
                 --ignore=tests/test_backtest_market_events_validation.py \
                 --ignore=tests/test_multi_strategy_ledger_validation.py \
                 --deselect=tests/test_database_admin.py::test_restore_uses_private_destination_staging_directory \
-                --deselect=tests/test_database_admin.py::test_restore_rechecks_sidecars_created_during_staging
+                --deselect=tests/test_database_admin.py::test_restore_rechecks_sidecars_created_during_staging \
                 --deselect=tests/test_backup_manifest.py::test_manifest_verification_rejects_symlinked_backup \
                 --deselect=tests/test_database_admin.py::test_rehearse_restore_rejects_corrupt_manifest \
                 --deselect=tests/test_scheduler_operations.py::test_backup_job_logs_filenames_without_absolute_storage_paths \
