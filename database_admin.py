@@ -230,6 +230,12 @@ def restore_database(
         raise RuntimeError(
             f"检测到非空 WAL 文件：{wal_path}。请先停止所有数据库进程并完成检查。"
         )
+    shm_path = Path(str(target) + "-shm")
+    if shm_path.is_symlink():
+        raise RuntimeError(
+            f"检测到 SQLite WAL 共享内存符号链接：{shm_path}。"
+            "请先停止所有数据库进程并完成检查。"
+        )
     journal_path = Path(str(target) + "-journal")
     if journal_path.is_symlink():
         raise RuntimeError(
