@@ -52,8 +52,11 @@ def _require_action_quantity(value, field_name, *, allow_zero=True):
 
 class Portfolio:
     def __init__(self, initial_cash: float):
-        self.initial_cash = float(initial_cash)
-        self.cash = float(initial_cash)
+        normalized_cash = _require_action_number(
+            initial_cash, "初始资金", minimum=0, minimum_inclusive=False
+        )
+        self.initial_cash = normalized_cash
+        self.cash = normalized_cash
         self.positions: dict[str, Position] = {}
         self.realized_trades: list[dict] = []
         self.dividend_receivables: dict[str, dict] = {}
