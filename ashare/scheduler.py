@@ -459,8 +459,9 @@ def run_database_backup_job() -> dict:
 
     def prune_verified_recovery_points(directory):
         # Never age-delete crash orphans, legacy artifacts, malformed manifests,
-        # symlinks, special files or hard-linked files. They need operator review.
-        from ashare.data.backup_manifest import verify_backup_manifest
+        # symlinks, special files or hard-linked files. Verify checksum and
+        # SQLite integrity against the same pinned staged snapshot.
+        from database_admin import verify_backup_snapshot
 
         pruned = 0
         for candidate in directory.glob(f"{database.stem}_backup_*.db"):
@@ -471,24 +472,24 @@ def run_database_backup_job() -> dict:
                     continue
             except OSError:
                 continue
-            manifest = candidate.with_name(candidate.name + ".sha256")
-            check = verify_backup_manifest(candidate, manifest)
-            if not check["valid"]:
+            check = verify_backup_snapshot(candidate)
+            if not check["manifest_valid"]:
                 logger.warning(
                     "backup_retention_preserved_unverified_artifact",
                     extra={"backup_filename": candidate.name,
                            "reason": check["reason"]},
                 )
                 continue
-            try:
-                verify_database(candidate)
-            except Exception as exc:
+            if check.get("sqlite_integrity") != "ok" or check.get(
+                "foreign_key_violations", 0
+            ):
                 logger.warning(
                     "backup_retention_preserved_sqlite_integrity_failure",
                     extra={"backup_filename": candidate.name,
-                           "exception_type": type(exc).__name__},
+                           "exception_type": check.get("sqlite_exception_type", "IntegrityCheckFailed")},
                 )
                 continue
+            manifest = candidate.with_name(candidate.name + ".sha256")
             candidate.unlink()
             manifest.unlink()
             pruned += 1
@@ -590,17 +591,6 @@ def check_backup_freshness() -> dict:
         )
         return {"status": "incomplete", **details}
 
-    from ashare.data.backup_manifest import verify_backup_manifest
-    manifest_check = verify_backup_manifest(latest, manifest)
-    details["manifest_valid"] = manifest_check["valid"]
-    if not manifest_check["valid"]:
-        _send_alert(
-            "backup_export_integrity_failed",
-            "外部SQLite备份SHA256清单校验失败",
-            {**details, "reason": manifest_check["reason"]},
-        )
-        return {"status": "corrupt", **details}
-
     if age_seconds > max_age_hours * 3600:
         _send_alert(
             "backup_export_stale",
@@ -609,24 +599,33 @@ def check_backup_freshness() -> dict:
         )
         return {"status": "stale", **details}
 
-    try:
-        from database_admin import verify_database
+    from database_admin import verify_backup_snapshot
 
-        sqlite_verification = verify_database(latest)
-    except Exception as exc:
+    snapshot_check = verify_backup_snapshot(latest)
+    details["manifest_valid"] = snapshot_check["manifest_valid"]
+    if not snapshot_check["manifest_valid"]:
+        _send_alert(
+            "backup_export_integrity_failed",
+            "外部SQLite备份SHA256清单校验失败",
+            {**details, "reason": snapshot_check["reason"]},
+        )
+        return {"status": "corrupt", **details}
+
+    details["sqlite_integrity"] = snapshot_check.get("sqlite_integrity")
+    details["foreign_key_violations"] = snapshot_check.get(
+        "foreign_key_violations", 0
+    )
+    if details["sqlite_integrity"] != "ok" or details["foreign_key_violations"]:
         details["sqlite_integrity"] = "failed"
-        details["sqlite_exception_type"] = type(exc).__name__
+        details["sqlite_exception_type"] = snapshot_check.get(
+            "sqlite_exception_type", "IntegrityCheckFailed"
+        )
         _send_alert(
             "backup_export_sqlite_integrity_failed",
             "外部SQLite备份未通过数据库完整性或外键检查",
             details,
         )
         return {"status": "corrupt", **details}
-
-    details["sqlite_integrity"] = sqlite_verification.get("integrity", "ok")
-    details["foreign_key_violations"] = sqlite_verification.get(
-        "foreign_key_violations", 0
-    )
 
     logger.info(
         "backup_export_fresh",
