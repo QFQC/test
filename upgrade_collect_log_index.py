@@ -5,8 +5,6 @@ configured SQLite path unless an explicit --database path is supplied.
 """
 
 import argparse
-import sqlite3
-from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -29,36 +27,26 @@ def resolve_database_path(database_path=None):
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise ValueError("config/config.yaml 缺少有效 database.path")
         path = Path(raw_path).expanduser()
-    return path.resolve() if path.is_absolute() else (ROOT / path).resolve()
+    candidate = path if path.is_absolute() else ROOT / path
+    if candidate.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
+    resolved = candidate.resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{resolved}")
+    return resolved
 
 
 def backup_database(db_path):
-    if not db_path.is_file():
-        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{db_path}")
-    backup_dir = db_path.parent / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    backup_path = backup_dir / f"{db_path.stem}_before_collect_log_index_{stamp}.db"
+    """Use the shared verified backup publisher for migration recovery points."""
+    from database_admin import backup_database as create_managed_backup
 
-    source = sqlite3.connect(str(db_path))
-    destination = sqlite3.connect(str(backup_path))
-    try:
-        source.backup(destination)
-        result = destination.execute("PRAGMA integrity_check").fetchone()
-        if not result or result[0] != "ok":
-            raise RuntimeError(f"数据库备份完整性检查失败：{result!r}")
-    except Exception:
-        destination.close()
-        source.close()
-        backup_path.unlink(missing_ok=True)
-        raise
-    else:
-        destination.close()
-        source.close()
-    return backup_path
+    return create_managed_backup(db_path)
 
 
 def upgrade(db_path):
+    db_path = Path(db_path).expanduser()
+    if db_path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not db_path.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{db_path}")
 
