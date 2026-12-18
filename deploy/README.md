@@ -69,9 +69,13 @@ maintenance commands. Configure `STOCK1_ALERT_WEBHOOK_URL` in the protected
 contains the event name, a short message, and non-secret diagnostic identifiers.
 The endpoint is never included in logs; redirects are not followed. Delivery
 uses a bounded timeout configured by `STOCK1_ALERT_TIMEOUT_SECONDS` (1–15
-seconds). If the variable is empty, alerts are disabled and the event remains
-visible in structured logs. Validate the webhook with a non-production receiver
-before relying on it for production incident routing.
+seconds). Identical event/details alerts that were successfully delivered
+are suppressed for `STOCK1_ALERT_DEDUPE_SECONDS` seconds (default 300; allowed
+30–86400); failed deliveries remain retryable and distinct task failures are not
+merged. Dedupe state is process-local and resets on scheduler restart. If the
+variable is empty, alerts are disabled and the event remains visible in
+structured logs. Validate the webhook with a non-production receiver before
+relying on it for production incident routing.
 
 The scheduler also checks exported-backup freshness daily at 09:00 Asia/Shanghai.
 It alerts when no export is present, the newest export has no `.sha256` manifest,
