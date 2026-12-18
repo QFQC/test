@@ -1444,3 +1444,40 @@ def test_backup_retention_preserves_expired_unverified_orphan_and_bad_manifest(
     assert malformed.exists()
     assert malformed.with_name(malformed.name + ".sha256").exists()
     assert current.exists()
+
+
+def test_backup_retention_preserves_expired_sqlite_corrupt_recovery_point(
+    monkeypatch, tmp_path
+):
+    import time
+
+    _, backup_dir, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
+
+    current = backup_dir / "ashare_backup_current.db"
+    current.write_bytes(b"new backup")
+    corrupt = backup_dir / "ashare_backup_corrupt.db"
+    corrupt.write_bytes(b"not a valid sqlite database")
+    _write_backup_manifest(corrupt)
+    old = time.time() - 3 * 86400
+    os.utime(corrupt, (old, old))
+    os.utime(corrupt.with_name(corrupt.name + ".sha256"), (old, old))
+
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: current
+    )
+
+    def verify(path):
+        if Path(path).name == corrupt.name:
+            raise RuntimeError("integrity_check failed")
+        return {"integrity": "ok", "foreign_key_violations": 0}
+
+    monkeypatch.setattr(database_admin, "verify_database", verify)
+
+    result = scheduler.run_database_backup_job()
+
+    assert result["expired_backups_removed"] == 0
+    assert corrupt.exists()
+    assert corrupt.with_name(corrupt.name + ".sha256").exists()
+    assert current.exists()
