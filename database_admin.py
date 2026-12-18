@@ -281,7 +281,22 @@ def verify_backup_snapshot(backup_path: str | Path) -> dict:
         return {
             "manifest_valid": True,
             "reason": "snapshot_verification_failed",
-            "sqlite_integrity": None if isinstance(exc, OSError) else "failed",
+            "sqlite_integrity": (
+                "failed"
+                if isinstance(exc, RuntimeError)
+                or (
+                    isinstance(exc, sqlite3.DatabaseError)
+                    and any(
+                        marker in str(exc).lower()
+                        for marker in (
+                            "file is not a database",
+                            "database disk image is malformed",
+                            "malformed database schema",
+                        )
+                    )
+                )
+                else None
+            ),
             "sqlite_exception_type": type(exc).__name__,
         }
 
