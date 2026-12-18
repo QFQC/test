@@ -999,3 +999,29 @@ def test_strategy_roll_trade_day_rejects_aggregate_quantity_overflow_atomically(
         ledger.roll_trade_day()
 
     assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize("operation", ["receivable", "cash_income", "rights_payment"])
+def test_strategy_pro_rata_cash_allocation_avoids_intermediate_overflow(operation):
+    from math import isfinite
+
+    initial_cash = 5e307 if operation == "cash_income" else 1.7e308
+    ledger = StrategySleeveLedger(initial_cash, {"alpha": 1, "beta": 1})
+    entitlements = {"alpha": 2**62 - 1, "beta": 2**62 - 1}
+
+    if operation == "receivable":
+        allocations = ledger.register_cash_receivable(
+            "large-dividend", 1e308, entitlements, date(2025, 1, 5),
+        )
+        assert all(isfinite(value) for value in allocations.values())
+        assert sum(allocations.values()) == pytest.approx(1e308)
+    elif operation == "cash_income":
+        ledger.register_cash_income(
+            "sh600000", 1e308, entitlements, date(2025, 1, 5),
+        )
+        assert all(isfinite(value) for value in ledger.cash_by_strategy.values())
+        assert sum(ledger.cash_by_strategy.values()) == pytest.approx(1.5e308)
+    else:
+        ledger.register_rights_payment(1e308, entitlements)
+        assert all(isfinite(value) for value in ledger.cash_by_strategy.values())
+        assert sum(ledger.cash_by_strategy.values()) == pytest.approx(7e307)
