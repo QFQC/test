@@ -61,14 +61,15 @@ def test_reverse_proxy_enforces_tls_security_and_request_limits():
         assert directive in nginx
 
 
-def test_full_regression_workflow_is_manual_during_feature_development():
+def test_full_regression_workflow_runs_for_development_pull_requests():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
-    assert "\npull_request:" not in workflow
+    assert "\npull_request:" in workflow
+    assert "branches: [development]" in workflow
 
 
 
@@ -86,8 +87,9 @@ def test_full_acceptance_workflow_is_manual_and_development_only():
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
-    assert "\npull_request:" not in workflow
-    assert workflow.count("if: github.ref == 'refs/heads/development'") == 3
+    assert "\npull_request:" in workflow
+    assert "branches: [development]" in workflow
+    assert workflow.count("github.event.pull_request.base.ref == 'development'") == 3
     assert "timeout-minutes: 45" in workflow
     assert "timeout-minutes: 60" in workflow
 
