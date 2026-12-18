@@ -23,6 +23,43 @@
 
 The published port is bound to loopback only. A sample Nginx TLS reverse-proxy configuration is provided at `deploy/nginx/stock1.conf`; replace the example hostname and certificate paths before use. Add network access controls and do not expose the service directly to the public internet.
 
+## Existing Nginx Proxy Manager (Docker)
+
+When Nginx Proxy Manager runs as a Docker container on the same host, use the
+optional `compose.npm.yaml` overlay. It attaches the API container to the
+existing external NPM network without changing NPM, its certificates, or its
+proxy-host configuration. The default external network name is
+`nginx-pm_npm-network`; override it with `STOCK1_PROXY_NETWORK` in the
+protected `.env` file if your network has a different name.
+
+For the current NPM network, the proxy host should use:
+
+- Domain: `stock.wcloude.asia`
+- Scheme: `http`
+- Forward hostname: `stock1`
+- Forward port: `8000`
+- SSL: select the certificate already configured in NPM; enable Force SSL.
+
+Run every Compose command for this deployment with both files, in this order:
+
+```bash
+docker compose -f compose.yaml -f compose.npm.yaml config --quiet
+docker compose -f compose.yaml -f compose.npm.yaml build
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python -m ashare.database_init
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
+docker compose -f compose.yaml -f compose.npm.yaml up -d
+docker compose -f compose.yaml -f compose.npm.yaml ps
+docker compose -f compose.yaml -f compose.npm.yaml logs --tail 100 stock1
+```
+
+The external network must already exist (it is managed by NPM). The application
+remains published only on host loopback by the base Compose file; do not add a
+public host binding for port 8000. NPM reaches the API over the shared Docker
+network using the service DNS name `stock1`. Keep using the same two Compose
+files for subsequent operations, including upgrades, restarts and backup/restore.
+
 ## Failure notifications
 
 The scheduler can send JSON alerts for failed or missed scheduled jobs, failed
