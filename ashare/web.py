@@ -539,15 +539,15 @@ def system_status():
     export_capacity_status = "unconfigured" if not export_dir_value else "unknown"
     backup_min_free_bytes = None
     backup_required_free_bytes = None
+    try:
+        raw_min_free = int(os.getenv(
+            "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
+        ).strip())
+        if 0 <= raw_min_free <= 1099511627776:
+            backup_min_free_bytes = raw_min_free
+    except (TypeError, ValueError):
+        backup_min_free_bytes = None
     if export_dir_value:
-        try:
-            raw_min_free = int(os.getenv(
-                "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
-            ).strip())
-            if 0 <= raw_min_free <= 1099511627776:
-                backup_min_free_bytes = raw_min_free
-        except (TypeError, ValueError):
-            backup_min_free_bytes = None
         export_probe = export_dir
         while not export_probe.exists() and export_probe != export_probe.parent:
             export_probe = export_probe.parent
