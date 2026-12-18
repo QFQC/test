@@ -349,6 +349,8 @@ def check_daily_bar_integrity(
         }
     finally:
         session.close()
+
+
 def check_stock_pool_integrity(
     pool_id,
     start_date,
@@ -356,6 +358,7 @@ def check_stock_pool_integrity(
     source=DEFAULT_SOURCE,
     adjust_type=DEFAULT_ADJUST_TYPE,
     market="cn",
+    include_details=True,
 ):
     """检查指定股票池全部成员的行情完整性。"""
     pool = get_stock_pool(pool_id)
@@ -383,6 +386,7 @@ def check_stock_pool_integrity(
         source=source,
         adjust_type=adjust_type,
         market=market,
+        include_details=include_details,
     )
     result["pool_id"] = pool_id
     result["pool_name"] = pool.get("name")
