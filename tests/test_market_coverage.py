@@ -76,3 +76,39 @@ def test_market_coverage_api_requires_authentication(monkeypatch):
         params={"start_date": "2026-12-18", "end_date": "2026-12-18"},
     )
     assert response.status_code == 401
+
+
+
+def test_market_coverage_reports_bars_without_quality_audit_as_unverified():
+    session = SessionLocal()
+    code = "v110003"
+    day = date(2026, 12, 16)
+    try:
+        session.add_all([
+            Stock(code=code, name="C", market="SH", listing_date=day),
+            TradeCalendar(market="V110", trade_date=day, is_open=1),
+            DailyBar(
+                code=code, trade_date=day, open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110",
+                adjust_type="qfq",
+            ),
+        ])
+        session.commit()
+        result = summarize_market_coverage(
+            session, start_date=day, end_date=day, source="v110"
+        )
+        assert result["totals"]["bar_observations"] == 1
+        assert result["totals"]["unverified_quality_observations"] == 1
+        assert result["daily"][0]["unverified_quality_symbols"] == 1
+        assert result["samples"]["unverified_quality"] == [
+            {"trade_date": day.isoformat(), "code": code}
+        ]
+        assert result["samples"]["unverified_quality_truncated"] is False
+    finally:
+        session.rollback()
+        session.query(DataQuality).filter(DataQuality.code == code).delete(synchronize_session=False)
+        session.query(DailyBar).filter(DailyBar.code == code).delete(synchronize_session=False)
+        session.query(Stock).filter(Stock.code == code).delete(synchronize_session=False)
+        session.query(TradeCalendar).filter(TradeCalendar.market == "V110", TradeCalendar.trade_date == day).delete(synchronize_session=False)
+        session.commit()
+        session.close()
