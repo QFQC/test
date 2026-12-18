@@ -1206,3 +1206,24 @@ def test_backup_retention_never_deletes_symlinked_recovery_point(
     assert linked_backup.is_symlink()
     assert linked_manifest.exists()
     assert external_target.read_bytes() == b"keep external recovery point"
+
+
+def test_scheduler_lock_refuses_symlink_without_touching_target(monkeypatch, tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX no-follow open semantics are required")
+
+    target = tmp_path / "external-lock-target"
+    target.write_bytes(b"external state")
+    lock_path = tmp_path / "private" / "scheduler.lock"
+    lock_path.parent.mkdir()
+    try:
+        lock_path.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable")
+    monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
+
+    with pytest.raises(RuntimeError, match="symbolic link"):
+        scheduler._acquire_scheduler_lock()
+
+    assert lock_path.is_symlink()
+    assert target.read_bytes() == b"external state"
