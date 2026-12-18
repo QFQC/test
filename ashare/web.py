@@ -1155,7 +1155,7 @@ def market_data_coverage(
     try:
         try:
             return summarize_market_coverage(session,start_date=resolved_start,end_date=resolved_end,
-                source=source,adjust_type=adjust_type,sample_limit=sample_limit)
+                source=source,adjust_type=adjust_type,sample_limit=sample_limit,market=market)
         except ValueError as exc:
             raise HTTPException(status_code=422,detail=str(exc)) from exc
     finally:

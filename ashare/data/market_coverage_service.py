@@ -103,7 +103,7 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     totals["researchable_coverage_rate"] = totals["researchable_observations"]/denom if denom else None
     return {
         "period": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
-        "filters": {"source": source, "adjust_type": adjust_type},
+        "filters": {"source": source, "adjust_type": adjust_type, "market": market},
         "calendar": {"open_trade_days": len(days), "source": "trade_calendar",
                      "missing_calendar_days_are_not_assumed_open": True},
         "universe": {
