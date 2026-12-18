@@ -91,8 +91,7 @@ to ignore a discovered release-blocking defect.
 
 ## Final software validation commands
 
-Run only after feature work is complete and all accepted feature branches have
-been integrated into `development`:
+First integrate all accepted V1.1.0 feature branches into `dev-1.1.0` and run the complete validation against that exact integration commit. Merge the validated release candidate into `development` only after the V1.1.0 release decision is GO:
 
 ```bash
 python -m pip install -r requirements-dev.txt
