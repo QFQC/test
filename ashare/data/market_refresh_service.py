@@ -5,6 +5,7 @@ perform live Baostock requests and write to the configured application DB.
 """
 import json
 import uuid
+from collections import deque
 from datetime import date, timedelta
 
 import pandas as pd
@@ -25,6 +26,7 @@ from ashare.data.task_lease import (
 from ashare.data.market_refresh_events import (
     EVENT_SOURCE,
     append_event,
+    iter_events,
     read_events,
     rebuild_state,
 )
@@ -911,13 +913,24 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
         task = session.get(CollectTask, task_id)
         if task is None or task.task_type != PARENT_TASK_TYPE:
             return None
-        all_events = read_events(session, task_id)
-        state = rebuild_state(all_events)
-        events = (
-            all_events[-event_limit:]
-            if event_limit is not None
-            else all_events
-        )
+        if event_limit is None:
+            events = read_events(session, task_id)
+            event_count = len(events)
+            state = rebuild_state(events)
+        else:
+            recent_events = deque(maxlen=event_limit)
+            event_count = 0
+
+            def track_events():
+                nonlocal event_count
+                for event in iter_events(session, task_id):
+                    event_count += 1
+                    recent_events.append(event)
+                    yield event
+
+            state = rebuild_state(track_events())
+            events = list(recent_events)
+
         return {
             "task_id": task.id,
             "status": task.status,
@@ -928,9 +941,9 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             "finished_at": task.finished_at,
             "error_message": task.error_message,
             "state": state,
-            "event_count": len(all_events),
+            "event_count": event_count,
             "events_returned": len(events),
-            "events_truncated": len(events) < len(all_events),
+            "events_truncated": len(events) < event_count,
             "events": events,
         }
     finally:
