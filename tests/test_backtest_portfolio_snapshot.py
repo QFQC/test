@@ -382,3 +382,25 @@ def test_portfolio_restore_accepts_negative_net_proceeds_when_minimum_fee_exceed
     portfolio.restore_state(valid_snapshot() | {"realized_trades": [row]})
 
     assert portfolio.realized_trades == [row]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("quantity", 2**63),
+        ("sellable_quantity", 2**63),
+        ("pending_bonus_quantity", 2**63),
+        ("quantity", 2**63 - 1),
+    ],
+)
+def test_portfolio_restore_rejects_position_quantity_outside_int64(field, value):
+    portfolio = Portfolio(1_000.0)
+    before = portfolio.export_state()
+    state = valid_snapshot()
+    state["positions"][0][field] = value
+    if field == "quantity" and value == 2**63 - 1:
+        state["positions"][0]["pending_bonus_quantity"] = 1
+
+    with pytest.raises(ValueError, match="持仓数量"):
+        portfolio.restore_state(state)
+    assert portfolio.export_state() == before
