@@ -24,7 +24,7 @@ must have recorded evidence before the release is exposed to users:
 | Core data/research | Market query and quality-report path; API research queries exclude persisted failed-quality rows; focused strategy/factor and point-in-time checks |
 | SQLite | Fresh initialization and migrations on an isolated database; backup manifest/hash verification; restore drill; integrity and foreign-key checks |
 | API/dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
-| Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax |
+| Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx Proxy Manager Compose integration |
 | Target host | Persistent-volume ownership, secret handling, TLS/firewall, independent backup destination and rollback sign-off |
 | Regression | Full V1.0.0 in-scope suite executed inside the production Docker image with Python 3.13; deterministic baseline smoke retained; exact release commit and image digest recorded |
 
@@ -62,7 +62,7 @@ that affects V1 shared code or the baseline scenario.
 
 V1 prioritizes the non-backtest production capabilities: market-data ingestion and
 quality, strategy/factor research APIs, SQLite migration and recovery, dashboard,
-scheduler/recovery, observability/alerts, and secure Docker/Nginx deployment.
+scheduler/recovery, observability/alerts, and secure Docker deployment behind the externally managed Nginx Proxy Manager.
 
 The existing backtest remains a research-only baseline capability in V1. Only a
 small deterministic smoke scenario is a release gate. The following work is
@@ -108,13 +108,15 @@ STOCK1_BACKUP_HOST_DIR=./ci-backups docker compose config --quiet
 docker build --pull -t stock1:acceptance .
 ```
 
-Validate Nginx with a temporary certificate, never a production private key:
+Validate both the base Compose file and the Nginx Proxy Manager network overlay. NPM itself,
+its certificates, proxy-host configuration, and TLS renewal are managed outside this
+repository and are verified on the target host:
 
 ```bash
-docker run --rm \
-  -v "$PWD/deploy/nginx/stock1.conf:/etc/nginx/conf.d/default.conf:ro" \
-  -v "/tmp/stock1-nginx-certs:/etc/letsencrypt/live/stock1.example.com:ro" \
-  nginx:stable-alpine nginx -t
+STOCK1_API_KEY=ci-only-placeholder-key-with-at-least-32-bytes \
+STOCK1_BACKUP_HOST_DIR=./ci-backups \
+STOCK1_PROXY_NETWORK=ci-npm-network \
+docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 ```
 
 ## Automated V1.0 acceptance trigger
@@ -135,7 +137,7 @@ The isolated V1.0 acceptance workflow runs automatically when a pull request tar
   refresh concurrently, and do not interrupt an already-running historical job.
 - Confirm `.env` is outside source control and the API key is unique, random,
   at least 32 bytes, and not present in logs or deployment artifacts.
-- Confirm TLS certificate renewal, DNS, firewall and reverse-proxy reachability.
+- Confirm the existing Nginx Proxy Manager proxy host targets `stock1:8000` on the shared Docker network; verify its selected certificate, renewal, DNS, firewall, HTTPS redirect and external reachability. NPM owns TLS and reverse-proxy configuration; the project does not run a separate Nginx service.
 - Confirm the backup export is on a separate protected disk or network share;
   the default same-host directory is not disaster recovery.
 - Perform a restore rehearsal using a disposable copy of the target data and
@@ -160,6 +162,6 @@ For each run, record:
 - Candidate Docker image digest, Python version inside the container, and dependency install/check output.
 - Docker-container regression summary, including failures and skips.
 - Docker image build result and image digest.
-- Compose and Nginx validation results.
+- Base Compose and Nginx Proxy Manager overlay validation results; target-host NPM/HTTPS evidence.
 - SQLite migration, backup, restore, integrity and foreign-key results.
 - Target-host operator sign-off and unresolved risks.
