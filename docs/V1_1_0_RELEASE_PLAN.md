@@ -110,6 +110,10 @@ they are feature-development milestones, not release acceptance:
 - Webhook alert delivery now deduplicates identical event/details within a
   configurable bounded cooldown, keeps distinct task failures independent,
   avoids suppressing failed deliveries, and caps in-memory dedupe state.
+- Scheduler alert bookkeeping now clears in-flight reservations even when payload
+  construction fails; refresh-recovery and scheduled-job failure diagnostics
+  expose exception types rather than raw exception messages, avoiding accidental
+  disclosure of SQL, provider payloads or filesystem paths in operational output.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
