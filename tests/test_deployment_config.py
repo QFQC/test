@@ -109,3 +109,11 @@ def test_scheduler_compose_passes_alert_dedupe_cooldown():
     assert scheduler["environment"]["STOCK1_ALERT_DEDUPE_SECONDS"] == (
         "${STOCK1_ALERT_DEDUPE_SECONDS:-300}"
     )
+
+
+def test_deployment_smoke_runs_non_destructive_restore_rehearsal():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+    assert "python database_admin.py rehearse --backup" in workflow
+    assert "--rehearsal-dir data/rehearsal-smoke" in workflow

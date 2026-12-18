@@ -173,6 +173,9 @@ jobs:
           backup_path="$(docker run --rm -v stock1-ci-data:/app/data stock1:ci \
             python database_admin.py backup --database data/ashare.db --backup-dir data/ci-backups)"
           docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python database_admin.py rehearse --backup "$backup_path" \
+            --rehearsal-dir data/rehearsal-smoke
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
             python database_admin.py restore --backup "$backup_path" \
             --database data/restore-smoke.db --confirm
           docker run --rm -v stock1-ci-data:/app/data stock1:ci \
