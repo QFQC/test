@@ -123,6 +123,13 @@ docker run --rm \
 ## Target-host checks (must be completed by the deployment operator)
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
+- On the 2 GB target host, record baseline available RAM and swap, then perform
+  a controlled historical-refresh soak against a disposable database copy or
+  during an explicitly approved maintenance window. Observe host memory and
+  container/process peak RSS throughout; confirm the API remains responsive,
+  the database remains healthy, and neither the container nor host is OOM-killed.
+  Record peak memory, elapsed time, and disk growth. Do not start a second
+  refresh concurrently, and do not interrupt an already-running historical job.
 - Confirm `.env` is outside source control and the API key is unique, random,
   at least 32 bytes, and not present in logs or deployment artifacts.
 - Confirm TLS certificate renewal, DNS, firewall and reverse-proxy reachability.
