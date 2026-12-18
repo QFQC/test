@@ -442,3 +442,27 @@ def test_standalone_migration_helpers_reject_database_symlinks(tmp_path):
 
     assert target.is_file()
     assert not (tmp_path / "backups").exists()
+
+
+def test_stock_schema_helpers_reject_database_symlinks(tmp_path, monkeypatch):
+    import yaml
+    import upgrade_stock_schema
+
+    target = tmp_path / "real.db"
+    sqlite3.connect(target).close()
+    linked = tmp_path / "linked.db"
+    linked.symlink_to(target)
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump({"database": {"path": str(linked)}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(upgrade_stock_schema, "CONFIG", config)
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_stock_schema.get_database_path()
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_stock_schema.backup_database(linked)
+
+    assert target.is_file()
+    assert not (tmp_path / "backups").exists()
