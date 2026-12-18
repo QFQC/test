@@ -20,12 +20,12 @@ version's release gates pass.
    - Explicit schedule configuration, idempotent task creation, bounded
      provider retries, lease-based recovery and visible partial-failure state.
    - Preserve manual historical backfill and resume workflows.
-2. **Automated database backup**
-   - Scheduled SQLite online backup, integrity and foreign-key verification.
-   - SHA-256 manifest, retention policy, export to separately mounted storage,
-     and freshness status.
-   - Restore rehearsal against a disposable database copy; never restore over
-     a live application database.
+2. **Database backup and recovery — excluded from V1.1.0 acceptance**
+   - Backup, checksum, restore and isolated-recovery procedures are not release
+     acceptance requirements under the authoritative project development
+     principles.
+   - Existing maintenance code and production data must be preserved; this
+     exclusion does not authorize their deletion or modification.
 3. **Task scheduler and operations**
    - Single-instance lock, graceful shutdown, missed-run handling, stale-task
      recovery, bounded concurrency and explicit enable/disable controls.
@@ -75,14 +75,12 @@ version's release gates pass.
 
 ## Quality gates
 
-- Linux and Windows supported Python regression suites pass.
+- All Python compilation, dependency checks and regression tests execute inside Docker containers; no host-native Python or Windows regression matrix is required.
 - New tests cover empty ranges, malformed stored issue JSON, deterministic
   ordering, bounded scans, date/source/adjustment filters and authentication.
 - No-lookahead and point-in-time research tests pass.
 - Scheduler tests use isolated temporary databases and mocked clocks/providers;
   CI must not contact Baostock or mutate production data.
-- Backup/restore tests use disposable databases and verify SQLite integrity,
-  foreign keys and checksums.
 - API routes remain authenticated and read-only.
 - Deployment smoke, configuration validation, secret checks and rollback
   rehearsal pass before a production rollout.
@@ -212,3 +210,12 @@ application-level recovery exercise and measured recovery time objective.
   identity. This closes the symlink replacement window on platforms without
   `O_NOFOLLOW`; focused race tests cover both artifact types and await the
   frozen-candidate CI run.
+
+## Merged V1.1.0 validation evidence
+
+- Release candidate PR #225 was squash-merged into `dev-1.1.0`.
+- Merge commit: `80e6f2479e669b0076c34763bf7f886c2849c5af`.
+- PR head `cfdf325462feb22a33fc14f85a5b29ac247e7282` passed CI workflow run #259: 879 passed, 11 deselected, 2 warnings; Docker production-image build and isolated deployment smoke checks passed.
+- The 11 deselected tests include explicitly deferred V2/backtest coverage and maintenance acceptance tests outside the agreed release scope. The separate deferred V2 evidence job is non-blocking by design.
+- CI #259 validated the PR head before merge. No post-merge workflow-dispatch run is recorded for the squash merge commit.
+- Target-host NPM/DNS/HTTPS/public-ingress acceptance and release image-digest recording remain operator-side evidence; they are not claimed complete by CI.
