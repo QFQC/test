@@ -389,3 +389,22 @@ def test_market_quality_audit_persists_report_without_mutating_source_rows():
     assert calls[0][1] is True
     assert calls[0][0]["code"].tolist() == ["sh600000"]
     assert rows[0]["close"] == 10.0
+
+
+
+def test_daily_plan_options_fails_closed_when_trade_calendar_has_no_open_day(
+    monkeypatch,
+):
+    from ashare.data import trade_calendar_service
+
+    monkeypatch.setattr(service, "_today", lambda: date(2026, 12, 18))
+    monkeypatch.setattr(
+        trade_calendar_service, "previous_trade_day",
+        lambda value, market, include_current: None,
+    )
+
+    with pytest.raises(RuntimeError, match="没有可用的最新交易日"):
+        service._daily_plan_options({
+            "mode": "incremental",
+            "include_current_trade_day": True,
+        })
