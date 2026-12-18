@@ -188,10 +188,10 @@ def rebuild_state(events):
                     state["started_stages"].append(stage)
                 state["status"] = "running"
             elif kind == "stage_finished":
-                if stage not in active_stages:
-                    raise MarketRefreshEventError(f"阶段未启动却收到完成事件：{stage}")
                 if not isinstance(payload.get("result"), dict):
                     raise MarketRefreshEventError(f"阶段完成事件缺少有效 result：{stage}")
+                if stage not in active_stages:
+                    raise MarketRefreshEventError(f"阶段未启动却收到完成事件：{stage}")
                 active_stages.remove(stage)
                 state["stage"] = stage
                 state["stage_status"][stage] = "completed"
@@ -233,7 +233,19 @@ def rebuild_state(events):
                     start = date.fromisoformat(group["start_date"])
                     end = date.fromisoformat(group["end_date"])
                 except ValueError as exc:
-                    raise MarketRefreshEventError(f"日线计划分组日期无效：group_index={index}") from exc
+                    date_values = (group["start_date"], group["end_date"])
+                    noncanonical = any(
+                        isinstance(value, str)
+                        and __import__("re").fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", value)
+                        and len(value.split("-")[-1]) != 2
+                        for value in date_values
+                    )
+                    message = (
+                        "日线计划分组日期必须使用标准 ISO 格式"
+                        if noncanonical
+                        else "日线计划分组日期无效"
+                    )
+                    raise MarketRefreshEventError(f"{message}：group_index={index}") from exc
                 if (
                     start.isoformat() != group["start_date"]
                     or end.isoformat() != group["end_date"]
@@ -277,6 +289,25 @@ def rebuild_state(events):
                     f"子任务关联事件 group_index 超出持久化计划范围：{group_index}"
                 )
             planned_group = plan_groups[group_index - 1]
+            for field in ("start_date", "end_date"):
+                if not isinstance(payload.get(field), str):
+                    raise MarketRefreshEventError(f"子任务关联事件缺少有效 {field}：{child_id}")
+                try:
+                    parsed_date = date.fromisoformat(payload[field])
+                except ValueError as exc:
+                    date_value = payload[field]
+                    if (
+                        __import__("re").fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", date_value)
+                        and len(date_value.split("-")[-1]) != 2
+                    ):
+                        raise MarketRefreshEventError(
+                            f"子任务关联事件日期必须使用标准 ISO 格式：{child_id}"
+                        ) from exc
+                    raise MarketRefreshEventError(f"子任务关联事件日期无效：{child_id}") from exc
+                if parsed_date.isoformat() != payload[field]:
+                    raise MarketRefreshEventError(
+                        f"子任务关联事件日期必须使用标准 ISO 格式：{child_id}"
+                    )
             if (
                 codes != planned_group["codes"]
                 or payload.get("start_date") != planned_group["start_date"]
@@ -285,17 +316,6 @@ def rebuild_state(events):
                 raise MarketRefreshEventError(
                     f"子任务关联信息与持久化计划不一致：group_index={group_index}"
                 )
-            for field in ("start_date", "end_date"):
-                if not isinstance(payload.get(field), str):
-                    raise MarketRefreshEventError(f"子任务关联事件缺少有效 {field}：{child_id}")
-                try:
-                    parsed_date = date.fromisoformat(payload[field])
-                except ValueError as exc:
-                    raise MarketRefreshEventError(f"子任务关联事件日期无效：{child_id}") from exc
-                if parsed_date.isoformat() != payload[field]:
-                    raise MarketRefreshEventError(
-                        f"子任务关联事件日期必须使用标准 ISO 格式：{child_id}"
-                    )
             child_ids.add(child_id)
             group_indexes.add(group_index)
             state["child_tasks"].append(child_id)
