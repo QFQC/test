@@ -4,7 +4,7 @@
 
 ## 敏捷首发策略
 
-先交付范围收敛的 V1.0.0 单机研究服务，再按 V1.0.1、V1.1.0、V1.2.0 逐步完善运维自动化、研究数据覆盖和可靠性。首发版本不等待全部规划功能完成；但数据库、鉴权、数据完整性、备份恢复和目标主机安全验收仍是硬门槛。
+先交付范围收敛的 V1.0.0 单机研究服务，再按 V1.0.1、V1.1.0、V1.2.0 逐步完善运维自动化、研究数据覆盖和可靠性。首发版本不等待全部规划功能完成；数据库初始化与迁移、鉴权、数据完整性和目标主机安全验收仍是硬门槛。SQLite 备份、校验和备份恢复不属于 V1.0.x 交付范围，后续 MySQL 改造时统一设计数据持久性与恢复架构。
 
 具体交付范围、每个迭代的验收条件和 V2 回测延期事项见 [敏捷发布计划](docs/AGILE_RELEASE_PLAN.md) 与 [生产验收清单](deploy/PRODUCTION_ACCEPTANCE.md)。
 
@@ -20,7 +20,7 @@
 | 回测 | `ashare/backtest/` | T+1 撮合、费用、风险、公司行为、检查点和报告 |
 | 自动化测试 | `tests/` | 隔离数据库回归测试 |
 | Web/API | `ashare/web.py` | 研究运维看板、健康检查、行情/数据源/任务/回测登记查询，以及无写入/无下单的因子计算和策略信号 API |
-| 定时调度 | `ashare/scheduler.py` | 交易日增量刷新、异常任务恢复与每日 SQLite 在线备份校验 |
+| 定时调度 | `ashare/scheduler.py` | 交易日增量刷新与异常任务恢复（V1.0.0 首发关闭） |
 | CI | `.github/workflows/` | 功能完成后的手动回归与构建工作流 |
 
 ## 环境
@@ -66,7 +66,7 @@ python -m ashare.web
 
 ## Docker 部署
 
-仓库提供 `Dockerfile`、`compose.yaml` 和 `.env.example`。首次部署步骤、持久化目录、健康检查、备份恢复和安全边界见 `deploy/README.md`。默认只绑定本机回环地址，远程访问必须通过 TLS 反向代理和访问控制。
+仓库提供 `Dockerfile`、`compose.yaml` 和 `.env.example`。首次部署步骤、持久化目录、健康检查和安全边界见 `deploy/README.md`。默认只绑定本机回环地址，远程访问必须通过 TLS 反向代理和访问控制。
 
 ## 数据库位置与维护
 
@@ -78,7 +78,7 @@ database:
   path: data/ashare.db
 ```
 
-正式行情库为本机的 `data/ashare.db`。数据库初始化模块 `ashare.database` 在导入时会调用初始化逻辑，因此：
+正式行情库为本机的 `data/ashare.db`。生产环境通过显式初始化和版本化迁移管理数据库结构。
 
 连接工厂现已支持显式指定数据库路径，且连接工厂本身不会创建表或执行迁移：
 
@@ -93,33 +93,10 @@ database:
 - 只做静态源码检查时，不要导入 `ashare.database`。
 - 回测行情读取通过 SQLite `mode=ro` 只读连接，不执行 ORM 初始化。
 - 采集服务会向配置的数据库写入数据。
-- 数据库升级脚本属于显式维护操作，执行前必须备份并核对目标数据库。
+- 数据库升级脚本属于显式维护操作，执行前必须核对目标数据库、迁移状态和维护窗口。
 - 不要在开发阶段执行生产数据库迁移、真实行情采集或真实回测。
 
-### 数据库完整性、备份与恢复
-
-`database_admin.py` 提供 SQLite 在线备份、完整性校验和显式恢复。备份使用 SQLite Online Backup API，完成后检查 `integrity_check` 与 `foreign_key_check`：
-
-```powershell
-# 检查数据库完整性
-python database_admin.py verify --database .\data\ashare.db
-
-# 创建时间戳备份，默认写入 data\backups
-python database_admin.py backup --database .\data\ashare.db
-
-# 指定备份目录
-python database_admin.py backup --database .\data\ashare.db --backup-dir .\_backup_manual
-```
-
-恢复是破坏性维护操作。必须先停止所有使用该数据库的进程，并确认目标数据库路径与备份文件；若备份旁存在 `.sha256` 清单，程序会先校验文件名和 SHA-256，再验证 SQLite 完整性；恢复时还会拒绝非空 WAL，并在目标库存在时先创建当前库恢复点：
-
-```powershell
-python database_admin.py restore --backup .\data\backups\ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database .\data\ashare.db --confirm
-```
-
-请将备份复制到与工作目录/设备隔离的安全位置，并定期实际演练恢复。仅有本机备份不能抵御磁盘或主机故障。不要在数据库仍被采集服务或其他进程使用时恢复。
-
-### 版本化数据库迁移
+### 数据库完整性检查\n\n可使用以下命令检查 SQLite 数据库自身的完整性；这不是备份、校验和清单或恢复演练：\n\n```powershell\npython database_admin.py verify --database .\\data\\ashare.db\n```\n\nSQLite 备份/导出、备份 SHA-256 校验和隔离恢复不属于 V1.0.x 项目范围。现有遗留维护工具和历史文件不作为首发版本的数据保护能力或上线验收证据。未来 MySQL 改造必须单独设计并验证持久性、恢复、访问控制和运维安全机制。\n\n### 版本化数据库迁移
 
 `migrate.py` 将既有数据库升级脚本纳入统一版本登记，当前包括 `0007_daily_valuation_fields`（日线估值指标与点时 ST 字段）。它不会自动创建缺失数据库；必须明确指定一个已存在的 SQLite 数据库。迁移状态查询不写库，`plan` 只显示待执行项，只有显式 `apply` 才会执行：
 
@@ -134,7 +111,7 @@ python migrate.py --database .\data\ashare.db plan
 python migrate.py --database .\data\ashare.db apply
 ```
 
-迁移登记包含版本、描述、脚本 SHA-256、执行时间和迁移前备份路径。已登记迁移的脚本校验和发生变化或数据库存在未知迁移版本时，程序会拒绝继续。首次初始化迁移登记表前，运行器会先创建数据库恢复点，并将该恢复点路径和创建时间登记在 `schema_migration_bootstrap`；每个旧迁移脚本也会在执行前创建自己的恢复点。首次执行前仍建议额外手动执行一次 `database_admin.py backup`，并将备份复制到独立存储。
+迁移登记包含版本、描述、迁移脚本 SHA-256 摘要和执行时间。已登记迁移的脚本摘要发生变化或数据库存在未知迁移版本时，程序会拒绝继续。迁移脚本摘要用于检测源码变更，不是数据库备份校验。现有迁移实现中的内部恢复点逻辑属于兼容性实现，不构成 V1.0.x 备份服务或恢复保证；不再新增 SQLite 备份、导出或隔离恢复工作流。
 
 迁移仅在隔离测试数据库上通过自动化验证；首次生产部署前，必须在生产数据库副本上完成迁移演练、校验数据行数和外键完整性，并制定恢复步骤。不要直接对唯一的数据副本运行迁移。
 
@@ -151,7 +128,7 @@ python -m ashare.data.market_refresh_cli --help
 python -m ashare.data.market_refresh_cli detail TASK_ID
 ```
 
-以下命令会连接配置数据库、登录 Baostock 并写入数据，只能在确认数据库路径、网络条件和备份后由操作者主动执行：
+以下命令会连接配置数据库、登录 Baostock 并写入数据，只能在确认数据库路径和网络条件后由操作者主动执行：
 
 ```powershell
 python -m ashare.data.market_refresh_cli create --scope all --mode incremental
@@ -288,4 +265,4 @@ GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `work
 系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
 
 
-最终统一回归与上线验收门禁见 `docs/validation-plan.md`。手动触发的项目 CI 包含 Linux/Windows Python 3.13 依赖一致性检查和全量测试，以及 Docker Compose 配置校验、生产镜像构建和 Nginx TLS 反向代理配置语法检查；CI 未实际运行前，不视为验收通过。
+最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。
