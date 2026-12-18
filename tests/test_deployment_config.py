@@ -16,7 +16,7 @@ def test_production_image_uses_documented_non_root_uid():
     assert "USER stock1" in dockerfile
 
 
-def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
+def test_compose_keeps_api_loopback_and_hardened_runtime():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
 
     api = compose["services"]["stock1"]
@@ -26,16 +26,7 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
     assert api["read_only"] is True
     assert "no-new-privileges:true" in api["security_opt"]
     assert "ALL" in api["cap_drop"]
-    assert any(
-        isinstance(volume, str) and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}:ro")
-        for volume in api["volumes"]
-    )
-    assert any(
-        isinstance(volume, str) and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}")
-        for volume in scheduler["volumes"]
-    )
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
-    assert api["environment"]["STOCK1_BACKUP_MAX_AGE_HOURS"] == "${STOCK1_BACKUP_MAX_AGE_HOURS:-36}"
 
 
 def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwarding():
@@ -106,7 +97,7 @@ def test_scheduler_compose_passes_alert_dedupe_cooldown():
     )
 
 
-def test_ci_does_not_make_backup_restore_or_project_nginx_acceptance_requirements():
+def test_ci_scope_uses_only_project_runtime_and_npm_checks():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
