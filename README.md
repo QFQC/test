@@ -96,7 +96,17 @@ database:
 - 数据库升级脚本属于显式维护操作，执行前必须核对目标数据库、迁移状态和维护窗口。
 - 不要在开发阶段执行生产数据库迁移、真实行情采集或真实回测。
 
-### 数据库完整性检查\n\n可使用以下命令检查 SQLite 数据库自身的完整性；这不是备份、校验和清单或恢复演练：\n\n```powershell\npython database_admin.py verify --database .\\data\\ashare.db\n```\n\nSQLite 备份/导出、备份 SHA-256 校验和隔离恢复不属于 V1.0.x 项目范围。现有遗留维护工具和历史文件不作为首发版本的数据保护能力或上线验收证据。未来 MySQL 改造必须单独设计并验证持久性、恢复、访问控制和运维安全机制。\n\n### 版本化数据库迁移
+### 数据库完整性检查
+
+可使用以下命令检查 SQLite 数据库自身的完整性；这不是备份、校验和清单或恢复演练：
+
+```powershell
+python database_admin.py verify --database .\\data\\ashare.db
+```
+
+SQLite 备份/导出、备份 SHA-256 校验和隔离恢复不属于 V1.0.x 项目范围。现有遗留维护工具和历史文件不作为首发版本的数据保护能力或上线验收证据。未来 MySQL 改造必须单独设计并验证持久性、恢复、访问控制和运维安全机制。
+
+### 版本化数据库迁移
 
 `migrate.py` 将既有数据库升级脚本纳入统一版本登记，当前包括 `0007_daily_valuation_fields`（日线估值指标与点时 ST 字段）。它不会自动创建缺失数据库；必须明确指定一个已存在的 SQLite 数据库。迁移状态查询不写库，`plan` 只显示待执行项，只有显式 `apply` 才会执行：
 
@@ -248,7 +258,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 当前仅启用手动 `workflow_dispatch`，用于功能冻结后的统一源码编译和 `pytest -q tests`；集中开发期间不会因每次推送自动启动全量回归。CI 不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_dispatch`，并在面向 `development` 的 Pull Request 上自动执行 V1.0.0 验收。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
