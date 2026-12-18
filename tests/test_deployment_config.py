@@ -68,7 +68,7 @@ def test_full_regression_workflow_runs_for_development_pull_requests():
 
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
-    assert "\npull_request:" in workflow
+    assert "\n  pull_request:" in workflow
     assert "branches: [development]" in workflow
 
 
@@ -87,7 +87,7 @@ def test_full_acceptance_workflow_is_manual_and_development_only():
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
     assert "\npush:" not in workflow
-    assert "\npull_request:" in workflow
+    assert "\n  pull_request:" in workflow
     assert "branches: [development]" in workflow
     assert workflow.count("github.event.pull_request.base.ref == 'development'") == 1
     assert "windows-latest" not in workflow
