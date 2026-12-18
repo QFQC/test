@@ -53,6 +53,7 @@ focused tests alone are not acceptance evidence.
 - Scheduled SQLite online backup, integrity/foreign-key verification,
   SHA-256 export-manifest verification, retention and isolated restore rehearsal.
 - Confirm sufficient free disk space for the pre-migration backup and the new market-coverage composite indexes; the index build can temporarily increase database storage use.
+- Verify local and external backup directories are writable only by the application service account and trusted operators. Automatic retention assumes no untrusted writer can replace directory entries between verification and deletion; disable retention if this boundary cannot be enforced.
 - Confirm the export destination is a separately protected disk or network
   share; a same-host directory is not disaster recovery.
 - End-to-end factor/strategy API, point-in-time/no-lookahead behavior, failed-
