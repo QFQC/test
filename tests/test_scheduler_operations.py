@@ -1208,6 +1208,44 @@ def test_backup_retention_never_deletes_symlinked_recovery_point(
     assert external_target.read_bytes() == b"keep external recovery point"
 
 
+def test_scheduler_lock_rejects_hard_link_without_changing_target(monkeypatch, tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX hard-link behavior is required")
+
+    target = tmp_path / "external-lock-target"
+    target.write_bytes(b"external state")
+    lock_path = tmp_path / "private" / "scheduler.lock"
+    lock_path.parent.mkdir()
+    try:
+        os.link(target, lock_path)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links are unavailable")
+    monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
+
+    with pytest.raises(RuntimeError, match="exactly one hard link"):
+        scheduler._acquire_scheduler_lock()
+
+    assert target.read_bytes() == b"external state"
+    assert lock_path.read_bytes() == b"external state"
+    assert target.stat().st_ino == lock_path.stat().st_ino
+    assert target.stat().st_nlink == 2
+
+
+def test_scheduler_lock_rejects_fifo_without_hanging(monkeypatch, tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFOs require POSIX")
+
+    lock_path = tmp_path / "private" / "scheduler.lock"
+    lock_path.parent.mkdir()
+    os.mkfifo(lock_path)
+    monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
+
+    with pytest.raises(RuntimeError, match="regular file"):
+        scheduler._acquire_scheduler_lock()
+
+    assert lock_path.exists()
+
+
 def test_scheduler_lock_refuses_symlink_without_touching_target(monkeypatch, tmp_path):
     if os.name == "nt":
         pytest.skip("POSIX no-follow open semantics are required")
