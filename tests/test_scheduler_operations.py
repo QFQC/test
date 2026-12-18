@@ -726,32 +726,15 @@ def test_send_alert_clears_in_flight_when_payload_construction_fails(monkeypatch
 
 
 def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypatch):
-    from types import SimpleNamespace
-
-    class Query:
-        def filter(self, *args):
-            return self
-        def order_by(self, *args):
-            return self
-        def limit(self, value):
-            self.limit_value = value
-            return self
-        def all(self):
-            return [(42,)]
-
-    class Session:
-        def query(self, *args):
-            return Query()
-        def close(self):
-            pass
+    from ashare.data import market_refresh_service
 
     monkeypatch.setattr(scheduler, "now_shanghai_naive", lambda: __import__(
         "datetime"
     ).datetime(2026, 12, 18, 8, 0, 0))
-    monkeypatch.setattr(scheduler, "SessionLocal", lambda: Session(), raising=False)
-    from ashare import database
-    monkeypatch.setattr(database, "SessionLocal", lambda: Session())
-    from ashare.data import market_refresh_service
+    monkeypatch.setattr(
+        scheduler, "_load_stale_refresh_task_ids",
+        lambda after, stale_before, limit: [42] if after == 0 else [],
+    )
     monkeypatch.setattr(
         market_refresh_service, "resume_market_refresh",
         lambda task_id: (_ for _ in ()).throw(
@@ -768,10 +751,46 @@ def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypat
 
     assert result["failed"] == [{"task_id": 42, "exception_type": "RuntimeError"}]
     assert result["candidate_count"] == 1
+    assert result["batch_count"] == 1
     assert result["batch_limit"] == 20
-    assert not result["batch_full"]
     assert "sensitive" not in repr(result)
     assert alerts == [{"task_id": 42, "exception_type": "RuntimeError"}]
+
+
+def test_recovery_keyset_pagination_does_not_starve_later_stale_tasks(monkeypatch):
+    from ashare.data import market_refresh_service
+
+    pages = {
+        0: list(range(1, 21)),
+        20: list(range(21, 41)),
+        40: list(range(41, 46)),
+    }
+    cursors = []
+    def load_page(after, stale_before, limit):
+        cursors.append((after, limit))
+        return pages.get(after, [])
+
+    resumed = []
+    def resume(task_id):
+        resumed.append(task_id)
+        if task_id == 3:
+            raise RuntimeError("transient recovery failure")
+        return {"task_id": task_id, "status": "completed"}
+
+    monkeypatch.setattr(scheduler, "_load_stale_refresh_task_ids", load_page)
+    monkeypatch.setattr(market_refresh_service, "resume_market_refresh", resume)
+    monkeypatch.setattr(scheduler, "_send_alert", lambda *args, **kwargs: True)
+
+    result = scheduler.recover_stale_market_refreshes()
+
+    assert cursors == [(0, 20), (20, 20), (40, 20), (45, 20)]
+    assert resumed == list(range(1, 46))
+    assert result["candidate_count"] == 45
+    assert result["batch_count"] == 3
+    assert result["batch_limit"] == 20
+    assert result["failed"] == [{"task_id": 3, "exception_type": "RuntimeError"}]
+    assert len(result["resumed"]) == 44
+
 
 
 def test_backup_retention_only_removes_expired_matching_regular_files(
