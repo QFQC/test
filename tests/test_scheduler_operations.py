@@ -183,6 +183,22 @@ def test_backup_export_copy_failure_leaves_no_partial_final_file(
 
 
 
+def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
+    built = scheduler.build_scheduler()
+    expected = {
+        "daily_market_refresh",
+        "recover_stale_market_refreshes",
+        "check_backup_freshness",
+        "daily_database_backup",
+    }
+    jobs = {job.id: job for job in built.get_jobs()}
+    assert set(jobs) == expected
+    for job in jobs.values():
+        assert job.max_instances == 1
+        assert job.coalesce is True
+        assert job.misfire_grace_time is not None and job.misfire_grace_time > 0
+
+
 def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
     monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", "45")
     built = scheduler.build_scheduler()
