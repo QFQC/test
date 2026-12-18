@@ -9,6 +9,7 @@ import math
 import os
 import shutil
 import signal
+import stat
 import threading
 import time
 from pathlib import Path
@@ -622,6 +623,11 @@ def _acquire_scheduler_lock():
         descriptor = os.open(str(lock_path), flags, 0o600)
         stream = os.fdopen(descriptor, "a+b")
     try:
+        lock_info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(lock_info.st_mode) or lock_info.st_nlink != 1:
+            raise RuntimeError(
+                "Scheduler lock path must be a regular file with exactly one hard link"
+            )
         if os.name != "nt":
             # Lock files can live beside private task/database state; keep
             # their metadata owner-readable/writable only.
@@ -639,6 +645,9 @@ def _acquire_scheduler_lock():
             import fcntl
 
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except RuntimeError:
+        stream.close()
+        raise
     except (OSError, BlockingIOError) as exc:
         stream.close()
         raise RuntimeError(
