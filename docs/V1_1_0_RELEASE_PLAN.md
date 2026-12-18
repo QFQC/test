@@ -105,6 +105,9 @@ they are feature-development milestones, not release acceptance:
   recent-task metadata and scheduler schedule configuration visibility.
 - Factor and strategy responses now disclose requested/included/excluded symbol
   counts and an explicit data-coverage ratio.
+- Research API regression coverage now asserts factor/strategy stale-symbol
+  ratios and confirms that failed-quality daily bars are excluded from research
+  input loading.
 - External backup freshness monitoring verifies the SHA-256 manifest contents
   and filename binding, not merely the presence of a sidecar file.
 - Webhook alert delivery now deduplicates identical event/details within a
