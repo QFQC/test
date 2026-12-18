@@ -124,6 +124,7 @@ docker run --rm \
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
 - Confirm the candidate image uses conservative low-memory runtime defaults (MALLOC_ARENA_MAX=2 and single-threaded BLAS/OpenMP/NumExpr); measure actual resident memory on the target host rather than treating these defaults as a substitute for the required 2 GB historical-refresh soak.
+- Verify that factor-calculation and strategy-signal endpoints allow only one concurrent heavy compute request per API process; overlapping requests must fail fast with HTTP 503 and `Retry-After: 5` rather than accumulating pandas workloads in the request thread pool. This is a per-process guard, so keep the production API at one worker unless a separately measured memory budget justifies more.
 - On the 2 GB target host, record baseline available RAM and swap, then perform
   a controlled historical-refresh soak against a disposable database copy or
   during an explicitly approved maintenance window. Observe host memory and
