@@ -325,8 +325,10 @@ def check_daily_bar_integrity(
                     "value_error_count": value_error_count,
                 })
 
-            # Release ORM instances before querying the next security.
+            # Release ORM instances and the row list before querying the
+            # next security; do not let two securities' histories overlap.
             session.expunge_all()
+            del stock_rows
 
         return {
             "source": source,
