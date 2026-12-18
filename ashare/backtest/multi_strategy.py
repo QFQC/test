@@ -581,7 +581,10 @@ class StrategySleeveLedger:
                 position.cost_basis = 0.0
             if position.quantity < 0 or position.sellable_quantity < 0 or position.cost_basis < -1e-6:
                 raise BacktestError(f"{code}/{name} 卖出后策略虚拟持仓账本出现负数")
-            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + cash
+            new_cash = self.cash_by_strategy.get(name, 0.0) + cash
+            if not isfinite(new_cash) or new_cash < -1e-8:
+                raise BacktestError(f"{name} 卖出成交后策略现金溢出或无效")
+            self.cash_by_strategy[name] = max(0.0, new_cash)
             if position.quantity == 0:
                 position.cost_basis = 0.0
             record = {
@@ -836,12 +839,23 @@ class StrategySleeveLedger:
             raise BacktestError(f"策略股利应收记录缺少有效派息日期：{key}")
         if trade_date < pay_date:
             raise BacktestError(f"策略股利尚未到派息日：{key}")
-        self.dividend_receivables_by_event.pop(key)
-        self.dividend_receivable_pay_dates.pop(key)
+        new_balances = {}
         total = 0.0
         for name, amount in sorted(allocations.items()):
             value = float(amount)
-            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + value
+            new_cash = self.cash_by_strategy.get(name, 0.0) + value
+            if not isfinite(new_cash) or new_cash < -1e-8:
+                raise BacktestError(f"{name} 股利到账后策略现金溢出或无效")
+            new_total = total + value
+            if not isfinite(new_total):
+                raise BacktestError("策略股利到账总额溢出")
+            new_balances[name] = max(0.0, new_cash)
+            total = new_total
+        self.dividend_receivables_by_event.pop(key)
+        self.dividend_receivable_pay_dates.pop(key)
+        for name, amount in sorted(allocations.items()):
+            value = float(amount)
+            self.cash_by_strategy[name] = new_balances[name]
             self.realized.append({
                 "code": "", "strategy_name": name,
                 "trade_date": trade_date.isoformat(), "quantity": 0,
@@ -899,6 +913,9 @@ class StrategySleeveLedger:
                         f"策略 {name} 现金收入冲正资金不足：需要 {-part:.2f}，"
                         f"可用现金 {available:.2f}"
                     )
+            new_cash = self.cash_by_strategy.get(name, 0.0) + part
+            if not isfinite(new_cash) or new_cash < -1e-8:
+                raise BacktestError(f"{name} 现金收入入账后策略现金溢出或无效")
             record = {
                 "code": key, "strategy_name": name,
                 "trade_date": trade_date.isoformat(), "quantity": quantities[name],
@@ -906,7 +923,7 @@ class StrategySleeveLedger:
                 "realized_pnl": part, "event_type": "cash_dividend",
             }
             self.realized.append(record)
-            self.cash_by_strategy[name] = self.cash_by_strategy.get(name, 0.0) + part
+            self.cash_by_strategy[name] = max(0.0, new_cash)
             records.append(record)
         return records
 
