@@ -701,3 +701,27 @@ def test_rehearse_restore_uses_pinned_snapshot_after_source_path_swap(
     assert result["status"] == "passed"
     assert result["source_logical_sha256"] == expected_digest
     assert read_value(backup) == 88
+
+
+def test_backup_uses_private_artifact_staging_directory(monkeypatch, tmp_path):
+    source = tmp_path / "source.db"
+    destination_dir = tmp_path / "backups"
+    make_database(source, 73)
+
+    original_online_copy = database_admin._online_copy
+    observed = {}
+
+    def inspect_staging(source_path, destination_path):
+        destination_path = Path(destination_path)
+        observed["parent"] = destination_path.parent
+        assert observed["parent"].name.startswith(".stock1-backup-stage-")
+        assert observed["parent"].parent == destination_dir
+        assert destination_path.name.endswith(".db")
+        return original_online_copy(source_path, destination_path)
+
+    monkeypatch.setattr(database_admin, "_online_copy", inspect_staging)
+    backup = backup_database(source, destination_dir)
+
+    assert verify_backup_manifest(backup)["verified"] is True
+    assert verify_database(backup)["integrity"] == "ok"
+    assert not observed["parent"].exists()

@@ -103,41 +103,45 @@ def backup_database(
     destination_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
-    temporary = destination.with_name(f".{destination.name}.tmp")
     manifest = destination.with_name(destination.name + ".sha256")
-    manifest_temporary = manifest.with_name(manifest.name + ".tmp")
-    temporary.unlink(missing_ok=True)
-    manifest_temporary.unlink(missing_ok=True)
-    try:
-        _online_copy(source, temporary)
-        _restrict_file_permissions(temporary)
-        verify_database(temporary)
+    import tempfile
 
-        # Generate the checksum from the verified snapshot before publication.
-        # Publish the database first and the manifest last: a visible manifest
-        # therefore always describes a fully published backup.
-        with temporary.open("rb+") as stream:
-            stream.flush()
-            os.fsync(stream.fileno())
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        with manifest_temporary.open(
-            "w", encoding="ascii", newline="\n"
-        ) as stream:
-            stream.write(f"{digest}  {destination.name}\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        _restrict_file_permissions(manifest_temporary)
-        temporary.replace(destination)
-        manifest_temporary.replace(manifest)
-        _fsync_directory(destination_dir)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        manifest_temporary.unlink(missing_ok=True)
-        # If manifest publication fails after the database rename, do not
-        # leave an apparently complete backup without its integrity record.
-        destination.unlink(missing_ok=True)
-        manifest.unlink(missing_ok=True)
-        raise
+    # SQLite opens its destination by path. Keep both database and manifest
+    # staging names inside a private directory rather than predictable sibling
+    # .tmp paths that could be replaced with symlinks before open.
+    with tempfile.TemporaryDirectory(
+        prefix=".stock1-backup-stage-", dir=str(destination_dir)
+    ) as staging_directory:
+        temporary = Path(staging_directory) / destination.name
+        manifest_temporary = Path(staging_directory) / (destination.name + ".sha256")
+        published_database = False
+        try:
+            _online_copy(source, temporary)
+            _restrict_file_permissions(temporary)
+            verify_database(temporary)
+
+            # Publish the database first and the manifest last, so a visible
+            # manifest always describes a fully published backup.
+            with temporary.open("rb+") as stream:
+                stream.flush()
+                os.fsync(stream.fileno())
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            with manifest_temporary.open(
+                "w", encoding="ascii", newline="\\n"
+            ) as stream:
+                stream.write(f"{digest}  {destination.name}\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            _restrict_file_permissions(manifest_temporary)
+            temporary.replace(destination)
+            published_database = True
+            manifest_temporary.replace(manifest)
+            _fsync_directory(destination_dir)
+        except Exception:
+            if published_database:
+                destination.unlink(missing_ok=True)
+            manifest.unlink(missing_ok=True)
+            raise
     return destination
 
 
