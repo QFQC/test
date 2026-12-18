@@ -82,6 +82,7 @@ def test_quality_summary_aggregates_full_range_and_ranks_sample_deterministicall
     assert result["top_issues"] == [
         {"issue": "OHLC关系异常", "records": 2},
         {"issue": "其他问题", "records": 1},
+        {"issue": "成交量缺失", "records": 1},
         {"issue": "成交额缺失", "records": 1},
     ]
 
