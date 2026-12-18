@@ -33,6 +33,24 @@ def test_manifest_verification_rejects_filename_binding_and_symlinks(tmp_path):
     manifest.write_text(f"{digest}  other.db\n", encoding="ascii")
     assert verify_backup_manifest(backup, manifest)["reason"] == "manifest_format_invalid"
 
+
+def test_manifest_verification_rejects_extra_lines_and_whitespace(tmp_path):
+    backup = tmp_path / "snapshot.db"
+    backup.write_bytes(b"sqlite snapshot")
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = Path(str(backup) + ".sha256")
+
+    for malformed in (
+        f"{digest}  {backup.name}  \\n",
+        f"{digest}  {backup.name}\\n\\n",
+        f" {digest}  {backup.name}\\n",
+        f"{digest}   {backup.name}\\n",
+    ):
+        manifest.write_text(malformed, encoding="ascii")
+        result = verify_backup_manifest(backup, manifest)
+        assert result["valid"] is False
+        assert result["reason"] == "manifest_format_invalid"
+
 def test_system_status_backup_metadata_detects_corrupt_export(tmp_path):
     from ashare.web import _latest_backup_export_status
 
