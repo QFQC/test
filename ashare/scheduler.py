@@ -434,7 +434,7 @@ def check_backup_freshness() -> dict:
     logger.info(
         "backup_export_fresh",
         extra={
-            "filename": latest.name,
+            "backup_filename": latest.name,
             "age_seconds": age_seconds,
             "max_age_hours": max_age_hours,
         },
