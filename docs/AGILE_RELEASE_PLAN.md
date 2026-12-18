@@ -1,0 +1,64 @@
+# Agile release plan
+
+## Delivery decision
+
+Ship a deliberately small **V1.0.0 first production release** as soon as its release gates pass. Do not hold the first release for every capability originally listed under V1. Deliver the remaining work in short, independently verifiable iterations.
+
+V1.0.0 is a single-node, self-hosted A-share research service. It is read-only at the API boundary and supports market-data inspection plus stateless factor/strategy research. It is not a brokerage gateway, live-trading system, or promise of investment returns.
+
+## V1.0.0 — first usable release
+
+### Included
+- Production Docker image and Compose deployment, persistent SQLite volume, non-root/read-only container hardening, loopback binding and TLS reverse-proxy pattern.
+- Explicit database initialization and versioned migration checks.
+- API-key-protected read-only data and research endpoints, request limits, health/readiness probes and basic dashboard.
+- Existing market-data query, quality-report visibility and stateless factor/strategy research.
+- Manual operator-triggered market refresh and history repair; do not require scheduler automation for the first cut.
+- Operator-triggered SQLite backup, manifest/hash verification and restore procedure.
+- No brokerage credentials, broker connections, live orders or account access.
+
+### Release blockers
+- Linux Python 3.13 full existing test suite and source compilation pass; Windows Python 3.13 suite pass.
+- Production image builds; Compose and Nginx configuration validate.
+- Fresh database initialization/migration and authenticated API startup smoke pass.
+- API-key enforcement, readiness, no-broker/no-order boundary and non-root runtime verified.
+- Backup/restore against a disposable database copy passes integrity and foreign-key checks.
+- Target host confirms persistent-volume permissions, secret handling, TLS/firewall, backup location and rollback.
+- Exact release commit and deployment image digest are recorded.
+
+### Explicitly not required to launch V1.0.0
+- Scheduled automatic market refresh and scheduled backup execution; keep scheduler disabled until its dedicated acceptance is complete.
+- Automatic stale-task recovery under real process termination, alert routing to a production webhook, long-running soak tests and multi-day backup freshness observation.
+- Broad historical valuation snapshot backfill or comprehensive coverage of every security/date.
+- Advanced backtest/order/fill and multi-strategy accounting hardening (V2).
+
+Items above are not silently considered complete. They remain visible in the follow-up backlog and must not be enabled in production until validated.
+
+## V1.0.1 — operational hardening
+- Scheduler single-instance, graceful shutdown, startup and stale-task recovery under controlled interruption.
+- Scheduled market refresh and daily backup, backup export to separate storage, freshness alert and webhook delivery.
+- Production host monitoring, log collection, disk-space alert and rollback rehearsal.
+- Market refresh integration scenarios covering idempotent replay, lease fencing, partial failure and data coverage.
+
+## V1.1.0 — research and data completeness
+- Strategy/factor API end-to-end coverage and point-in-time/no-lookahead acceptance.
+- Historical valuation/ST snapshot coverage and backfill operational workflow.
+- Data-quality policy and research-consumption semantics, missing-data coverage and deterministic ranking.
+- Research usability improvements driven by first-release feedback.
+
+## V1.2.0 — scale and reliability
+- Longer-running scheduler/backup soak, recovery drills and operational dashboards.
+- Performance, database growth, retention and restore-time objectives.
+- Additional provider resilience and data reconciliation where evidence shows a need.
+
+## V2 — advanced backtest
+- Deep order/fill lifecycle and partial-fill edge cases.
+- Multi-strategy cash, positions, cost-basis and equity reconciliation.
+- Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
+
+## Release operating rules
+- Keep all feature integration on `development`; tag only an exact, validated commit.
+- Each iteration has a narrow scope, focused tests and a mergeable increment.
+- Do not run the scheduler or live data collection against a production database as part of CI.
+- A feature marked deferred is not advertised as available; a manual procedure is not described as automated.
+- Any newly discovered security, data-integrity, migration, backup/restore or broker-boundary defect blocks release regardless of its planned iteration.
