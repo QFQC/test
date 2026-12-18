@@ -538,3 +538,50 @@ def test_restore_rejects_special_file_sidecars(tmp_path, sidecar_name):
 
     assert target.read_bytes() == original_bytes
     assert sidecar.exists()
+
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "link"), reason="hard links unavailable")
+@pytest.mark.parametrize("artifact", ["backup", "manifest"])
+def test_restore_manifest_verification_rejects_hard_link_aliases(
+    tmp_path, artifact
+):
+    import os
+
+    backup = tmp_path / "recovery.db"
+    make_database(backup, 808)
+    write_manifest(backup)
+    manifest = backup.with_name(backup.name + ".sha256")
+    candidate = backup if artifact == "backup" else manifest
+    external = tmp_path / f"external-{artifact}"
+    try:
+        os.link(candidate, external)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"hard links unavailable: {exc}")
+
+    with pytest.raises(RuntimeError, match="硬链接"):
+        verify_backup_manifest(backup)
+
+    assert candidate.stat().st_ino == external.stat().st_ino
+    assert candidate.stat().st_nlink == 2
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "mkfifo"), reason="FIFOs require POSIX")
+@pytest.mark.parametrize("artifact", ["backup", "manifest"])
+def test_restore_manifest_verification_rejects_fifo_without_blocking(
+    tmp_path, artifact
+):
+    import os
+
+    backup = tmp_path / "recovery.db"
+    make_database(backup, 809)
+    write_manifest(backup)
+    manifest = backup.with_name(backup.name + ".sha256")
+    candidate = backup if artifact == "backup" else manifest
+    candidate.unlink()
+    os.mkfifo(candidate)
+
+    with pytest.raises(RuntimeError):
+        verify_backup_manifest(backup)
+
+    assert candidate.exists()
