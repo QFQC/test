@@ -591,6 +591,30 @@ def check_backup_freshness() -> dict:
         )
         return {"status": "incomplete", **details}
 
+    # Preserve manifest validation as a separate gate even for stale backups;
+    # only the more expensive SQLite check is skipped once the age is stale.
+    from database_admin import verify_backup_manifest
+
+    try:
+        manifest_check = verify_backup_manifest(latest)
+    except Exception as exc:
+        details["manifest_valid"] = False
+        _send_alert(
+            "backup_export_integrity_failed",
+            "外部SQLite备份SHA256清单校验失败",
+            {**details, "exception_type": type(exc).__name__},
+        )
+        return {"status": "corrupt", **details}
+    if manifest_check is None:
+        details["manifest_valid"] = False
+        _send_alert(
+            "backup_manifest_missing",
+            "最新外部备份缺少SHA256清单",
+            details,
+        )
+        return {"status": "incomplete", **details}
+    details["manifest_valid"] = True
+
     if age_seconds > max_age_hours * 3600:
         _send_alert(
             "backup_export_stale",
