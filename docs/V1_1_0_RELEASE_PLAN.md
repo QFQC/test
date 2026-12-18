@@ -117,6 +117,11 @@ they are feature-development milestones, not release acceptance:
   construction fails; refresh-recovery and scheduled-job failure diagnostics
   expose exception types rather than raw exception messages, avoiding accidental
   disclosure of SQL, provider payloads or filesystem paths in operational output.
+- Parent refresh event summaries now retain child task identifiers, statuses and
+  bounded counters/error counts without persisting raw provider exception text;
+  backup completion logs expose filenames rather than absolute storage paths.
+- The alert dedupe cooldown is wired through the scheduler Compose environment,
+  documented in `.env.example`, and explicitly documented as process-local.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
