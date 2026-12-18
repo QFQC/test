@@ -5,6 +5,7 @@ the SQLAlchemy transaction and must validate the parent lease in that same
 transaction before calling append_event().
 """
 import json
+import re
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
@@ -236,7 +237,7 @@ def rebuild_state(events):
                     date_values = (group["start_date"], group["end_date"])
                     noncanonical = any(
                         isinstance(value, str)
-                        and __import__("re").fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", value)
+                        and re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", value)
                         and len(value.split("-")[-1]) != 2
                         for value in date_values
                     )
@@ -297,7 +298,7 @@ def rebuild_state(events):
                 except ValueError as exc:
                     date_value = payload[field]
                     if (
-                        __import__("re").fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", date_value)
+                        re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", date_value)
                         and len(date_value.split("-")[-1]) != 2
                     ):
                         raise MarketRefreshEventError(
