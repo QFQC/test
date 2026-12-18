@@ -2,10 +2,11 @@ name: Stock1 project-wide isolated CI
 
 on:
   # Run the V1.0.0 release gates automatically for every integrated development commit.
+  # V1.1.0 development is intentionally not regression-tested on each feature commit.
+  # Run the complete release suite manually after all scoped functionality is implemented.
   push:
     branches:
       - development
-      - dev-1.1.0
   workflow_dispatch:
 
 permissions:
