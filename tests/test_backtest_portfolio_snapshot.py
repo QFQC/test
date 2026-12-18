@@ -741,3 +741,77 @@ def test_delisting_settlement_rejects_derived_pnl_overflow_atomically():
         )
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("quantity", -1),
+        ("pending_bonus_quantity", 2**63),
+        ("sellable_quantity", 101),
+        ("average_cost", float("nan")),
+        ("last_price", -1.0),
+    ],
+)
+def test_share_ratio_adjustment_rejects_invalid_source_state_atomically(field, value):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    setattr(portfolio.positions["sh600000"], field, value)
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError):
+        portfolio.apply_share_ratio_adjustment(
+            "sh600000", 2.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("quantity", -1),
+        ("pending_bonus_quantity", 1),
+        ("sellable_quantity", 101),
+        ("average_cost", float("inf")),
+        ("last_price", -1.0),
+    ],
+)
+def test_share_exchange_rejects_invalid_source_state_atomically(field, value):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    setattr(portfolio.positions["sh600000"], field, value)
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.5, 5.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before
+
+
+def test_share_exchange_rejects_target_sellable_above_physical_shares():
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.positions["sh600001"] = Position(
+        code="sh600001", quantity=100, sellable_quantity=101,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="目标证券可卖数量超过实际持仓数量"):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 5.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before
