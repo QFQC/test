@@ -63,8 +63,8 @@ version's release gates pass.
 
 ## Delivery sequence
 
-1. Data-quality summary service and authenticated API, with deterministic
-   bounded issue aggregation.
+1. Data-quality summary and exchange-calendar-based market coverage services/APIs,
+   with deterministic bounded aggregation and explicit listing-date eligibility.
 2. Coverage and research-consumption semantics; verify failed-quality rows
    cannot leak into factor/strategy calculations.
 3. Scheduler configuration, task recovery and observability acceptance.

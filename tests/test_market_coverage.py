@@ -1,0 +1,46 @@
+from datetime import date
+import pytest
+from ashare.database import DailyBar, DataQuality, SessionLocal, Stock, TradeCalendar
+from ashare.data.market_coverage_service import summarize_market_coverage
+
+
+def test_market_coverage_uses_exchange_calendar_listing_dates_and_quality():
+    s=SessionLocal(); codes=("v110001","v110002"); days=(date(2026,12,14),date(2026,12,15))
+    try:
+        s.add_all([Stock(code=codes[0],name="A",market="SH",listing_date=days[0]),
+                   Stock(code=codes[1],name="B",market="SZ",listing_date=days[0]),
+                   TradeCalendar(market="V110",trade_date=days[0],is_open=1),
+                   TradeCalendar(market="V110",trade_date=days[1],is_open=1),
+                   DailyBar(code=codes[0],trade_date=days[0],open=10,high=10,low=10,close=10,volume=1,amount=10,source="v110",adjust_type="qfq"),
+                   DataQuality(code=codes[0],trade_date=days[0],source="v110",adjust_type="qfq",quality_status="failed",issues_json='["bad"]')])
+        s.commit()
+        r=summarize_market_coverage(s,start_date=days[0],end_date=days[1],source="v110")
+    finally:
+        s.rollback()
+        s.query(DataQuality).filter(DataQuality.code.in_(codes)).delete(synchronize_session=False)
+        s.query(DailyBar).filter(DailyBar.code.in_(codes)).delete(synchronize_session=False)
+        s.query(Stock).filter(Stock.code.in_(codes)).delete(synchronize_session=False)
+        s.query(TradeCalendar).filter(TradeCalendar.market=="V110",TradeCalendar.trade_date.in_(days)).delete(synchronize_session=False)
+        s.commit(); s.close()
+    assert r["calendar"]["open_trade_days"] == 2
+    assert r["daily"][0]["expected_symbols"] == 2
+    assert r["daily"][0]["failed_quality_symbols"] == 1
+    assert r["daily"][0]["researchable_symbols"] == 0
+    assert r["daily"][1]["missing_symbols"] == 2
+
+
+@pytest.mark.parametrize("limit",[0,-1,501,True,1.5])
+def test_market_coverage_rejects_invalid_limit(limit):
+    s=SessionLocal()
+    try:
+        with pytest.raises(ValueError,match="sample_limit"):
+            summarize_market_coverage(s,start_date=date(2026,1,1),end_date=date(2026,1,2),sample_limit=limit)
+    finally: s.close()
+
+
+def test_market_coverage_rejects_reversed_dates():
+    s=SessionLocal()
+    try:
+        with pytest.raises(ValueError,match="start_date"):
+            summarize_market_coverage(s,start_date=date(2026,1,2),end_date=date(2026,1,1))
+    finally: s.close()
