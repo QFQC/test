@@ -616,3 +616,33 @@ def test_restore_uses_the_exact_snapshot_verified_before_source_path_swap(
     assert swapped is True
     assert read_value(target) == 73
     assert read_value(backup) == 88
+
+
+def test_restore_rejects_source_path_swap_between_manifest_check_and_staging(
+    monkeypatch, tmp_path
+):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    replacement = tmp_path / "replacement.db"
+    make_database(backup, 73)
+    make_database(target, 11)
+    make_database(replacement, 88)
+    write_manifest(backup)
+
+    original_verify_manifest = database_admin.verify_backup_manifest
+
+    def verify_then_swap(path):
+        result = original_verify_manifest(path)
+        backup.unlink()
+        replacement.replace(backup)
+        return result
+
+    monkeypatch.setattr(
+        database_admin, "verify_backup_manifest", verify_then_swap
+    )
+
+    with pytest.raises(RuntimeError, match="备份文件在校验后发生变化"):
+        restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 11
+    assert read_value(backup) == 88
