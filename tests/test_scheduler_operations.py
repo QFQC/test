@@ -913,3 +913,39 @@ def test_backup_job_logs_filenames_without_absolute_storage_paths(
 
     assert backup.name in caplog.text
     assert str(backup_dir) not in caplog.text
+
+
+def test_scheduler_drains_running_jobs_and_restores_signal_on_start_error(
+    monkeypatch,
+):
+    lock = object()
+    released = []
+    installed_handlers = []
+
+    class FakeScheduler:
+        running = True
+        def get_jobs(self):
+            return []
+        def start(self):
+            raise RuntimeError("scheduler loop failed")
+        def shutdown(self, wait=True):
+            self.running = False
+            self.wait = wait
+
+    fake = FakeScheduler()
+    monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
+    monkeypatch.setattr(scheduler, "_release_scheduler_lock", lambda stream: released.append(stream))
+    monkeypatch.setattr(scheduler, "recover_stale_market_refreshes", lambda: {})
+    monkeypatch.setattr(scheduler, "build_scheduler", lambda: fake)
+    monkeypatch.setattr(scheduler.signal, "getsignal", lambda signum: "previous-handler")
+    monkeypatch.setattr(scheduler.signal, "signal", lambda signum, handler: installed_handlers.append((signum, handler)))
+
+    with pytest.raises(RuntimeError, match="scheduler loop failed"):
+        scheduler.main([])
+
+    assert fake.running is False
+    assert fake.wait is True
+    assert released == [lock]
+    assert installed_handlers[-1] == (scheduler.signal.SIGTERM, "previous-handler")
