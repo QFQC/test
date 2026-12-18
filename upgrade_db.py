@@ -28,6 +28,8 @@ def resolve_database_path():
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
         path = Path(__file__).resolve().parent / path
+    if path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     return path.resolve()
 
 
@@ -36,7 +38,10 @@ def get_migration_engine(db_path=None):
     from sqlalchemy import create_engine
     from sqlalchemy.engine import URL
 
-    path = Path(db_path).expanduser().resolve() if db_path is not None else resolve_database_path()
+    raw_path = Path(db_path).expanduser() if db_path is not None else None
+    if raw_path is not None and raw_path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
+    path = raw_path.resolve() if raw_path is not None else resolve_database_path()
     if not path.is_file():
         raise FileNotFoundError(f"数据库文件不存在，拒绝自动创建：{path}")
     return create_engine(
@@ -48,12 +53,12 @@ def get_migration_engine(db_path=None):
 def backup_database(db_path=None):
     """Create and verify a WAL-safe backup before any schema connection is opened."""
 
-    db_path = (
-        Path(db_path).expanduser().resolve()
-        if db_path is not None else resolve_database_path()
-    )
+    raw_path = Path(db_path).expanduser() if db_path is not None else None
+    if raw_path is not None and raw_path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
+    db_path = raw_path.resolve() if raw_path is not None else resolve_database_path()
 
-    if not db_path.exists():
+    if not db_path.is_file():
         raise FileNotFoundError(
             f"数据库文件不存在：{db_path}"
         )

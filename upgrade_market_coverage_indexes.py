@@ -66,7 +66,10 @@ def _index_metadata(
 
 
 def upgrade(database: Path) -> Path:
-    database = Path(database).expanduser().resolve()
+    database = Path(database).expanduser()
+    if database.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
+    database = database.resolve()
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
 
