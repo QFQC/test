@@ -97,6 +97,14 @@ class Portfolio:
         old_economic_quantity = old_quantity + pending_quantity
         new_quantity = old_quantity + quantity
         new_economic_quantity = old_economic_quantity + quantity
+        if (
+            old_quantity < 0 or old_quantity > 2**63 - 1
+            or pending_quantity < 0 or pending_quantity > 2**63 - 1
+            or old_economic_quantity > 2**63 - 1
+            or new_quantity > 2**63 - 1
+            or new_economic_quantity > 2**63 - 1
+        ):
+            raise ValueError("买入成交后持仓数量超过 int64 上限")
         total_cost = gross + commission + transfer
         new_average_cost = (
             (old_cost * old_economic_quantity + total_cost) / new_economic_quantity
