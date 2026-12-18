@@ -751,6 +751,32 @@ def test_backup_freshness_alerts_when_export_is_stale(monkeypatch, tmp_path):
     assert alerts[0][0] == "backup_export_stale"
 
 
+def test_backup_freshness_rejects_invalid_manifest_even_when_stale(
+    monkeypatch, tmp_path
+):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261215_020000_000001.db"
+    backup.write_bytes(b"old backup")
+    backup.with_name(backup.name + ".sha256").write_text(
+        "malformed manifest\n", encoding="ascii"
+    )
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(
+        scheduler.time, "time", lambda: backup.stat().st_mtime + 37 * 3600
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "corrupt"
+    assert result["manifest_valid"] is False
+    assert alerts[0][0] == "backup_export_integrity_failed"
+
+
 def test_backup_freshness_alerts_when_manifest_is_missing(monkeypatch, tmp_path):
     _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
     backup = export_dir / "ashare_backup_20261218_020000_000002.db"
