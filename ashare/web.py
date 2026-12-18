@@ -13,8 +13,8 @@ import os
 import re
 import shutil
 import sys
-import time
 import threading
+import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -739,7 +739,10 @@ def daily_bars(
     return {"code": code, "count": len(rows), "items": rows}
 
 
-@app.post("/api/v1/analysis/factors/calculate", dependencies=[Depends(require_api_key), Depends(require_compute_slot)])
+@app.post(
+    "/api/v1/analysis/factors/calculate",
+    dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
+)
 def calculate_factor_api(request: FactorCalculationRequest):
     normalized, market_data = _load_market_frame(
         request.codes,
@@ -786,7 +789,10 @@ def calculate_factor_api(request: FactorCalculationRequest):
         "items": items,
     }
 
-@app.post("/api/v1/strategies/run", dependencies=[Depends(require_api_key), Depends(require_compute_slot)])
+@app.post(
+    "/api/v1/strategies/run",
+    dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
+)
 def run_strategy_api(request: StrategyRunRequest):
     import ashare.strategies  # noqa: F401
     from ashare.strategies.strategy_registry import strategy_registry
