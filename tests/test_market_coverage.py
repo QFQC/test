@@ -255,3 +255,67 @@ def test_market_coverage_api_rejects_reversed_future_and_oversized_ranges(
         )
 
     assert error.value.status_code == 422
+
+
+def test_market_coverage_aggregates_multiple_quality_rows_per_symbol_day():
+    session = SessionLocal()
+    day = date(2026, 12, 18)
+    failed_code = "v110009"
+    passed_code = "v110010"
+    codes = (failed_code, passed_code)
+    try:
+        session.add_all([
+            Stock(code=code, name=code, market="SH", listing_date=day)
+            for code in codes
+        ])
+        session.add(TradeCalendar(market="V110", trade_date=day, is_open=1))
+        session.add_all([
+            DailyBar(
+                code=code, trade_date=day, open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110",
+                adjust_type="qfq",
+            )
+            for code in codes
+        ])
+        # Duplicate audit observations are valid history. A passing row
+        # must not hide a failed row for the same symbol-day.
+        session.add_all([
+            DataQuality(
+                code=failed_code, trade_date=day, source="v110",
+                adjust_type="qfq", quality_status="passed", issues_json="[]",
+            ),
+            DataQuality(
+                code=failed_code, trade_date=day, source="v110",
+                adjust_type="qfq", quality_status="failed",
+                issues_json='["bad"]',
+            ),
+            DataQuality(
+                code=passed_code, trade_date=day, source="v110",
+                adjust_type="qfq", quality_status="passed", issues_json="[]",
+            ),
+        ])
+        session.commit()
+        result = summarize_market_coverage(
+            session, start_date=day, end_date=day, source="v110"
+        )
+    finally:
+        session.rollback()
+        session.query(DataQuality).filter(DataQuality.code.in_(codes)).delete(
+            synchronize_session=False
+        )
+        session.query(DailyBar).filter(DailyBar.code.in_(codes)).delete(
+            synchronize_session=False
+        )
+        session.query(Stock).filter(Stock.code.in_(codes)).delete(
+            synchronize_session=False
+        )
+        session.query(TradeCalendar).filter(
+            TradeCalendar.market == "V110", TradeCalendar.trade_date == day
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.close()
+
+    assert result["daily"][0]["failed_quality_symbols"] == 1
+    assert result["daily"][0]["unverified_quality_symbols"] == 0
+    assert result["daily"][0]["researchable_symbols"] == 1
+    assert result["totals"]["failed_quality_observations"] == 1
