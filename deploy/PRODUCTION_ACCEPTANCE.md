@@ -157,7 +157,7 @@ environment and must be recorded separately from the isolated software suite.
 
 For each run, record:
 
-- Integrated `development` commit SHA.
+- Validated `dev-1.1.0` candidate commit SHA and the corresponding CI run IDs.
 - Python version, operating system and dependency lock/install output.
 - Linux and Windows test summaries, including failures and skips.
 - Docker image build result and image digest.
