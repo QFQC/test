@@ -420,7 +420,8 @@ def _execute_daily_stage(
                 raise
             except Exception as exc:
                 child_errors.append({
-                    "group": group_index, "error": str(exc)
+                    "group": group_index,
+                    "exception_type": type(exc).__name__,
                 })
             continue
 
@@ -547,7 +548,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 industry_error = None
             except Exception as exc:
                 industry = None
-                industry_error = str(exc)
+                industry_error = type(exc).__name__
 
         session = SessionLocal()
         try:
@@ -677,11 +678,11 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 lease_version,
                 "valuation_snapshot",
                 "stage_failed",
-                {"error": f"{type(exc).__name__}: {exc}"},
+                {"error": type(exc).__name__},
             )
             stage_results["valuation_snapshot"] = {
                 "status": "failed",
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": type(exc).__name__,
             }
             warnings.append("全市场估值与历史 ST 快照采集失败")
 
@@ -752,7 +753,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             if report["warning_count"] or report["unverifiable_count"]:
                 warnings.append("行情完整性检查存在 warning 或 unverifiable")
         except Exception as exc:
-            integrity_errors.append(str(exc))
+            integrity_errors.append(type(exc).__name__)
             warnings.append("行情完整性检查执行失败")
     integrity_result = {
         "groups_checked": len(integrity_results),
@@ -824,7 +825,7 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
                 _record_stage(
                     task_id, worker_id, lease_version,
                     state["stage"], "stage_failed",
-                    {"error": str(exc)},
+                    {"error": type(exc).__name__},
                 )
         except TaskLeaseLostError:
             pass
@@ -834,7 +835,7 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
         try:
             _set_status(
                 task_id, worker_id, lease_version,
-                "failed", error=str(exc),
+                "failed", error=type(exc).__name__,
             )
         except TaskLeaseLostError:
             pass
