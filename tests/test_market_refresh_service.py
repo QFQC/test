@@ -318,6 +318,15 @@ def test_snapshot_options_validates_include_current_trade_day():
             "include_current_trade_day": True,
         })
 
+    with pytest.raises(ValueError, match="不能与显式 end_date"):
+        service._snapshot_options({
+            "scope": "codes",
+            "codes": ["sh600000"],
+            "mode": "incremental",
+            "end_date": "2026-12-17",
+            "include_current_trade_day": True,
+        })
+
 
 @pytest.mark.parametrize(
     ("resolved_trade_day", "expected"),
