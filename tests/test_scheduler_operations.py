@@ -27,6 +27,26 @@ def _prepare_backup_environment(monkeypatch, tmp_path):
     return database, backup_dir, export_dir
 
 
+def test_backup_job_fails_before_writing_when_capacity_is_insufficient(
+    monkeypatch, tmp_path
+):
+    database, _, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup_calls = []
+    monkeypatch.setattr(
+        database_admin, "backup_database",
+        lambda *args: backup_calls.append(args),
+    )
+    monkeypatch.setattr(
+        scheduler.shutil, "disk_usage",
+        lambda path: type("Usage", (), {"free": 1})(),
+    )
+
+    with pytest.raises(RuntimeError, match="Insufficient free space for backup local"):
+        scheduler.run_database_backup_job()
+
+    assert backup_calls == []
+
+
 def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
     database, backup_dir, export_dir = _prepare_backup_environment(
         monkeypatch, tmp_path

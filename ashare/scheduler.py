@@ -338,6 +338,33 @@ def recover_stale_market_refreshes() -> dict:
     return summary
 
 
+def _ensure_backup_capacity(database: Path, destinations: list[tuple[str, Path]]) -> dict:
+    """Fail before backup writes when target filesystems lack safe headroom."""
+    database_size = database.stat().st_size
+    reserve_bytes = _bounded_int(
+        "STOCK1_BACKUP_MIN_FREE_BYTES", 67108864, 0, 1099511627776
+    )
+    # Online backup may include pages not reflected in a concurrently growing
+    # main database file. Keep 25% growth headroom plus a fixed free-space reserve.
+    required_bytes = database_size + max(database_size // 4, 16777216) + reserve_bytes
+    checked = []
+    for label, destination in destinations:
+        probe = destination
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if not probe.is_dir():
+            raise RuntimeError(f"Backup {label} destination has no accessible directory.")
+        free_bytes = shutil.disk_usage(probe).free
+        if free_bytes < required_bytes:
+            raise RuntimeError(
+                f"Insufficient free space for backup {label}: "
+                f"requires at least {required_bytes} bytes, has {free_bytes} bytes."
+            )
+        checked.append({"destination": label, "free_bytes": free_bytes,
+                        "required_bytes": required_bytes})
+    return {"required_bytes": required_bytes, "destinations": checked}
+
+
 def run_database_backup_job() -> dict:
     """Create and verify a local online backup, then prune expired local copies."""
     assert_schema_migrated()
@@ -355,12 +382,18 @@ def run_database_backup_job() -> dict:
     retention_days = _bounded_int(
         "STOCK1_BACKUP_RETENTION_DAYS", 30, 1, 3650
     )
+    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+    capacity_targets = [("local", backup_dir)]
+    if export_dir_value:
+        capacity_targets.append((
+            "export", Path(export_dir_value).expanduser().resolve()
+        ))
+    capacity = _ensure_backup_capacity(database, capacity_targets)
 
     backup = backup_database(database, backup_dir)
     verification = verify_database(backup)
     exported_backup = None
     exported_sha256 = None
-    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
     if export_dir_value:
         export_dir = Path(export_dir_value).expanduser().resolve()
         export_dir.mkdir(parents=True, exist_ok=True)
@@ -434,6 +467,7 @@ def run_database_backup_job() -> dict:
         "exported_backup": str(exported_backup) if exported_backup else None,
         "exported_sha256": exported_sha256,
         "retention_days": retention_days,
+        "capacity_preflight": capacity,
         "expired_backups_removed": removed,
         "expired_exports_removed": exported_removed,
     }
