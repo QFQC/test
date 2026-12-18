@@ -132,6 +132,10 @@ they are feature-development milestones, not release acceptance:
 - Restore verification now rejects symlinked backup artifacts and restore targets
   before path resolution, preventing silent path redirection; focused regression
   tests cover both cases.
+- The authenticated market-refresh task-detail API now reports error presence
+  without returning raw provider/driver exception text in parent metadata, the
+  reconstructed state, or failed-stage event payloads; a regression test checks
+  that token-like values and filesystem paths do not escape through this API.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
