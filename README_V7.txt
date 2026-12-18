@@ -1,5 +1,7 @@
 # A股量化回测 V7：历史因子数据接口
 
+> **归档说明：** 历史补丁交付记录（V7），仅供追溯，不是当前 development 分支的安装、升级或生产部署指南。请勿按本文 ZIP 解压和 apply_backtest_v7.py 步骤对当前代码打补丁；当前版本的正式功能范围与操作步骤以 README.md、docs/AGILE_RELEASE_PLAN.md 和 deploy/README.md 为准。本文描述的接口与校验范围不构成当前版本的验收结论。
+
 ## 本版内容
 - BacktestConfig 新增 `factor_data_path`。
 - 回测引擎可读取外部 CSV 历史因子快照，仅读取，不写数据库。
