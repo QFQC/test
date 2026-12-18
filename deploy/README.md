@@ -5,13 +5,16 @@
 1. Install Docker Engine/Desktop with the Compose plugin.
 2. Copy `.env.example` to `.env`; set `STOCK1_API_KEY` to a unique random secret (at least 32 random bytes). Restrict access to the file.
 3. Review `config/config.yaml`; the configured SQLite path must remain under the persistent `/app/data` volume (default: `data/ashare.db`).
-4. Initialize the database and apply the versioned migrations before starting the API. Production containers disable import-time schema creation:
+4. Before initialization, identify the exact Compose volume mounted at `/app/data`; verify its owner/permissions are compatible with container UID/GID 10001 and confirm whether it already contains a database. Do not initialize over an existing or unidentified data volume. Preserve existing data and resolve any ownership or database-path uncertainty before proceeding.
+5. Initialize the database and apply the versioned migrations before starting the API. Production containers disable import-time schema creation:
 
    ```powershell
    docker compose -f compose.yaml -f compose.npm.yaml build
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python -m ashare.database_init
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
+   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
+   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
    docker compose -f compose.yaml -f compose.npm.yaml up -d
    docker compose -f compose.yaml -f compose.npm.yaml ps
    docker compose -f compose.yaml -f compose.npm.yaml logs --tail 100 stock1
