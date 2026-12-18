@@ -179,3 +179,10 @@ application-level recovery exercise and measured recovery time objective.
   record as a separate unverified-quality count and bounded sample. This is
   additive reporting: it does not silently redefine the existing researchable
   metric or change factor/strategy query eligibility.
+
+
+- SQLite restore preflight rejects symlinked WAL, SHM and rollback-journal
+  sidecars (including empty-target and dangling links), and refuses non-empty
+  sidecars before creating a pre-restore recovery point. These guards are
+  covered by focused tests; they remain unaccepted until the full candidate
+  regression executes successfully.
