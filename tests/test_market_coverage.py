@@ -362,41 +362,52 @@ def test_market_coverage_normalizes_source_filter_whitespace():
 
 
 
-def test_market_coverage_filters_calendar_by_requested_market():
+
+
+
+def test_market_coverage_filters_both_calendar_and_security_universe_by_market():
     session = SessionLocal()
-    day = date(2026, 12, 18)
+    cn_day = date(2026, 12, 18)
     hk_day = date(2026, 12, 17)
-    code = "v110012"
+    codes = ("v110012", "v110013", "v110014")
     try:
         session.add_all([
-            Stock(code=code, name="Market isolation", market="SH", listing_date=day),
-            TradeCalendar(market="cn", trade_date=day, is_open=1),
+            Stock(code=codes[0], name="Shanghai", market="sh", listing_date=cn_day),
+            Stock(code=codes[1], name="Shenzhen", market="sz", listing_date=cn_day),
+            Stock(code=codes[2], name="Hong Kong", market="hk", listing_date=hk_day),
+            TradeCalendar(market="cn", trade_date=cn_day, is_open=1),
             TradeCalendar(market="hk", trade_date=hk_day, is_open=1),
             DailyBar(
-                code=code, trade_date=day, open=10, high=10, low=10,
-                close=10, volume=1, amount=10, source="v110",
-                adjust_type="qfq",
+                code=codes[0], trade_date=cn_day, open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110", adjust_type="qfq",
+            ),
+            DailyBar(
+                code=codes[2], trade_date=hk_day, open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110", adjust_type="qfq",
             ),
         ])
         session.commit()
         cn_result = summarize_market_coverage(
-            session, start_date=day, end_date=day, source="v110", market="cn"
+            session, start_date=cn_day, end_date=cn_day, source="v110", market="cn"
         )
         hk_result = summarize_market_coverage(
             session, start_date=hk_day, end_date=hk_day, source="v110", market="hk"
         )
     finally:
         session.rollback()
-        session.query(DataQuality).filter(DataQuality.code == code).delete(synchronize_session=False)
-        session.query(DailyBar).filter(DailyBar.code == code).delete(synchronize_session=False)
-        session.query(Stock).filter(Stock.code == code).delete(synchronize_session=False)
+        session.query(DataQuality).filter(DataQuality.code.in_(codes)).delete(synchronize_session=False)
+        session.query(DailyBar).filter(DailyBar.code.in_(codes)).delete(synchronize_session=False)
+        session.query(Stock).filter(Stock.code.in_(codes)).delete(synchronize_session=False)
         session.query(TradeCalendar).filter(
-            TradeCalendar.market.in_(("cn", "hk")), TradeCalendar.trade_date.in_((day, hk_day))
+            TradeCalendar.market.in_(("cn", "hk")),
+            TradeCalendar.trade_date.in_((cn_day, hk_day)),
         ).delete(synchronize_session=False)
         session.commit()
         session.close()
 
-    assert cn_result["filters"]["market"] == "cn"
-    assert hk_result["filters"]["market"] == "hk"
-    assert [row["trade_date"] for row in cn_result["daily"]] == [day.isoformat()]
-    assert [row["trade_date"] for row in hk_result["daily"]] == [hk_day.isoformat()]
+    assert cn_result["universe"]["known_listing_date_symbols"] == 2
+    assert cn_result["daily"][0]["expected_symbols"] == 2
+    assert cn_result["daily"][0]["bar_symbols"] == 1
+    assert hk_result["universe"]["known_listing_date_symbols"] == 1
+    assert hk_result["daily"][0]["expected_symbols"] == 1
+    assert hk_result["daily"][0]["bar_symbols"] == 1
