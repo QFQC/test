@@ -615,3 +615,18 @@ def test_portfolio_sell_rejects_corrupt_position_bounds_atomically(
         portfolio.apply_sell(fill)
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "initial_cash",
+    [True, False, 0, -1, "1000", float("nan"), float("inf"), float("-inf")],
+)
+def test_portfolio_constructor_rejects_invalid_initial_cash(initial_cash):
+    with pytest.raises(ValueError, match="初始资金"):
+        Portfolio(initial_cash)
+
+
+def test_portfolio_constructor_accepts_positive_finite_initial_cash():
+    portfolio = Portfolio(12_345.67)
+    assert portfolio.initial_cash == pytest.approx(12_345.67)
+    assert portfolio.cash == pytest.approx(12_345.67)
