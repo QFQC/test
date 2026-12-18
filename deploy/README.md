@@ -74,18 +74,26 @@ before relying on it for production incident routing.
 
 ## Operations
 
-For this NPM deployment, keep using both Compose files for every command:
+For routine V1.0.0 operations in this NPM deployment, keep using both Compose
+files for every command:
 
 ```bash
 docker compose -f compose.yaml -f compose.npm.yaml ps
 docker compose -f compose.yaml -f compose.npm.yaml restart stock1
-docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler ps
-docker compose -f compose.yaml -f compose.npm.yaml up -d --build
 docker compose -f compose.yaml -f compose.npm.yaml logs -f stock1
 ```
 
 The API remains loopback-published and is reached externally only through NPM.
 Container log rotation is capped at 10 MB × 5 files.
+
+Do not treat `up -d --build` as a complete upgrade procedure. Before deploying
+a new application version, review its release instructions, build the intended
+image, inspect the target database's migration status, and apply only the
+required versioned migrations during an approved maintenance window before
+recreating the service. The V1.0.x deployment does not provide a supported
+SQLite backup/restore workflow or a general database rollback guarantee;
+application-image rollback must not be assumed to reverse a schema migration.
+Keep the scheduler profile disabled throughout V1.0.0 operations.
 
 ## Database lifecycle
 
