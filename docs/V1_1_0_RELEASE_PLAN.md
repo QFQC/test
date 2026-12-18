@@ -132,8 +132,8 @@ they are feature-development milestones, not release acceptance:
 - Restore verification now rejects symlinked backup artifacts and restore targets
   before path resolution, preventing silent path redirection; focused regression
   tests cover both cases.
-- The authenticated collection-task detail API now reports error presence
-  without returning raw provider/driver exception text in parent metadata, the
+- The authenticated collection-task list/detail APIs now report error presence
+  without returning raw provider/driver exception text in task metadata, the
   reconstructed state, failed-stage events, or warning/error log messages;
   log-write fallback output also reports exception types only. Regression tests
   verify token-like values and filesystem paths do not escape through the API.
