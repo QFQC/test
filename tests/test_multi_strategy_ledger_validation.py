@@ -771,10 +771,12 @@ def test_strategy_ledger_rejects_buy_fill_quantity_outside_int64(quantity):
 
 def test_strategy_ledger_rejects_buy_that_overflows_existing_sleeve_quantity():
     ledger = _ledger()
-    ledger.cash_by_strategy["alpha"] = 1e20
     ledger.register_buy_fill(
-        "sh600000", 2**63 - 1, 1.0, {"alpha": 1}, date(2025, 1, 2)
+        "sh600000", 100, 1000.0, {"alpha": 1}, date(2025, 1, 2)
     )
+    position = ledger._positions["sh600000"]["alpha"]
+    position.quantity = 2**63 - 1
+    position.sellable_quantity = 2**63 - 1
     before = ledger.export_state()
 
     with pytest.raises(BacktestError, match="持仓数量超过 int64"):
