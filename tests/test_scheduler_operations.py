@@ -114,7 +114,7 @@ def test_backup_job_prunes_expired_local_and_exported_backups(
     expired_local_manifest = expired_local.with_name(
         expired_local.name + ".sha256"
     )
-    expired_local_manifest.write_text("old checksum\\n", encoding="ascii")
+    expired_local_manifest.write_text("old checksum\n", encoding="ascii")
     expired_export = export_dir / expired_local.name
     expired_export.write_bytes(b"expired export")
     expired_manifest = export_dir / (expired_local.name + ".sha256")
@@ -535,7 +535,7 @@ def test_backup_freshness_reports_fresh_export(monkeypatch, tmp_path):
     import hashlib
     digest = hashlib.sha256(b"backup").hexdigest()
     backup.with_name(backup.name + ".sha256").write_text(
-        f"{digest}  {backup.name}\\n", encoding="ascii"
+        f"{digest}  {backup.name}\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
@@ -569,8 +569,10 @@ def test_backup_freshness_alerts_when_export_is_stale(monkeypatch, tmp_path):
     _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
     backup = export_dir / "ashare_backup_20261216_020000_000001.db"
     backup.write_bytes(b"old backup")
+    import hashlib
+    digest = hashlib.sha256(b"old backup").hexdigest()
     backup.with_name(backup.name + ".sha256").write_text(
-        "0" * 64 + f"  {backup.name}\\n", encoding="ascii"
+        f"{digest}  {backup.name}\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 37 * 3600)
@@ -610,7 +612,7 @@ def test_backup_freshness_detects_checksum_mismatch(monkeypatch, tmp_path):
     backup = export_dir / "ashare_backup_20261218_020000_000003.db"
     backup.write_bytes(b"tampered")
     backup.with_name(backup.name + ".sha256").write_text(
-        "0" * 64 + f"  {backup.name}\\n", encoding="ascii"
+        "0" * 64 + f"  {backup.name}\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
