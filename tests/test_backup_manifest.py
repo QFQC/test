@@ -41,10 +41,10 @@ def test_manifest_verification_rejects_extra_lines_and_whitespace(tmp_path):
     manifest = Path(str(backup) + ".sha256")
 
     for malformed in (
-        f"{digest}  {backup.name}  \\n",
-        f"{digest}  {backup.name}\\n\\n",
-        f" {digest}  {backup.name}\\n",
-        f"{digest}   {backup.name}\\n",
+        f"{digest}  {backup.name}  \n",
+        f"{digest}  {backup.name}\n\n",
+        f" {digest}  {backup.name}\n",
+        f"{digest}   {backup.name}\n",
     ):
         manifest.write_text(malformed, encoding="ascii")
         result = verify_backup_manifest(backup, manifest)
@@ -84,13 +84,13 @@ def test_backup_freshness_checks_newest_export_even_if_older_backup_is_valid(
     older = export_dir / "ashare_backup_older.db"
     older.write_bytes(b"older verified backup")
     older.with_name(older.name + ".sha256").write_text(
-        f"{hashlib.sha256(older.read_bytes()).hexdigest()}  {older.name}\\n",
+        f"{hashlib.sha256(older.read_bytes()).hexdigest()}  {older.name}\n",
         encoding="ascii",
     )
     newer = export_dir / "ashare_backup_newer.db"
     newer.write_bytes(b"newer but corrupt backup")
     newer.with_name(newer.name + ".sha256").write_text(
-        f"{'0' * 64}  {newer.name}\\n", encoding="ascii"
+        f"{'0' * 64}  {newer.name}\n", encoding="ascii"
     )
     os.utime(older, (1_999_999_000, 1_999_999_000))
     os.utime(newer, (1_999_999_900, 1_999_999_900))
