@@ -26,10 +26,10 @@ def resolve_database_path():
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise ValueError("系统配置缺少有效 database.path")
     path = Path(raw_path).expanduser()
-    if path.is_symlink():
-        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not path.is_absolute():
         path = Path(__file__).resolve().parent / path
+    if path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     return path.resolve()
 
 
