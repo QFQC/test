@@ -1025,3 +1025,39 @@ def test_strategy_pro_rata_cash_allocation_avoids_intermediate_overflow(operatio
         ledger.register_rights_payment(1e308, entitlements)
         assert all(isfinite(value) for value in ledger.cash_by_strategy.values())
         assert sum(ledger.cash_by_strategy.values()) == pytest.approx(7e307)
+
+
+def test_equity_snapshot_rejects_market_value_overflow():
+    ledger = _ledger()
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(
+            quantity=2**63 - 1, sellable_quantity=2**63 - 1, cost_basis=1.0,
+        )
+    }
+
+    with pytest.raises(BacktestError, match="市值溢出"):
+        ledger.equity_snapshot(
+            {"sh600000": 1e308}, date(2025, 1, 2),
+        )
+
+
+def test_equity_snapshot_rejects_dividend_receivable_aggregation_overflow():
+    ledger = _ledger()
+    ledger.dividend_receivables_by_event = {
+        "event-1": {"alpha": 1e308},
+        "event-2": {"alpha": 1e308},
+    }
+
+    with pytest.raises(BacktestError, match="股利应收无效或溢出"):
+        ledger.equity_snapshot({}, date(2025, 1, 2))
+
+
+def test_equity_snapshot_rejects_total_equity_overflow():
+    ledger = _ledger()
+    ledger.cash_by_strategy["alpha"] = 1e308
+    ledger.dividend_receivables_by_event = {
+        "event-1": {"alpha": 1e308},
+    }
+
+    with pytest.raises(BacktestError, match="总权益无效/溢出"):
+        ledger.equity_snapshot({}, date(2025, 1, 2))
