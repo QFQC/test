@@ -137,6 +137,9 @@ they are feature-development milestones, not release acceptance:
   reconstructed state, failed-stage events, or warning/error log messages;
   log-write fallback output also reports exception types only. Regression tests
   verify token-like values and filesystem paths do not escape through the API.
+- Added focused factor/strategy API tests proving requested-universe coverage
+  uses the normalized unique symbol set, stale symbols are excluded from results,
+  and coverage ratios remain correct when callers submit duplicate codes.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
