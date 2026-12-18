@@ -38,8 +38,13 @@ class SimulatedBroker:
             raise ValueError("订单信号日期和执行日期必须是纯 date")
         if not isinstance(reason, str):
             raise ValueError("订单原因必须是字符串")
-        if isinstance(quantity, bool) or not isinstance(quantity, Integral) or quantity <= 0:
-            raise ValueError("订单数量必须是正整数")
+        if (
+            isinstance(quantity, bool)
+            or not isinstance(quantity, Integral)
+            or quantity <= 0
+            or quantity > 2**63 - 1
+        ):
+            raise ValueError("订单数量必须是正整数且不超过 int64 上限")
         if execute_date <= signal_date:
             raise ValueError("订单执行日期必须晚于信号日期")
         order = Order(
