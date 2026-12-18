@@ -808,3 +808,31 @@ def test_broker_does_not_lock_fee_schedule_when_portfolio_rejects_fill(monkeypat
     assert order.fee_schedule_source is None
     assert order.filled_quantity == 0
     assert broker.fills == []
+
+
+
+def test_broker_snapshot_rejects_filled_order_without_locked_fee_schedule():
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    fill = broker.execute_order(
+        order,
+        {
+            "open": 10.0, "high": 10.0, "low": 10.0,
+            "volume": 10_000, "_no_price_limit": True,
+        },
+        date(2025, 1, 2),
+    )
+    assert fill is not None
+    assert order.fee_schedule is not None
+
+    state = broker.export_state()
+    state["orders"][0]["fee_schedule"] = None
+    state["orders"][0]["fee_schedule_source"] = None
+
+    restored = _broker()
+    before = restored.export_state()
+    with pytest.raises(ValueError, match="已有成交但缺少锁定的历史费率"):
+        restored.restore_state(state)
+    assert restored.export_state() == before
