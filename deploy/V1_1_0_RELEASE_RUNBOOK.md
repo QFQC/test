@@ -69,7 +69,8 @@ within the approved window.
 5. Restore the verified pre-upgrade backup to the application database using the
    documented `database_admin.py restore` command with `--confirm`. The backup
    must have a valid adjacent SHA-256 manifest. Never restore over a database
-   that is still open or has a non-empty WAL/rollback journal.
+   that is still open or has a non-empty WAL, SHM or rollback journal; reject
+   symlinked sidecars even when their targets are empty or missing.
 6. Run `database_admin.py verify` against the restored database and confirm
    integrity and foreign-key checks pass.
 7. Redeploy the previously recorded immutable image digest and prior Compose
