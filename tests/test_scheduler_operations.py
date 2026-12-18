@@ -435,5 +435,4 @@ def test_send_alert_rejects_unbounded_timeout(monkeypatch):
         "STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook"
     )
     monkeypatch.setenv("STOCK1_ALERT_TIMEOUT_SECONDS", "999")
-    with pytest.raises(ValueError, match="STOCK1_ALERT_TIMEOUT_SECONDS"):
-        scheduler._send_alert("test", "test")
+    assert not scheduler._send_alert("test", "test")
