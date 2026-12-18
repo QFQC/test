@@ -14,8 +14,9 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     """
     if start_date > end_date:
         raise ValueError("start_date must not be later than end_date")
-    if not isinstance(source, str) or not source.strip() or len(source) > 30:
+    if not isinstance(source, str) or not source.strip() or len(source.strip()) > 30:
         raise ValueError("source must contain 1 to 30 characters")
+    source = source.strip()
     if adjust_type not in ("qfq", "hfq", "none"):
         raise ValueError("adjust_type must be qfq, hfq or none")
     if isinstance(sample_limit, bool) or not isinstance(sample_limit, int) or not 1 <= sample_limit <= 500:
