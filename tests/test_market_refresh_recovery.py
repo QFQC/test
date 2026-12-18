@@ -653,3 +653,28 @@ def test_event_rebuild_allows_resume_after_failed_parent_status():
     ])
     assert state["status"] == "running"
     assert state["stage_status"]["daily_bars"] == "running"
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        {
+            "child_task_id": 125, "group_index": 1,
+            "start_date": "2026-12-01", "end_date": "2026-12-15",
+            "codes": ["sh.600001"],
+        },
+        {
+            "child_task_id": 126, "group_index": 2,
+            "start_date": "2026-12-01", "end_date": "2026-12-15",
+            "codes": ["sh.600000"],
+        },
+    ],
+)
+def test_event_rebuild_rejects_child_links_not_matching_plan_group(link):
+    with pytest.raises(MarketRefreshEventError, match="持久化计划"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "plan_created", "payload": {"plan": PLAN}},
+            {"event_type": "child_task_created", "payload": link},
+        ])
