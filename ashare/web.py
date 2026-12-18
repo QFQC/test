@@ -569,6 +569,39 @@ def system_status():
         elif backup_min_free_bytes is None:
             export_capacity_status = "invalid_threshold"
 
+    # Report local backup capacity independently from the optional export
+    # destination. Both destinations are preflighted by the scheduler; exposing
+    # both here prevents a healthy export disk from masking a full local disk.
+    local_backup_value = os.getenv(
+        "STOCK1_BACKUP_DIR",
+        str(database_path.parent / "backups") if database_path else "backups",
+    ).strip()
+    local_backup_dir = Path(local_backup_value).expanduser().resolve()
+    local_probe = local_backup_dir
+    while not local_probe.exists() and local_probe != local_probe.parent:
+        local_probe = local_probe.parent
+    local_backup_free_disk = None
+    local_backup_capacity_status = "unknown"
+    local_backup_required_free_bytes = None
+    if backup_min_free_bytes is None:
+        local_backup_capacity_status = "invalid_threshold"
+    elif database_size is not None:
+        local_backup_required_free_bytes = (
+            database_size + max(database_size // 4, 16777216)
+            + backup_min_free_bytes
+        )
+        try:
+            if local_probe.is_dir():
+                local_backup_free_disk = shutil.disk_usage(local_probe).free
+        except OSError:
+            local_backup_free_disk = None
+        if local_backup_free_disk is not None:
+            local_backup_capacity_status = (
+                "sufficient"
+                if local_backup_free_disk >= local_backup_required_free_bytes
+                else "insufficient"
+            )
+
     export_filesystem_differs = None
     if export_dir and database_path and export_dir.is_dir():
         try:
@@ -641,6 +674,9 @@ def system_status():
             "minimum_free_disk_bytes": backup_min_free_bytes,
             "required_free_disk_bytes": backup_required_free_bytes,
             "export_capacity_status": export_capacity_status,
+            "local_backup_free_disk_bytes": local_backup_free_disk,
+            "local_backup_required_free_bytes": local_backup_required_free_bytes,
+            "local_backup_capacity_status": local_backup_capacity_status,
             "latest_export": latest_backup,
         },
     }

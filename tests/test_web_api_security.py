@@ -254,7 +254,11 @@ def test_system_status_reports_export_capacity_warning(monkeypatch, tmp_path):
     assert result["backup"]["minimum_free_disk_bytes"] == 100
     assert result["backup"]["required_free_disk_bytes"] >= 100 + 16777216
     assert result["backup"]["export_capacity_status"] == "insufficient"
+    assert result["backup"]["local_backup_free_disk_bytes"] == 1
+    assert result["backup"]["local_backup_required_free_bytes"] >= 100 + 16777216
+    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
     assert str(export_dir) not in str(result)
+    assert str(database) not in str(result)
 
 
 def test_system_status_reports_storage_without_exposing_database_path(
