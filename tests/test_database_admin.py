@@ -310,6 +310,8 @@ def test_backup_database_and_manifest_permissions_are_owner_only_on_posix(tmp_pa
 
 
 def test_verify_backup_manifest_rejects_dangling_manifest_symlink(tmp_path):
+    import os
+
     if not hasattr(os, "symlink"):
         pytest.skip("symlinks are unavailable")
     backup = tmp_path / "backup.db"
