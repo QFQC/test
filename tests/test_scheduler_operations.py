@@ -9,10 +9,11 @@ import pytest
 import database_admin
 import ashare.scheduler as scheduler
 
+
 def _write_backup_manifest(backup):
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text(f"{digest}  {backup.name}\\n", encoding="ascii")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
     return manifest
 
 
@@ -1421,7 +1422,7 @@ def test_backup_retention_preserves_expired_unverified_orphan_and_bad_manifest(
     malformed = backup_dir / "ashare_backup_malformed.db"
     malformed.write_bytes(b"artifact with invalid manifest")
     malformed.with_name(malformed.name + ".sha256").write_text(
-        "not-a-valid-manifest\\n", encoding="ascii"
+        "not-a-valid-manifest\n", encoding="ascii"
     )
 
     old = time.time() - 3 * 86400
