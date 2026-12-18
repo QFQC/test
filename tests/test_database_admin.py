@@ -820,3 +820,37 @@ def test_restore_rechecks_sidecars_created_during_staging(monkeypatch, tmp_path)
     assert injected is True
     assert read_value(target) == 11
     assert Path(str(target) + "-wal").read_bytes() == b"late-arriving WAL"
+
+
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_backup_hardlink_publication_failure_fails_closed(
+    tmp_path, monkeypatch, fail_on
+):
+    source = tmp_path / "source.db"
+    backup_dir = tmp_path / "backups"
+    make_database(source, 91)
+    real_link = database_admin.os.link
+    calls = 0
+
+    def fail_selected_link(source_path, destination_path, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == fail_on:
+            raise OSError("simulated hard-link publication failure")
+        return real_link(source_path, destination_path, *args, **kwargs)
+
+    monkeypatch.setattr(database_admin.os, "link", fail_selected_link)
+    with pytest.raises(OSError, match="hard-link publication failure"):
+        backup_database(source, backup_dir)
+
+    artifacts = list(backup_dir.glob("source_backup_*.db"))
+    manifests = list(backup_dir.glob("source_backup_*.db.sha256"))
+    if fail_on == 1:
+        assert artifacts == []
+        assert manifests == []
+    else:
+        assert len(artifacts) == 1
+        assert manifests == []
+        assert verify_database(artifacts[0])["integrity"] == "ok"
+        assert verify_backup_manifest(artifacts[0]) is None
+    assert not list(backup_dir.glob(".stock1-backup-stage-*"))
