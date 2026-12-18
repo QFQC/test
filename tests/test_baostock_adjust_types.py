@@ -7,7 +7,7 @@ class _Result:
     error_code = "0"
     error_msg = ""
     fields = [
-        "date", "code", "open", "high", "low", "close",
+        "date", "code", "open", "high", "low", "close", "preclose",
         "volume", "amount", "adjustflag", "tradestatus", "pctChg",
     ]
 
