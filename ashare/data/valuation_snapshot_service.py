@@ -63,10 +63,10 @@ def sync_daily_valuation_snapshot(
         raise ValueError("估值快照包含与请求日期不一致的记录")
     if data["code"].duplicated().any():
         raise ValueError("估值快照包含重复股票代码")
-    if set(data["source"].dropna().unique()) != {"baostock"}:
-        raise ValueError("估值快照数据源必须为 baostock")
-    if set(data["adjust_type"].dropna().unique()) != {"none"}:
-        raise ValueError("估值快照价格口径必须为 none")
+    if data["source"].isna().any() or not data["source"].eq("baostock").all():
+        raise ValueError("估值快照每条记录的数据源都必须为 baostock")
+    if data["adjust_type"].isna().any() or not data["adjust_type"].eq("none").all():
+        raise ValueError("估值快照每条记录的价格口径都必须为 none")
     if not data[list(VALUATION_COLUMNS[:4])].notna().any().any():
         raise ValueError("估值快照没有任何可用估值指标，拒绝标记为已采集")
 

@@ -88,3 +88,25 @@ def test_valuation_snapshot_rejects_empty_valuation_metrics():
 
     with pytest.raises(ValueError, match="没有任何可用估值指标"):
         sync_daily_valuation_snapshot(frame, "2026-12-16")
+
+
+
+@pytest.mark.parametrize("field", ["source", "adjust_type"])
+def test_valuation_snapshot_rejects_null_identity_fields(field):
+    frame = pd.concat([_snapshot(), _snapshot()], ignore_index=True)
+    frame.loc[1, field] = None
+
+    with pytest.raises(ValueError, match="每条记录"):
+        sync_daily_valuation_snapshot(frame, "2026-12-16")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("source", "other-provider"), ("adjust_type", "qfq")],
+)
+def test_valuation_snapshot_rejects_mixed_identity_fields(field, value):
+    frame = pd.concat([_snapshot(), _snapshot()], ignore_index=True)
+    frame.loc[1, field] = value
+
+    with pytest.raises(ValueError, match="每条记录"):
+        sync_daily_valuation_snapshot(frame, "2026-12-16")
