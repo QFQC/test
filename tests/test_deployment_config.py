@@ -89,9 +89,12 @@ def test_full_acceptance_workflow_is_manual_and_development_only():
     assert "\npush:" not in workflow
     assert "\npull_request:" in workflow
     assert "branches: [development]" in workflow
-    assert workflow.count("github.event.pull_request.base.ref == 'development'") == 3
-    assert "timeout-minutes: 45" in workflow
-    assert "timeout-minutes: 60" in workflow
+    assert workflow.count("github.event.pull_request.base.ref == 'development'") == 1
+    assert "windows-latest" not in workflow
+    assert "windows-regression" not in workflow
+    assert "Run V1.0.0 regression suite inside the production Docker image" in workflow
+    assert "docker run --rm --user root" in workflow
+    assert "timeout-minutes: 30" in workflow
 
 
 
