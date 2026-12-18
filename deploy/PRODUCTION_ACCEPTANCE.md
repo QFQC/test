@@ -13,18 +13,42 @@ evidence from the target Python 3.13 environment and deployment platform.
   reason, not executed, or lacks evidence.
 - Do not mark a check as passed based on source inspection alone.
 
-## Mandatory software gates
+## V1.0.0 first-release mandatory gates
+
+The first release is intentionally smaller than the full V1 roadmap. The following
+must have recorded evidence before the release is exposed to users:
 
 | Area | Required evidence |
 |---|---|
-| Existing backtest baseline | One deterministic end-to-end smoke scenario proving the current research workflow still starts and produces a report; no new advanced matching/accounting hardening is a V1 release blocker |
-| Market data | Data-quality validation, source identity, duplicate handling, interrupted refresh recovery, lease fencing and idempotent replay |
-| Strategy and factors | Factor/indicator suite, point-in-time publication-date checks, missing-data coverage, deterministic ranking and no-lookahead checks |
-| SQLite | Migration status/apply against an isolated temporary database; backup manifest/hash verification; restore drill; integrity and foreign-key checks |
-| API and dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
-| Scheduler and operations | Single-instance lock, graceful shutdown, stale-task recovery, verified backup job, exported-backup freshness alerts, structured logs and metrics |
-| Deployment and security | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax and proxy limits |
-| Integration | Full suite on Linux and Windows with Python 3.13; no unreviewed merge conflicts; exact integrated commit recorded |
+| Baseline | Existing deterministic research/backtest smoke scenario passes; no advanced backtest hardening is required |
+| Core data/research | Market query and quality-report path; API research queries exclude persisted failed-quality rows; focused strategy/factor and point-in-time checks |
+| SQLite | Fresh initialization and migrations on an isolated database; backup manifest/hash verification; restore drill; integrity and foreign-key checks |
+| API/dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
+| Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax |
+| Target host | Persistent-volume ownership, secret handling, TLS/firewall, independent backup destination and rollback sign-off |
+| Regression | Full existing test suite on Linux and Windows with Python 3.13; exact release commit and image digest recorded |
+
+The V1.0.0 release does not require the scheduler profile to be enabled. Keep
+scheduled jobs disabled until the V1.0.1 operational acceptance below is complete.
+Manual market refresh and operator-triggered backup/restore remain available.
+
+## V1.0.1 operational acceptance (post-launch)
+
+- Scheduler single-instance lock, graceful shutdown, startup recovery and stale-task recovery under controlled interruption.
+- Scheduled market refresh and daily backup, separate backup export, backup freshness checks and production webhook delivery.
+- Long-running scheduler/backup soak, log collection, disk-space alerting and rollback rehearsal.
+- Market-refresh integration tests for idempotent replay, lease fencing and partial failure.
+
+## V1.1.0 research/data acceptance (post-launch)
+
+- End-to-end factor/strategy API and point-in-time/no-lookahead acceptance.
+- Historical valuation/ST snapshot coverage and backfill operational workflow.
+- Missing-data coverage, deterministic ranking and data-quality policy acceptance.
+
+## V1.2.0 reliability (post-launch)
+
+- Longer-running recovery/backup drills, performance and database-growth measurements.
+- Restore-time objectives, retention and additional provider resilience.
 
 ## Explicit V1/V2 scope boundary
 
