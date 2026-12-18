@@ -60,3 +60,15 @@ def test_market_coverage_empty_calendar_returns_undefined_rates():
     assert result["daily"] == []
     assert result["totals"]["bar_coverage_rate"] is None
     assert result["totals"]["researchable_coverage_rate"] is None
+
+def test_market_coverage_api_requires_authentication(monkeypatch):
+    from fastapi.testclient import TestClient
+    from ashare import web
+
+    monkeypatch.setenv("STOCK1_API_KEY", "market-coverage-test-" + "x" * 40)
+    client = TestClient(web.app)
+    response = client.get(
+        "/api/v1/market-data/coverage",
+        params={"start_date": "2026-12-18", "end_date": "2026-12-18"},
+    )
+    assert response.status_code == 401
