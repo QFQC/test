@@ -96,8 +96,9 @@ class SimulatedBroker:
                 raise ValueError("Broker 订单记录格式无效")
             oid = row.get("order_id"); qty = row.get("quantity"); filled = row.get("filled_quantity", 0)
             if (isinstance(oid, bool) or not isinstance(oid, int) or oid <= 0 or oid in ids
-                    or isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0
-                    or isinstance(filled, bool) or not isinstance(filled, int) or not 0 <= filled <= qty):
+                    or isinstance(qty, bool) or not isinstance(qty, int) or not 0 < qty <= 2**63 - 1
+                    or isinstance(filled, bool) or not isinstance(filled, int)
+                    or not 0 <= filled <= qty or filled > 2**63 - 1):
                 raise ValueError("Broker 快照订单编号/数量无效")
             if row.get("side") not in ("buy", "sell") or row.get("status") not in ("pending", "partially_filled", "filled", "cancelled", "rejected", "expired"):
                 raise ValueError("Broker 快照订单方向/状态无效")
@@ -110,11 +111,20 @@ class SimulatedBroker:
             if (not code or isinstance(attempts, bool) or not isinstance(attempts, int)
                     or attempts < 0):
                 raise ValueError("Broker 快照订单代码/撮合次数无效")
+            raw_signal_date = row.get("signal_date")
+            raw_execute_date = row.get("execute_date")
+            if not isinstance(raw_signal_date, str) or not isinstance(raw_execute_date, str):
+                raise ValueError("Broker 快照订单信号日期/执行日期必须是 ISO 日期字符串")
             try:
-                signal_date = date.fromisoformat(row["signal_date"])
-                execute_date = date.fromisoformat(row["execute_date"])
-            except (KeyError, TypeError, ValueError) as exc:
+                signal_date = date.fromisoformat(raw_signal_date)
+                execute_date = date.fromisoformat(raw_execute_date)
+            except ValueError as exc:
                 raise ValueError("Broker 快照订单信号日期/执行日期无效") from exc
+            if (
+                signal_date.isoformat() != raw_signal_date
+                or execute_date.isoformat() != raw_execute_date
+            ):
+                raise ValueError("Broker 快照订单信号日期/执行日期必须是标准 ISO 日期")
             if execute_date <= signal_date:
                 raise ValueError("Broker 快照订单执行日期必须晚于信号日期")
             reason = row.get("reason", "")
