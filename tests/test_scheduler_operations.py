@@ -858,15 +858,15 @@ def test_backup_freshness_reports_unverified_when_snapshot_check_is_unavailable(
         f"{digest}  {backup.name}\\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    import database_admin
     monkeypatch.setattr(
-        scheduler, "verify_backup_snapshot",
+        database_admin, "verify_backup_snapshot",
         lambda path: {
             "manifest_valid": True,
             "reason": "snapshot_verification_failed",
             "sqlite_integrity": None,
             "sqlite_exception_type": "OSError",
         },
-        raising=False,
     )
     alerts = []
     monkeypatch.setattr(
