@@ -443,13 +443,13 @@ def test_verify_backup_manifest_rejects_symlinked_backup(tmp_path):
         verify_backup_manifest(backup_link)
 
 
-@pytest.mark.parametrize("sidecar_name", ["target.db-wal", "target.db-shm", "target.db-journal"])
+@pytest.mark.parametrize(
+    "sidecar_name", ["target.db-wal", "target.db-shm", "target.db-journal"]
+)
 @pytest.mark.parametrize("dangling", [False, True])
 def test_restore_rejects_sidecar_symlinks_even_when_empty_or_dangling(
     tmp_path, sidecar_name, dangling
 ):
-    import os
-
     backup = tmp_path / "backup.db"
     target = tmp_path / "target.db"
     make_database(backup, 10)
