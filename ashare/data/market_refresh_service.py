@@ -141,9 +141,59 @@ def _snapshot_options(options):
     return value
 
 
-def _persist_market_quality_audit(quality_rows, check_daily_bars):
-    """Persist the quality report while leaving source market bars untouched."""
-    return check_daily_bars(pd.DataFrame(quality_rows), persist=True)
+def _persist_market_quality_audit(quality_scopes, check_daily_bars):
+    """Audit and persist historical bars one security at a time.
+
+    A full-market history refresh can cover millions of DailyBar rows. Building
+    one Python list of dictionaries and one DataFrame for the entire universe
+    multiplies the raw data size in memory and can exhaust a small production
+    host. Keep the working set bounded to one security's requested date range,
+    and commit its quality rows before moving to the next security.
+    """
+    totals = {"total": 0, "passed": 0, "failed": 0}
+    session = SessionLocal()
+    try:
+        for codes, quality_start, quality_end in quality_scopes:
+            for code in codes:
+                with session.begin():
+                    rows = session.query(DailyBar).filter(
+                        DailyBar.code == code,
+                        DailyBar.trade_date >= quality_start,
+                        DailyBar.trade_date <= quality_end,
+                        DailyBar.source == SOURCE,
+                        DailyBar.adjust_type == "qfq",
+                    ).order_by(
+                        DailyBar.trade_date, DailyBar.id
+                    ).all()
+                    frame = pd.DataFrame([{
+                        "code": row.code,
+                        "trade_date": row.trade_date,
+                        "open": row.open,
+                        "high": row.high,
+                        "low": row.low,
+                        "close": row.close,
+                        "volume": row.volume,
+                        "amount": row.amount,
+                        "preclose": row.preclose,
+                        "turn": row.turn,
+                        "tradestatus": row.tradestatus,
+                        "pct_chg": row.pct_chg,
+                        "source": row.source,
+                        "adjust_type": row.adjust_type,
+                    } for row in rows])
+                    report = check_daily_bars(
+                        frame, persist=True, session=session
+                    )
+                    for key in totals:
+                        totals[key] += report[key]
+                # Drop ORM identities and pandas objects after each security;
+                # neither the Session identity map nor Python locals should
+                # retain earlier securities during a market-wide backfill.
+                session.expunge_all()
+                del rows, frame, report
+    finally:
+        session.close()
+    return totals
 
 
 def _daily_plan_options(options):
@@ -687,38 +737,8 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
 
     # Stage 5: non-destructive quality audit; persist its report for the API.
     start("data_quality")
-    quality_rows = []
     quality_scopes = _quality_scopes(plan)
-    if quality_scopes:
-        session = SessionLocal()
-        try:
-            for codes, quality_start, quality_end in quality_scopes:
-                rows = session.query(DailyBar).filter(
-                    DailyBar.code.in_(codes),
-                    DailyBar.trade_date >= quality_start,
-                    DailyBar.trade_date <= quality_end,
-                    DailyBar.source == SOURCE,
-                    DailyBar.adjust_type == "qfq",
-                ).order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id).all()
-                quality_rows.extend({
-                    "code": row.code,
-                    "trade_date": row.trade_date,
-                    "open": row.open,
-                    "high": row.high,
-                    "low": row.low,
-                    "close": row.close,
-                    "volume": row.volume,
-                    "amount": row.amount,
-                    "preclose": row.preclose,
-                    "turn": row.turn,
-                    "tradestatus": row.tradestatus,
-                    "pct_chg": row.pct_chg,
-                    "source": row.source,
-                    "adjust_type": row.adjust_type,
-                } for row in rows)
-        finally:
-            session.close()
-    quality = _persist_market_quality_audit(quality_rows, check_daily_bars)
+    quality = _persist_market_quality_audit(quality_scopes, check_daily_bars)
     quality_result = {
         "total": quality["total"],
         "passed": quality["passed"],
@@ -742,6 +762,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 source=SOURCE,
                 adjust_type="qfq",
                 market="cn",
+                include_details=False,
             )
             integrity_results.append({
                 "total_count": report["total_count"],

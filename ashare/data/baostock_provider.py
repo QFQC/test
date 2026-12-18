@@ -506,6 +506,17 @@ class BaostockProvider:
                 errors="coerce"
             )
 
+        # Keep the trading-status field numeric for downstream quality checks
+        # and callers; Baostock's tabular API returns string values.
+        df["tradestatus"] = pd.to_numeric(
+            df["tradestatus"], errors="coerce"
+        )
+        if (
+            df["tradestatus"].isna().any()
+            or not df["tradestatus"].isin([0, 1]).all()
+        ):
+            raise ValueError("交易状态数据异常")
+
         # 检查日期
         if df["trade_date"].isna().any():
             raise ValueError("存在无效交易日期")

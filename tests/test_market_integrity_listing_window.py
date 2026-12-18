@@ -147,3 +147,26 @@ def test_integrity_accepts_fully_covered_range_with_no_open_days():
         assert item["expected_trade_days"] == 0
     finally:
         session.close()
+
+
+def test_integrity_compact_mode_keeps_summary_without_per_security_details():
+    session = SessionLocal()
+    try:
+        with session.begin():
+            _seed_calendar(session)
+            _seed_stock(session, listing_date=START + timedelta(days=1))
+            _seed_bar(session, START + timedelta(days=1))
+            _seed_bar(session, END)
+        result = check_daily_bar_integrity(
+            codes=["sh600000"],
+            start_date=START,
+            end_date=END,
+            include_details=False,
+        )
+        assert result["total_count"] == 1
+        assert result["passed_count"] == 1
+        assert result["warning_count"] == 0
+        assert result["unverifiable_count"] == 0
+        assert result["results"] == []
+    finally:
+        session.close()
