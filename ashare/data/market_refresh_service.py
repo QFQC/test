@@ -903,7 +903,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                     "unverifiable_count": report["unverifiable_count"],
                 })
             except Exception as exc:
-                integrity_errors.append(type(exc).__name__)
+                integrity_errors.append(f"{type(exc).__name__}: {exc}")
         integrity_result = {
             "groups_checked": len(integrity_results),
             "results": integrity_results,
