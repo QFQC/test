@@ -28,13 +28,41 @@ INDEXES = {
 }
 
 
-def _index_columns(connection: sqlite3.Connection, index_name: str) -> list[str]:
-    return [
-        row[2]
-        for row in connection.execute(
+def _index_metadata(
+    connection: sqlite3.Connection,
+    index_name: str,
+) -> dict | None:
+    """Return the actual table, columns and partial-index flag for an index."""
+    row = connection.execute(
+        "SELECT tbl_name FROM sqlite_master WHERE type='index' AND name=?",
+        (index_name,),
+    ).fetchone()
+    if row is None:
+        return None
+
+    table_name = row[0]
+    columns = [
+        item[2]
+        for item in connection.execute(
             f"PRAGMA index_info({index_name})"
         ).fetchall()
     ]
+    index_rows = connection.execute(
+        f"PRAGMA index_list({table_name})"
+    ).fetchall()
+    index_row = next(
+        (item for item in index_rows if item[1] == index_name),
+        None,
+    )
+    if index_row is None:
+        raise RuntimeError(f"无法读取索引元数据：{index_name}")
+
+    # SQLite PRAGMA index_list columns: seq, name, unique, origin, partial.
+    return {
+        "table": table_name,
+        "columns": columns,
+        "partial": bool(index_row[4]) if len(index_row) > 4 else False,
+    }
 
 
 def upgrade(database: Path) -> Path:
@@ -64,6 +92,9 @@ def upgrade(database: Path) -> Path:
     try:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=30000")
+        # Keep creation and structural verification in one transaction. If an
+        # existing object reuses an expected index name with the wrong table
+        # or a partial definition, roll back every index created by this run.
         with connection:
             for index_name, (table, columns) in INDEXES.items():
                 column_sql = ", ".join(columns)
@@ -72,12 +103,20 @@ def upgrade(database: Path) -> Path:
                     f"ON {table}({column_sql})"
                 )
 
-        for index_name, (_, expected_columns) in INDEXES.items():
-            actual_columns = _index_columns(connection, index_name)
-            if actual_columns != list(expected_columns):
-                raise RuntimeError(
-                    f"覆盖率索引验证失败：{index_name} {actual_columns!r}"
-                )
+            for index_name, (expected_table, expected_columns) in INDEXES.items():
+                actual = _index_metadata(connection, index_name)
+                if (
+                    actual is None
+                    or actual["table"] != expected_table
+                    or actual["columns"] != list(expected_columns)
+                    or actual["partial"]
+                ):
+                    raise RuntimeError(
+                        "覆盖率索引验证失败："
+                        f"{index_name} expected_table={expected_table!r}, "
+                        f"expected_columns={list(expected_columns)!r}, "
+                        f"actual={actual!r}"
+                    )
     finally:
         connection.close()
 

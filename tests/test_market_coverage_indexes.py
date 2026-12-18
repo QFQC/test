@@ -113,3 +113,65 @@ def test_market_coverage_index_migration_rejects_missing_tables_without_backup(
         migration.upgrade(database)
 
     assert not (tmp_path / "backups").exists()
+
+
+def test_market_coverage_index_migration_rejects_name_collision_on_wrong_table(
+    tmp_path,
+):
+    database = tmp_path / "collision.db"
+    _create_database(database)
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "CREATE TABLE unrelated (trade_date DATE, source TEXT, "
+            "adjust_type TEXT, code TEXT)"
+        )
+        connection.execute(
+            "CREATE INDEX idx_daily_bars_coverage "
+            "ON unrelated(trade_date, source, adjust_type, code)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(RuntimeError, match="覆盖率索引验证失败"):
+        migration.upgrade(database)
+
+    connection = sqlite3.connect(database)
+    try:
+        # The conflicting object is untouched and newly-created companion
+        # indexes are rolled back with the failed migration transaction.
+        assert connection.execute(
+            "SELECT tbl_name FROM sqlite_master "
+            "WHERE type='index' AND name='idx_daily_bars_coverage'"
+        ).fetchone()[0] == "unrelated"
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type='index' AND name='idx_data_quality_coverage'"
+        ).fetchone() is None
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type='index' AND name='idx_trade_calendar_open_date'"
+        ).fetchone() is None
+    finally:
+        connection.close()
+
+
+def test_market_coverage_index_migration_rejects_partial_index_collision(
+    tmp_path,
+):
+    database = tmp_path / "partial.db"
+    _create_database(database)
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "CREATE INDEX idx_daily_bars_coverage "
+            "ON daily_bars(trade_date, source, adjust_type, code) "
+            "WHERE code = 'sh600000'"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(RuntimeError, match="覆盖率索引验证失败"):
+        migration.upgrade(database)
