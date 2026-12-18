@@ -377,7 +377,8 @@ class Portfolio:
                     or isinstance(stale_sessions, bool) or not isinstance(stale_sessions, int)
                     or stale_sessions < 0 or stale_sessions > 2**63 - 1
                     or valuation_status not in (
-                        "fresh", "stale", "suspended", "delisted", "unknown"
+                        "fresh", "stale", "suspended", "delisted", "unknown",
+                        "corporate_action_estimate",
                     )):
                 raise ValueError("Portfolio 快照持仓数量/价格/成本无效")
             def snapshot_date(field_name):
@@ -718,9 +719,26 @@ class Portfolio:
         if pos is None or ratio == 1:
             return {"old_quantity": 0, "new_quantity": 0, "fractional_shares": 0.0}
 
-        old_qty = pos.quantity
-        old_pending = pos.pending_bonus_quantity
+        old_qty = _require_action_quantity(
+            pos.quantity, "拆并股前持仓数量"
+        )
+        old_pending = _require_action_quantity(
+            pos.pending_bonus_quantity, "拆并股前待到账股份数量"
+        )
+        old_sellable = _require_action_quantity(
+            pos.sellable_quantity, "拆并股前可卖持仓数量"
+        )
+        if old_sellable > old_qty:
+            raise ValueError(f"{code} 拆并股前可卖数量超过实际持仓数量")
         old_economic_quantity = old_qty + old_pending
+        if old_economic_quantity > 2**63 - 1:
+            raise ValueError(f"{code} 拆并股前经济持仓数量超过 int64 上限")
+        old_average_cost = _require_action_number(
+            pos.average_cost, "拆并股前平均成本", minimum=0
+        )
+        old_last_price = _require_action_number(
+            pos.last_price, "拆并股前最新价格", minimum=0
+        )
         exact_economic_quantity = old_economic_quantity * ratio
         if not isfinite(exact_economic_quantity):
             raise ValueError(f"{code} 拆并股后持仓数量超出有限数值范围")
@@ -744,7 +762,7 @@ class Portfolio:
                 "必须先提供明确的零碎股处理规则"
             )
         new_qty = new_economic_quantity - new_pending
-        exact_sellable = pos.sellable_quantity * ratio
+        exact_sellable = old_sellable * ratio
         if not isfinite(exact_sellable):
             raise ValueError(f"{code} 拆并股后可卖数量超出有限数值范围")
         new_sellable = round(exact_sellable)
@@ -753,11 +771,11 @@ class Portfolio:
                 f"{code} 可卖持仓换算产生零碎股份；拒绝在未明确 T+1 归属时舍入"
             )
 
-        old_total_cost = pos.average_cost * old_economic_quantity
+        old_total_cost = old_average_cost * old_economic_quantity
         new_average_cost = (
             old_total_cost / new_economic_quantity if new_economic_quantity else 0.0
         )
-        new_last_price = pos.last_price / ratio if pos.last_price > 0 else pos.last_price
+        new_last_price = old_last_price / ratio if old_last_price > 0 else old_last_price
         new_market_value = new_economic_quantity * new_last_price
         if (
             new_sellable < 0 or new_sellable > new_qty
@@ -880,21 +898,38 @@ class Portfolio:
                 "source_quantity": 0, "target_quantity": 0,
                 "fractional_shares": 0.0, "fractional_cash": 0.0,
             }
-        if source.pending_bonus_quantity:
+        source_pending = _require_action_quantity(
+            source.pending_bonus_quantity, "换股源证券待到账股份数量"
+        )
+        if source_pending:
             raise ValueError(
                 f"{source_code} 存在尚未到账的送转股权益，拒绝在权益未结清时换股"
             )
-
-        old_qty = int(source.quantity)
+        old_qty = _require_action_quantity(
+            source.quantity, "换股源证券持仓数量", allow_zero=False
+        )
+        source_sellable = _require_action_quantity(
+            source.sellable_quantity, "换股源证券可卖持仓数量"
+        )
+        if source_sellable > old_qty:
+            raise ValueError("换股源证券可卖数量超过实际持仓数量")
+        source_average_cost = _require_action_number(
+            source.average_cost, "换股源证券平均成本", minimum=0
+        )
+        source_last_price = _require_action_number(
+            source.last_price, "换股源证券最新价格", minimum=0
+        )
+        if source.buy_date is not None and type(source.buy_date) is not date:
+            raise ValueError("换股源证券买入日期无效")
         exact_target_qty = old_qty * exchange_ratio
         if not isfinite(exact_target_qty) or exact_target_qty > 2**63 - 1:
             raise ValueError("换股后目标持仓数量超过 int64 上限")
         target_qty = int(exact_target_qty)
         fractional = exact_target_qty - target_qty
-        total_cost = float(source.average_cost) * old_qty
+        total_cost = source_average_cost * old_qty
         fractional_cash = fractional * fractional_cash_price
         fractional_cost = (
-            total_cost * fractional / exact_target_qty
+            total_cost * (fractional / exact_target_qty)
             if exact_target_qty > 0 else 0.0
         )
         transferred_cost = max(0.0, total_cost - fractional_cost)
@@ -906,52 +941,87 @@ class Portfolio:
             raise ValueError("换股成本/零碎股现金超出有限数值范围")
 
         existing_target = self.positions.get(target_code)
-        target_economic_quantity = (
-            existing_target.quantity + existing_target.pending_bonus_quantity
+        target_physical_quantity = (
+            _require_action_quantity(
+                existing_target.quantity, "换股目标证券持仓数量"
+            )
             if existing_target is not None else 0
         )
+        target_pending_quantity = (
+            _require_action_quantity(
+                existing_target.pending_bonus_quantity, "换股目标证券待到账股份数量"
+            )
+            if existing_target is not None else 0
+        )
+        existing_sellable = (
+            _require_action_quantity(
+                existing_target.sellable_quantity, "换股目标证券可卖持仓数量"
+            )
+            if existing_target is not None else 0
+        )
+        if existing_sellable > target_physical_quantity:
+            raise ValueError("换股目标证券可卖数量超过实际持仓数量")
+        target_average_cost_existing = (
+            _require_action_number(
+                existing_target.average_cost, "换股目标证券平均成本", minimum=0
+            )
+            if existing_target is not None else 0.0
+        )
+        target_economic_quantity = target_physical_quantity + target_pending_quantity
+        if target_economic_quantity > 2**63 - 1:
+            raise ValueError("换股前目标证券经济持仓数量超过 int64 上限")
         target_total_quantity = target_economic_quantity + target_qty
         if target_total_quantity > 2**63 - 1:
             raise ValueError("换股后目标证券经济持仓数量超过 int64 上限")
         target_had_position = target_economic_quantity > 0
-        source_sellable = int(source.sellable_quantity)
         exact_converted_sellable = source_sellable * exchange_ratio
         if not isfinite(exact_converted_sellable):
             raise ValueError("换股后可卖持仓数量超出有限数值范围")
         converted_sellable = min(target_qty, int(exact_converted_sellable))
         target_sellable = (
-            (existing_target.sellable_quantity if existing_target is not None else 0)
+            (existing_sellable)
             + converted_sellable
         )
-        if target_sellable > target_total_quantity:
+        if target_sellable > (target_physical_quantity + target_qty):
             raise ValueError("换股后目标证券可卖数量超过经济持仓数量")
 
         target_last_price = (
-            existing_target.last_price if existing_target is not None else 0.0
-        )
-        target_last_price_date = (
-            existing_target.last_price_date if existing_target is not None else None
+            _require_action_number(
+                existing_target.last_price, "换股目标证券最新价格", minimum=0
+            )
+            if existing_target is not None else 0.0
         )
         target_stale_sessions = (
-            existing_target.stale_sessions if existing_target is not None else 0
+            _require_action_quantity(
+                existing_target.stale_sessions, "换股目标证券 stale_sessions"
+            )
+            if existing_target is not None else 0
+        )
+        if existing_target is not None and existing_target.valuation_status not in (
+            "fresh", "stale", "suspended", "delisted", "unknown",
+            "corporate_action_estimate",
+        ):
+            raise ValueError("换股目标证券估值状态无效")
+        target_last_price_date = (
+            existing_target.last_price_date if existing_target is not None else None
         )
         target_valuation_status = (
             existing_target.valuation_status if existing_target is not None else "fresh"
         )
-        if not target_had_position and source.last_price > 0:
-            target_last_price = source.last_price / exchange_ratio
+        if not target_had_position and source_last_price > 0:
+            target_last_price = source_last_price / exchange_ratio
             target_last_price_date = source.last_price_date
             target_stale_sessions = source.stale_sessions
             target_valuation_status = "corporate_action_estimate"
         target_market_value = target_total_quantity * target_last_price
         combined_cost = (
-            existing_target.average_cost * target_economic_quantity
-            if existing_target is not None else 0.0
+            target_average_cost_existing * target_economic_quantity
         ) + transferred_cost
         target_average_cost = (
             combined_cost / target_total_quantity if target_total_quantity else 0.0
         )
-        new_cash = self.cash + fractional_cash
+        current_cash = _require_action_number(self.cash, "换股前组合现金", minimum=0)
+        new_cash = current_cash + fractional_cash
         fractional_pnl = fractional_cash - fractional_cost
         fractional_return = (
             fractional_cash / fractional_cost - 1.0
