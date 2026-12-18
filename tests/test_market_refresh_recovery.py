@@ -948,3 +948,39 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
     assert "行情完整性检查存在 warning 或 unverifiable" in result["warnings"]
     assert result["status"] == "partial"
 
+
+
+def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
+    from ashare import source_manager
+    from ashare.data import data_quality_service, market_integrity_service, market_refresh_service
+
+    calls = {"quality": 0, "integrity": 0}
+    monkeypatch.setattr(source_manager, "register_default_sources", lambda: None)
+    monkeypatch.setattr(market_refresh_service, "_assert_parent_lease", lambda *args: None)
+    monkeypatch.setattr(market_refresh_service, "_execute_daily_stage", lambda *args, **kwargs: (PLAN, {"status": "completed"}, []))
+    monkeypatch.setattr(market_refresh_service, "_record_stage", lambda *args, **kwargs: None)
+
+    def quality_check(*args, **kwargs):
+        calls["quality"] += 1
+        raise AssertionError("completed quality stage must remain skipped")
+
+    def integrity_check(*args, **kwargs):
+        calls["integrity"] += 1
+        return {"groups_checked": 1, "results": [{"total_count": 10, "passed_count": 10, "warning_count": 0, "unverifiable_count": 0}], "errors": []}
+
+    monkeypatch.setattr(data_quality_service, "check_daily_bars", quality_check)
+    monkeypatch.setattr(market_integrity_service, "check_daily_bar_integrity", integrity_check)
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": PLAN,
+        "finished_stages": ["stock_basic", "trade_calendar", "valuation_snapshot", "data_quality"],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 20},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 10, "passed": 10, "failed": 0},
+        },
+    }
+    result = market_refresh_service._run_stages(43, "parent-worker", 1, state["options"], state=state)
+    assert calls == {"quality": 0, "integrity": 1}
+    assert result["status"] == "completed"
