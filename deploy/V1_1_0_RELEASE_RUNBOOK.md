@@ -103,3 +103,12 @@ uncertain database. Preserve all copies and escalate for database recovery.
   after verification is not acceptable because it reintroduces a
   check/use race. The regression test for source-path replacement is included
   in the candidate suite and must pass on the frozen candidate.
+
+- Backup creation must place the SQLite destination and checksum manifest
+  temporary files inside a private temporary directory on the destination
+  filesystem; predictable sibling temporary paths must not be passed to SQLite.
+- Restore and restore rehearsal must stage the source from a pinned descriptor,
+  compare the staged digest with the manifest, and perform integrity checks and
+  copy operations only against that staged snapshot. Restore's SQLite output
+  must also be created inside a private temporary directory before atomic
+  publication to the target path.
