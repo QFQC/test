@@ -122,6 +122,10 @@ they are feature-development milestones, not release acceptance:
   backup completion logs expose filenames rather than absolute storage paths.
 - The alert dedupe cooldown is wired through the scheduler Compose environment,
   documented in `.env.example`, and explicitly documented as process-local.
+- V1.1.0 scheduler-operations tests are promoted into the blocking Linux and
+  Windows regression suites; only explicitly deferred V2 backtest/accounting
+  tests remain non-blocking. The container deployment smoke now runs the
+  non-destructive restore-rehearsal command before its disposable restore check.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
