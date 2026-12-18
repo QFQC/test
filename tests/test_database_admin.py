@@ -186,7 +186,7 @@ def test_restore_verifies_exported_sha256_manifest(tmp_path):
     assert read_value(target) == 10
 
 
-def test_backup_manifest_is_removed_when_manifest_publication_fails(
+def test_backup_preserves_unmanifested_orphan_when_manifest_publication_fails(
     tmp_path, monkeypatch
 ):
     source = tmp_path / "source.db"
@@ -204,7 +204,13 @@ def test_backup_manifest_is_removed_when_manifest_publication_fails(
     with pytest.raises(OSError, match="manifest publication failure"):
         backup_database(source, backup_dir)
 
-    assert not list(backup_dir.iterdir())
+    artifacts = list(backup_dir.iterdir())
+    assert len(artifacts) == 1
+    orphan = artifacts[0]
+    assert orphan.suffix == ".db"
+    assert database_admin.verify_database(orphan)["integrity"] == "ok"
+    assert database_admin.verify_backup_manifest(orphan) is None
+    assert not orphan.with_name(orphan.name + ".sha256").exists()
 
 
 def test_verify_backup_manifest_rejects_multiple_filename_markers(tmp_path):
