@@ -506,7 +506,7 @@ def _job_listener(event) -> None:
             "scheduled_job_failed",
             extra={
                 "job_id": event.job_id,
-                "exception": repr(event.exception),
+                "exception_type": type(event.exception).__name__,
             },
         )
         _send_alert(
@@ -688,7 +688,7 @@ def main(argv=None) -> int:
         except Exception as exc:
             logger.error(
                 "market_refresh_recovery_startup_failed",
-                extra={"exception": f"{type(exc).__name__}: {exc}"},
+                extra={"exception_type": type(exc).__name__},
             )
             _send_alert(
                 "market_refresh_recovery_startup_failed",
