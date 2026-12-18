@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - development
+      - dev-1.1.0
   workflow_dispatch:
 
 permissions:
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -56,11 +57,15 @@ jobs:
 
       - name: Run V1.0.0 in-scope regression suite
         run: |
-          pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py
+          if [ "$GITHUB_REF" = "refs/heads/dev-1.1.0" ]; then
+            pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py
+          else
+            pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py
+          fi
 
 
   windows-regression:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
     name: windows-regression-shard-${{ matrix.shard }}
     strategy:
       fail-fast: false
@@ -96,9 +101,11 @@ jobs:
             "test_backtest_dividend_receivables.py",
             "test_backtest_engine_account_atomicity.py",
             "test_backtest_market_events_validation.py",
-            "test_multi_strategy_ledger_validation.py",
-            "test_scheduler_operations.py"
+            "test_multi_strategy_ledger_validation.py"
           )
+          if ($env:GITHUB_REF -ne "refs/heads/dev-1.1.0") {
+            $excluded += "test_scheduler_operations.py"
+          }
           $files = @(
             Get-ChildItem -Path tests -Recurse -Filter "test_*.py" |
               Where-Object { $_.Name -notin $excluded } |
@@ -118,7 +125,7 @@ jobs:
           pytest -q $selected --timeout=180 --timeout-method=thread
 
   deployment-build:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -219,7 +226,7 @@ jobs:
             nginx:stable-alpine nginx -t
 
   deferred-v2-and-v1-1-regression:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
     continue-on-error: true
     timeout-minutes: 60
     runs-on: ubuntu-latest
