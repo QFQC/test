@@ -609,9 +609,18 @@ def _acquire_scheduler_lock():
             "STOCK1_SCHEDULER_LOCK_FILE",
             str(PROJECT_ROOT / "data" / ".scheduler.lock"),
         )
-    ).expanduser().resolve()
+    ).expanduser()
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    stream = lock_path.open("a+b")
+    if lock_path.is_symlink():
+        raise RuntimeError("Scheduler lock path must not be a symbolic link")
+    if os.name == "nt":
+        stream = lock_path.open("a+b")
+    else:
+        # O_NOFOLLOW closes the check/open race for a symlinked lock file.
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(str(lock_path), flags, 0o600)
+        stream = os.fdopen(descriptor, "a+b")
     try:
         if os.name != "nt":
             # Lock files can live beside private task/database state; keep
