@@ -46,9 +46,9 @@ version's release gates pass.
    - Persisted research artifacts, if introduced, must be reproducible and
      must not imply an order was submitted.
 6. **Monitoring and alerts**
-   - Structured operational status for refresh, backup, scheduler and quality.
-   - HTTPS webhook alerts for failed/missed jobs, partial refreshes, recovery
-     failures and stale/missing exported backups.
+   - Structured operational status for refresh, scheduler and quality.
+   - HTTPS webhook alerts for failed/missed jobs, partial refreshes and recovery
+     failures.
    - Never log webhook secrets, API keys, account data or full database paths.
 
 ## Explicit exclusions
@@ -68,9 +68,8 @@ version's release gates pass.
 2. Coverage and research-consumption semantics; verify failed-quality rows
    cannot leak into factor/strategy calculations.
 3. Scheduler configuration, task recovery, refresh-task operational summaries and observability acceptance.
-4. Scheduled backup, export verification, retention and restore rehearsal.
-5. Monitoring and alert integration, including secret-safe failure paths.
-6. End-to-end release acceptance, documentation, deployment and rollback
+4. Monitoring and alert integration, including secret-safe failure paths.
+5. End-to-end release acceptance, documentation, deployment and rollback
    instructions.
 
 ## Quality gates
@@ -123,10 +122,10 @@ they are feature-development milestones, not release acceptance:
   backup completion logs expose filenames rather than absolute storage paths.
 - The alert dedupe cooldown is wired through the scheduler Compose environment,
   documented in `.env.example`, and explicitly documented as process-local.
-- V1.1.0 scheduler-operations tests are promoted into the blocking Linux and
-  Windows regression suites; only explicitly deferred V2 backtest/accounting
-  tests remain non-blocking. The container deployment smoke now runs the
-  non-destructive restore-rehearsal command before its disposable restore check.
+- V1.1.0 scheduler-operations tests are part of the Docker-based blocking
+  regression suite; explicitly deferred V2 backtest/accounting tests remain
+  separate non-blocking evidence. Historical maintenance/restore utilities
+  remain preserved but are not V1.1.0 release acceptance requirements.
 - System status reports whether the configured backup export directory is on a
   different filesystem device from the database volume when that comparison is
   available; this is a warning signal, not proof of off-site independence.
@@ -154,9 +153,9 @@ they are feature-development milestones, not release acceptance:
 - V1.1.0 full regression remains deferred until feature freeze by request.
 
 
-## Restore rehearsal operation
+## Existing restore-rehearsal utility (not a V1.1.0 release gate)
 
-Run a non-destructive restore rehearsal against a verified backup before release:
+The following documents an existing maintenance utility for operators who independently need it. Running it is not required for V1.1.0 acceptance:
 
 ```bash
 python database_admin.py rehearse \\
