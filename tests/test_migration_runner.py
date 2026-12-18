@@ -466,3 +466,32 @@ def test_stock_schema_helpers_reject_database_symlinks(tmp_path, monkeypatch):
 
     assert target.is_file()
     assert not (tmp_path / "backups").exists()
+
+
+def test_collect_log_migration_uses_shared_backup_publisher_and_rejects_symlink(
+    tmp_path, monkeypatch
+):
+    import database_admin
+    import upgrade_collect_log_index
+
+    target = tmp_path / "market.db"
+    sqlite3.connect(target).close()
+    expected_backup = tmp_path / "managed-backup.db"
+    calls = []
+
+    def managed_backup(source, backup_dir=None):
+        calls.append((Path(source), backup_dir))
+        return expected_backup
+
+    monkeypatch.setattr(database_admin, "backup_database", managed_backup)
+    assert upgrade_collect_log_index.backup_database(target) == expected_backup
+    assert calls == [(target, None)]
+
+    linked = tmp_path / "linked.db"
+    linked.symlink_to(target)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_collect_log_index.resolve_database_path(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_collect_log_index.upgrade(linked)
+
+    assert target.is_file()
