@@ -545,6 +545,8 @@ def test_system_status_reports_latest_exported_backup_without_exposing_path(
     assert payload["backup"]["latest_export"]["available"] is True
     assert payload["backup"]["latest_export"]["filename"] == backup.name
     assert payload["backup"]["latest_export"]["manifest_present"] is True
+    assert payload["backup"]["latest_export"]["freshness_status"] == "fresh"
+    assert payload["backup"]["latest_export"]["max_age_hours"] == 36
     assert payload["backup"]["latest_export"]["age_seconds"] >= 0
     assert str(export_dir) not in response.text
 
@@ -567,6 +569,8 @@ def test_latest_backup_status_ignores_symlinked_backup_files(tmp_path):
         "filename": None,
         "age_seconds": None,
         "manifest_present": False,
+        "freshness_status": "missing",
+        "max_age_hours": 36,
     }
 
 
