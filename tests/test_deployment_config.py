@@ -38,27 +38,12 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
     assert api["environment"]["STOCK1_BACKUP_MAX_AGE_HOURS"] == "${STOCK1_BACKUP_MAX_AGE_HOURS:-36}"
 
 
-def test_reverse_proxy_enforces_tls_security_and_request_limits():
-    nginx = (ROOT / "deploy" / "nginx" / "stock1.conf").read_text(
-        encoding="utf-8"
-    )
+def test_npm_overlay_uses_external_network_and_stock1_service_alias():
+    overlay = yaml.safe_load((ROOT / "compose.npm.yaml").read_text(encoding="utf-8"))
 
-    for directive in (
-        "ssl_protocols TLSv1.2 TLSv1.3",
-        "ssl_session_tickets off",
-        "client_body_timeout 10s",
-        "client_header_timeout 10s",
-        "proxy_set_header X-Forwarded-For $remote_addr",
-        "proxy_hide_header X-Powered-By",
-        "Strict-Transport-Security",
-        "X-Content-Type-Options",
-        "X-Frame-Options",
-        "Content-Security-Policy",
-        "client_max_body_size 1m",
-        "limit_req zone=stock1_api",
-        "proxy_read_timeout 120s",
-    ):
-        assert directive in nginx
+    assert overlay["networks"]["npm-proxy"]["external"] is True
+    assert overlay["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
+    assert "stock1" in overlay["services"]["stock1"]["networks"]["npm-proxy"]["aliases"]
 
 
 def test_full_regression_workflow_runs_for_development_pull_requests():
@@ -95,6 +80,9 @@ def test_full_acceptance_workflow_is_manual_and_development_only():
     assert "Run V1.0.0 regression suite inside the production Docker image" in workflow
     assert "docker run --rm --user root" in workflow
     assert "timeout-minutes: 30" in workflow
+    assert "Validate Nginx Proxy Manager Compose integration" in workflow
+    assert "compose.npm.yaml" in workflow
+    assert "Validate Nginx TLS reverse-proxy configuration" not in workflow
 
 
 
