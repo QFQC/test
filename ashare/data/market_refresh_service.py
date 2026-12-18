@@ -517,6 +517,12 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     stage_results = dict(state.get("stage_results", {}))
     warnings = []
 
+    # Ensure the default source registry exists before any collection stage.
+    # This is idempotent and does not overwrite an operator's existing
+    # enabled/disabled state or cooldown configuration.
+    from ashare.source_manager import register_default_sources
+    register_default_sources()
+
     def start(stage):
         _record_stage(task_id, worker_id, lease_version, stage, "stage_started", {})
 
@@ -758,10 +764,13 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # Stage 7: finalize.
     start("finalize")
     final_status = "partial" if warnings else "completed"
+    # Snapshot prior stage results before finish() inserts the finalize
+    # result into stage_results; never embed the dict into itself.
+    final_stage_results = dict(stage_results)
     finish("finalize", {
         "status": final_status,
-        "warnings": warnings,
-        "stage_results": stage_results,
+        "warnings": list(warnings),
+        "stage_results": final_stage_results,
     })
     return {
         "status": final_status,
