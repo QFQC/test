@@ -514,3 +514,27 @@ def test_verify_database_rejects_symlink_input(tmp_path):
         verify_database(link)
 
     assert read_value(source) == 55
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "mkfifo"), reason="FIFOs require POSIX")
+@pytest.mark.parametrize(
+    "sidecar_name",
+    ["target.db-wal", "target.db-shm", "target.db-journal"],
+)
+def test_restore_rejects_special_file_sidecars(tmp_path, sidecar_name):
+    import os
+
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    write_manifest(backup)
+    make_database(target, 20)
+    original_bytes = target.read_bytes()
+    sidecar = tmp_path / sidecar_name
+    os.mkfifo(sidecar)
+
+    with pytest.raises(RuntimeError, match="非普通文件"):
+        restore_database(backup, target, confirm=True)
+
+    assert target.read_bytes() == original_bytes
+    assert sidecar.exists()
