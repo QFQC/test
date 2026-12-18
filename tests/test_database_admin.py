@@ -470,7 +470,13 @@ def test_restore_rejects_sidecar_symlinks_even_when_empty_or_dangling(
     except (OSError, NotImplementedError):
         pytest.skip("symbolic links are unavailable")
 
-    expected = ("WAL" if sidecar_name.endswith("-wal") else\n                "共享内存" if sidecar_name.endswith("-shm") else\n                "rollback journal")
+    expected = (
+        "WAL"
+        if sidecar_name.endswith("-wal")
+        else "共享内存"
+        if sidecar_name.endswith("-shm")
+        else "rollback journal"
+    )
     with pytest.raises(RuntimeError, match=expected):
         restore_database(backup, target, confirm=True)
 
