@@ -28,38 +28,10 @@ def get_database_path():
 
 
 def backup_database(db_path, backup_dir=None):
-    db_path = Path(db_path).expanduser()
-    if db_path.is_symlink():
-        raise RuntimeError("数据库迁移目标不能是符号链接")
-    if not db_path.is_file():
-        raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{db_path}")
+    """Use the hardened shared backup publisher for schema migrations."""
+    from database_admin import backup_database as create_managed_backup
 
-    backup_dir = backup_dir or (db_path.parent / "backups")
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    backup_path = backup_dir / (
-        "ashare_before_stock_schema_"
-        + datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        + ".db"
-    )
-
-    source_connection = sqlite3.connect(str(db_path))
-    backup_connection = sqlite3.connect(str(backup_path))
-    try:
-        source_connection.backup(backup_connection)
-        integrity = backup_connection.execute(
-            "PRAGMA integrity_check"
-        ).fetchone()
-        if not integrity or integrity[0] != "ok":
-            raise RuntimeError(f"迁移前备份完整性检查失败：{integrity!r}")
-    except Exception:
-        backup_connection.close()
-        source_connection.close()
-        backup_path.unlink(missing_ok=True)
-        raise
-    else:
-        backup_connection.close()
-        source_connection.close()
-    return backup_path
+    return create_managed_backup(db_path, backup_dir)
 
 
 def upgrade():

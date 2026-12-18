@@ -51,55 +51,10 @@ def get_migration_engine(db_path=None):
 
 
 def backup_database(db_path=None):
-    """Create and verify a WAL-safe backup before any schema connection is opened."""
+    """Use the hardened shared backup publisher for schema migrations."""
+    from database_admin import backup_database as create_managed_backup
 
-    raw_path = Path(db_path).expanduser() if db_path is not None else None
-    if raw_path is not None and raw_path.is_symlink():
-        raise RuntimeError("数据库迁移目标不能是符号链接")
-    db_path = raw_path.resolve() if raw_path is not None else resolve_database_path()
-
-    if not db_path.is_file():
-        raise FileNotFoundError(
-            f"数据库文件不存在：{db_path}"
-        )
-
-    backup_dir = db_path.parent / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-
-    # Include microseconds so two upgrades in the same second never
-    # overwrite an earlier recovery point.
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    backup_path = (
-        backup_dir /
-        f"ashare_before_upgrade_{timestamp}.db"
-    )
-
-    source = sqlite3.connect(str(db_path))
-    destination = sqlite3.connect(str(backup_path))
-    try:
-        # SQLite's online backup API includes committed WAL content;
-        # copying only the main .db file can silently omit recent data.
-        source.backup(destination)
-        integrity = destination.execute(
-            "PRAGMA integrity_check"
-        ).fetchone()
-        if not integrity or integrity[0] != "ok":
-            raise RuntimeError(
-                f"数据库备份完整性检查失败：{integrity!r}"
-            )
-    except Exception:
-        destination.close()
-        source.close()
-        backup_path.unlink(missing_ok=True)
-        raise
-    else:
-        destination.close()
-        source.close()
-
-    print("数据库备份成功：")
-    print(backup_path)
-
-    return backup_path
+    return create_managed_backup(db_path or resolve_database_path())
 
 
 def upgrade_daily_bars(conn):
