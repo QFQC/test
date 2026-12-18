@@ -153,9 +153,12 @@ class TaskLeaseHeartbeat:
 
             except Exception as exc:
                 consecutive_failures += 1
+                # Database/driver exception text may contain SQL, paths,
+                # connection details or credentials. Only retain its type.
                 self._error_message = (
                     f"心跳数据库异常 "
-                    f"({consecutive_failures}/{self.max_failures}): {exc}"
+                    f"({consecutive_failures}/{self.max_failures}): "
+                    f"{type(exc).__name__}"
                 )
 
                 if consecutive_failures >= self.max_failures:

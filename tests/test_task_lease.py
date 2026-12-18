@@ -262,8 +262,10 @@ def test_heartbeat_stops_after_consecutive_errors(monkeypatch):
         assert second_call.wait(timeout=2)
         assert heartbeat._lost_event.wait(timeout=2)
 
-        with pytest.raises(TaskLeaseLostError):
+        with pytest.raises(TaskLeaseLostError) as exc_info:
             heartbeat.raise_if_lost()
+        assert "模拟数据库连接异常" not in str(exc_info.value)
+        assert "RuntimeError" in str(exc_info.value)
 
     finally:
         assert heartbeat.stop() is True
