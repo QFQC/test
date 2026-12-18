@@ -404,3 +404,38 @@ def test_portfolio_restore_rejects_position_quantity_outside_int64(field, value)
     with pytest.raises(ValueError, match="持仓数量"):
         portfolio.restore_state(state)
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize("action", ["bonus", "rights", "split", "exchange"])
+def test_portfolio_corporate_actions_reject_share_quantity_overflow_atomically(action):
+    portfolio = Portfolio(1_000_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000",
+        quantity=2**62,
+        sellable_quantity=2**62,
+        average_cost=1.0,
+        last_price=1.0,
+        market_value=float(2**62),
+        buy_date=date(2026, 1, 1),
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="int64"):
+        if action == "bonus":
+            portfolio.apply_bonus_shares(
+                "sh600000", 2**62, 1.0, date(2026, 1, 2), sellable=False,
+            )
+        elif action == "rights":
+            portfolio.apply_rights_credit(
+                "sh600000", 2**62, 1.0, date(2026, 1, 2),
+            )
+        elif action == "split":
+            portfolio.apply_share_ratio_adjustment(
+                "sh600000", 2.0, date(2026, 1, 2),
+            )
+        else:
+            portfolio.apply_share_exchange(
+                "sh600000", "sh600001", 2.0, 1.0, date(2026, 1, 2),
+            )
+
+    assert portfolio.export_state() == before
