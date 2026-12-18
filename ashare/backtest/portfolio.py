@@ -793,24 +793,54 @@ class Portfolio:
         pos = self.positions.get(code)
         if pos is None:
             return None
-        quantity = pos.quantity + pos.pending_bonus_quantity
+        physical_quantity = _require_action_quantity(
+            pos.quantity, "退市结算持仓数量"
+        )
+        pending_quantity = _require_action_quantity(
+            pos.pending_bonus_quantity, "退市结算待到账股份数量"
+        )
+        sellable_quantity = _require_action_quantity(
+            pos.sellable_quantity, "退市结算可卖持仓数量"
+        )
+        if (
+            physical_quantity + pending_quantity > 2**63 - 1
+            or sellable_quantity > physical_quantity
+        ):
+            raise ValueError("退市结算持仓数量/可卖数量关系无效")
+        quantity = physical_quantity + pending_quantity
+        average_cost = _require_action_number(
+            pos.average_cost, "退市结算持仓平均成本", minimum=0
+        )
+        current_cash = _require_action_number(
+            self.cash, "退市结算前组合现金", minimum=0
+        )
+        if pos.buy_date is not None and type(pos.buy_date) is not date:
+            raise ValueError("退市结算持仓买入日期无效")
         proceeds = quantity * price
-        cost_basis = quantity * pos.average_cost
-        new_cash = self.cash + proceeds
-        if not isfinite(proceeds) or not isfinite(cost_basis) or not isfinite(new_cash):
-            raise ValueError("退市结算金额/成本/结算后现金超出有限数值范围")
-        self.cash = new_cash
-        self.realized_trades.append({
+        cost_basis = quantity * average_cost
+        new_cash = current_cash + proceeds
+        pnl = proceeds - cost_basis
+        realized_return = proceeds / cost_basis - 1 if cost_basis else None
+        if (
+            not all(isfinite(value) for value in (
+                proceeds, cost_basis, new_cash, pnl,
+            ))
+            or (realized_return is not None and not isfinite(realized_return))
+        ):
+            raise ValueError("退市结算金额/成本/损益/结算后现金超出有限数值范围")
+        record = {
             "code": code,
             "buy_date": pos.buy_date.isoformat() if pos.buy_date else None,
             "sell_date": trade_date.isoformat(),
             "quantity": quantity,
             "cost_basis": cost_basis,
             "net_proceeds": proceeds,
-            "pnl": proceeds - cost_basis,
-            "return": (proceeds / cost_basis - 1) if cost_basis else None,
+            "pnl": pnl,
+            "return": realized_return,
             "exit_type": "delisting_cash_settlement",
-        })
+        }
+        self.cash = new_cash
+        self.realized_trades.append(record)
         self.positions.pop(code, None)
         return {"quantity": quantity, "cash_proceeds": proceeds, "cost_basis": cost_basis}
 
