@@ -710,7 +710,7 @@ class StrategySleeveLedger:
         names = sorted(quantities)
         debits = {}
         for index, name in enumerate(names):
-            part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
+            part = cash - allocated if index == len(names) - 1 else cash * (quantities[name] / total)
             allocated += part
             available = _require_ledger_real(
                 self.cash_by_strategy.get(name, 0.0),
@@ -769,7 +769,7 @@ class StrategySleeveLedger:
         for index, name in enumerate(recipients):
             part_cost = (
                 cost - allocated_cost if index == len(recipients) - 1
-                else cost * quantities[name] / recipient_weight
+                else cost * (quantities[name] / recipient_weight)
             )
             allocated_cost += part_cost
             pos = book.setdefault(name, _SleevePosition())
@@ -807,7 +807,7 @@ class StrategySleeveLedger:
         allocated = 0.0
         names = sorted(quantities)
         for index, name in enumerate(names):
-            part = value - allocated if index == len(names) - 1 else value * quantities[name] / total
+            part = value - allocated if index == len(names) - 1 else value * (quantities[name] / total)
             allocated += part
             allocations[name] = part
         if allocations:
