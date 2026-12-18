@@ -51,7 +51,7 @@ $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $rng.GetBytes($bytes)
 $env:STOCK1_API_KEY = [Convert]::ToBase64String($bytes)
 python -m ashare.database_init
-python migrate.py apply --database data/ashare.db
+python migrate.py --database data/ashare.db apply
 python database_admin.py verify --database data/ashare.db
 python -m ashare.web
 ```
