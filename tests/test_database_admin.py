@@ -784,3 +784,31 @@ def test_backup_refuses_timestamp_collision_without_overwriting_recovery_point(
     assert first.read_bytes() == original
     assert manifest.read_bytes() == original_manifest
     assert read_value(first) == 1
+
+
+def test_restore_rechecks_sidecars_created_during_staging(monkeypatch, tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 73)
+    make_database(target, 11)
+    write_manifest(backup)
+    original_online_copy = database_admin._online_copy
+    injected = False
+
+    def create_sidecar_during_staging(source_path, destination_path):
+        nonlocal injected
+        original_online_copy(source_path, destination_path)
+        if Path(source_path).name == "verified-source.db" and not injected:
+            Path(str(target) + "-wal").write_bytes(b"late-arriving WAL")
+            injected = True
+
+    monkeypatch.setattr(
+        database_admin, "_online_copy", create_sidecar_during_staging
+    )
+
+    with pytest.raises(RuntimeError, match="非空 WAL"):
+        restore_database(backup, target, confirm=True)
+
+    assert injected is True
+    assert read_value(target) == 11
+    assert Path(str(target) + "-wal").read_bytes() == b"late-arriving WAL"

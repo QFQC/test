@@ -245,6 +245,32 @@ def _stage_verified_backup(
     return staged_backup
 
 
+def _validate_restore_target_sidecars(target: Path) -> None:
+    """Reject unsafe or non-empty SQLite sidecars before replacing a database."""
+    for suffix, label in (
+        ("-wal", "WAL"),
+        ("-shm", "SQLite WAL 共享内存"),
+        ("-journal", "SQLite rollback journal"),
+    ):
+        sidecar = Path(str(target) + suffix)
+        if sidecar.is_symlink():
+            raise RuntimeError(
+                f"检测到 {label} 符号链接：{sidecar}。"
+                "请先停止所有数据库进程并完成检查。"
+            )
+        if sidecar.exists():
+            if not sidecar.is_file():
+                raise RuntimeError(
+                    f"检测到非普通文件 SQLite sidecar：{sidecar}。"
+                    "请先停止所有数据库进程并完成检查。"
+                )
+            if sidecar.stat().st_size:
+                raise RuntimeError(
+                    f"检测到非空 {label} 文件：{sidecar}。"
+                    "请先停止所有数据库进程并完成检查。"
+                )
+
+
 def restore_database(
     backup_path: str | Path,
     target_path: str | Path,
@@ -287,31 +313,9 @@ def restore_database(
             backup, manifest_result, staging_directory
         )
 
-        # SQLite sidecars may contain committed or shared state. Refuse links,
-        # special files (including FIFOs/sockets), and non-empty regular files.
-        # Empty regular sidecars are harmless remnants and may be replaced.
-        for suffix, label in (
-            ("-wal", "WAL"),
-            ("-shm", "SQLite WAL 共享内存"),
-            ("-journal", "SQLite rollback journal"),
-        ):
-            sidecar = Path(str(target) + suffix)
-            if sidecar.is_symlink():
-                raise RuntimeError(
-                    f"检测到 {label} 符号链接：{sidecar}。"
-                    "请先停止所有数据库进程并完成检查。"
-                )
-            if sidecar.exists():
-                if not sidecar.is_file():
-                    raise RuntimeError(
-                        f"检测到非普通文件 SQLite sidecar：{sidecar}。"
-                        "请先停止所有数据库进程并完成检查。"
-                    )
-                if sidecar.stat().st_size:
-                    raise RuntimeError(
-                        f"检测到非空 {label} 文件：{sidecar}。"
-                        "请先停止所有数据库进程并完成检查。"
-                    )
+        # Validate before preserving the current target, then revalidate just
+        # before publication to catch sidecars created during staging.
+        _validate_restore_target_sidecars(target)
 
         recovery_point = None
         if target.is_file():
@@ -327,6 +331,9 @@ def restore_database(
             _online_copy(staged_backup, temporary)
             _restrict_file_permissions(temporary)
             verify_database(temporary)
+            if target.is_symlink():
+                raise RuntimeError("恢复目标在发布前变成符号链接，拒绝替换")
+            _validate_restore_target_sidecars(target)
             temporary.replace(target)
             _fsync_directory(target.parent)
 
