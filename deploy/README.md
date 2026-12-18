@@ -36,6 +36,12 @@ seconds). If the variable is empty, alerts are disabled and the event remains
 visible in structured logs. Validate the webhook with a non-production receiver
 before relying on it for production incident routing.
 
+The scheduler also checks exported-backup freshness daily at 09:00 Asia/Shanghai.
+It alerts when no export is present, the newest export has no `.sha256` manifest,
+or its age exceeds `STOCK1_BACKUP_MAX_AGE_HOURS` (default 36; allowed 1–168).
+The check reports manifest presence only; checksum verification remains part of
+the backup/restore workflow and is not inferred from the existence of the file.
+
 ## Operations
 
 - Health: `http://127.0.0.1:8000/health/live` and `/health/ready`.

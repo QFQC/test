@@ -363,6 +363,82 @@ def run_database_backup_job() -> dict:
     return result
 
 
+
+def check_backup_freshness() -> dict:
+    """Alert when the configured external backup export is missing or stale."""
+    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+    if not export_dir_value:
+        return {"status": "disabled"}
+
+    max_age_hours = _bounded_int(
+        "STOCK1_BACKUP_MAX_AGE_HOURS", 36, 1, 168
+    )
+    export_dir = Path(export_dir_value).expanduser().resolve()
+    if not export_dir.is_dir():
+        _send_alert(
+            "backup_export_missing",
+            "外部备份目录不存在或不可访问",
+            {"max_age_hours": max_age_hours},
+        )
+        return {"status": "missing", "age_seconds": None}
+
+    database_stem = _database_path().stem
+    candidates = []
+    for candidate in export_dir.glob(f"{database_stem}_backup_*.db"):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            modified_at = candidate.stat().st_mtime
+        except OSError:
+            continue
+        candidates.append((modified_at, candidate))
+
+    if not candidates:
+        _send_alert(
+            "backup_export_missing",
+            "未找到可用的外部SQLite备份文件",
+            {"max_age_hours": max_age_hours},
+        )
+        return {"status": "missing", "age_seconds": None}
+
+    modified_at, latest = max(candidates, key=lambda item: item[0])
+    age_seconds = max(0, int(time.time() - modified_at))
+    manifest = latest.with_name(latest.name + ".sha256")
+    manifest_present = manifest.is_file() and not manifest.is_symlink()
+    details = {
+        "filename": latest.name,
+        "age_seconds": age_seconds,
+        "max_age_hours": max_age_hours,
+        "manifest_present": manifest_present,
+    }
+
+    if not manifest_present:
+        _send_alert(
+            "backup_manifest_missing",
+            "最新外部备份缺少SHA256清单",
+            details,
+        )
+        return {"status": "incomplete", **details}
+
+    if age_seconds > max_age_hours * 3600:
+        _send_alert(
+            "backup_export_stale",
+            "外部SQLite备份已超过允许的新鲜度阈值",
+            details,
+        )
+        return {"status": "stale", **details}
+
+    logger.info(
+        "backup_export_fresh",
+        extra={
+            "filename": latest.name,
+            "age_seconds": age_seconds,
+            "max_age_hours": max_age_hours,
+        },
+    )
+    return {"status": "fresh", **details}
+
+
 def _job_listener(event) -> None:
     if event.exception:
         logger.error(
@@ -474,6 +550,16 @@ def build_scheduler() -> BlockingScheduler:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=recovery_interval,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        check_backup_freshness,
+        CronTrigger(hour=9, minute=0, timezone=TZ),
+        id="check_backup_freshness",
+        name="检查外部备份新鲜度",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
         replace_existing=True,
     )
     scheduler.add_job(

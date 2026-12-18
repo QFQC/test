@@ -22,7 +22,7 @@ evidence from the target Python 3.13 environment and deployment platform.
 | Strategy and factors | Factor/indicator suite, point-in-time publication-date checks, missing-data coverage, deterministic ranking and no-lookahead checks |
 | SQLite | Migration status/apply against an isolated temporary database; backup manifest/hash verification; restore drill; integrity and foreign-key checks |
 | API and dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
-| Scheduler and operations | Single-instance lock, graceful shutdown, stale-task recovery, backup job, structured logs and metrics |
+| Scheduler and operations | Single-instance lock, graceful shutdown, stale-task recovery, verified backup job, exported-backup freshness alerts, structured logs and metrics |
 | Deployment and security | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax and proxy limits |
 | Integration | Full suite on Linux and Windows with Python 3.13; no unreviewed merge conflicts; exact integrated commit recorded |
 
