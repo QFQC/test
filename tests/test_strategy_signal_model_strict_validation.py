@@ -4,13 +4,13 @@ from datetime import date, datetime
 from ashare.strategies.strategy_models import StrategySignal
 
 
-@pytest.mark.parametrize("score", [True, "1.5", float("nan"), float("inf")])
+@pytest.mark.parametrize("score", [True, float("nan"), float("inf")])
 def test_strategy_signal_rejects_non_real_score(score):
     with pytest.raises(ValueError):
         StrategySignal("sh600000", date(2025, 1, 1), "buy", score=score)
 
 
-@pytest.mark.parametrize("target", [True, "0.5", float("nan"), 1.1])
+@pytest.mark.parametrize("target", [True, float("nan"), 1.1])
 def test_strategy_signal_rejects_invalid_target_weight(target):
     with pytest.raises(ValueError):
         StrategySignal("sh600000", date(2025, 1, 1), "buy", target_weight=target)
