@@ -18,7 +18,7 @@ V1.0.0 is a single-node, self-hosted A-share research service. It is read-only a
 - No brokerage credentials, broker connections, live orders or account access.
 
 ### Release blockers
-- Linux Python 3.13 full existing test suite and source compilation pass; Windows Python 3.13 suite pass.
+- Linux and Windows Python 3.13 V1.0.0 in-scope regression suites and source compilation pass. The CI workflow lists the deferred V2 backtest/accounting and V1.0.1 scheduler test files explicitly and continues to run them in a separate non-blocking evidence job; shared-code and baseline failures remain blockers.
 - Production image builds; Compose and Nginx configuration validate.
 - Fresh database initialization/migration and authenticated API startup smoke pass.
 - API-key enforcement, readiness, no-broker/no-order boundary and non-root runtime verified.
