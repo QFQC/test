@@ -60,10 +60,11 @@ jobs:
       - name: Checkout selected branch
         uses: actions/checkout@v4
 
-      - name: Validate Docker Compose configuration
+      - name: Validate Docker Compose and NPM overlay configuration
         env:
           STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
-        run: docker compose config --quiet
+          STOCK1_PROXY_NETWORK: ci-npm-network
+        run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
       - name: Build production container image
         run: docker build --pull -t stock1:ci .
