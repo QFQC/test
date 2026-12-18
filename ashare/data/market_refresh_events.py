@@ -264,10 +264,27 @@ def rebuild_state(events):
             if (
                 not isinstance(codes, list)
                 or not codes
-                or any(not isinstance(code, str) or not code for code in codes)
+                or any(
+                    not isinstance(code, str) or not code or code != code.strip()
+                    for code in codes
+                )
                 or len(codes) != len(set(codes))
             ):
                 raise MarketRefreshEventError(f"子任务关联事件缺少有效 codes：{child_id}")
+            plan_groups = state["plan"].get("groups")
+            if group_index > len(plan_groups):
+                raise MarketRefreshEventError(
+                    f"子任务关联事件 group_index 超出持久化计划范围：{group_index}"
+                )
+            planned_group = plan_groups[group_index - 1]
+            if (
+                codes != planned_group["codes"]
+                or payload.get("start_date") != planned_group["start_date"]
+                or payload.get("end_date") != planned_group["end_date"]
+            ):
+                raise MarketRefreshEventError(
+                    f"子任务关联信息与持久化计划不一致：group_index={group_index}"
+                )
             for field in ("start_date", "end_date"):
                 if not isinstance(payload.get(field), str):
                     raise MarketRefreshEventError(f"子任务关联事件缺少有效 {field}：{child_id}")
