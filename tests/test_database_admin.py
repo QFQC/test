@@ -1,10 +1,16 @@
 import hashlib
 import sqlite3
+from pathlib import Path
 
 import pytest
 
 import database_admin
-from database_admin import backup_database, restore_database, verify_database
+from database_admin import (
+    backup_database,
+    restore_database,
+    verify_backup_manifest,
+    verify_database,
+)
 
 
 def write_manifest(path):

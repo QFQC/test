@@ -76,9 +76,6 @@ api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
 
 
-
-class _RequestBodyTooLarge(Exception):
-    pass
 HTTP_REQUESTS = Counter(
     "stock1_http_requests_total",
     "Total HTTP requests handled by Stock1.",
@@ -162,27 +159,55 @@ async def request_logging_middleware(request: Request, call_next):
                     response.headers["Cache-Control"] = "no-store"
                     return response
 
-            received_bytes = 0
-            original_receive = request._receive
+            # Buffer only up to the configured limit before dispatching the
+            # request. Raising from a BaseHTTPMiddleware receive callback is
+            # unsafe: the downstream response may already be streaming and
+            # Starlette can turn the exception into a generic 400 response.
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > MAX_API_CONTENT_LENGTH:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={"detail": "API request body exceeds the 256 KiB limit."},
+                    )
+                    status_code = response.status_code
+                    response.headers["X-Request-ID"] = request_id
+                    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+                    response.headers.setdefault("X-Frame-Options", "DENY")
+                    response.headers.setdefault("Referrer-Policy", "no-referrer")
+                    response.headers.setdefault(
+                        "Permissions-Policy",
+                        "camera=(), microphone=(), geolocation=()",
+                    )
+                    response.headers.setdefault(
+                        "Content-Security-Policy",
+                        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                        "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+                        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                    )
+                    response.headers["Cache-Control"] = "no-store"
+                    return response
 
-            async def limited_receive():
-                nonlocal received_bytes
-                message = await original_receive()
-                if message.get("type") == "http.request":
-                    received_bytes += len(message.get("body", b""))
-                    if received_bytes > MAX_API_CONTENT_LENGTH:
-                        raise _RequestBodyTooLarge
-                return message
+            buffered_body = bytes(body)
+            body_delivered = False
 
-            request._receive = limited_receive
+            async def replay_receive():
+                nonlocal body_delivered
+                if body_delivered:
+                    return {"type": "http.disconnect"}
+                body_delivered = True
+                return {
+                    "type": "http.request",
+                    "body": buffered_body,
+                    "more_body": False,
+                }
 
-        try:
-            response = await call_next(request)
-        except _RequestBodyTooLarge:
-            response = JSONResponse(
-                status_code=413,
-                content={"detail": "API request body exceeds the 256 KiB limit."},
-            )
+            request._body = buffered_body
+            request._stream_consumed = False
+            request._receive = replay_receive
+
+        response = await call_next(request)
         status_code = response.status_code
         response.headers["X-Request-ID"] = request_id
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -1035,17 +1060,17 @@ def list_factors():
     definitions = factor_registry.definitions()
     items = []
     seen = set()
-    for name, factor in sorted(definitions.items()):
-        canonical = factor.definition.name
+    for name, definition in sorted(definitions.items()):
+        canonical = definition.name
         if canonical in seen:
             continue
         seen.add(canonical)
         items.append({
             "name": canonical,
-            "category": factor.definition.category,
-            "direction": factor.definition.direction,
-            "description": factor.definition.description,
-            "requires": list(factor.definition.requires),
+            "category": definition.category,
+            "direction": definition.direction,
+            "description": definition.description,
+            "requires": list(definition.requires),
         })
     return {"items": items}
 
