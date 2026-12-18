@@ -174,30 +174,83 @@ class Portfolio:
             pos.sellable_quantity = pos.quantity
 
     def mark_to_market(self, prices: dict[str, float], trade_date=None, statuses=None):
-        statuses = statuses or {}
+        if not isinstance(prices, dict):
+            raise ValueError("估值价格必须是字典")
+        if statuses is None:
+            statuses = {}
+        if not isinstance(statuses, dict):
+            raise ValueError("证券状态必须是字典")
+        if trade_date is not None:
+            _require_action_date(trade_date, "估值日期")
+
+        # Validate and calculate the complete valuation before mutating any
+        # position. A bad quote must never leave half the portfolio revalued.
+        updates = {}
         market_value = 0.0
         for code, pos in self.positions.items():
-            price = prices.get(code)
+            raw_price = prices.get(code)
+            price = None if raw_price is None else _require_action_number(
+                raw_price, f"{code} 估值价格", minimum=0
+            )
             status = statuses.get(code)
+            if status not in (None, "active", "suspended", "delisted", "unknown"):
+                raise ValueError(f"{code} 历史证券状态无效")
             if price is not None and price > 0:
-                pos.last_price = float(price)
-                pos.last_price_date = trade_date
-                pos.stale_sessions = 0
-                pos.valuation_status = "delisted" if status == "delisted" else "fresh"
+                last_price = price
+                last_price_date = trade_date
+                stale_sessions = 0
+                valuation_status = "delisted" if status == "delisted" else "fresh"
             else:
-                pos.stale_sessions += 1
-                if status in ("suspended", "delisted", "unknown"):
-                    pos.valuation_status = status
-                else:
-                    pos.valuation_status = "stale"
-            pos.market_value = (pos.quantity + pos.pending_bonus_quantity) * pos.last_price
-            market_value += pos.market_value
-        receivables = self.total_dividend_receivables
+                last_price = _require_action_number(
+                    pos.last_price, f"{code} 上次估值价格", minimum=0
+                )
+                last_price_date = pos.last_price_date
+                stale_sessions = _require_action_quantity(
+                    pos.stale_sessions, f"{code} stale_sessions"
+                ) + 1
+                if stale_sessions > 2**63 - 1:
+                    raise ValueError(f"{code} stale_sessions 超过 int64 上限")
+                valuation_status = (
+                    status if status in ("suspended", "delisted", "unknown")
+                    else "stale"
+                )
+            quantity = _require_action_quantity(pos.quantity, f"{code} 持仓数量")
+            pending = _require_action_quantity(
+                pos.pending_bonus_quantity, f"{code} 待到账股份数量"
+            )
+            economic_quantity = quantity + pending
+            if economic_quantity > 2**63 - 1:
+                raise ValueError(f"{code} 经济持仓数量超过 int64 上限")
+            value = economic_quantity * last_price
+            if not isfinite(value):
+                raise ValueError(f"{code} 持仓市值超出有限数值范围")
+            market_value += value
+            if not isfinite(market_value):
+                raise ValueError("组合持仓总市值超出有限数值范围")
+            updates[code] = (
+                last_price, last_price_date, stale_sessions,
+                valuation_status, value,
+            )
+
+        receivables = _require_action_number(
+            self.total_dividend_receivables, "股息应收款", minimum=0
+        )
+        cash = _require_action_number(self.cash, "组合现金")
+        equity = cash + receivables + market_value
+        if not isfinite(equity):
+            raise ValueError("组合总资产超出有限数值范围")
+
+        for code, values in updates.items():
+            pos = self.positions[code]
+            (
+                pos.last_price, pos.last_price_date, pos.stale_sessions,
+                pos.valuation_status, pos.market_value,
+            ) = values
         return {
-            "cash": self.cash,
+            "cash": cash,
             "dividend_receivables": receivables,
             "market_value": market_value,
-            "equity": self.cash + receivables + market_value,
+            "equity": equity,
             "position_count": len(self.positions),
         }
 
