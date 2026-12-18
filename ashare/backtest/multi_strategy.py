@@ -1211,25 +1211,40 @@ class StrategySleeveLedger:
                 )
             copied = dict(row)
             quantity = copied.get("quantity")
-            if (
+            event_type = copied.get("event_type")
+            if event_type not in (
+                None, "cash_dividend", "share_exchange_fractional_cash"
+            ):
+                raise BacktestError("策略账本快照成交归因事件类型无效")
+            is_dividend = event_type == "cash_dividend"
+            is_fractional_cash = event_type == "share_exchange_fractional_cash"
+            if is_fractional_cash:
+                if (
+                    isinstance(quantity, bool)
+                    or not isinstance(quantity, (int, float))
+                    or not isfinite(float(quantity))
+                    or float(quantity) <= 0
+                    or float(quantity) > 2**63 - 1
+                ):
+                    raise BacktestError("公司行为零碎股现金归因数量无效")
+            elif (
                 isinstance(quantity, bool)
                 or not isinstance(quantity, int)
                 or quantity < 0
                 or quantity > 2**63 - 1
+                or (not is_dividend and quantity <= 0)
             ):
                 raise BacktestError("策略账本快照成交归因数量无效")
-            event_type = copied.get("event_type")
-            if event_type not in (None, "cash_dividend"):
-                raise BacktestError("策略账本快照成交归因事件类型无效")
-            is_dividend = event_type == "cash_dividend"
-            if (is_dividend and quantity < 0) or (not is_dividend and quantity <= 0):
-                raise BacktestError("卖出成交归因数量必须为正整数")
             code = copied.get("code")
             if is_dividend:
-                if code is not None and (not isinstance(code, str)):
+                if code is not None and not isinstance(code, str):
                     raise BacktestError("策略股利归因证券代码无效")
             elif not isinstance(code, str) or not code.strip():
                 raise BacktestError("策略成交归因证券代码无效")
+            if is_fractional_cash:
+                target_code = copied.get("target_code")
+                if not isinstance(target_code, str) or not target_code.strip():
+                    raise BacktestError("公司行为零碎股现金归因目标证券代码无效")
             trade_date = copied.get("trade_date")
             if not isinstance(trade_date, str):
                 raise BacktestError("策略账本快照成交归因日期必须是 ISO 日期字符串")
@@ -1251,6 +1266,8 @@ class StrategySleeveLedger:
                 )
             if is_dividend and abs(amounts["cost_basis"]) > 1e-8:
                 raise BacktestError("现金股利归因成本必须为零")
+            if is_fractional_cash and amounts["cost_basis"] < -1e-8:
+                raise BacktestError("公司行为零碎股现金归因成本不能为负数")
             expected_pnl = amounts["net_proceeds"] - amounts["cost_basis"]
             if abs(amounts["realized_pnl"] - expected_pnl) > max(
                 0.02, abs(expected_pnl) * 1e-9
