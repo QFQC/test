@@ -198,6 +198,28 @@ def verify_backup_manifest(backup_path: str | Path) -> dict | None:
         }
 
 
+
+def _stage_verified_backup(
+    backup: Path, manifest_result: dict | None, staging_directory: str | Path
+) -> Path:
+    """Copy the pinned source descriptor into private staging and verify its digest."""
+    staged_backup = Path(staging_directory) / "verified-source.db"
+    with _open_private_regular_file(backup) as source_stream:
+        with staged_backup.open("xb") as staged_stream:
+            shutil.copyfileobj(source_stream, staged_stream)
+            staged_stream.flush()
+            os.fsync(staged_stream.fileno())
+
+    with staged_backup.open("rb") as staged_stream:
+        staged_digest = hashlib.file_digest(staged_stream, "sha256").hexdigest()
+    if manifest_result is not None and not hmac.compare_digest(
+        staged_digest, manifest_result["sha256"]
+    ):
+        raise RuntimeError("备份文件在校验后发生变化，拒绝恢复")
+    verify_database(staged_backup)
+    return staged_backup
+
+
 def restore_database(
     backup_path: str | Path,
     target_path: str | Path,
@@ -236,20 +258,9 @@ def restore_database(
     with tempfile.TemporaryDirectory(
         prefix=".stock1-restore-source-", dir=str(target.parent)
     ) as staging_directory:
-        staged_backup = Path(staging_directory) / "verified-source.db"
-        with _open_private_regular_file(backup) as source_stream:
-            with staged_backup.open("xb") as staged_stream:
-                shutil.copyfileobj(source_stream, staged_stream)
-                staged_stream.flush()
-                os.fsync(staged_stream.fileno())
-
-        with staged_backup.open("rb") as staged_stream:
-            staged_digest = hashlib.file_digest(staged_stream, "sha256").hexdigest()
-        if manifest_result is not None and not hmac.compare_digest(
-            staged_digest, manifest_result["sha256"]
-        ):
-            raise RuntimeError("备份文件在校验后发生变化，拒绝恢复")
-        verify_database(staged_backup)
+        staged_backup = _stage_verified_backup(
+            backup, manifest_result, staging_directory
+        )
 
         # SQLite sidecars may contain committed or shared state. Refuse links,
         # special files (including FIFOs/sockets), and non-empty regular files.
@@ -281,17 +292,18 @@ def restore_database(
         if target.is_file():
             recovery_point = backup_database(target)
 
-        temporary = target.with_name(target.name + ".restore.tmp")
-        temporary.unlink(missing_ok=True)
-        try:
+        # Keep the SQLite destination inside a mode-0700 private directory.
+        # A predictable sibling .restore.tmp path could be replaced with a
+        # symlink between unlink and SQLite's path-based open.
+        with tempfile.TemporaryDirectory(
+            prefix=".stock1-restore-target-", dir=str(target.parent)
+        ) as target_staging_directory:
+            temporary = Path(target_staging_directory) / "restored.db"
             _online_copy(staged_backup, temporary)
             _restrict_file_permissions(temporary)
             verify_database(temporary)
             temporary.replace(target)
             _fsync_directory(target.parent)
-        except Exception:
-            temporary.unlink(missing_ok=True)
-            raise
 
     verify_database(target)
     return recovery_point or target
@@ -338,10 +350,13 @@ def rehearse_restore(
     with tempfile.TemporaryDirectory(
         prefix="stock1-restore-rehearsal-", dir=str(root)
     ) as temporary_directory:
+        staged_backup = _stage_verified_backup(
+            backup, manifest_result, temporary_directory
+        )
         rehearsal_copy = Path(temporary_directory) / "rehearsal.db"
-        _online_copy(backup, rehearsal_copy)
+        _online_copy(staged_backup, rehearsal_copy)
         rehearsal_verification = verify_database(rehearsal_copy)
-        source_digest = _logical_database_sha256(backup)
+        source_digest = _logical_database_sha256(staged_backup)
         rehearsal_digest = _logical_database_sha256(rehearsal_copy)
         if not hmac.compare_digest(source_digest, rehearsal_digest):
             raise RuntimeError("恢复演练副本与源备份逻辑内容不一致")
