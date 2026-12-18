@@ -944,6 +944,55 @@ def list_data_quality(
         session.close()
 
 
+
+@app.get("/api/v1/data-quality/summary", dependencies=[Depends(require_api_key)])
+def data_quality_summary(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    source: str | None = Query(default=None, min_length=1, max_length=30),
+    adjust_type: str | None = Query(default=None, pattern="^(qfq|hfq|none)$"),
+    issue_limit: int = Query(default=5000, ge=1, le=10000),
+):
+    """Return bounded quality coverage and deterministic issue rankings."""
+    from ashare.database import now_shanghai_naive
+    from ashare.data.data_quality_service import summarize_data_quality
+
+    today = now_shanghai_naive().date()
+    resolved_end = end_date or today
+    resolved_start = start_date or (resolved_end - timedelta(days=29))
+    if resolved_start > resolved_end:
+        raise HTTPException(
+            status_code=422,
+            detail="start_date must not be later than end_date.",
+        )
+    if resolved_end > today:
+        raise HTTPException(
+            status_code=422,
+            detail="end_date cannot be in the future.",
+        )
+    if (resolved_end - resolved_start).days > 365:
+        raise HTTPException(
+            status_code=422,
+            detail="Date range is limited to 366 calendar days.",
+        )
+
+    session = SessionLocal()
+    try:
+        try:
+            return summarize_data_quality(
+                session,
+                start_date=resolved_start,
+                end_date=resolved_end,
+                source=source,
+                adjust_type=adjust_type,
+                issue_limit=issue_limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        session.close()
+
+
 @app.get("/api/v1/data-sources", dependencies=[Depends(require_api_key)])
 def list_data_sources():
     session = SessionLocal()
