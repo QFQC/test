@@ -32,7 +32,10 @@ def test_quality_summary_aggregates_full_range_and_ranks_sample_deterministicall
     session = SessionLocal()
     try:
         session.add_all([
-            _record("sh600000", date(2026, 12, 1), "passed", "[]"),
+            _record(
+                "sh600000", date(2026, 12, 1), "passed", "[]",
+                checked_at=datetime(2026, 12, 18, 6, 0),
+            ),
             _record(
                 "sh600001", date(2026, 12, 2), "failed",
                 '["OHLC关系异常", "成交量缺失"]',
@@ -73,7 +76,7 @@ def test_quality_summary_aggregates_full_range_and_ranks_sample_deterministicall
         "limit": 3,
         "scanned_records": 3,
         "truncated": True,
-        "records_with_issues": 2,
+        "records_with_issues": 3,
         "malformed_issue_records": 0,
     }
     assert result["top_issues"] == [
