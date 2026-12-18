@@ -334,8 +334,10 @@ class Portfolio:
             cost_basis = snapshot_number(
                 "realized.cost_basis", row.get("cost_basis"), minimum=0
             )
+            # A very small gross sale can legitimately have negative net
+            # proceeds when minimum commission exceeds sale value.
             net_proceeds = snapshot_number(
-                "realized.net_proceeds", row.get("net_proceeds"), minimum=0
+                "realized.net_proceeds", row.get("net_proceeds")
             )
             pnl = snapshot_number("realized.pnl", row.get("pnl"))
             expected_pnl = net_proceeds - cost_basis

@@ -362,3 +362,23 @@ def test_portfolio_restore_accepts_valid_market_sell_and_delisting_realized_reco
     portfolio.restore_state(valid_snapshot() | {"realized_trades": rows})
 
     assert portfolio.realized_trades == rows
+
+
+
+def test_portfolio_restore_accepts_negative_net_proceeds_when_minimum_fee_exceeds_gross():
+    portfolio = Portfolio(1_000.0)
+    row = {
+        "code": "sh600000",
+        "buy_date": "2026-01-05",
+        "sell_date": "2026-01-07",
+        "quantity": 1,
+        "cost_basis": 10.0,
+        "net_proceeds": -4.0,
+        "pnl": -14.0,
+        "return": -1.4,
+        "exit_type": "market_sell",
+    }
+
+    portfolio.restore_state(valid_snapshot() | {"realized_trades": [row]})
+
+    assert portfolio.realized_trades == [row]
