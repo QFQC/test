@@ -137,7 +137,12 @@ def backup_database(
 
 def verify_backup_manifest(backup_path: str | Path) -> dict | None:
     """Verify an adjacent SHA-256 manifest when one is present."""
-    backup = Path(backup_path).expanduser().resolve()
+    backup_input = Path(backup_path).expanduser()
+    if backup_input.is_symlink():
+        raise RuntimeError("备份文件不能是符号链接")
+    backup = backup_input.resolve()
+    if not backup.is_file():
+        raise FileNotFoundError("备份文件不存在或不是普通文件")
     manifest = backup.with_name(backup.name + ".sha256")
     if not manifest.exists():
         return None
@@ -183,8 +188,14 @@ def restore_database(
     """Restore a verified backup atomically, preserving the current target first."""
     if not confirm:
         raise ValueError("恢复操作必须显式传入 confirm=True")
-    backup = Path(backup_path).expanduser().resolve()
-    target = Path(target_path).expanduser().resolve()
+    backup_input = Path(backup_path).expanduser()
+    target_input = Path(target_path).expanduser()
+    if backup_input.is_symlink():
+        raise ValueError("恢复备份不能是符号链接")
+    if target_input.is_symlink():
+        raise ValueError("恢复目标不能是符号链接")
+    backup = backup_input.resolve()
+    target = target_input.resolve()
     if not backup.is_file():
         raise FileNotFoundError(f"备份文件不存在：{backup}")
     if backup == target:

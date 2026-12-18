@@ -377,3 +377,40 @@ def test_rehearse_restore_rejects_corrupt_manifest(tmp_path):
         database_admin.rehearse_restore(backup, tmp_path / "rehearsals")
 
     assert not (tmp_path / "rehearsals").exists()
+
+
+def test_restore_rejects_symlinked_backup_and_target(tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    write_manifest(backup)
+    make_database(target, 20)
+    backup_link = tmp_path / "backup-link.db"
+    target_link = tmp_path / "target-link.db"
+    try:
+        backup_link.symlink_to(backup)
+        target_link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(ValueError, match="符号链接"):
+        restore_database(backup_link, target, confirm=True)
+    with pytest.raises(ValueError, match="符号链接"):
+        restore_database(backup, target_link, confirm=True)
+
+    assert read_value(target) == 20
+    assert backup.is_file()
+
+
+def test_verify_backup_manifest_rejects_symlinked_backup(tmp_path):
+    backup = tmp_path / "backup.db"
+    make_database(backup, 10)
+    write_manifest(backup)
+    backup_link = tmp_path / "backup-link.db"
+    try:
+        backup_link.symlink_to(backup)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(RuntimeError, match="符号链接"):
+        verify_backup_manifest(backup_link)
