@@ -137,7 +137,6 @@ def append_event(
         event,
         ensure_ascii=False,
         separators=(",", ":"),
-        default=str,
     )
     session.add(
         CollectLog(
