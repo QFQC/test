@@ -136,7 +136,9 @@ docker run --rm \
   at least 32 bytes, and not present in logs or deployment artifacts.
 - Confirm TLS certificate renewal, DNS, firewall and reverse-proxy reachability.
 - Confirm the backup export is on a separate protected disk or network share;
-  the default same-host directory is not disaster recovery.
+  review `backup.storage_filesystem_differs_from_database` as a filesystem-level
+  warning only; it does not prove a separate physical host or off-site copy.
+  The default same-host directory is not disaster recovery.
 - Perform a restore rehearsal using a disposable copy of the target data and
   record the integrity/foreign-key verification output.
 - Confirm log collection, disk-space monitoring, backup-age alerting and
