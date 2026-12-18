@@ -81,11 +81,8 @@ def check_tradeability(
         _number(row.get("tradestatus"))
         if "tradestatus" in row.index else None
     )
-    if "tradestatus" in row.index:
-        if tradestatus is None:
-            checks["trading_status"] = False
-            reasons.append("缺少有效交易状态数据")
-        elif tradestatus not in (0, 1):
+    if tradestatus is not None:
+        if tradestatus not in (0, 1):
             checks["trading_status"] = False
             reasons.append("交易状态值无效")
         else:
