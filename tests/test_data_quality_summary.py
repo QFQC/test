@@ -55,7 +55,7 @@ def test_quality_summary_aggregates_full_range_and_ranks_sample_deterministicall
             session,
             start_date=date(2026, 12, 1),
             end_date=date(2026, 12, 3),
-            issue_limit=2,
+            issue_limit=3,
         )
     finally:
         session.close()
