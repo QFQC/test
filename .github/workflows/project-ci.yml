@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout requested release branch
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -94,7 +94,7 @@ jobs:
       - name: Compile application source without importing runtime modules
         run: python -m compileall -q ashare
 
-      - name: Run V1.0.0 in-scope regression suite shard
+      - name: Run V1.1.0 in-scope regression suite shard
         env:
           TEST_SHARD: ${{ matrix.shard }}
         run: |
@@ -121,7 +121,7 @@ jobs:
           if ($selected.Count -eq 0) {
             throw "No test files selected for Windows shard $env:TEST_SHARD"
           }
-          Write-Host "Windows V1 test shard $env:TEST_SHARD: $($selected.Count) files"
+          Write-Host "Windows V1.1.0 test shard $env:TEST_SHARD: $($selected.Count) files"
           pytest -q $selected --timeout=180 --timeout-method=thread
 
   deployment-build:
