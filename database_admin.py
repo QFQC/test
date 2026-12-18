@@ -143,6 +143,8 @@ def backup_database(
 def verify_backup_manifest(backup_path: str | Path) -> dict | None:
     """Verify an adjacent SHA-256 manifest when one is present."""
     backup = Path(backup_path).expanduser().absolute()
+    if backup.is_symlink():
+        raise RuntimeError("备份文件不能是符号链接")
     try:
         backup_stream = _open_private_regular_file(backup)
     except FileNotFoundError as exc:
