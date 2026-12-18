@@ -35,6 +35,16 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
         for volume in scheduler["volumes"]
     )
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
+    assert any(
+        isinstance(volume, str)
+        and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}:ro")
+        for volume in api["volumes"]
+    )
+    assert any(
+        isinstance(volume, str)
+        and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}")
+        for volume in scheduler["volumes"]
+    )
 
 
 def test_reverse_proxy_enforces_tls_security_and_request_limits():
