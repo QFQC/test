@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import os
 import sqlite3
+import stat
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -316,9 +317,35 @@ def _migration_lock(database: Path):
     """Serialize migration runners across processes using an OS file lock."""
     lock_path = database.with_name(database.name + ".migration.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    stream = lock_path.open("a+b")
+    if lock_path.is_symlink():
+        raise RuntimeError("数据库迁移锁不能是符号链接")
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(str(lock_path), flags, 0o600)
+    try:
+        stream = os.fdopen(descriptor, "a+b")
+    except Exception:
+        os.close(descriptor)
+        raise
     acquired = False
     try:
+        lock_info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(lock_info.st_mode) or lock_info.st_nlink != 1:
+            raise RuntimeError(
+                "数据库迁移锁必须是仅有一个硬链接的普通文件"
+            )
+        path_info = os.lstat(lock_path)
+        if (
+            not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_dev != lock_info.st_dev
+            or path_info.st_ino != lock_info.st_ino
+        ):
+            raise RuntimeError(
+                "数据库迁移锁在打开期间发生变化或不是普通文件"
+            )
+        if os.name != "nt":
+            os.fchmod(stream.fileno(), 0o600)
         if os.name == "nt":
             import msvcrt
 
