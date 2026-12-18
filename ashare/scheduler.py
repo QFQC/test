@@ -443,7 +443,10 @@ def run_database_backup_job() -> dict:
             # Publish the database first and its manifest last. If interrupted
             # between links, freshness checks report an incomplete export.
             os.link(temporary_export, exported_backup)
+            # Keep published artifacts single-link for concurrent validators.
+            temporary_export.unlink()
             os.link(temporary_manifest, manifest)
+            temporary_manifest.unlink()
             _fsync_directory(export_dir)
 
 
