@@ -281,7 +281,7 @@ def verify_backup_snapshot(backup_path: str | Path) -> dict:
         return {
             "manifest_valid": True,
             "reason": "snapshot_verification_failed",
-            "sqlite_integrity": "failed" if isinstance(exc, sqlite3.DatabaseError) else None,
+            "sqlite_integrity": None if isinstance(exc, OSError) else "failed",
             "sqlite_exception_type": type(exc).__name__,
         }
 
