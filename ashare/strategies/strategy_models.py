@@ -25,9 +25,12 @@ class StrategySignal:
                 "action 只能是 buy、sell 或 hold"
             )
 
-        if isinstance(self.score, bool) or not isinstance(self.score, Real):
+        if isinstance(self.score, bool) or not isinstance(self.score, (Real, str)):
             raise ValueError("score 必须是有限数值")
-        score = float(self.score)
+        try:
+            score = float(self.score.strip()) if isinstance(self.score, str) else float(self.score)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("score 必须是有限数值") from exc
         if not isfinite(score):
             raise ValueError("score 必须是有限数值")
         self.score = score
@@ -39,9 +42,16 @@ class StrategySignal:
         if not isinstance(self.reason, str):
             raise ValueError("reason 必须是字符串")
         if self.target_weight is not None:
-            if isinstance(self.target_weight, bool) or not isinstance(self.target_weight, Real):
+            if isinstance(self.target_weight, bool) or not isinstance(self.target_weight, (Real, str)):
                 raise ValueError("target_weight 必须是 [0, 1] 内的有限数值")
-            target_weight = float(self.target_weight)
+            try:
+                target_weight = (
+                    float(self.target_weight.strip())
+                    if isinstance(self.target_weight, str)
+                    else float(self.target_weight)
+                )
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("target_weight 必须是 [0, 1] 内的有限数值") from exc
             if not isfinite(target_weight) or not 0 <= target_weight <= 1:
                 raise ValueError("target_weight 必须是 [0, 1] 内的有限数值")
             self.target_weight = target_weight
