@@ -698,3 +698,46 @@ def test_portfolio_restore_rejects_invalid_valuation_state(field, value):
         portfolio.restore_state(state)
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("quantity", 2**63),
+        ("pending_bonus_quantity", 2**63),
+        ("sellable_quantity", 101),
+        ("average_cost", float("inf")),
+        ("average_cost", -1.0),
+    ],
+)
+def test_delisting_settlement_rejects_invalid_position_state_atomically(field, value):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    setattr(portfolio.positions["sh600000"], field, value)
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError):
+        portfolio.apply_delisting_cash_settlement(
+            "sh600000", 5.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before
+
+
+def test_delisting_settlement_rejects_derived_pnl_overflow_atomically():
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=2, sellable_quantity=2,
+        average_cost=1.7e308, last_price=1.0, market_value=2.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="损益"):
+        portfolio.apply_delisting_cash_settlement(
+            "sh600000", 1.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before
