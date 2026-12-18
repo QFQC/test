@@ -403,8 +403,8 @@ def run_database_backup_job() -> dict:
     logger.info(
         "database_backup_finished",
         extra={
-            "backup": str(backup),
-            "exported_backup": str(exported_backup) if exported_backup else None,
+            "backup_filename": backup.name,
+            "exported_backup_filename": exported_backup.name if exported_backup else None,
             "sha256": exported_sha256,
             "expired_backups_removed": removed,
             "expired_exports_removed": exported_removed,
