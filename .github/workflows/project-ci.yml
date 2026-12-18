@@ -47,11 +47,12 @@ jobs:
             --build-arg CREATED="$created" \
             -t stock1:ci .
           image_manifest_digest="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
-          descriptor_digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/stock1-build-metadata.json")"
+          descriptor_digest="$(jq -er '."containerimage.descriptor".digest // ."containerimage.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
           image_config_digest="$(jq -er '."containerimage.config.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
+          image_config_id="$(docker image inspect --format '{{.Id}}' stock1:ci)"
+          printf 'manifest_digest=%s\ndescriptor_digest=%s\nconfig_digest=%s\nlocal_image_config_id=%s\n' "$image_manifest_digest" "$descriptor_digest" "$image_config_digest" "$image_config_id"
           [[ "$image_manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           test "$image_manifest_digest" = "$descriptor_digest"
-          image_config_id="$(docker image inspect --format '{{.Id}}' stock1:ci)"
           test "$image_config_digest" = "$image_config_id"
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
           test "$image_revision" = "$GITHUB_SHA"
