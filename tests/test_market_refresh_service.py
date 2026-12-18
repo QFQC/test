@@ -532,3 +532,40 @@ def test_find_circular_reference_handles_nested_list_and_tuple_cycles():
 
     assert service._find_circular_reference(values) is not None
 
+
+
+def test_finalize_rejects_non_json_stage_payloads(monkeypatch):
+    monkeypatch.setattr(service, "_register_default_sources_with_lease", lambda *args: None)
+    monkeypatch.setattr(service, "_record_stage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_execute_daily_stage",
+        lambda *args, **kwargs: (
+            {"groups": [], "planned_count": 1},
+            {"unexpected": object()},
+            [],
+        ),
+    )
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": {"groups": [], "planned_count": 1},
+        "finished_stages": [
+            "stock_basic",
+            "trade_calendar",
+            "valuation_snapshot",
+            "data_quality",
+            "market_integrity",
+        ],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 1},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 1, "passed": 1, "failed": 0},
+            "market_integrity": {"groups_checked": 0, "results": [], "errors": []},
+        },
+    }
+
+    with pytest.raises(ValueError, match="not JSON serializable"):
+        service._run_stages(
+            99, "worker-99", 1, state["options"], state=state
+        )
