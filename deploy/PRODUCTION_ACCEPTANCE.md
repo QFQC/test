@@ -121,7 +121,7 @@ docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
 ## Automated V1.0 acceptance trigger
 
-The isolated V1.0 acceptance workflow runs automatically when a pull request targets `development` and is opened, updated, or reopened. It can also be started manually with `workflow_dispatch` on `development`. A successful PR run validates the proposed commit in CI; it does not replace the separate 2 GB target-host soak or operator sign-off below.
+The isolated V1.0 acceptance workflow runs automatically when a pull request targets `development` and is opened, updated, or reopened, and again when a commit is pushed to `development` after merge. It can also be started manually with `workflow_dispatch` on `development`. The post-merge push run records evidence for the exact integrated commit; a successful CI run does not replace the separate 2 GB target-host soak or operator sign-off below.
 
 ## Target-host checks (must be completed by the deployment operator)
 
