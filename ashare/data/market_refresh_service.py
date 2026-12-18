@@ -35,6 +35,38 @@ SOURCE = "baostock"
 STALE_SECONDS = TASK_LEASE_STALE_SECONDS
 
 
+def _find_circular_reference(value, path="$", active=None):
+    """Return the path of a true container cycle, without flagging shared values."""
+    if active is None:
+        active = {}
+    if not isinstance(value, (dict, list, tuple)):
+        return None
+
+    marker = id(value)
+    if marker in active:
+        return f"{path} -> {active[marker]}"
+    active[marker] = path
+    try:
+        if isinstance(value, dict):
+            items = value.items()
+            for key, item in items:
+                found = _find_circular_reference(
+                    item, f"{path}[{key!r}]", active
+                )
+                if found:
+                    return found
+        else:
+            for index, item in enumerate(value):
+                found = _find_circular_reference(
+                    item, f"{path}[{index}]", active
+                )
+                if found:
+                    return found
+    finally:
+        active.pop(marker, None)
+    return None
+
+
 def _today():
     return now_shanghai_naive().date()
 
@@ -887,11 +919,28 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # Snapshot prior stage results before finish() inserts the finalize
     # result into stage_results; never embed the dict into itself.
     final_stage_results = dict(stage_results)
-    finish("finalize", {
+    finalize_result = {
         "status": final_status,
         "warnings": list(warnings),
         "stage_results": final_stage_results,
-    })
+    }
+    circular_path = _find_circular_reference(finalize_result)
+    if circular_path:
+        raise ValueError(
+            "finalize result contains a circular reference at " + circular_path
+        )
+    try:
+        json.dumps(
+            finalize_result,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            default=str,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"finalize result is not JSON serializable: {exc}"
+        ) from exc
+    finish("finalize", finalize_result)
     return {
         "status": final_status,
         "warnings": warnings,
