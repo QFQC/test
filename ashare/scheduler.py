@@ -477,6 +477,15 @@ def run_database_backup_job() -> dict:
                            "reason": check["reason"]},
                 )
                 continue
+            try:
+                verify_database(candidate)
+            except Exception as exc:
+                logger.warning(
+                    "backup_retention_preserved_sqlite_integrity_failure",
+                    extra={"backup_filename": candidate.name,
+                           "exception_type": type(exc).__name__},
+                )
+                continue
             candidate.unlink()
             manifest.unlink()
             pruned += 1
