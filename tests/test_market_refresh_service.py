@@ -569,3 +569,27 @@ def test_finalize_rejects_non_json_stage_payloads(monkeypatch):
         service._run_stages(
             99, "worker-99", 1, state["options"], state=state
         )
+
+
+def test_event_append_uses_latest_sequence_without_replaying_full_journal(monkeypatch):
+    from ashare.data import market_refresh_events
+
+    created = _create_parent()
+    session = SessionLocal()
+    try:
+        monkeypatch.setattr(
+            market_refresh_events,
+            "read_events",
+            lambda *_args: pytest.fail("append must not replay the full journal"),
+        )
+        with session.begin():
+            event = market_refresh_events.append_event(
+                session,
+                created["task_id"],
+                "parent_status",
+                {"status": "running"},
+            )
+        assert event["sequence"] == 2
+    finally:
+        session.close()
+        _cleanup(created["task_id"])
