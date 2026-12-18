@@ -28,7 +28,7 @@ class JsonLogFormatter(logging.Formatter):
         request_id = getattr(record, "request_id", request_id_context.get())
         if request_id and request_id != "-":
             payload["request_id"] = request_id
-        for field in ("method", "path", "status_code", "duration_ms", "job_id", "exception", "backup", "exported_backup", "sha256", "expired_backups_removed", "expired_exports_removed", "timezone", "jobs", "hint", "task_id", "status", "success_count", "failed_count"):
+        for field in ("method", "path", "status_code", "duration_ms", "job_id", "exception", "backup", "exported_backup", "sha256", "expired_backups_removed", "expired_exports_removed", "timezone", "jobs", "hint", "task_id", "status", "success_count", "failed_count", "alert_event"):
             value = getattr(record, field, None)
             if value is not None:
                 payload[field] = value

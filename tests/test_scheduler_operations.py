@@ -367,3 +367,111 @@ def test_exported_backup_and_manifest_permissions_are_owner_only_on_posix(
     manifest = exported.with_name(exported.name + ".sha256")
     assert stat.S_IMODE(exported.stat().st_mode) == 0o600
     assert stat.S_IMODE(manifest.stat().st_mode) == 0o600
+
+
+
+def test_send_alert_posts_json_to_https_webhook(monkeypatch):
+    import json
+
+    captured = {}
+
+    class FakeResponse:
+        status = 202
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            captured["url"] = request.full_url
+            captured["method"] = request.get_method()
+            captured["payload"] = json.loads(request.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+    monkeypatch.setenv(
+        "STOCK1_ALERT_WEBHOOK_URL",
+        "https://alerts.example.invalid/hook/secret-token",
+    )
+    monkeypatch.setenv("STOCK1_ALERT_TIMEOUT_SECONDS", "3")
+    monkeypatch.setattr(scheduler, "build_opener", lambda *handlers: FakeOpener())
+
+    assert scheduler._send_alert(
+        "scheduled_job_failed", "定时任务执行失败", {"job_id": "daily_database_backup"}
+    )
+    assert captured["url"].endswith("/secret-token")
+    assert captured["method"] == "POST"
+    assert captured["timeout"] == 3.0
+    assert captured["payload"]["event"] == "scheduled_job_failed"
+    assert captured["payload"]["details"] == {
+        "job_id": "daily_database_backup"
+    }
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://alerts.example.invalid/hook",
+        "https://user:password@alerts.example.invalid/hook",
+        "https://alerts.example.invalid/hook#fragment",
+        "not-a-url",
+    ],
+)
+def test_send_alert_rejects_unsafe_webhook_urls(monkeypatch, endpoint):
+    monkeypatch.setenv("STOCK1_ALERT_WEBHOOK_URL", endpoint)
+    assert not scheduler._send_alert("test", "test")
+
+
+def test_send_alert_is_disabled_without_webhook(monkeypatch):
+    monkeypatch.delenv("STOCK1_ALERT_WEBHOOK_URL", raising=False)
+    assert not scheduler._send_alert("test", "test")
+
+
+def test_send_alert_rejects_unbounded_timeout(monkeypatch):
+    monkeypatch.setenv(
+        "STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook"
+    )
+    monkeypatch.setenv("STOCK1_ALERT_TIMEOUT_SECONDS", "999")
+    assert not scheduler._send_alert("test", "test")
+
+
+
+def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: sent.append((event, details)) or True,
+    )
+
+    scheduler._job_listener(SimpleNamespace(
+        exception=RuntimeError("failed"), job_id="daily_database_backup"
+    ))
+
+    assert sent == [(
+        "scheduled_job_failed",
+        {"job_id": "daily_database_backup", "exception_type": "RuntimeError"},
+    )]
+
+
+def test_scheduler_job_listener_alerts_missed_runs(monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: sent.append((event, details)) or True,
+    )
+
+    scheduler._job_listener(SimpleNamespace(
+        exception=None, job_id="daily_market_refresh"
+    ))
+
+    assert sent == [(
+        "scheduled_job_missed",
+        {"job_id": "daily_market_refresh"},
+    )]
