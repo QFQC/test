@@ -74,3 +74,26 @@ def test_extreme_weights_are_safe_for_initial_sleeve_cash_allocation():
         1000.0, {"alpha": weights[0], "beta": weights[1]}
     )
     assert ledger.cash_snapshot() == pytest.approx({"alpha": 500.0, "beta": 500.0})
+
+
+@pytest.mark.parametrize("quantity", [True, -1, 2**63])
+def test_capped_lot_allocation_rejects_quantity_outside_int64(quantity):
+    from ashare.backtest.multi_strategy import allocate_capped_lots
+
+    with pytest.raises(ValueError, match="quantity 必须是 int64"):
+        allocate_capped_lots(quantity, {"alpha": 1}, {"alpha": 100})
+
+
+@pytest.mark.parametrize("capacity", [True, -1, 2**63])
+def test_capped_lot_allocation_rejects_capacity_outside_int64(capacity):
+    from ashare.backtest.multi_strategy import allocate_capped_lots
+
+    with pytest.raises(ValueError, match="capacity 必须是 int64"):
+        allocate_capped_lots(100, {"alpha": 1}, {"alpha": capacity})
+
+
+def test_capped_lot_allocation_rejects_lot_size_outside_int64():
+    from ashare.backtest.multi_strategy import allocate_capped_lots
+
+    with pytest.raises(ValueError, match="lot_size 必须是 int64"):
+        allocate_capped_lots(100, {"alpha": 1}, {"alpha": 100}, lot_size=2**63)

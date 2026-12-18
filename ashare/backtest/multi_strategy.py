@@ -1560,16 +1560,25 @@ def build_strategy_attribution(realized: Iterable[Mapping[str, Any]]) -> list[di
 def allocate_capped_lots(quantity: int, allocations: Mapping[str, float],
                          capacities: Mapping[str, int], lot_size: int = 100) -> dict[str, int]:
     """Allocate a requested buy quantity by weights without exceeding sleeve budgets."""
-    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0:
-        raise ValueError("quantity 必须是非负整数")
-    if isinstance(lot_size, bool) or not isinstance(lot_size, int) or lot_size <= 0:
-        raise ValueError("lot_size 必须是正整数")
+    if (
+        isinstance(quantity, bool) or not isinstance(quantity, int)
+        or quantity < 0 or quantity > 2**63 - 1
+    ):
+        raise ValueError("quantity 必须是 int64 范围内的非负整数")
+    if (
+        isinstance(lot_size, bool) or not isinstance(lot_size, int)
+        or lot_size <= 0 or lot_size > 2**63 - 1
+    ):
+        raise ValueError("lot_size 必须是 int64 范围内的正整数")
     weights = StrategySleeveLedger._normalize_allocations(allocations)
     caps = {}
     for name in weights:
         cap = capacities.get(name, 0)
-        if isinstance(cap, bool) or not isinstance(cap, int) or cap < 0:
-            raise ValueError(f"{name} 的 capacity 必须是非负整数")
+        if (
+            isinstance(cap, bool) or not isinstance(cap, int)
+            or cap < 0 or cap > 2**63 - 1
+        ):
+            raise ValueError(f"{name} 的 capacity 必须是 int64 范围内的非负整数")
         caps[name] = cap // lot_size
     requested_lots = quantity // lot_size
     result = {name: 0 for name in weights}
