@@ -119,6 +119,13 @@ jobs:
             python migrate.py --database data/ashare.db apply
           docker run --rm -v stock1-ci-data:/app/data stock1:ci \
             python database_admin.py verify --database data/ashare.db
+          backup_path="$(docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python database_admin.py backup --database data/ashare.db --backup-dir data/ci-backups)"
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python database_admin.py restore --backup "$backup_path" \
+            --database data/restore-smoke.db --confirm
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python database_admin.py verify --database data/restore-smoke.db
 
           docker run -d --name stock1-ci-smoke \
             -p 127.0.0.1:18000:8000 \
