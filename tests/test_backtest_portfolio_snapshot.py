@@ -439,3 +439,59 @@ def test_portfolio_corporate_actions_reject_share_quantity_overflow_atomically(a
             )
 
     assert portfolio.export_state() == before
+
+
+def test_share_exchange_rejects_cash_overflow_before_mutating_portfolio():
+    portfolio = Portfolio(1.7e308)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=1, sellable_quantity=1,
+        average_cost=1.0, last_price=1.0, market_value=1.0,
+        buy_date=date(2026, 1, 1),
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="有限数值范围"):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.5, 1e308, date(2026, 1, 2),
+        )
+
+    assert portfolio.export_state() == before
+
+
+def test_share_exchange_rejects_target_valuation_overflow_before_mutation():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=2, sellable_quantity=2,
+        average_cost=1.0, last_price=1.0, market_value=2.0,
+        buy_date=date(2026, 1, 1),
+    )
+    portfolio.positions["sh600001"] = Position(
+        code="sh600001", quantity=1, sellable_quantity=1,
+        average_cost=1.0, last_price=1e308, market_value=1e308,
+        buy_date=date(2026, 1, 1),
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="有限数值范围"):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 0.0, date(2026, 1, 2),
+        )
+
+    assert portfolio.export_state() == before
+
+
+def test_share_exchange_rejects_cost_overflow_before_mutating_portfolio():
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=2, sellable_quantity=2,
+        average_cost=1e308, last_price=1.0, market_value=2.0,
+        buy_date=date(2026, 1, 1),
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="有限数值范围"):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 0.5, 0.0, date(2026, 1, 2),
+        )
+
+    assert portfolio.export_state() == before

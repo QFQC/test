@@ -762,7 +762,12 @@ class Portfolio:
         )
         transferred_cost = max(0.0, total_cost - fractional_cost)
 
-        # Validate the target-side state before mutating cash or either position.
+        # Calculate and validate the complete post-action state before mutation.
+        if not all(isfinite(value) for value in (
+            total_cost, fractional_cash, fractional_cost, transferred_cost,
+        )):
+            raise ValueError("换股成本/零碎股现金超出有限数值范围")
+
         existing_target = self.positions.get(target_code)
         target_economic_quantity = (
             existing_target.quantity + existing_target.pending_bonus_quantity
@@ -773,41 +778,82 @@ class Portfolio:
             raise ValueError("换股后目标证券经济持仓数量超过 int64 上限")
         target_had_position = target_economic_quantity > 0
         source_sellable = int(source.sellable_quantity)
-        converted_sellable = min(target_qty, int(source_sellable * exchange_ratio))
+        exact_converted_sellable = source_sellable * exchange_ratio
+        if not isfinite(exact_converted_sellable):
+            raise ValueError("换股后可卖持仓数量超出有限数值范围")
+        converted_sellable = min(target_qty, int(exact_converted_sellable))
+        target_sellable = (
+            (existing_target.sellable_quantity if existing_target is not None else 0)
+            + converted_sellable
+        )
+        if target_sellable > target_total_quantity:
+            raise ValueError("换股后目标证券可卖数量超过经济持仓数量")
+
+        target_last_price = (
+            existing_target.last_price if existing_target is not None else 0.0
+        )
+        target_last_price_date = (
+            existing_target.last_price_date if existing_target is not None else None
+        )
+        target_stale_sessions = (
+            existing_target.stale_sessions if existing_target is not None else 0
+        )
+        target_valuation_status = (
+            existing_target.valuation_status if existing_target is not None else "fresh"
+        )
+        if not target_had_position and source.last_price > 0:
+            target_last_price = source.last_price / exchange_ratio
+            target_last_price_date = source.last_price_date
+            target_stale_sessions = source.stale_sessions
+            target_valuation_status = "corporate_action_estimate"
+        target_market_value = target_total_quantity * target_last_price
+        combined_cost = (
+            existing_target.average_cost * target_economic_quantity
+            if existing_target is not None else 0.0
+        ) + transferred_cost
+        target_average_cost = (
+            combined_cost / target_total_quantity if target_total_quantity else 0.0
+        )
+        new_cash = self.cash + fractional_cash
+        fractional_pnl = fractional_cash - fractional_cost
+        fractional_return = (
+            fractional_cash / fractional_cost - 1.0
+            if fractional_cost else None
+        )
+        if not all(isfinite(value) for value in (
+            target_last_price, target_market_value, combined_cost,
+            target_average_cost, new_cash, fractional_pnl,
+        )) or (
+            fractional_return is not None and not isfinite(fractional_return)
+        ):
+            raise ValueError("换股后现金/成本/估值/零碎股损益超出有限数值范围")
 
         if fractional > 1e-10:
-            self.cash += fractional_cash
             self.realized_trades.append({
                 "code": source_code, "target_code": target_code,
                 "buy_date": source.buy_date.isoformat() if source.buy_date else None,
                 "sell_date": trade_date.isoformat(), "quantity": fractional,
                 "cost_basis": fractional_cost, "net_proceeds": fractional_cash,
-                "pnl": fractional_cash - fractional_cost,
-                "return": (fractional_cash / fractional_cost - 1) if fractional_cost else None,
+                "pnl": fractional_pnl, "return": fractional_return,
                 "exit_type": "share_exchange_fractional_cash",
             })
 
+        self.cash = new_cash
         self.positions.pop(source_code, None)
         if target_qty > 0:
             target = existing_target or Position(code=target_code)
-            combined_cost = target.average_cost * target_economic_quantity + transferred_cost
-            target.average_cost = (
-                combined_cost / target_total_quantity if target_total_quantity else 0.0
-            )
+            target.average_cost = target_average_cost
             target.quantity += target_qty
-            target.sellable_quantity += converted_sellable
+            target.sellable_quantity = target_sellable
+            target.last_price = target_last_price
+            target.last_price_date = target_last_price_date
+            target.stale_sessions = target_stale_sessions
+            target.valuation_status = target_valuation_status
             if target.buy_date is None or (
                 source.buy_date is not None and source.buy_date < target.buy_date
             ):
                 target.buy_date = source.buy_date
-            if not target_had_position and source.last_price > 0:
-                target.last_price = source.last_price / exchange_ratio
-                target.last_price_date = source.last_price_date
-                target.stale_sessions = source.stale_sessions
-                target.valuation_status = "corporate_action_estimate"
-            target.market_value = (
-                target.quantity + target.pending_bonus_quantity
-            ) * target.last_price
+            target.market_value = target_market_value
             self.positions[target_code] = target
 
         target_position = self.positions.get(target_code)
