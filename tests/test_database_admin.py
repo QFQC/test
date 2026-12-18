@@ -725,3 +725,18 @@ def test_backup_uses_private_artifact_staging_directory(monkeypatch, tmp_path):
     assert verify_backup_manifest(backup)["verified"] is True
     assert verify_database(backup)["integrity"] == "ok"
     assert not observed["parent"].exists()
+
+
+def test_backup_writes_manifest_with_one_real_trailing_newline(tmp_path):
+    source = tmp_path / "source.db"
+    destination_dir = tmp_path / "backups"
+    make_database(source, 73)
+
+    backup = backup_database(source, destination_dir)
+    manifest = Path(str(backup) + ".sha256")
+    raw = manifest.read_bytes()
+
+    assert raw.endswith(b"\\n")
+    assert raw.count(b"\\n") == 1
+    assert b"\\\\n" not in raw
+    assert verify_backup_manifest(backup)["verified"] is True
