@@ -402,3 +402,43 @@ def test_migration_runner_recovers_if_process_stops_before_registry_record(
         ).fetchall() == [("test_crash_recovery",)]
     finally:
         connection.close()
+
+
+def test_standalone_migration_helpers_reject_database_symlinks(tmp_path):
+    import upgrade_db
+    import upgrade_daily_bar_market_fields
+    import upgrade_daily_valuation_fields
+    import upgrade_market_coverage_indexes
+
+    target = tmp_path / "real.db"
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute(
+            "CREATE TABLE daily_bars (id INTEGER PRIMARY KEY)"
+        )
+        connection.execute(
+            "CREATE TABLE data_quality (id INTEGER PRIMARY KEY)"
+        )
+        connection.execute(
+            "CREATE TABLE trade_calendar (id INTEGER PRIMARY KEY)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    linked = tmp_path / "linked.db"
+    linked.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_db.get_migration_engine(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_db.backup_database(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_daily_bar_market_fields.upgrade(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_daily_valuation_fields.upgrade(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_market_coverage_indexes.upgrade(linked)
+
+    assert target.is_file()
+    assert not (tmp_path / "backups").exists()
