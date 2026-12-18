@@ -274,10 +274,14 @@ def verify_backup_snapshot(backup_path: str | Path) -> dict:
             )
             sqlite_verification = verify_database(staged_backup)
     except Exception as exc:
+        # A SQLite DatabaseError indicates that the staged artifact could not
+        # be read as a valid database. Other failures (for example ENOSPC,
+        # permission errors or unavailable temp storage) mean verification was
+        # not completed; they are not evidence that the backup is corrupt.
         return {
             "manifest_valid": True,
             "reason": "snapshot_verification_failed",
-            "sqlite_integrity": "failed",
+            "sqlite_integrity": "failed" if isinstance(exc, sqlite3.DatabaseError) else None,
             "sqlite_exception_type": type(exc).__name__,
         }
 
