@@ -193,14 +193,14 @@ def test_backup_manifest_is_removed_when_manifest_publication_fails(
     make_database(source, 7)
     backup_dir = tmp_path / "backups"
 
-    original_replace = Path.replace
+    original_link = database_admin.os.link
 
-    def fail_manifest_replace(path, target):
-        if str(path).endswith(".sha256"):
+    def fail_manifest_link(source_path, destination_path, *args, **kwargs):
+        if str(destination_path).endswith(".sha256"):
             raise OSError("simulated manifest publication failure")
-        return original_replace(path, target)
+        return original_link(source_path, destination_path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "replace", fail_manifest_replace)
+    monkeypatch.setattr(database_admin.os, "link", fail_manifest_link)
     with pytest.raises(OSError, match="manifest publication failure"):
         backup_database(source, backup_dir)
 

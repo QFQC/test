@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -108,41 +109,23 @@ def backup_database(
     destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
     manifest = destination.with_name(destination.name + ".sha256")
 
-    # Reserve both final names exclusively before staging. This prevents a
-    # timestamp collision or concurrent backup from replacing an existing
-    # recovery point, and ensures failure cleanup only ever removes names
-    # created by this invocation.
-    destination_fd = os.open(
-        str(destination), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
-    )
-    os.close(destination_fd)
-    try:
-        manifest_fd = os.open(
-            str(manifest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
-        )
-        os.close(manifest_fd)
-    except Exception:
-        destination.unlink(missing_ok=True)
-        raise
-
     import tempfile
 
-    # SQLite opens its destination by path. Keep both database and manifest
-    # staging names inside a private directory rather than predictable sibling
-    # .tmp paths that could be replaced with symlinks before open.
+    # Stage on the destination filesystem, then publish with hard links.
+    # os.link is atomic and fails if the final name already exists, so a
+    # process crash cannot leave empty reservation files that block recovery.
     with tempfile.TemporaryDirectory(
         prefix=".stock1-backup-stage-", dir=str(destination_dir)
     ) as staging_directory:
         temporary = Path(staging_directory) / destination.name
         manifest_temporary = Path(staging_directory) / (destination.name + ".sha256")
         published_database = False
+        published_manifest = False
         try:
             _online_copy(source, temporary)
             _restrict_file_permissions(temporary)
             verify_database(temporary)
 
-            # Publish the database first and the manifest last, so a visible
-            # manifest always describes a fully published backup.
             with temporary.open("rb+") as stream:
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -154,14 +137,34 @@ def backup_database(
                 stream.flush()
                 os.fsync(stream.fileno())
             _restrict_file_permissions(manifest_temporary)
-            temporary.replace(destination)
+
+            # Hard-link publication is same-filesystem (staging is created
+            # inside destination_dir), atomic, and never replaces an existing
+            # recovery point. Publish the manifest only after the DB link.
+            os.link(temporary, destination)
             published_database = True
-            manifest_temporary.replace(manifest)
+            os.link(manifest_temporary, manifest)
+            published_manifest = True
             _fsync_directory(destination_dir)
         except Exception:
-            if published_database:
-                destination.unlink(missing_ok=True)
-            manifest.unlink(missing_ok=True)
+            # Remove only directory entries that still identify the inode
+            # created by this invocation; never unlink an attacker replacement.
+            for published, final_path, staged_path in (
+                (published_manifest, manifest, manifest_temporary),
+                (published_database, destination, temporary),
+            ):
+                if published:
+                    try:
+                        final_stat = os.stat(final_path, follow_symlinks=False)
+                        staged_stat = os.stat(staged_path, follow_symlinks=False)
+                        if (
+                            stat.S_ISREG(final_stat.st_mode)
+                            and final_stat.st_dev == staged_stat.st_dev
+                            and final_stat.st_ino == staged_stat.st_ino
+                        ):
+                            final_path.unlink()
+                    except FileNotFoundError:
+                        pass
             raise
     return destination
 
