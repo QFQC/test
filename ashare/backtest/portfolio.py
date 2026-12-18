@@ -195,8 +195,27 @@ class Portfolio:
             pos.market_value = new_market_value
 
     def roll_trade_day(self):
-        for pos in self.positions.values():
-            pos.sellable_quantity = pos.quantity
+        # Validate every holding first so a corrupt later record cannot leave
+        # earlier positions rolled into the next T+1 session.
+        quantities = {}
+        for code, pos in self.positions.items():
+            quantity = _require_action_quantity(
+                pos.quantity, f"{code} 持仓数量"
+            )
+            pending = _require_action_quantity(
+                pos.pending_bonus_quantity, f"{code} 待到账股份数量"
+            )
+            if quantity + pending > 2**63 - 1:
+                raise ValueError(f"{code} 经济持仓数量超过 int64 上限")
+            sellable = _require_action_quantity(
+                pos.sellable_quantity, f"{code} 可卖持仓数量"
+            )
+            if sellable > quantity:
+                raise ValueError(f"{code} 可卖持仓数量超过实际持仓数量")
+            quantities[code] = quantity
+
+        for code, quantity in quantities.items():
+            self.positions[code].sellable_quantity = quantity
 
     def mark_to_market(self, prices: dict[str, float], trade_date=None, statuses=None):
         if not isinstance(prices, dict):

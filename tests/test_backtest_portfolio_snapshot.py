@@ -630,3 +630,50 @@ def test_portfolio_constructor_accepts_positive_finite_initial_cash():
     portfolio = Portfolio(12_345.67)
     assert portfolio.initial_cash == pytest.approx(12_345.67)
     assert portfolio.cash == pytest.approx(12_345.67)
+
+
+@pytest.mark.parametrize(
+    "quantity,sellable_quantity,pending_bonus_quantity",
+    [
+        (2**63, 0, 0),
+        (2**63 - 1, 0, 1),
+        (100, 101, 0),
+    ],
+)
+def test_roll_trade_day_rejects_invalid_position_bounds_atomically(
+    quantity, sellable_quantity, pending_bonus_quantity,
+):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=0,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.positions["sz000001"] = Position(
+        code="sz000001", quantity=quantity,
+        sellable_quantity=sellable_quantity,
+        pending_bonus_quantity=pending_bonus_quantity,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError):
+        portfolio.roll_trade_day()
+
+    assert portfolio.export_state() == before
+
+
+def test_roll_trade_day_releases_all_valid_positions_together():
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=0,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.positions["sz000001"] = Position(
+        code="sz000001", quantity=200, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=2_000.0,
+    )
+
+    portfolio.roll_trade_day()
+
+    assert portfolio.positions["sh600000"].sellable_quantity == 100
+    assert portfolio.positions["sz000001"].sellable_quantity == 200
