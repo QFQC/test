@@ -429,9 +429,9 @@ def run_database_backup_job() -> dict:
                     "Backup export checksum does not match the verified local backup."
                 )
             with temporary_manifest.open(
-                "w", encoding="ascii", newline="\\n"
+                "w", encoding="ascii", newline="\n"
             ) as stream:
-                stream.write(f"{exported_sha256}  {exported_backup.name}\\n")
+                stream.write(f"{exported_sha256}  {exported_backup.name}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             _restrict_file_permissions(temporary_manifest)
@@ -441,7 +441,7 @@ def run_database_backup_job() -> dict:
             os.link(temporary_export, exported_backup)
             os.link(temporary_manifest, manifest)
             _fsync_directory(export_dir)
-            exported_sha256 = exported_sha256
+
 
     cutoff = time.time() - retention_days * 86400
     removed = 0
