@@ -344,6 +344,24 @@ def _quality_scopes(plan):
     ]
 
 
+def _safe_child_task_summary(result):
+    """Keep durable parent events to bounded, non-sensitive child metadata."""
+    if not isinstance(result, dict):
+        return {"status": "unknown"}
+    summary = {
+        key: result[key]
+        for key in (
+            "task_id", "status", "total_count", "success_count",
+            "failed_count", "reused",
+        )
+        if key in result
+    }
+    errors = result.get("error_messages")
+    if isinstance(errors, (list, tuple)):
+        summary["error_count"] = len(errors)
+    return summary
+
+
 def _execute_daily_stage(
     task_id, worker_id, lease_version, options, state,
     plan_daily_bar_update, collect_daily_bars,
@@ -406,12 +424,14 @@ def _execute_daily_stage(
                     end_date=group["end_date"],
                     task_created_callback=on_child_created,
                 )
-                child_results.append(result)
+                child_summary = _safe_child_task_summary(result)
+                child_results.append(child_summary)
                 if result.get("status") != "completed":
                     child_errors.append({
                         "group": group_index,
                         "task_id": result.get("task_id"),
                         "status": result.get("status"),
+                        "error_count": child_summary.get("error_count", 0),
                     })
             except TaskLeaseLostError:
                 # Losing the parent lease is a hard stop, never a recoverable
@@ -479,13 +499,14 @@ def _execute_daily_stage(
 
         # Existing resume API preserves the child ID and completed item rows.
         result = resume_collect_task(child_id)
-        child_results.append(result)
+        child_summary = _safe_child_task_summary(result)
+        child_results.append(child_summary)
         if result.get("status") != "completed":
             child_errors.append({
                 "group": group_index,
                 "task_id": child_id,
                 "status": result.get("status"),
-                "errors": result.get("error_messages", []),
+                "error_count": child_summary.get("error_count", 0),
             })
 
     daily_result = {
