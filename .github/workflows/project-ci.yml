@@ -61,6 +61,11 @@ jobs:
 
   windows-regression:
     if: github.ref == 'refs/heads/development'
+    name: windows-regression-shard-${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     timeout-minutes: 60
     runs-on: windows-latest
     steps:
@@ -81,9 +86,36 @@ jobs:
       - name: Compile application source without importing runtime modules
         run: python -m compileall -q ashare
 
-      - name: Run V1.0.0 in-scope regression suite
+      - name: Run V1.0.0 in-scope regression suite shard
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
         run: |
-          pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py --timeout=180 --timeout-method=thread
+          $excluded = @(
+            "test_backtest_bonus_entitlements.py",
+            "test_backtest_broker_contracts.py",
+            "test_backtest_dividend_receivables.py",
+            "test_backtest_engine_account_atomicity.py",
+            "test_backtest_market_events_validation.py",
+            "test_multi_strategy_ledger_validation.py",
+            "test_scheduler_operations.py"
+          )
+          $files = @(
+            Get-ChildItem -Path tests -Recurse -Filter "test_*.py" |
+              Where-Object { $_.Name -notin $excluded } |
+              Sort-Object FullName |
+              ForEach-Object { $_.FullName }
+          )
+          $selected = @()
+          for ($index = 0; $index -lt $files.Count; $index++) {
+            if (($index % 4) -eq [int]$env:TEST_SHARD) {
+              $selected += $files[$index]
+            }
+          }
+          if ($selected.Count -eq 0) {
+            throw "No test files selected for Windows shard $env:TEST_SHARD"
+          }
+          Write-Host "Windows V1 test shard $env:TEST_SHARD: $($selected.Count) files"
+          pytest -q $selected --timeout=180 --timeout-method=thread
 
   deployment-build:
     if: github.ref == 'refs/heads/development'
