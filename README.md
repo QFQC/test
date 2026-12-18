@@ -258,7 +258,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_dispatch`，并在面向 `development` 的 Pull Request 上自动执行 V1.0.0 验收。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_dispatch`，并在面向 `development` 的 Pull Request 打开、更新或重新打开时，以及合并提交 Push 到 `development` 后自动执行 V1.0.0 验收。当前工作流未配置文档路径过滤，因此文档 PR/合并也会触发该工作流。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
@@ -275,4 +275,4 @@ GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_disp
 系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
 
 
-最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。
+最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。工作流会在 development PR 阶段及合并后的 Push 阶段触发；文档变更目前也会触发。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。
