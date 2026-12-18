@@ -115,7 +115,6 @@ repository and are verified on the target host:
 
 ```bash
 STOCK1_API_KEY=ci-only-placeholder-key-with-at-least-32-bytes \
-STOCK1_BACKUP_HOST_DIR=./ci-backups \
 STOCK1_PROXY_NETWORK=ci-npm-network \
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 ```
