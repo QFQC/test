@@ -186,3 +186,9 @@ application-level recovery exercise and measured recovery time objective.
   sidecars before creating a pre-restore recovery point. These guards are
   covered by focused tests; they remain unaccepted until the full candidate
   regression executes successfully.
+
+
+- SQLite restore preflight now also rejects non-regular sidecar objects such as
+  FIFOs for WAL, SHM and rollback-journal names; only absent or empty regular
+  sidecars are accepted. POSIX FIFO regression coverage is present but awaits
+  the frozen-candidate full regression run.
