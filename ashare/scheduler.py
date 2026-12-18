@@ -380,17 +380,20 @@ def run_database_backup_job() -> dict:
     )
 
     database = _database_path()
-    backup_dir = Path(
+    backup_dir_input = Path(
         os.getenv("STOCK1_BACKUP_DIR", str(database.parent / "backups"))
-    ).expanduser().resolve()
+    ).expanduser()
+    if backup_dir_input.is_symlink():
+        raise RuntimeError("本地备份目录不能是符号链接")
+    backup_dir = backup_dir_input.resolve()
     retention_days = _bounded_int(
         "STOCK1_BACKUP_RETENTION_DAYS", 30, 1, 3650
     )
     export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
-    export_dir = (
-        Path(export_dir_value).expanduser().resolve()
-        if export_dir_value else None
-    )
+    export_dir_input = Path(export_dir_value).expanduser() if export_dir_value else None
+    if export_dir_input is not None and export_dir_input.is_symlink():
+        raise RuntimeError("外部备份导出目录不能是符号链接")
+    export_dir = export_dir_input.resolve() if export_dir_input is not None else None
     if export_dir is not None and export_dir == backup_dir:
         raise ValueError(
             "backup export destination must differ from local backup directory"
