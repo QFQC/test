@@ -580,6 +580,7 @@ def test_latest_backup_status_ignores_symlinked_backup_files(tmp_path):
         (1, True, "fresh"),
         (37, True, "stale"),
         (1, False, "manifest_missing"),
+        (37, False, "manifest_missing"),
     ],
 )
 def test_latest_backup_status_classifies_freshness(
