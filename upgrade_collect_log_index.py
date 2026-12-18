@@ -5,6 +5,7 @@ configured SQLite path unless an explicit --database path is supplied.
 """
 
 import argparse
+import sqlite3
 from pathlib import Path
 
 import yaml
