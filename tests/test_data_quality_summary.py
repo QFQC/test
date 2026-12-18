@@ -250,3 +250,41 @@ def test_quality_summary_counts_non_list_json_and_normalizes_issue_values():
         {"issue": "valid", "records": 1},
         {"issue": "duplicate", "records": 1},
     ]
+
+
+
+def test_quality_summary_normalizes_filter_whitespace():
+    session = SessionLocal()
+    try:
+        session.add(_record(
+            "sh699993", date(2026, 12, 1), "failed", '["bad"]',
+            source="baostock", adjust_type="qfq",
+        ))
+        session.commit()
+        result = summarize_data_quality(
+            session,
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 1),
+            source=" baostock ",
+            adjust_type=" qfq ",
+        )
+    finally:
+        session.close()
+
+    assert result["filters"] == {"source": "baostock", "adjust_type": "qfq"}
+    assert result["total_records"] == 1
+
+
+@pytest.mark.parametrize("source", [7, object()])
+def test_quality_summary_rejects_non_string_source_filter(source):
+    session = SessionLocal()
+    try:
+        with pytest.raises(ValueError, match="source"):
+            summarize_data_quality(
+                session,
+                start_date=date(2026, 12, 1),
+                end_date=date(2026, 12, 1),
+                source=source,
+            )
+    finally:
+        session.close()

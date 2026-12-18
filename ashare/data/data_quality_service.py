@@ -433,6 +433,19 @@ def summarize_data_quality(
     ):
         raise ValueError("issue_limit must be between 1 and 10000")
 
+    if source is not None:
+        if not isinstance(source, str):
+            raise ValueError("source must be a string")
+        source = source.strip() or None
+        if source is not None and len(source) > 30:
+            raise ValueError("source must contain at most 30 characters")
+    if adjust_type is not None:
+        if not isinstance(adjust_type, str):
+            raise ValueError("adjust_type must be a string")
+        adjust_type = adjust_type.strip() or None
+        if adjust_type is not None and adjust_type not in ("qfq", "hfq", "none"):
+            raise ValueError("adjust_type must be qfq, hfq or none")
+
     query = session.query(DataQuality).filter(
         DataQuality.trade_date >= start_date,
         DataQuality.trade_date <= end_date,
