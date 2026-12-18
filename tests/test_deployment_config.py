@@ -49,13 +49,15 @@ def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwardin
     assert "stock1" in deployment_guide
 
 
-def test_ci_runs_on_push_and_executes_python_checks_inside_docker():
+def test_full_docker_ci_runs_for_ready_prs_or_manual_validation():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
-    assert "\npush:" in workflow
+    assert "\npull_request:" in workflow
+    assert "      - ready_for_review" in workflow
+    assert "\npush:" not in workflow
     assert "docker run --rm" in workflow
     assert "windows-regression:" not in workflow
     assert "python -m pip install" in workflow
