@@ -1265,3 +1265,32 @@ def test_scheduler_lock_refuses_symlink_without_touching_target(monkeypatch, tmp
 
     assert lock_path.is_symlink()
     assert target.read_bytes() == b"external state"
+
+
+
+def test_scheduler_lock_rejects_symlink_swapped_during_open(monkeypatch, tmp_path):
+    lock_path = tmp_path / "scheduler.lock"
+    external = tmp_path / "external.lock"
+    external.write_bytes(b"external lock target")
+    original_open = os.open
+    # Simulate a platform without O_NOFOLLOW so the descriptor/path identity
+    # check, rather than the POSIX open flag, must reject the raced symlink.
+    monkeypatch.delattr(scheduler.os, "O_NOFOLLOW", raising=False)
+
+    def raced_open(path, flags, mode=0o777):
+        if Path(path) == lock_path:
+            lock_path.symlink_to(external)
+        return original_open(path, flags, mode)
+
+    monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
+    monkeypatch.setattr(scheduler.os, "open", raced_open)
+
+    try:
+        with pytest.raises(RuntimeError, match="changed during open"):
+            scheduler._acquire_scheduler_lock()
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink race simulation unavailable: {exc}")
+
+    assert lock_path.is_symlink()
+    assert external.read_bytes() == b"external lock target"
+    assert external.stat().st_mode & 0o777 == 0o644
