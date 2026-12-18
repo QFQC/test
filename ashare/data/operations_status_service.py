@@ -21,6 +21,15 @@ def summarize_refresh_operations(session, *, recent_limit=10):
         .limit(recent_limit)
         .all()
     )
+    active_without_heartbeat_count = (
+        session.query(func.count(CollectTask.id))
+        .filter(
+            CollectTask.task_type == "market_refresh",
+            CollectTask.status.in_(("running", "resuming")),
+            CollectTask.heartbeat_at.is_(None),
+        )
+        .scalar()
+    )
     last_successful_at = (
         session.query(func.max(CollectTask.finished_at))
         .filter(
@@ -36,6 +45,7 @@ def summarize_refresh_operations(session, *, recent_limit=10):
         "task_type": "market_refresh",
         "status_counts": counts,
         "total_tasks": sum(counts.values()),
+        "active_without_heartbeat_count": int(active_without_heartbeat_count or 0),
         "recent_limit": recent_limit,
         "recent": [
             {

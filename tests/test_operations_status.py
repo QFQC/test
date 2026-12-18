@@ -29,12 +29,16 @@ def test_refresh_operations_summary_is_bounded_and_excludes_other_tasks(session)
         CollectTask(task_type="market_refresh", source="baostock", status="running",
                     total_count=20, success_count=5, failed_count=0,
                     heartbeat_at=datetime(2026, 12, 18, 8, 5), lease_version=3),
+        CollectTask(task_type="market_refresh", source="baostock", status="resuming",
+                    total_count=20, success_count=5, failed_count=0,
+                    heartbeat_at=None, lease_version=4),
         CollectTask(task_type="daily", source="baostock", status="failed"),
     ])
     session.commit()
     result = summarize_refresh_operations(session, recent_limit=1)
     assert result["status_counts"] == {"completed": 1, "running": 1}
-    assert result["total_tasks"] == 2
+    assert result["total_tasks"] == 3
+    assert result["active_without_heartbeat_count"] == 1
     assert result["last_successful_at"] == "2026-12-18T08:00:00"
     assert len(result["recent"]) == 1
     assert result["recent"][0]["status"] == "running"
