@@ -8,7 +8,7 @@ import json
 import re
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ashare.database import CollectLog
 
@@ -93,8 +93,39 @@ def append_event(
     if payload is not None and not isinstance(payload, dict):
         raise ValueError("event payload 必须是字典")
 
-    events = read_events(session, task_id)
-    sequence = len(events) + 1
+    # The complete journal is validated when a worker claims/loads the
+    # parent state. Appends happen under that parent's lease, so one writer
+    # owns the stream. Avoid replaying every historical event for each child
+    # callback (which made a long refresh approach quadratic read work).
+    latest = session.scalars(
+        select(CollectLog)
+        .where(
+            CollectLog.task_id == task_id,
+            CollectLog.source == EVENT_SOURCE,
+        )
+        .order_by(CollectLog.id.desc())
+        .limit(1)
+    ).first()
+    if latest is None:
+        sequence = 1
+    else:
+        latest_event = _decode(latest.message)
+        if latest_event is None:
+            raise MarketRefreshEventError(
+                f"父任务最新事件格式无效：log_id={latest.id}"
+            )
+        event_count = session.scalar(
+            select(func.count(CollectLog.id)).where(
+                CollectLog.task_id == task_id,
+                CollectLog.source == EVENT_SOURCE,
+            )
+        )
+        if latest_event["sequence"] != event_count:
+            raise MarketRefreshEventError(
+                "父任务事件序号不连续："
+                f"事件数 {event_count}，最新序号 {latest_event['sequence']}"
+            )
+        sequence = latest_event["sequence"] + 1
     event = {
         "event_schema_version": EVENT_SCHEMA_VERSION,
         "sequence": sequence,
