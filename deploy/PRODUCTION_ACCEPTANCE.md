@@ -34,8 +34,8 @@ Manual market refresh and operator-triggered backup/restore remain available.
 
 The V1.0.0 blocking regression suite excludes only the explicitly deferred
 advanced backtest/accounting tests and scheduler-operations tests listed in the
-CI workflow. Those tests still run in a separate non-blocking evidence job so
-their failures remain visible and are not silently discarded. The deterministic
+CI workflow. Excluded suites are outside the V1.0 release gate; any defect found
+in shared V1 code or the deterministic baseline scenario remains release-blocking. The deterministic
 baseline backtest smoke and all shared data, API, migration, recovery, and
 deployment tests remain release-blocking. V2 exclusions do not waive a defect
 that affects V1 shared code or the baseline scenario.
