@@ -254,7 +254,38 @@ def test_system_status_reports_export_capacity_warning(monkeypatch, tmp_path):
     assert result["backup"]["minimum_free_disk_bytes"] == 100
     assert result["backup"]["required_free_disk_bytes"] >= 100 + 16777216
     assert result["backup"]["export_capacity_status"] == "insufficient"
+    assert result["backup"]["local_backup_free_disk_bytes"] == 1
+    assert result["backup"]["local_backup_required_free_bytes"] >= 100 + 16777216
+    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
     assert str(export_dir) not in str(result)
+    assert str(database) not in str(result)
+
+
+def test_system_status_reports_local_backup_capacity_without_export(
+    monkeypatch, tmp_path
+):
+    database = tmp_path / "local-capacity.db"
+    engine = create_database_engine(database)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
+
+    monkeypatch.setattr(web, "engine", engine)
+    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
+    monkeypatch.setenv("STOCK1_BACKUP_MIN_FREE_BYTES", "100")
+    monkeypatch.setattr(
+        web.shutil, "disk_usage",
+        lambda path: type("Usage", (), {"free": 1})(),
+    )
+    try:
+        result = web.system_status()
+    finally:
+        engine.dispose()
+
+    assert result["backup"]["export_capacity_status"] == "unconfigured"
+    assert result["backup"]["local_backup_free_disk_bytes"] == 1
+    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
+    assert str(database) not in str(result)
 
 
 def test_system_status_reports_storage_without_exposing_database_path(
