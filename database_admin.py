@@ -92,7 +92,10 @@ def backup_database(
     backup_dir: str | Path | None = None,
 ) -> Path:
     """Create a timestamped, integrity-checked SQLite backup."""
-    source = Path(source_path).expanduser().resolve()
+    source_input = Path(source_path).expanduser()
+    if source_input.is_symlink():
+        raise RuntimeError("数据库备份源不能是符号链接")
+    source = source_input.resolve()
     if not source.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{source}")
     destination_dir = (
