@@ -95,3 +95,11 @@ uncertain database. Preserve all copies and escalate for database recovery.
 - Do not delete the pre-upgrade backup until the new release has been accepted
   and the retention policy has preserved the required recovery points.
 - Do not treat a different filesystem device number as proof of off-site backup.
+
+- Restore must stage the source backup from a pinned regular-file descriptor
+  into a private temporary directory, compare the staged SHA-256 with the
+  verified manifest, run SQLite integrity checks on that staged snapshot, and
+  copy only from that same staged file. Reopening the original backup path
+  after verification is not acceptable because it reintroduces a
+  check/use race. The regression test for source-path replacement is included
+  in the candidate suite and must pass on the frozen candidate.
