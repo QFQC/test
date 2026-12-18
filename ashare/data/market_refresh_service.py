@@ -555,6 +555,10 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     stage_results = dict(state.get("stage_results", {}))
     warnings = []
 
+    # Do not let an executor whose parent lease was already fenced mutate even
+    # the idempotent source registry before its first stage event is recorded.
+    _assert_parent_lease(task_id, worker_id, lease_version)
+
     # Ensure the default source registry exists before any collection stage.
     # This is idempotent and does not overwrite an operator's existing
     # enabled/disabled state or cooldown configuration.
