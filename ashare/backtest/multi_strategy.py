@@ -1245,10 +1245,32 @@ class StrategySleeveLedger:
             self._positions[target_key] = target_book
 
     def roll_trade_day(self) -> None:
-        """Make all prior-session sleeve shares sellable under A-share T+1."""
-        for sleeves in self._positions.values():
-            for position in sleeves.values():
-                position.sellable_quantity = position.quantity
+        """Release prior-session sleeve shares after validating the complete ledger."""
+        quantities = {}
+        for code, sleeves in self._positions.items():
+            if not isinstance(code, str) or not code.strip() or not isinstance(sleeves, dict):
+                raise BacktestError("策略 T+1 持仓代码或账本结构无效")
+            aggregate = 0
+            for name, position in sleeves.items():
+                if not isinstance(name, str) or not name.strip():
+                    raise BacktestError("策略 T+1 持仓策略名称无效")
+                quantity = position.quantity
+                sellable = position.sellable_quantity
+                if (
+                    isinstance(quantity, bool) or not isinstance(quantity, int)
+                    or quantity <= 0 or quantity > 2**63 - 1
+                    or isinstance(sellable, bool) or not isinstance(sellable, int)
+                    or sellable < 0 or sellable > quantity
+                    or sellable > 2**63 - 1
+                ):
+                    raise BacktestError(f"{code}/{name} T+1 持仓数量/可卖数量无效")
+                aggregate += quantity
+                if aggregate > 2**63 - 1:
+                    raise BacktestError(f"{code} T+1 策略合计持仓数量超过 int64 上限")
+                quantities[(code, name)] = quantity
+
+        for (code, name), quantity in quantities.items():
+            self._positions[code][name].sellable_quantity = quantity
 
     def export_state(self) -> dict:
         """Return a JSON-serializable checkpoint of the virtual strategy ledger."""
