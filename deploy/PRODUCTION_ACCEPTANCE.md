@@ -120,6 +120,10 @@ docker run --rm \
   nginx:stable-alpine nginx -t
 ```
 
+## Automated V1.0 acceptance trigger
+
+The isolated V1.0 acceptance workflow runs automatically when a pull request targets `development` and is opened, updated, or reopened. It can also be started manually with `workflow_dispatch` on `development`. A successful PR run validates the proposed commit in CI; it does not replace the separate 2 GB target-host soak, backup-restore rehearsal, or operator sign-off below.
+
 ## Target-host checks (must be completed by the deployment operator)
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
