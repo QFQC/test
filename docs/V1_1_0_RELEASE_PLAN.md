@@ -99,6 +99,7 @@ The following implementation increments have been committed to `dev-1.1.0`;
 they are feature-development milestones, not release acceptance:
 
 - Data-quality summary API with bounded issue scanning and deterministic ranking.
+- Market coverage now loads the compact stock listing/delisting interval snapshot once per request rather than rescanning the stock master for every trading day; daily bar and quality observations remain date-filtered and bounded by the requested calendar window.
 - Exchange-calendar-based market coverage API with listing-interval eligibility,
   missing-symbol samples and failed-quality visibility.
 - Read-only operations summary for refresh parent tasks, including bounded

@@ -24,14 +24,28 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     days = [r[0] for r in session.query(TradeCalendar.trade_date).filter(
         TradeCalendar.is_open == 1, TradeCalendar.trade_date >= start_date,
         TradeCalendar.trade_date <= end_date).distinct().order_by(TradeCalendar.trade_date).all()]
+    # The security master is small compared with the daily-bar universe.
+    # Load its listing intervals once instead of rescanning the stocks table
+    # for every exchange session in a multi-month coverage request.
+    stock_rows = session.query(
+        Stock.code, Stock.listing_date, Stock.delisting_date
+    ).all()
+    known_listing_date_symbols = sum(
+        1 for _, listing_date, _ in stock_rows if listing_date is not None
+    )
+    unknown_listing_date_symbols = len(stock_rows) - known_listing_date_symbols
+
     daily, missing_samples, failed_samples = [], [], []
     totals = dict(expected_observations=0, bar_observations=0,
                   failed_quality_observations=0, researchable_observations=0,
                   missing_observations=0)
     for day in days:
-        expected = {r[0] for r in session.query(Stock.code).filter(
-            Stock.listing_date.is_not(None), Stock.listing_date <= day,
-            (Stock.delisting_date.is_(None)) | (Stock.delisting_date >= day)).all()}
+        expected = {
+            code for code, listing_date, delisting_date in stock_rows
+            if listing_date is not None
+            and listing_date <= day
+            and (delisting_date is None or delisting_date >= day)
+        }
         present = {r[0] for r in session.query(distinct(DailyBar.code)).filter(
             DailyBar.trade_date == day, DailyBar.source == source,
             DailyBar.adjust_type == adjust_type,
@@ -65,8 +79,8 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         "calendar": {"open_trade_days": len(days), "source": "trade_calendar",
                      "missing_calendar_days_are_not_assumed_open": True},
         "universe": {
-            "known_listing_date_symbols": int(session.query(Stock.code).filter(Stock.listing_date.is_not(None)).count()),
-            "unknown_listing_date_symbols": int(session.query(Stock.code).filter(Stock.listing_date.is_(None)).count()),
+            "known_listing_date_symbols": known_listing_date_symbols,
+            "unknown_listing_date_symbols": unknown_listing_date_symbols,
             "eligibility": "listing_date <= trade_date and (delisting_date is null or delisting_date >= trade_date)",
         },
         "totals": totals,
