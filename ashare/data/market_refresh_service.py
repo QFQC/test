@@ -341,6 +341,10 @@ def _load_parent_state(task_id):
         session.close()
 
 
+QUALITY_AUDIT_ROW_BATCH_SIZE = 2000
+QUALITY_AUDIT_CODE_BATCH_SIZE = 500
+
+
 def _quality_scopes(plan):
     """Return per-group quality ranges; incremental groups may start on different dates."""
     return [
@@ -351,6 +355,73 @@ def _quality_scopes(plan):
         )
         for group in plan["groups"] if group.get("codes")
     ]
+
+
+def _iter_market_quality_audit_batches(
+    quality_scopes,
+    *,
+    batch_size=QUALITY_AUDIT_ROW_BATCH_SIZE,
+    code_batch_size=QUALITY_AUDIT_CODE_BATCH_SIZE,
+):
+    """Yield bounded quality-audit batches using keyset pagination.
+
+    Code chunks stay below conservative SQLite bind-variable limits, and each
+    query page is closed before the caller persists quality results. This
+    avoids holding a long-lived read transaction while writing to SQLite.
+    """
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    if isinstance(code_batch_size, bool) or not isinstance(code_batch_size, int) or code_batch_size < 1:
+        raise ValueError("code_batch_size must be a positive integer")
+
+    for codes, start_date, end_date in quality_scopes:
+        for offset in range(0, len(codes), code_batch_size):
+            code_batch = codes[offset:offset + code_batch_size]
+            after_id = 0
+            while True:
+                session = SessionLocal()
+                try:
+                    rows = (
+                        session.query(DailyBar)
+                        .filter(
+                            DailyBar.id > after_id,
+                            DailyBar.code.in_(code_batch),
+                            DailyBar.trade_date >= start_date,
+                            DailyBar.trade_date <= end_date,
+                            DailyBar.source == SOURCE,
+                            DailyBar.adjust_type == "qfq",
+                        )
+                        .order_by(DailyBar.id.asc())
+                        .limit(batch_size)
+                        .all()
+                    )
+                    batch = [
+                        {
+                            "code": row.code,
+                            "trade_date": row.trade_date,
+                            "open": row.open,
+                            "high": row.high,
+                            "low": row.low,
+                            "close": row.close,
+                            "volume": row.volume,
+                            "amount": row.amount,
+                            "preclose": row.preclose,
+                            "turn": row.turn,
+                            "tradestatus": row.tradestatus,
+                            "pct_chg": row.pct_chg,
+                            "source": row.source,
+                            "adjust_type": row.adjust_type,
+                        }
+                        for row in rows
+                    ]
+                    if rows:
+                        after_id = rows[-1].id
+                finally:
+                    session.close()
+
+                if not batch:
+                    break
+                yield batch
 
 
 def _safe_child_task_summary(result):
@@ -727,47 +798,19 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             }
             warnings.append("全市场估值与历史 ST 快照采集失败")
 
-    # Stage 5: non-destructive quality audit; persist its report for the API.
+    # Stage 5: non-destructive quality audit; stream bounded pages so a
+    # multi-year all-market refresh never materializes the full history in RAM.
     start("data_quality")
-    quality_rows = []
-    quality_scopes = _quality_scopes(plan)
-    if quality_scopes:
-        session = SessionLocal()
-        try:
-            for codes, quality_start, quality_end in quality_scopes:
-                rows = session.query(DailyBar).filter(
-                    DailyBar.code.in_(codes),
-                    DailyBar.trade_date >= quality_start,
-                    DailyBar.trade_date <= quality_end,
-                    DailyBar.source == SOURCE,
-                    DailyBar.adjust_type == "qfq",
-                ).order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id).all()
-                quality_rows.extend({
-                    "code": row.code,
-                    "trade_date": row.trade_date,
-                    "open": row.open,
-                    "high": row.high,
-                    "low": row.low,
-                    "close": row.close,
-                    "volume": row.volume,
-                    "amount": row.amount,
-                    "preclose": row.preclose,
-                    "turn": row.turn,
-                    "tradestatus": row.tradestatus,
-                    "pct_chg": row.pct_chg,
-                    "source": row.source,
-                    "adjust_type": row.adjust_type,
-                } for row in rows)
-        finally:
-            session.close()
-    quality = _persist_market_quality_audit(quality_rows, check_daily_bars)
-    quality_result = {
-        "total": quality["total"],
-        "passed": quality["passed"],
-        "failed": quality["failed"],
-    }
+    quality_totals = {"total": 0, "passed": 0, "failed": 0}
+    for quality_batch in _iter_market_quality_audit_batches(_quality_scopes(plan)):
+        batch_result = _persist_market_quality_audit(
+            quality_batch, check_daily_bars
+        )
+        for key in quality_totals:
+            quality_totals[key] += int(batch_result.get(key, 0))
+    quality_result = quality_totals
     finish("data_quality", quality_result)
-    if quality["failed"]:
+    if quality_result["failed"]:
         warnings.append("日线数据质量检查发现异常")
 
     # Stage 6: completeness check. Unverifiable is never treated as passed.

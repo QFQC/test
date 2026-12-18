@@ -3,7 +3,7 @@ import math
 from datetime import date, datetime
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from ashare.database import (
     DataQuality,
@@ -290,7 +290,7 @@ def check_daily_bars(
         try:
             def save_results():
                 checked_at = now_shanghai_naive()
-
+                persistable = []
                 for result in results:
                     if result["trade_date"] is None:
                         continue
@@ -298,23 +298,52 @@ def check_daily_bars(
                         continue
                     if not result["adjust_type"]:
                         continue
-
-                    key = {
-                        "code": result["code"],
-                        "trade_date": result["trade_date"],
-                        "source": result["source"],
-                        "adjust_type": result["adjust_type"],
-                    }
-
-                    existing = session.scalar(
-                        select(DataQuality).where(
-                            DataQuality.code == key["code"],
-                            DataQuality.trade_date == key["trade_date"],
-                            DataQuality.source == key["source"],
-                            DataQuality.adjust_type == key["adjust_type"],
-                        ).limit(1)
+                    key_tuple = (
+                        result["code"],
+                        result["trade_date"],
+                        result["source"],
+                        result["adjust_type"],
                     )
+                    persistable.append((result, key_tuple))
 
+                # Fetch existing identities in bounded tuple-IN chunks instead
+                # of issuing one SELECT for every bar. Keep pending duplicate
+                # input rows separate, matching the previous persistence
+                # behavior when no stored record exists for that identity.
+                unique_keys = list(dict.fromkeys(
+                    key for _, key in persistable
+                ))
+                existing_by_key = {}
+                lookup_chunk_size = 200
+                for offset in range(0, len(unique_keys), lookup_chunk_size):
+                    key_chunk = unique_keys[offset:offset + lookup_chunk_size]
+                    existing_rows = session.scalars(
+                        select(DataQuality).where(
+                            tuple_(
+                                DataQuality.code,
+                                DataQuality.trade_date,
+                                DataQuality.source,
+                                DataQuality.adjust_type,
+                            ).in_(key_chunk)
+                        )
+                        .order_by(DataQuality.id.asc())
+                    ).all()
+                    for record in existing_rows:
+                        identity = (
+                            record.code,
+                            record.trade_date,
+                            record.source,
+                            record.adjust_type,
+                        )
+                        existing_by_key.setdefault(identity, record)
+
+                for result, key_tuple in persistable:
+                    key = {
+                        "code": key_tuple[0],
+                        "trade_date": key_tuple[1],
+                        "source": key_tuple[2],
+                        "adjust_type": key_tuple[3],
+                    }
                     checks = {
                         "required_fields": True,
                         "numeric_fields": True,
@@ -348,6 +377,7 @@ def check_daily_bars(
                         "checked_at": checked_at,
                     }
 
+                    existing = existing_by_key.get(key_tuple)
                     if existing is None:
                         session.add(DataQuality(**values))
                     else:
