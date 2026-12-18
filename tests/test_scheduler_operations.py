@@ -680,6 +680,35 @@ def test_backup_freshness_reports_fresh_export(monkeypatch, tmp_path):
     assert result["manifest_present"] is True
 
 
+def test_backup_freshness_rejects_symlink_export_directory(monkeypatch, tmp_path):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    real_dir = tmp_path / "real-export"
+    real_dir.mkdir()
+    backup = real_dir / "ashare_backup_20261218_020000_000099.db"
+    backup.write_bytes(b"backup")
+    link_dir = tmp_path / "linked-export"
+    try:
+        link_dir.symlink_to(real_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(link_dir))
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "unsafe"
+    assert result["reason"] == "symlink_directory"
+    assert alerts == [(
+        "backup_export_directory_unsafe",
+        {"max_age_hours": 36, "reason": "symlink_directory"},
+    )]
+    assert backup.exists()
+
+
 def test_backup_freshness_alerts_when_export_is_missing(monkeypatch, tmp_path):
     _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
     alerts = []
