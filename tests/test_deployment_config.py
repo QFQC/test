@@ -31,7 +31,6 @@ def test_compose_keeps_api_loopback_only_without_backup_mounts():
     assert not any("BACKUP" in key for key in api["environment"])
     assert not any("BACKUP" in key for key in scheduler["environment"])
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
-    assert api["environment"]["STOCK1_BACKUP_MAX_AGE_HOURS"] == "${STOCK1_BACKUP_MAX_AGE_HOURS:-36}"
 
 
 def test_npm_overlay_uses_external_network_and_stock1_service_alias():
