@@ -126,7 +126,7 @@ def test_manifest_verification_rejects_symlinked_manifest(tmp_path):
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     real_manifest = tmp_path / "real.sha256"
     real_manifest.write_text(
-        f"{digest}  {backup.name}\\n", encoding="ascii"
+        f"{digest}  {backup.name}\n", encoding="ascii"
     )
     manifest_link = Path(str(backup) + ".sha256")
     try:
