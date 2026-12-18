@@ -104,14 +104,13 @@ python -m pytest -q tests \
   --ignore=tests/test_backtest_dividend_receivables.py \
   --ignore=tests/test_backtest_engine_account_atomicity.py \
   --ignore=tests/test_backtest_market_events_validation.py \
-  --ignore=tests/test_multi_strategy_ledger_validation.py \
-  --ignore=tests/test_scheduler_operations.py
+  --ignore=tests/test_multi_strategy_ledger_validation.py
 ```
 
-Run the same compile and V1.0.0 in-scope test commands on Windows with Python 3.13.
-The CI workflow also runs the excluded V2/V1.0.1 suites in a separate
-non-blocking evidence job; any shared-code or baseline regression remains a
-release blocker regardless of test-file classification.
+Run the same compile and V1.1.0 in-scope test commands on Windows with Python 3.13.
+The CI workflow runs only the explicitly deferred V2 backtest/accounting files
+in a separate non-blocking evidence job. Scheduler operations are part of the
+V1.1.0 blocking suite on both Linux and Windows.
 
 Validate the deployment artifacts from the integrated commit:
 

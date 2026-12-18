@@ -56,13 +56,15 @@ jobs:
       - name: Compile application source without importing runtime modules
         run: python -m compileall -q ashare
 
-      - name: Run V1.0.0 in-scope regression suite
+      - name: Run V1.1.0 in-scope regression suite
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/dev-1.1.0" ]; then
-            pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py
-          else
-            pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py
-          fi
+          pytest -q tests \
+            --ignore=tests/test_backtest_bonus_entitlements.py \
+            --ignore=tests/test_backtest_broker_contracts.py \
+            --ignore=tests/test_backtest_dividend_receivables.py \
+            --ignore=tests/test_backtest_engine_account_atomicity.py \
+            --ignore=tests/test_backtest_market_events_validation.py \
+            --ignore=tests/test_multi_strategy_ledger_validation.py
 
 
   windows-regression:
@@ -104,9 +106,6 @@ jobs:
             "test_backtest_market_events_validation.py",
             "test_multi_strategy_ledger_validation.py"
           )
-          if ($env:GITHUB_REF -ne "refs/heads/dev-1.1.0") {
-            $excluded += "test_scheduler_operations.py"
-          }
           $files = @(
             Get-ChildItem -Path tests -Recurse -Filter "test_*.py" |
               Where-Object { $_.Name -notin $excluded } |
@@ -229,7 +228,7 @@ jobs:
             -v "/tmp/stock1-nginx-certs:/etc/letsencrypt/live/stock1.example.com:ro" \
             nginx:stable-alpine nginx -t
 
-  deferred-v2-and-v1-1-regression:
+  deferred-v2-regression:
     if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
     continue-on-error: true
     timeout-minutes: 60
@@ -249,7 +248,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
           python -m pip check
 
-      - name: Run explicitly deferred V2 backtest and V1.0.1 scheduler tests
+      - name: Run explicitly deferred V2 backtest tests
         run: |
           pytest -q \
             tests/test_backtest_bonus_entitlements.py \
@@ -257,5 +256,4 @@ jobs:
             tests/test_backtest_dividend_receivables.py \
             tests/test_backtest_engine_account_atomicity.py \
             tests/test_backtest_market_events_validation.py \
-            tests/test_multi_strategy_ledger_validation.py \
-            tests/test_scheduler_operations.py
+            tests/test_multi_strategy_ledger_validation.py

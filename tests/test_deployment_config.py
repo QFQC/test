@@ -117,3 +117,17 @@ def test_deployment_smoke_runs_non_destructive_restore_rehearsal():
     ).read_text(encoding="utf-8")
     assert "python database_admin.py rehearse --backup" in workflow
     assert "--rehearsal-dir data/rehearsal-smoke" in workflow
+
+
+def test_v1_1_scheduler_operations_are_release_blocking():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+    acceptance = (
+        ROOT / "deploy" / "PRODUCTION_ACCEPTANCE.md"
+    ).read_text(encoding="utf-8")
+    assert "--ignore=tests/test_scheduler_operations.py" not in workflow
+    assert "tests/test_scheduler_operations.py" not in workflow.split(
+        "deferred-v2-regression:", 1
+    )[1]
+    assert "Scheduler operations are part of the" in acceptance
