@@ -441,3 +441,38 @@ def test_verify_backup_manifest_rejects_symlinked_backup(tmp_path):
 
     with pytest.raises(RuntimeError, match="符号链接"):
         verify_backup_manifest(backup_link)
+
+
+@pytest.mark.parametrize("sidecar_name", ["target.db-wal", "target.db-journal"])
+@pytest.mark.parametrize("dangling", [False, True])
+def test_restore_rejects_sidecar_symlinks_even_when_empty_or_dangling(
+    tmp_path, sidecar_name, dangling
+):
+    import os
+
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    write_manifest(backup)
+    make_database(target, 20)
+    original_bytes = target.read_bytes()
+
+    sidecar = tmp_path / sidecar_name
+    external = (
+        tmp_path / f"missing-{sidecar_name}"
+        if dangling
+        else tmp_path / f"external-{sidecar_name}"
+    )
+    if not dangling:
+        external.write_bytes(b"")
+    try:
+        sidecar.symlink_to(external)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable")
+
+    expected = "WAL" if sidecar_name.endswith("-wal") else "rollback journal"
+    with pytest.raises(RuntimeError, match=expected):
+        restore_database(backup, target, confirm=True)
+
+    assert target.read_bytes() == original_bytes
+    assert sidecar.is_symlink()
