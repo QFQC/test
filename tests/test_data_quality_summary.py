@@ -227,3 +227,26 @@ def test_quality_summary_api_rejects_future_and_oversized_date_ranges(monkeypatc
 
     assert future.status_code == 422
     assert oversized.status_code == 422
+
+
+def test_quality_summary_counts_non_list_json_and_normalizes_issue_values():
+    session = SessionLocal()
+    try:
+        session.add_all([
+            _record("sh699991", date(2026, 12, 1), "failed", "null"),
+            _record("sh699992", date(2026, 12, 1), "failed",
+                    '["duplicate", "duplicate", 7, null, " valid "]'),
+        ])
+        session.commit()
+        result = summarize_data_quality(
+            session, start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 1), issue_limit=10,
+        )
+    finally:
+        session.close()
+    assert result["issue_scan"]["malformed_issue_records"] == 1
+    assert result["issue_scan"]["records_with_issues"] == 1
+    assert result["top_issues"] == [
+        {"issue": "valid", "records": 1},
+        {"issue": "duplicate", "records": 1},
+    ]
