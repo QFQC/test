@@ -141,6 +141,11 @@ def _snapshot_options(options):
     return value
 
 
+def _persist_market_quality_audit(quality_rows, check_daily_bars):
+    """Persist the quality report while leaving source market bars untouched."""
+    return check_daily_bars(pd.DataFrame(quality_rows), persist=True)
+
+
 def _daily_plan_options(options):
     """Resolve the scheduler's end date after the trade calendar is refreshed."""
     resolved = dict(options)
@@ -674,7 +679,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             }
             warnings.append("全市场估值与历史 ST 快照采集失败")
 
-    # Stage 5: read-only quality audit over the planned symbols and date range.
+    # Stage 5: non-destructive quality audit; persist its report for the API.
     start("data_quality")
     quality_rows = []
     quality_scopes = _quality_scopes(plan)
@@ -707,7 +712,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 } for row in rows)
         finally:
             session.close()
-    quality = check_daily_bars(pd.DataFrame(quality_rows), persist=False)
+    quality = _persist_market_quality_audit(quality_rows, check_daily_bars)
     quality_result = {
         "total": quality["total"],
         "passed": quality["passed"],
