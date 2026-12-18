@@ -375,8 +375,10 @@ class Portfolio:
                     or pending_bonus < 0 or pending_bonus > 2**63 - 1
                     or qty + pending_bonus > 2**63 - 1
                     or isinstance(stale_sessions, bool) or not isinstance(stale_sessions, int)
-                    or stale_sessions < 0
-                    or not isinstance(valuation_status, str) or not valuation_status.strip()):
+                    or stale_sessions < 0 or stale_sessions > 2**63 - 1
+                    or valuation_status not in (
+                        "fresh", "stale", "suspended", "delisted", "unknown"
+                    )):
                 raise ValueError("Portfolio 快照持仓数量/价格/成本无效")
             def snapshot_date(field_name):
                 raw_date = row.get(field_name)
