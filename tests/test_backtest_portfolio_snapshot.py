@@ -815,3 +815,33 @@ def test_share_exchange_rejects_target_sellable_above_physical_shares():
         )
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("last_price", float("nan")),
+        ("last_price", -1.0),
+        ("stale_sessions", 2**63),
+        ("valuation_status", "invalid-state"),
+    ],
+)
+def test_share_exchange_rejects_invalid_target_valuation_state_atomically(field, value):
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    portfolio.positions["sh600001"] = Position(
+        code="sh600001", quantity=100, sellable_quantity=100,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    setattr(portfolio.positions["sh600001"], field, value)
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError):
+        portfolio.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 5.0, date(2025, 1, 3),
+        )
+
+    assert portfolio.export_state() == before
