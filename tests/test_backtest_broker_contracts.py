@@ -836,3 +836,31 @@ def test_broker_snapshot_rejects_filled_order_without_locked_fee_schedule():
     with pytest.raises(ValueError, match="已有成交但缺少锁定的历史费率"):
         restored.restore_state(state)
     assert restored.export_state() == before
+
+
+
+def test_broker_rejects_execution_of_foreign_order_without_mutation():
+    owner = _broker()
+    executor = _broker()
+    order = owner.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    owner_before = owner.export_state()
+    executor_before = executor.export_state()
+    owner_portfolio_before = owner.portfolio.export_state()
+    executor_portfolio_before = executor.portfolio.export_state()
+
+    with pytest.raises(ValueError, match="不属于当前模拟券商实例"):
+        executor.execute_order(
+            order,
+            {
+                "open": 10.0, "high": 10.0, "low": 10.0,
+                "volume": 10_000, "_no_price_limit": True,
+            },
+            date(2025, 1, 2),
+        )
+
+    assert owner.export_state() == owner_before
+    assert executor.export_state() == executor_before
+    assert owner.portfolio.export_state() == owner_portfolio_before
+    assert executor.portfolio.export_state() == executor_portfolio_before
