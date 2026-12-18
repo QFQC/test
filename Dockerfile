@@ -1,5 +1,16 @@
 FROM python:3.13-slim
 
+ARG VCS_REF=unknown
+ARG VERSION=unknown
+ARG CREATED=unknown
+
+LABEL org.opencontainers.image.title="Stock1" \
+      org.opencontainers.image.description="Self-hosted read-only A-share research service" \
+      org.opencontainers.image.source="https://github.com/QFQC/test" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.created="${CREATED}"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
