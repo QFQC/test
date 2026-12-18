@@ -35,6 +35,7 @@ def test_refresh_operations_summary_is_bounded_and_excludes_other_tasks(session)
     result = summarize_refresh_operations(session, recent_limit=1)
     assert result["status_counts"] == {"completed": 1, "running": 1}
     assert result["total_tasks"] == 2
+    assert result["last_successful_at"] == "2026-12-18T08:00:00"
     assert len(result["recent"]) == 1
     assert result["recent"][0]["status"] == "running"
     assert result["recent"][0]["heartbeat_at"] == "2026-12-18T08:05:00"
