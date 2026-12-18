@@ -1374,3 +1374,24 @@ def test_backup_export_hardlink_publication_failure_fails_closed(
         assert exported.read_bytes() == backup.read_bytes()
         assert not manifest.exists()
     assert not list(export_dir.glob(".stock1-backup-export-*"))
+
+
+def test_scheduler_database_path_rejects_symlink_before_resolving(monkeypatch, tmp_path):
+    target = tmp_path / "real.db"
+    target.write_bytes(b"database placeholder")
+    linked = tmp_path / "linked.db"
+    try:
+        linked.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
+
+    monkeypatch.setattr(scheduler, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        scheduler, "get_config_value", lambda *_args, **_kwargs: "linked.db"
+    )
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        scheduler._database_path()
+
+    assert linked.is_symlink()
+    assert target.read_bytes() == b"database placeholder"
