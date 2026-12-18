@@ -309,6 +309,20 @@ def test_backup_database_and_manifest_permissions_are_owner_only_on_posix(tmp_pa
 
 
 
+def test_verify_backup_manifest_rejects_dangling_manifest_symlink(tmp_path):
+    if not hasattr(os, "symlink"):
+        pytest.skip("symlinks are unavailable")
+    backup = tmp_path / "backup.db"
+    make_database(backup, 1)
+    manifest = backup.with_name(backup.name + ".sha256")
+    try:
+        manifest.symlink_to(tmp_path / "missing-external-manifest.sha256")
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        verify_backup_manifest(backup)
+
+
 def test_restore_rejects_symlinked_backup_manifest(tmp_path):
     import os
 

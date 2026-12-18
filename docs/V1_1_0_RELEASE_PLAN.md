@@ -146,6 +146,7 @@ they are feature-development milestones, not release acceptance:
 - Added focused factor/strategy API tests proving requested-universe coverage
   uses the normalized unique symbol set, stale symbols are excluded from results,
   and coverage ratios remain correct when callers submit duplicate codes.
+- Backup manifest verification now rejects dangling sidecar symlinks before checking file existence, so a broken link cannot be mistaken for a legacy backup with no integrity manifest; a regression test covers this path.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
