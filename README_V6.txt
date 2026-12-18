@@ -1,5 +1,7 @@
 # A股回测 V6 服务层补丁
 
+> **归档说明：** 历史补丁交付记录（V6），仅供追溯，不是当前 development 分支的安装、升级或生产部署指南。请勿按本文 ZIP 解压和 apply_backtest_v6.py 步骤对当前代码打补丁；当前版本的正式功能范围与操作步骤以 README.md、docs/AGILE_RELEASE_PLAN.md 和 deploy/README.md 为准。本文中的数据库状态与示例日期均为历史记录，不代表当前生产环境状态。
+
 ## 内容
 - `ashare/backtest/config_loader.py`：读取 YAML 的 backtest 配置段。
 - `ashare/backtest/service.py`：统一服务入口、策略注册校验、报告导出。
