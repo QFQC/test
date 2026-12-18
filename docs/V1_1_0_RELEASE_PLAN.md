@@ -129,6 +129,9 @@ they are feature-development milestones, not release acceptance:
 - System status reports whether the configured backup export directory is on a
   different filesystem device from the database volume when that comparison is
   available; this is a warning signal, not proof of off-site independence.
+- Restore verification now rejects symlinked backup artifacts and restore targets
+  before path resolution, preventing silent path redirection; focused regression
+  tests cover both cases.
 - A non-destructive `database_admin.py rehearse` command verifies a backup's
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
