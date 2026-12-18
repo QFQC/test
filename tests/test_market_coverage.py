@@ -112,3 +112,53 @@ def test_market_coverage_reports_bars_without_quality_audit_as_unverified():
         session.query(TradeCalendar).filter(TradeCalendar.market == "V110", TradeCalendar.trade_date == day).delete(synchronize_session=False)
         session.commit()
         session.close()
+
+
+def test_market_coverage_bounds_unverified_quality_samples():
+    session = SessionLocal()
+    codes = ("v110004", "v110005")
+    day = date(2026, 12, 17)
+    try:
+        session.add_all([
+            Stock(code=code, name=code, market="SH", listing_date=day)
+            for code in codes
+        ])
+        session.add(TradeCalendar(market="V110", trade_date=day, is_open=1))
+        session.add_all([
+            DailyBar(
+                code=code, trade_date=day, open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110",
+                adjust_type="qfq",
+            )
+            for code in codes
+        ])
+        session.commit()
+
+        result = summarize_market_coverage(
+            session, start_date=day, end_date=day,
+            source="v110", sample_limit=1,
+        )
+
+        assert result["totals"]["unverified_quality_observations"] == 2
+        assert result["daily"][0]["unverified_quality_symbols"] == 2
+        assert result["samples"]["unverified_quality"] == [
+            {"trade_date": day.isoformat(), "code": codes[0]}
+        ]
+        assert result["samples"]["unverified_quality_truncated"] is True
+    finally:
+        session.rollback()
+        session.query(DataQuality).filter(DataQuality.code.in_(codes)).delete(
+            synchronize_session=False
+        )
+        session.query(DailyBar).filter(DailyBar.code.in_(codes)).delete(
+            synchronize_session=False
+        )
+        session.query(Stock).filter(Stock.code.in_(codes)).delete(
+            synchronize_session=False
+        )
+        session.query(TradeCalendar).filter(
+            TradeCalendar.market == "V110",
+            TradeCalendar.trade_date == day,
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.close()
