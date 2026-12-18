@@ -40,23 +40,33 @@ baseline backtest smoke and all shared data, API, migration, recovery, and
 deployment tests remain release-blocking. V2 exclusions do not waive a defect
 that affects V1 shared code or the baseline scenario.
 
-## V1.0.1 operational acceptance (post-launch)
+## V1.1.0 mandatory acceptance (current release candidate)
 
-- Scheduler single-instance lock, graceful shutdown, startup recovery and stale-task recovery under controlled interruption.
-- Scheduled market refresh and daily backup, separate backup export, backup freshness checks and production webhook delivery.
-- Long-running scheduler/backup soak, log collection, disk-space alerting and rollback rehearsal.
-- Market-refresh integration tests for idempotent replay, lease fencing and partial failure.
+V1.1.0 combines operational automation with research/data transparency. These
+checks are release-blocking for the V1.1.0 candidate; implementation commits or
+focused tests alone are not acceptance evidence.
 
-## V1.1.0 research/data acceptance (post-launch)
-
-- End-to-end factor/strategy API and point-in-time/no-lookahead acceptance.
-- Historical valuation/ST snapshot coverage and backfill operational workflow.
-- Missing-data coverage, deterministic ranking and data-quality policy acceptance.
+- Scheduler single-instance lock, graceful shutdown, missed-run handling,
+  startup recovery and stale-task recovery under controlled interruption.
+- Scheduled incremental market refresh with idempotent replay, lease fencing,
+  bounded provider retries and visible partial-failure state.
+- Scheduled SQLite online backup, integrity/foreign-key verification,
+  SHA-256 export-manifest verification, retention and isolated restore rehearsal.
+- Confirm the export destination is a separately protected disk or network
+  share; a same-host directory is not disaster recovery.
+- End-to-end factor/strategy API, point-in-time/no-lookahead behavior, failed-
+  quality bar exclusion, missing-data coverage and deterministic ranking.
+- Historical valuation/ST snapshot coverage and the documented backfill workflow.
+- Operational status for refresh, scheduler, backup and quality; webhook failure
+  routing, duplicate-alert suppression and secret/path-safe logs.
+- Deployment configuration, smoke test, rollback rehearsal and target-host
+  operator sign-off. Keep the production scheduler disabled until these gates
+  have passed and a deployment window is explicitly approved.
 
 ## V1.2.0 reliability (post-launch)
 
 - Longer-running recovery/backup drills, performance and database-growth measurements.
-- Restore-time objectives, retention and additional provider resilience.
+- Measured restore-time objectives, retention tuning and additional provider resilience.
 
 ## Explicit V1/V2 scope boundary
 
