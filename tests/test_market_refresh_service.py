@@ -273,3 +273,19 @@ def test_resume_closes_abandoned_stage_before_replaying(monkeypatch):
         )
     finally:
         _cleanup(task_id)
+
+
+@pytest.mark.parametrize(
+    "options,message",
+    [
+        ({"scope": "all", "pool_id": 7}, "仅 scope=pool"),
+        ({"scope": "all", "codes": ["sh600000"]}, "仅 scope=codes"),
+        ({"scope": "pool", "pool_id": 7, "codes": ["sh600000"]}, "仅 scope=codes"),
+        ({"scope": "codes", "codes": ["sh600000"], "pool_id": 7}, "仅 scope=pool"),
+    ],
+)
+def test_snapshot_options_reject_scope_filters_that_would_be_ignored(
+    options, message
+):
+    with pytest.raises(ValueError, match=message):
+        service._snapshot_options(options)
