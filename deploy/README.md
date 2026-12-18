@@ -58,9 +58,9 @@ public host binding for port 8000. NPM reaches the API over the shared Docker
 network using the service DNS name `stock1`. Keep using the same two Compose
 files for subsequent operations, including upgrades and maintenance.
 
-## Failure notifications
+## V1.0.1 scheduler failure notifications (post-launch)
 
-The scheduler can send JSON alerts for failed or missed scheduled jobs,
+This capability is not part of the V1.0.0 first-release operating procedure because the scheduler remains disabled. After the V1.0.1 scheduler acceptance is complete, the scheduler can send JSON alerts for failed or missed scheduled jobs,
 market-refresh recovery failures, startup recovery failures, and failed
 one-shot market-refresh operations. Configure `STOCK1_ALERT_WEBHOOK_URL` in the protected
 `.env` file with an HTTPS endpoint that accepts a JSON POST. The payload
