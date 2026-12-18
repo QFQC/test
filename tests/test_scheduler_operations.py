@@ -517,3 +517,85 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
             "warning_count": 1,
         },
     )]
+
+
+def test_backup_freshness_reports_fresh_export(monkeypatch, tmp_path):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261218_020000_000001.db"
+    backup.write_bytes(b"backup")
+    backup.with_name(backup.name + ".sha256").write_text(
+        "checksum  backup\\n", encoding="ascii"
+    )
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "fresh"
+    assert result["age_seconds"] == 60
+    assert result["manifest_present"] is True
+
+
+def test_backup_freshness_alerts_when_export_is_missing(monkeypatch, tmp_path):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    alerts = []
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "missing"
+    assert alerts == [(
+        "backup_export_missing",
+        {"max_age_hours": 36},
+    )]
+
+
+def test_backup_freshness_alerts_when_export_is_stale(monkeypatch, tmp_path):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261216_020000_000001.db"
+    backup.write_bytes(b"old backup")
+    backup.with_name(backup.name + ".sha256").write_text(
+        "checksum  backup\\n", encoding="ascii"
+    )
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 37 * 3600)
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "stale"
+    assert result["age_seconds"] == 37 * 3600
+    assert alerts[0][0] == "backup_export_stale"
+
+
+def test_backup_freshness_alerts_when_manifest_is_missing(monkeypatch, tmp_path):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261218_020000_000002.db"
+    backup.write_bytes(b"backup")
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "incomplete"
+    assert alerts[0][0] == "backup_manifest_missing"
+
+
+def test_scheduler_registers_backup_freshness_monitor():
+    built = scheduler.build_scheduler()
+    job = built.get_job("check_backup_freshness")
+    assert job is not None
+    assert job.max_instances == 1
+    assert job.coalesce is True
