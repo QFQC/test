@@ -704,3 +704,38 @@ def test_safe_child_task_summary_redacts_provider_error_messages():
         "error_count": 2,
     }
     assert "private" not in repr(result)
+
+
+def test_market_refresh_detail_redacts_raw_error_messages():
+    from ashare.data.market_refresh_service import get_market_refresh_detail
+
+    secret = "provider token=private /srv/stock/ashare.db SQL payload"
+    session = SessionLocal()
+    try:
+        parent = CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="partial",
+            error_message=secret,
+            lease_version=1,
+        )
+        session.add(parent)
+        session.flush()
+        append_event(session, parent.id, "created", {"options": OPTIONS})
+        append_event(session, parent.id, "stage_started", {"stage": "daily_bars"})
+        append_event(session, parent.id, "stage_failed", {
+            "stage": "daily_bars",
+            "error": secret,
+        })
+        append_event(session, parent.id, "parent_status", {"status": "partial"})
+        task_id = parent.id
+        session.commit()
+    finally:
+        session.close()
+
+    detail = get_market_refresh_detail(task_id)
+    assert detail["has_error"] is True
+    assert detail["state"]["last_error"] is None
+    assert all("error_message" not in event for event in detail["events"])
+    assert detail["events"][-2]["payload"]["has_error"] is True
+    assert secret not in repr(detail)

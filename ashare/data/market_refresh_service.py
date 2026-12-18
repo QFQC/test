@@ -919,6 +919,18 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             if event_limit is not None
             else all_events
         )
+        # Provider/driver exceptions can contain SQL, response bodies, local
+        # paths or credentials. The authenticated status API exposes only the
+        # presence of an error; raw diagnostics remain in protected server logs.
+        safe_events = []
+        for event in events:
+            safe_event = dict(event)
+            payload = dict(event.get("payload") or {})
+            if event.get("event_type") == "stage_failed":
+                payload.pop("error", None)
+                payload["has_error"] = True
+            safe_event["payload"] = payload
+            safe_events.append(safe_event)
         return {
             "task_id": task.id,
             "status": task.status,
@@ -927,12 +939,13 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             "created_at": task.created_at,
             "started_at": task.started_at,
             "finished_at": task.finished_at,
-            "error_message": task.error_message,
-            "state": state,
+            "has_error": bool(task.error_message) or state.get("last_error") is not None,
+            "state": {**state, "last_error": None},
+
             "event_count": len(all_events),
             "events_returned": len(events),
             "events_truncated": len(events) < len(all_events),
-            "events": events,
+            "events": safe_events,
         }
     finally:
         session.close()
