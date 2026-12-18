@@ -925,10 +925,10 @@ def run_strategy_api(request: StrategyRunRequest):
         "result": _json_safe(result.to_dict()),
         "data_coverage": _market_coverage(market_data, normalized),
         "data_coverage_summary": {
-            "requested_symbols": len(request.codes),
+            "requested_symbols": len(normalized) + len(excluded_stale_codes),
             "included_symbols": len(normalized),
             "excluded_symbols": len(excluded_stale_codes),
-            "coverage_rate": len(normalized) / len(request.codes) if request.codes else None,
+            "coverage_rate": len(normalized) / (len(normalized) + len(excluded_stale_codes)) if (normalized or excluded_stale_codes) else None,
             "excluded_codes": excluded_stale_codes,
         },
         "excluded_stale_codes": excluded_stale_codes,

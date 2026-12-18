@@ -44,3 +44,19 @@ def test_market_coverage_rejects_reversed_dates():
         with pytest.raises(ValueError,match="start_date"):
             summarize_market_coverage(s,start_date=date(2026,1,2),end_date=date(2026,1,1))
     finally: s.close()
+
+def test_market_coverage_empty_calendar_returns_undefined_rates():
+    session = SessionLocal()
+    try:
+        result = summarize_market_coverage(
+            session,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 1, 2),
+            source="empty-calendar-test",
+        )
+    finally:
+        session.close()
+    assert result["calendar"]["open_trade_days"] == 0
+    assert result["daily"] == []
+    assert result["totals"]["bar_coverage_rate"] is None
+    assert result["totals"]["researchable_coverage_rate"] is None
