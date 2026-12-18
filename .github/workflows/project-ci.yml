@@ -1,8 +1,11 @@
 name: Stock1 project-wide isolated CI
 
 on:
-  # Full release acceptance is intentionally manual to avoid heavy test runs during feature development.
+  # Keep manual dispatch, and also run the full V1.0 acceptance suite for PRs targeting development.
   workflow_dispatch:
+  pull_request:
+    branches: [development]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -13,7 +16,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'development')
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -57,7 +60,7 @@ jobs:
 
 
   windows-regression:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'development')
     name: windows-regression-shard-${{ matrix.shard }}
     strategy:
       fail-fast: false
@@ -115,7 +118,7 @@ jobs:
           pytest -q $selected --timeout=180 --timeout-method=thread
 
   deployment-build:
-    if: github.ref == 'refs/heads/development'
+    if: github.ref == 'refs/heads/development' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'development')
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
