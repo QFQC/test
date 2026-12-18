@@ -233,7 +233,6 @@ def test_system_status_reports_storage_without_exposing_database_path(
 
     monkeypatch.setattr(web, "engine", engine)
     monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", "/external-backups")
 
     try:
         result = web.system_status()
@@ -245,7 +244,8 @@ def test_system_status_reports_storage_without_exposing_database_path(
     assert result["database"]["size_bytes"] > 0
     assert result["database"]["free_disk_bytes"] > 0
     assert result["scheduler"]["configured"] is True
-    assert result["scheduler"]["backup_export_configured"] is True
+    assert "backup" not in result
+    assert "backup_export_configured" not in result["scheduler"]
     assert str(database) not in str(result)
 
 
@@ -511,117 +511,10 @@ def test_system_status_endpoint_requires_api_key_and_hides_storage_path(
 
 
 
-def test_system_status_reports_latest_exported_backup_without_exposing_path(
-    monkeypatch, tmp_path
-):
-    database = tmp_path / "private-status.db"
-    engine = create_database_engine(database)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
-        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
-
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
-    backup.write_bytes(b"not a real database; status only reads metadata")
-    manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text("placeholder checksum", encoding="ascii")
-
-    monkeypatch.setattr(web, "engine", engine)
-    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
-    client = TestClient(web.app)
-    try:
-        response = client.get(
-            "/api/v1/system/status",
-            headers={"X-API-Key": API_KEY},
-        )
-    finally:
-        engine.dispose()
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["backup"]["export_configured"] is True
-    assert payload["backup"]["latest_export"]["available"] is True
-    assert payload["backup"]["latest_export"]["filename"] == backup.name
-    assert payload["backup"]["latest_export"]["manifest_present"] is True
-    assert payload["backup"]["latest_export"]["freshness_status"] == "fresh"
-    assert payload["backup"]["latest_export"]["max_age_hours"] == 36
-    assert payload["backup"]["latest_export"]["age_seconds"] >= 0
-    assert str(export_dir) not in response.text
 
 
-def test_latest_backup_status_ignores_symlinked_backup_files(tmp_path):
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    outside = tmp_path / "outside.db"
-    outside.write_bytes(b"private")
-    link = export_dir / "private-status_backup_20261218_010000_000001.db"
-    try:
-        link.symlink_to(outside)
-    except OSError:
-        pytest.skip("symlink creation is unavailable on this platform")
-
-    result = web._latest_backup_export_status(export_dir, "private-status")
-
-    assert result == {
-        "available": False,
-        "filename": None,
-        "age_seconds": None,
-        "manifest_present": False,
-        "freshness_status": "missing",
-        "max_age_hours": 36,
-    }
 
 
-@pytest.mark.parametrize(
-    ("age_hours", "manifest_present", "expected"),
-    [
-        (1, True, "fresh"),
-        (37, True, "stale"),
-        (1, False, "manifest_missing"),
-        (37, False, "manifest_missing"),
-    ],
-)
-def test_latest_backup_status_classifies_freshness(
-    tmp_path, age_hours, manifest_present, expected
-):
-    import os
-    import time
-
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
-    backup.write_bytes(b"metadata-only fixture")
-    if manifest_present:
-        backup.with_name(backup.name + ".sha256").write_text(
-            "placeholder", encoding="ascii"
-        )
-    timestamp = time.time() - age_hours * 3600
-    os.utime(backup, (timestamp, timestamp))
-
-    result = web._latest_backup_export_status(
-        export_dir, "private-status", max_age_hours=36
-    )
-
-    assert result["freshness_status"] == expected
-    assert result["max_age_hours"] == 36
-
-
-def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
-    backup.write_bytes(b"metadata-only fixture")
-    backup.with_name(backup.name + ".sha256").write_text(
-        "placeholder", encoding="ascii"
-    )
-
-    result = web._latest_backup_export_status(
-        export_dir, "private-status", max_age_hours=None
-    )
-
-    assert result["freshness_status"] == "invalid_threshold"
 
 
 def test_heavy_research_routes_require_bounded_compute_slot():
