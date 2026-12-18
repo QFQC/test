@@ -756,3 +756,37 @@ def test_restore_rejects_position_quantities_above_signed_64_bit_range(field):
     with pytest.raises(BacktestError, match="持仓数量/成本无效"):
         restored.restore_state(state)
     assert restored.export_state() == before
+
+
+@pytest.mark.parametrize("quantity", [2**63, True])
+def test_strategy_ledger_rejects_buy_fill_quantity_outside_int64(quantity):
+    ledger = _ledger()
+    before = ledger.export_state()
+    with pytest.raises(ValueError, match="成交数量"):
+        ledger.register_buy_fill(
+            "sh600000", quantity, 1.0, {"alpha": 1}, date(2025, 1, 2)
+        )
+    assert ledger.export_state() == before
+
+
+def test_strategy_ledger_rejects_buy_that_overflows_existing_sleeve_quantity():
+    ledger = _ledger()
+    ledger.cash_by_strategy["alpha"] = 1e20
+    ledger.register_buy_fill(
+        "sh600000", 2**63 - 1, 1.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="持仓数量超过 int64"):
+        ledger.register_buy_fill(
+            "sh600000", 1, 1.0, {"alpha": 1}, date(2025, 1, 3)
+        )
+    assert ledger.export_state() == before
+
+
+def test_strategy_ledger_rejects_sell_fill_quantity_outside_int64():
+    ledger = _ledger()
+    with pytest.raises(ValueError, match="卖出数量"):
+        ledger.register_sell_fill(
+            "sh600000", 2**63, 0.0, date(2025, 1, 2)
+        )
