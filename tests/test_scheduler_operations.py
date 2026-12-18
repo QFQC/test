@@ -793,6 +793,65 @@ def test_recovery_keyset_pagination_does_not_starve_later_stale_tasks(monkeypatc
 
 
 
+
+def test_stale_refresh_id_loader_uses_ordered_bounded_keyset_pages(
+    monkeypatch,
+):
+    from datetime import datetime
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from ashare import database
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    database.Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    stale_before = datetime(2026, 12, 18, 8, 0, 0)
+    session = factory()
+    try:
+        session.add_all([
+            database.CollectTask(
+                id=1, task_type="market_refresh", source="baostock",
+                status="running", heartbeat_at=datetime(2026, 12, 17, 8, 0),
+            ),
+            database.CollectTask(
+                id=2, task_type="market_refresh", source="baostock",
+                status="resuming", heartbeat_at=None,
+            ),
+            database.CollectTask(
+                id=3, task_type="market_refresh", source="baostock",
+                status="running", heartbeat_at=datetime(2026, 12, 17, 9, 0),
+            ),
+            database.CollectTask(
+                id=4, task_type="daily", source="baostock",
+                status="running", heartbeat_at=datetime(2026, 12, 17, 9, 0),
+            ),
+            database.CollectTask(
+                id=5, task_type="market_refresh", source="baostock",
+                status="running", heartbeat_at=datetime(2026, 12, 18, 7, 59),
+            ),
+        ])
+        session.commit()
+    finally:
+        session.close()
+
+    try:
+        first = scheduler._load_stale_refresh_task_ids(0, stale_before, 2)
+        second = scheduler._load_stale_refresh_task_ids(2, stale_before, 2)
+        final = scheduler._load_stale_refresh_task_ids(3, stale_before, 2)
+        assert first == [1, 2]
+        assert second == [3]
+        assert final == []
+    finally:
+        database.Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
 def test_backup_retention_only_removes_expired_matching_regular_files(
     monkeypatch, tmp_path
 ):
