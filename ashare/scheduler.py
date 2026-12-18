@@ -534,7 +534,16 @@ def check_backup_freshness() -> dict:
     max_age_hours = _bounded_int(
         "STOCK1_BACKUP_MAX_AGE_HOURS", 36, 1, 168
     )
-    export_dir = Path(export_dir_value).expanduser().resolve()
+    export_dir_input = Path(export_dir_value).expanduser()
+    if export_dir_input.is_symlink():
+        details = {"max_age_hours": max_age_hours, "reason": "symlink_directory"}
+        _send_alert(
+            "backup_export_directory_unsafe",
+            "外部备份目录不能是符号链接",
+            details,
+        )
+        return {"status": "unsafe", "age_seconds": None, **details}
+    export_dir = export_dir_input.resolve()
     if not export_dir.is_dir():
         _send_alert(
             "backup_export_missing",
