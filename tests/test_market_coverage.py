@@ -162,3 +162,68 @@ def test_market_coverage_bounds_unverified_quality_samples():
         ).delete(synchronize_session=False)
         session.commit()
         session.close()
+
+def test_market_coverage_uses_inclusive_delisting_and_excludes_unknown_listing():
+    session = SessionLocal()
+    day = date(2026, 12, 18)
+    listed_code = "v110006"
+    delisted_code = "v110007"
+    unknown_code = "v110008"
+    try:
+        session.add_all([
+            Stock(
+                code=listed_code, name="Listed", market="SH",
+                listing_date=day,
+            ),
+            Stock(
+                code=delisted_code, name="Delisted on session", market="SZ",
+                listing_date=date(2020, 1, 1), delisting_date=day,
+            ),
+            Stock(
+                code=unknown_code, name="Unknown listing", market="SH",
+                listing_date=None,
+            ),
+            TradeCalendar(market="V110", trade_date=day, is_open=1),
+            DailyBar(
+                code=listed_code, trade_date=day, open=10, high=10,
+                low=10, close=10, volume=1, amount=10,
+                source="v110", adjust_type="qfq",
+            ),
+            DailyBar(
+                code=delisted_code, trade_date=day, open=10, high=10,
+                low=10, close=10, volume=1, amount=10,
+                source="v110", adjust_type="qfq",
+            ),
+            DailyBar(
+                code=unknown_code, trade_date=day, open=10, high=10,
+                low=10, close=10, volume=1, amount=10,
+                source="v110", adjust_type="qfq",
+            ),
+        ])
+        session.commit()
+
+        result = summarize_market_coverage(
+            session, start_date=day, end_date=day, source="v110"
+        )
+    finally:
+        session.rollback()
+        session.query(DataQuality).filter(
+            DataQuality.code.in_((listed_code, delisted_code, unknown_code))
+        ).delete(synchronize_session=False)
+        session.query(DailyBar).filter(
+            DailyBar.code.in_((listed_code, delisted_code, unknown_code))
+        ).delete(synchronize_session=False)
+        session.query(Stock).filter(
+            Stock.code.in_((listed_code, delisted_code, unknown_code))
+        ).delete(synchronize_session=False)
+        session.query(TradeCalendar).filter(
+            TradeCalendar.market == "V110",
+            TradeCalendar.trade_date == day,
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.close()
+
+    assert result["universe"]["unknown_listing_date_symbols"] >= 1
+    assert result["daily"][0]["expected_symbols"] == 2
+    assert result["daily"][0]["bar_symbols"] == 2
+    assert result["totals"]["bar_observations"] == 2
