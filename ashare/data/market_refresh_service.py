@@ -78,6 +78,11 @@ def _snapshot_options(options):
     if not isinstance(value["active_only"], bool):
         raise ValueError("active_only 必须是布尔值")
 
+    if value["scope"] != "pool" and "pool_id" in value:
+        raise ValueError("仅 scope=pool 时允许提供 pool_id")
+    if value["scope"] != "codes" and "codes" in value:
+        raise ValueError("仅 scope=codes 时允许提供 codes")
+
     if value["scope"] == "pool":
         pool_id = value.get("pool_id")
         if isinstance(pool_id, bool) or not isinstance(pool_id, int) or pool_id <= 0:
