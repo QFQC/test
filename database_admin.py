@@ -351,7 +351,7 @@ def _logical_database_sha256(path: str | Path) -> str:
     try:
         for statement in connection.iterdump():
             digest.update(statement.encode("utf-8"))
-            digest.update(b"\n")
+            digest.update(b"\\n")
     finally:
         connection.close()
     return digest.hexdigest()
