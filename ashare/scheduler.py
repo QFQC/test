@@ -11,7 +11,6 @@ import shutil
 import signal
 import time
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 from datetime import timedelta
@@ -75,9 +74,16 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
         )
         return False
 
-    timeout = _bounded_float(
-        "STOCK1_ALERT_TIMEOUT_SECONDS", 5.0, 1.0, 15.0
-    )
+    try:
+        timeout = _bounded_float(
+            "STOCK1_ALERT_TIMEOUT_SECONDS", 5.0, 1.0, 15.0
+        )
+    except ValueError:
+        logger.error(
+            "alert_configuration_invalid",
+            extra={"alert_event": event_name},
+        )
+        return False
     payload = json.dumps({
         "source": "stock1",
         "severity": "error",
