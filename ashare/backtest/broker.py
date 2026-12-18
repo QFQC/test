@@ -315,6 +315,10 @@ class SimulatedBroker:
             total = fill_totals.get(order.order_id, {"quantity": 0, "gross": 0.0, "commission": 0.0, "stamp": 0.0, "transfer": 0.0})
             if total["quantity"] != order.filled_quantity:
                 raise ValueError(f"Broker 快照订单 {order.order_id} 累计成交数量与成交明细不一致")
+            if total["quantity"] > 0 and order.fee_schedule is None:
+                raise ValueError(
+                    f"Broker 快照订单 {order.order_id} 已有成交但缺少锁定的历史费率"
+                )
             if abs(total["gross"] - order.gross_filled_amount) > 0.02:
                 raise ValueError(f"Broker 快照订单 {order.order_id} 累计成交金额与成交明细不一致")
             for field, key in (("commission_paid", "commission"), ("stamp_duty_paid", "stamp"), ("transfer_fee_paid", "transfer")):
