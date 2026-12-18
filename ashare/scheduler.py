@@ -453,24 +453,40 @@ def run_database_backup_job() -> dict:
 
 
     cutoff = time.time() - retention_days * 86400
-    removed = 0
-    for candidate in backup_dir.glob(f"{database.stem}_backup_*.db"):
-        if candidate.is_file() and not candidate.is_symlink():
-            if candidate.stat().st_mtime < cutoff:
-                candidate.unlink()
-                candidate.with_name(candidate.name + ".sha256").unlink(
-                    missing_ok=True
-                )
-                removed += 1
 
-    exported_removed = 0
-    if export_dir_value:
-        for candidate in export_dir.glob(f"{database.stem}_backup_*.db"):
-            if candidate.is_file() and not candidate.is_symlink():
-                if candidate.stat().st_mtime < cutoff:
-                    candidate.unlink()
-                    candidate.with_name(candidate.name + ".sha256").unlink(missing_ok=True)
-                    exported_removed += 1
+    def prune_verified_recovery_points(directory):
+        # Never age-delete crash orphans, legacy artifacts, malformed manifests,
+        # symlinks, special files or hard-linked files. They need operator review.
+        from ashare.data.backup_manifest import verify_backup_manifest
+
+        pruned = 0
+        for candidate in directory.glob(f"{database.stem}_backup_*.db"):
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            try:
+                if candidate.stat().st_mtime >= cutoff:
+                    continue
+            except OSError:
+                continue
+            manifest = candidate.with_name(candidate.name + ".sha256")
+            check = verify_backup_manifest(candidate, manifest)
+            if not check["valid"]:
+                logger.warning(
+                    "backup_retention_preserved_unverified_artifact",
+                    extra={"backup_filename": candidate.name,
+                           "reason": check["reason"]},
+                )
+                continue
+            candidate.unlink()
+            manifest.unlink()
+            pruned += 1
+        return pruned
+
+    removed = prune_verified_recovery_points(backup_dir)
+    exported_removed = (
+        prune_verified_recovery_points(export_dir)
+        if export_dir_value else 0
+    )
 
     result = {
         "database": str(database),
