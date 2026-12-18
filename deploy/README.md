@@ -104,6 +104,21 @@ docker compose exec stock1 python database_admin.py backup --database data/ashar
 
 When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. The latter is the container-side mount path and is mounted at the same location in both API (read-only) and scheduler (read-write) services; if you change it, Compose updates both mount targets together. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
 
+Before release or a planned restore, run the non-destructive rehearsal against
+a verified backup. It validates the SHA-256 manifest, SQLite integrity,
+foreign keys and logical contents in a disposable copy, then removes that copy;
+it never replaces the live application database:
+
+```bash
+docker compose run --rm --no-deps stock1 python database_admin.py rehearse \
+  --backup /external-backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db \
+  --rehearsal-dir /app/data/restore-rehearsals
+```
+
+This rehearsal does not measure application downtime or prove that the target
+host's external storage is independent; record a separate operator-led restore
+exercise and measured recovery time for production acceptance.
+
 For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility requires an adjacent `.sha256` manifest and verifies its filename and SHA-256 before checking SQLite integrity. For a legacy backup without a manifest, add `--allow-legacy-unverified-backup` only after independently verifying its provenance. Restore refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only inside the one-off container. The command below uses the default `/external-backups` target; if `STOCK1_BACKUP_EXPORT_DIR` was customized, replace that path with the configured container-side mount target:
 
 ```powershell
