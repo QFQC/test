@@ -782,3 +782,29 @@ def test_broker_snapshot_rejects_aggregate_fill_quantity_above_int64():
     state = _snapshot_with_fill_quantities(2**63 - 1, [2**62, 2**62])
     with pytest.raises(ValueError, match="累计成交数量.*int64"):
         _broker().restore_state(state)
+
+
+
+def test_broker_does_not_lock_fee_schedule_when_portfolio_rejects_fill(monkeypatch):
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    def reject_fill(_fill):
+        raise ValueError("portfolio rejected fill")
+
+    monkeypatch.setattr(broker.portfolio, "apply_buy", reject_fill)
+    with pytest.raises(ValueError, match="portfolio rejected fill"):
+        broker.execute_order(
+            order,
+            {
+                "open": 10.0, "high": 10.0, "low": 10.0,
+                "volume": 10_000, "_no_price_limit": True,
+            },
+            date(2025, 1, 2),
+        )
+
+    assert order.fee_schedule is None
+    assert order.fee_schedule_source is None
+    assert order.filled_quantity == 0
+    assert broker.fills == []
