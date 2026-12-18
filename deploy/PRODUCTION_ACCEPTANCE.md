@@ -17,7 +17,7 @@ evidence from the target Python 3.13 environment and deployment platform.
 
 | Area | Required evidence |
 |---|---|
-| Backtest and accounting | Full backtest suite; order/fill lifecycle, partial fills, cancellation/expiry, T+1, corporate actions, strategy-sleeve cash/quantity/cost reconciliation |
+| Existing backtest baseline | One deterministic end-to-end smoke scenario proving the current research workflow still starts and produces a report; no new advanced matching/accounting hardening is a V1 release blocker |
 | Market data | Data-quality validation, source identity, duplicate handling, interrupted refresh recovery, lease fencing and idempotent replay |
 | Strategy and factors | Factor/indicator suite, point-in-time publication-date checks, missing-data coverage, deterministic ranking and no-lookahead checks |
 | SQLite | Migration status/apply against an isolated temporary database; backup manifest/hash verification; restore drill; integrity and foreign-key checks |
@@ -25,6 +25,27 @@ evidence from the target Python 3.13 environment and deployment platform.
 | Scheduler and operations | Single-instance lock, graceful shutdown, stale-task recovery, backup job, structured logs and metrics |
 | Deployment and security | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax and proxy limits |
 | Integration | Full suite on Linux and Windows with Python 3.13; no unreviewed merge conflicts; exact integrated commit recorded |
+
+## Explicit V1/V2 scope boundary
+
+V1 prioritizes the non-backtest production capabilities: market-data ingestion and
+quality, strategy/factor research APIs, SQLite migration and recovery, dashboard,
+scheduler/recovery, observability/alerts, and secure Docker/Nginx deployment.
+
+The existing backtest remains a research-only baseline capability in V1. Only a
+small deterministic smoke scenario is a release gate. The following work is
+explicitly deferred to V2 and must not block the first release:
+
+- Deep broker/order/fill lifecycle hardening and advanced partial-fill edge cases.
+- Comprehensive multi-strategy cash, position, cost-basis and equity reconciliation.
+- Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
+- New advanced backtest execution/accounting features.
+
+This deferral does not waive regression checks for shared modules, existing
+critical safety behavior, or the prohibition on brokerage connectivity and real
+orders. Existing automated tests may still run as part of the overall project
+regression suite; the deferred work is new feature/hardening scope, not permission
+to ignore a discovered release-blocking defect.
 
 ## Final software validation commands
 
