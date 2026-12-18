@@ -13,7 +13,7 @@
 - The supported application artifact is the production Docker image.
 - CI may use a Linux runner as the Docker host, but application compilation and regression tests run inside the production Docker image with Python 3.13.
 - Native Windows application testing and standalone native-Linux application testing are not V1.0.0 release gates.
-- Validate Docker Compose and Nginx configuration as deployment artifacts. Validate actual host TLS, persistent-volume permissions, and resource behavior separately on the target host.
+- Validate both the base Docker Compose file and the Nginx Proxy Manager network overlay as deployment artifacts. NPM, certificates and proxy-host settings are external managed infrastructure; validate actual host TLS, persistent-volume permissions and resource behavior separately on the target host.
 
 ## V1.0.0 scope
 
@@ -52,7 +52,7 @@ The CI Docker gate also validates:
 - Docker Compose configuration and production image build.
 - Non-root runtime and conservative low-memory numerical defaults.
 - Fresh isolated database initialization, backup/restore, and hardened API smoke behavior.
-- Nginx TLS reverse-proxy configuration syntax using CI-only material.
+- Nginx Proxy Manager Compose overlay and external-network integration configuration.
 
 A successful pull-request workflow validates the proposed commit in CI. It does not replace target-host acceptance or operator sign-off.
 
@@ -75,7 +75,7 @@ The release record must include:
 - Integrated `development` commit SHA and candidate Docker image digest.
 - Python version and dependency install/check output inside the image.
 - Docker-container regression summary, including failures and skips.
-- Image build, Compose, and Nginx validation results.
+- Image build, base/overlay Compose validation, and target-host NPM/HTTPS evidence.
 - SQLite migration, backup, restore, integrity, and foreign-key evidence.
 - Target-host resource, volume, TLS, secret, backup-destination, rollback evidence, and operator sign-off.
 
