@@ -1481,3 +1481,37 @@ def test_backup_retention_preserves_expired_sqlite_corrupt_recovery_point(
     assert corrupt.exists()
     assert corrupt.with_name(corrupt.name + ".sha256").exists()
     assert current.exists()
+
+
+@pytest.mark.parametrize("directory_kind", ["local", "export"])
+def test_backup_job_rejects_symlink_destination_directory(
+    monkeypatch, tmp_path, directory_kind
+):
+    database, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    real_directory = tmp_path / f"real-{directory_kind}"
+    real_directory.mkdir()
+    linked_directory = tmp_path / f"linked-{directory_kind}"
+    try:
+        linked_directory.symlink_to(real_directory, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"directory symlink creation unavailable: {exc}")
+
+    backup_calls = []
+    monkeypatch.setattr(
+        database_admin, "backup_database",
+        lambda *args: backup_calls.append(args),
+    )
+    if directory_kind == "local":
+        monkeypatch.setenv("STOCK1_BACKUP_DIR", str(linked_directory))
+    else:
+        monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(linked_directory))
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        scheduler.run_database_backup_job()
+
+    assert backup_calls == []
+    assert database.exists()
+    assert real_directory.is_dir()
+    assert list(real_directory.iterdir()) == []
