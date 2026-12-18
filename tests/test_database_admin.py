@@ -646,3 +646,58 @@ def test_restore_rejects_source_path_swap_between_manifest_check_and_staging(
 
     assert read_value(target) == 11
     assert read_value(backup) == 88
+
+
+def test_restore_uses_private_destination_staging_directory(monkeypatch, tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 73)
+    make_database(target, 11)
+    write_manifest(backup)
+
+    original_online_copy = database_admin._online_copy
+    observed = {}
+
+    def inspect_destination(source_path, destination_path):
+        observed["parent"] = Path(destination_path).parent
+        observed["name"] = Path(destination_path).name
+        assert observed["parent"].name.startswith(".stock1-restore-target-")
+        assert observed["name"] == "restored.db"
+        assert not Path(str(target) + ".restore.tmp").exists()
+        return original_online_copy(source_path, destination_path)
+
+    monkeypatch.setattr(database_admin, "_online_copy", inspect_destination)
+    restore_database(backup, target, confirm=True)
+
+    assert read_value(target) == 73
+    assert not observed["parent"].exists()
+
+
+def test_rehearse_restore_uses_pinned_snapshot_after_source_path_swap(
+    monkeypatch, tmp_path
+):
+    backup = tmp_path / "backup.db"
+    replacement = tmp_path / "replacement.db"
+    make_database(backup, 73)
+    make_database(replacement, 88)
+    write_manifest(backup)
+    expected_digest = database_admin._logical_database_sha256(backup)
+
+    original_online_copy = database_admin._online_copy
+    swapped = False
+
+    def swap_after_staging(source_path, destination_path):
+        nonlocal swapped
+        if Path(source_path).name == "verified-source.db" and not swapped:
+            backup.unlink()
+            replacement.replace(backup)
+            swapped = True
+        return original_online_copy(source_path, destination_path)
+
+    monkeypatch.setattr(database_admin, "_online_copy", swap_after_staging)
+    result = database_admin.rehearse_restore(backup, tmp_path / "rehearsals")
+
+    assert swapped is True
+    assert result["status"] == "passed"
+    assert result["source_logical_sha256"] == expected_digest
+    assert read_value(backup) == 88
