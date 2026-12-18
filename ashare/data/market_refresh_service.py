@@ -762,6 +762,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 source=SOURCE,
                 adjust_type="qfq",
                 market="cn",
+                include_details=False,
             )
             integrity_results.append({
                 "total_count": report["total_count"],
