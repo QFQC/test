@@ -739,3 +739,27 @@ def test_market_refresh_detail_redacts_raw_error_messages():
     assert all("error_message" not in event for event in detail["events"])
     assert detail["events"][-2]["payload"]["has_error"] is True
     assert secret not in repr(detail)
+
+
+def test_child_task_detail_redacts_raw_error_message():
+    from ashare.data.collection_service import get_task_detail
+
+    secret = "provider token=private /srv/stock/ashare.db SQL payload"
+    session = SessionLocal()
+    try:
+        task = CollectTask(
+            task_type="daily_bars",
+            source="baostock",
+            status="failed",
+            error_message=secret,
+        )
+        session.add(task)
+        session.commit()
+        task_id = task.id
+    finally:
+        session.close()
+
+    detail = get_task_detail(task_id)
+    assert detail["task"]["has_error"] is True
+    assert detail["task"]["error_message"] == "error details redacted"
+    assert secret not in repr(detail)

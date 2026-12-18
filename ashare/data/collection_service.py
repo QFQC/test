@@ -1049,7 +1049,10 @@ def get_task_detail(task_id, *, log_limit=None):
                 "end_date": task.end_date,
                 "started_at": task.started_at,
                 "finished_at": task.finished_at,
-                "error_message": task.error_message,
+                "has_error": bool(task.error_message),
+                "error_message": (
+                    "error details redacted" if task.error_message else None
+                ),
             },
             "logs": [
                 {

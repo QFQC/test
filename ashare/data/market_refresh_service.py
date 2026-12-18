@@ -940,6 +940,9 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             "started_at": task.started_at,
             "finished_at": task.finished_at,
             "has_error": bool(task.error_message) or state.get("last_error") is not None,
+            "error_message": "error details redacted" if (
+                task.error_message or state.get("last_error") is not None
+            ) else None,
             "state": {**state, "last_error": None},
 
             "event_count": len(all_events),
