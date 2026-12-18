@@ -622,3 +622,39 @@ def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
     )
 
     assert result["freshness_status"] == "invalid_threshold"
+
+
+def test_heavy_research_routes_require_bounded_compute_slot():
+    guarded_paths = {
+        "/api/v1/analysis/factors/calculate",
+        "/api/v1/strategies/run",
+    }
+    routes = {
+        route.path: route
+        for route in web.app.routes
+        if getattr(route, "path", None) in guarded_paths
+    }
+
+    assert set(routes) == guarded_paths
+    for route in routes.values():
+        dependency_calls = {
+            dependency.call for dependency in route.dependant.dependencies
+        }
+        assert web.require_api_key in dependency_calls
+        assert web.require_compute_slot in dependency_calls
+
+
+def test_compute_slot_rejects_concurrent_heavy_request_and_releases():
+    first = web.require_compute_slot()
+    next(first)
+    second = web.require_compute_slot()
+    with pytest.raises(web.HTTPException) as rejected:
+        next(second)
+
+    assert rejected.value.status_code == 503
+    assert rejected.value.headers["Retry-After"] == "5"
+
+    first.close()
+    third = web.require_compute_slot()
+    next(third)
+    third.close()
