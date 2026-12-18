@@ -78,8 +78,8 @@ def test_quality_summary_aggregates_full_range_and_ranks_sample_deterministicall
     }
     assert result["top_issues"] == [
         {"issue": "OHLC关系异常", "records": 2},
-        {"issue": "成交额缺失", "records": 1},
         {"issue": "其他问题", "records": 1},
+        {"issue": "成交额缺失", "records": 1},
     ]
 
 
@@ -158,3 +158,68 @@ def test_quality_summary_rejects_reversed_date_range():
             )
     finally:
         session.close()
+
+
+
+def test_quality_summary_api_requires_authentication_and_returns_bounded_summary(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from ashare import web
+
+    api_key = "v1.1-test-api-key-" + "x" * 40
+    monkeypatch.setenv("STOCK1_API_KEY", api_key)
+    session = SessionLocal()
+    try:
+        session.add(_record(
+            "sh600000", date(2026, 12, 18), "failed", '["OHLC关系异常"]'
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    client = TestClient(web.app)
+    params = {
+        "start_date": "2026-12-18",
+        "end_date": "2026-12-18",
+        "issue_limit": 1,
+    }
+    unauthorized = client.get("/api/v1/data-quality/summary", params=params)
+    authorized = client.get(
+        "/api/v1/data-quality/summary",
+        params=params,
+        headers={"X-API-Key": api_key},
+    )
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+    payload = authorized.json()
+    assert payload["total_records"] == 1
+    assert payload["failure_rate"] == 1.0
+    assert payload["top_issues"] == [
+        {"issue": "OHLC关系异常", "records": 1}
+    ]
+
+
+def test_quality_summary_api_rejects_future_and_oversized_date_ranges(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from ashare import web
+
+    api_key = "v1.1-test-api-key-" + "y" * 40
+    monkeypatch.setenv("STOCK1_API_KEY", api_key)
+    client = TestClient(web.app)
+    headers = {"X-API-Key": api_key}
+
+    future = client.get(
+        "/api/v1/data-quality/summary",
+        params={"start_date": "2026-12-19", "end_date": "2026-12-19"},
+        headers=headers,
+    )
+    oversized = client.get(
+        "/api/v1/data-quality/summary",
+        params={"start_date": "2025-01-01", "end_date": "2026-12-18"},
+        headers=headers,
+    )
+
+    assert future.status_code == 422
+    assert oversized.status_code == 422
