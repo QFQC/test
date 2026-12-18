@@ -259,6 +259,7 @@ def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
     lock = object()
     released = []
     monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
     monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
     monkeypatch.setattr(
         scheduler, "_release_scheduler_lock",
@@ -299,6 +300,7 @@ def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
 
     fake = FakeScheduler()
     monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
     monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
     monkeypatch.setattr(
         scheduler, "_release_scheduler_lock",

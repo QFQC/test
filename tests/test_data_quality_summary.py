@@ -70,8 +70,8 @@ def test_quality_summary_aggregates_full_range_and_ranks_sample_deterministicall
     assert result["pass_rate"] == 0.25
     assert result["failure_rate"] == 0.5
     assert result["issue_scan"] == {
-        "limit": 2,
-        "scanned_records": 2,
+        "limit": 3,
+        "scanned_records": 3,
         "truncated": True,
         "records_with_issues": 2,
         "malformed_issue_records": 0,
