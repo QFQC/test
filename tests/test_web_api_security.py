@@ -568,3 +568,52 @@ def test_latest_backup_status_ignores_symlinked_backup_files(tmp_path):
         "age_seconds": None,
         "manifest_present": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("age_hours", "manifest_present", "expected"),
+    [
+        (1, True, "fresh"),
+        (37, True, "stale"),
+        (1, False, "manifest_missing"),
+    ],
+)
+def test_latest_backup_status_classifies_freshness(
+    tmp_path, age_hours, manifest_present, expected
+):
+    import os
+    import time
+
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
+    backup.write_bytes(b"metadata-only fixture")
+    if manifest_present:
+        backup.with_name(backup.name + ".sha256").write_text(
+            "placeholder", encoding="ascii"
+        )
+    timestamp = time.time() - age_hours * 3600
+    os.utime(backup, (timestamp, timestamp))
+
+    result = web._latest_backup_export_status(
+        export_dir, "private-status", max_age_hours=36
+    )
+
+    assert result["freshness_status"] == expected
+    assert result["max_age_hours"] == 36
+
+
+def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
+    backup.write_bytes(b"metadata-only fixture")
+    backup.with_name(backup.name + ".sha256").write_text(
+        "placeholder", encoding="ascii"
+    )
+
+    result = web._latest_backup_export_status(
+        export_dir, "private-status", max_age_hours=None
+    )
+
+    assert result["freshness_status"] == "invalid_threshold"
