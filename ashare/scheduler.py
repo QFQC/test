@@ -758,9 +758,10 @@ def main(argv=None) -> int:
                 scheduler.start()
             except (KeyboardInterrupt, SystemExit):
                 logger.info("scheduler_stopped")
+            finally:
                 if scheduler.running:
-                    # Wait for in-flight jobs to finish their lease-aware work
-                    # before releasing the shared scheduler process lock.
+                    # Drain in-flight jobs before releasing the process lock,
+                    # even when start() exits with an unexpected exception.
                     scheduler.shutdown(wait=True)
         finally:
             signal.signal(signal.SIGTERM, previous_sigterm_handler)
