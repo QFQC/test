@@ -1215,11 +1215,21 @@ class StrategySleeveLedger:
                 isinstance(quantity, bool)
                 or not isinstance(quantity, int)
                 or quantity < 0
+                or quantity > 2**63 - 1
             ):
                 raise BacktestError("策略账本快照成交归因数量无效")
             event_type = copied.get("event_type")
-            if event_type != "cash_dividend" and quantity <= 0:
+            if event_type not in (None, "cash_dividend"):
+                raise BacktestError("策略账本快照成交归因事件类型无效")
+            is_dividend = event_type == "cash_dividend"
+            if (is_dividend and quantity < 0) or (not is_dividend and quantity <= 0):
                 raise BacktestError("卖出成交归因数量必须为正整数")
+            code = copied.get("code")
+            if is_dividend:
+                if code is not None and (not isinstance(code, str)):
+                    raise BacktestError("策略股利归因证券代码无效")
+            elif not isinstance(code, str) or not code.strip():
+                raise BacktestError("策略成交归因证券代码无效")
             trade_date = copied.get("trade_date")
             if not isinstance(trade_date, str):
                 raise BacktestError("策略账本快照成交归因日期必须是 ISO 日期字符串")
@@ -1229,15 +1239,23 @@ class StrategySleeveLedger:
                 raise BacktestError("策略账本快照成交归因日期无效") from exc
             if parsed_trade_date.isoformat() != trade_date:
                 raise BacktestError("策略账本快照成交归因日期格式无效")
+            amounts = {}
             for field_name in ("cost_basis", "net_proceeds", "realized_pnl"):
                 if field_name not in copied:
                     raise BacktestError(
                         f"策略账本快照成交归因缺少字段：{field_name}"
                     )
-                snapshot_real(
+                amounts[field_name] = snapshot_real(
                     copied[field_name], field_name,
                     allow_negative=field_name in ("net_proceeds", "realized_pnl"),
                 )
+            if is_dividend and abs(amounts["cost_basis"]) > 1e-8:
+                raise BacktestError("现金股利归因成本必须为零")
+            expected_pnl = amounts["net_proceeds"] - amounts["cost_basis"]
+            if abs(amounts["realized_pnl"] - expected_pnl) > max(
+                0.02, abs(expected_pnl) * 1e-9
+            ):
+                raise BacktestError("策略成交归因损益与净收入/成本不一致")
             realized.append(copied)
         raw_receivables = state.get("dividend_receivables_by_event", {})
         if not isinstance(raw_receivables, Mapping):
