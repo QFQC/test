@@ -155,18 +155,26 @@ def verify_backup_manifest(backup_path: str | Path) -> dict | None:
         raise RuntimeError(f"备份校验清单必须是普通文件：{manifest}")
 
     try:
-        content = manifest.read_text(encoding="ascii").strip()
+        content = manifest.read_text(encoding="ascii")
     except (OSError, UnicodeError) as exc:
         raise RuntimeError(f"无法读取备份校验清单：{manifest}") from exc
 
-    parts = content.split(maxsplit=1)
-    if len(parts) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+    # The generated format is one SHA-256 digest, exactly two spaces, and the
+    # bound filename. Accept one optional sha256sum binary marker, never an
+    # arbitrary run of '*' or additional lines/whitespace.
+    if content.endswith("\n"):
+        content = content[:-1]
+    if "\n" in content or "\r" in content:
         raise RuntimeError(f"备份校验清单格式无效：{manifest}")
-    expected_hash, listed_name = parts
-    if listed_name.lstrip("*") != backup.name:
-        raise RuntimeError(
-            f"备份校验清单文件名与目标不一致：{listed_name!r}"
-        )
+    parts = content.split("  ")
+    if (
+        len(parts) != 2
+        or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0])
+        or parts[1] not in (backup.name, f"*{backup.name}")
+    ):
+        raise RuntimeError(f"备份校验清单格式无效：{manifest}")
+    expected_hash = parts[0]
+
 
     with backup.open("rb") as stream:
         actual_hash = hashlib.file_digest(stream, "sha256").hexdigest()

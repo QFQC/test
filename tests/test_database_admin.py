@@ -207,6 +207,17 @@ def test_backup_manifest_is_removed_when_manifest_publication_fails(
     assert not list(backup_dir.iterdir())
 
 
+def test_verify_backup_manifest_rejects_multiple_filename_markers(tmp_path):
+    backup = tmp_path / "backup.db"
+    make_database(backup, 1)
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = backup.with_name(backup.name + ".sha256")
+    manifest.write_text(f"{digest}  **{backup.name}\n", encoding="ascii")
+
+    with pytest.raises(RuntimeError, match="格式无效"):
+        verify_backup_manifest(backup)
+
+
 def test_restore_rejects_backup_with_mismatched_sha256_manifest(tmp_path):
     backup = tmp_path / "tampered.db"
     target = tmp_path / "target.db"
