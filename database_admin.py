@@ -131,9 +131,9 @@ def backup_database(
                 os.fsync(stream.fileno())
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             with manifest_temporary.open(
-                "w", encoding="ascii", newline="\\n"
+                "w", encoding="ascii", newline="\n"
             ) as stream:
-                stream.write(f"{digest}  {destination.name}\\n")
+                stream.write(f"{digest}  {destination.name}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             _restrict_file_permissions(manifest_temporary)
@@ -351,7 +351,7 @@ def _logical_database_sha256(path: str | Path) -> str:
     try:
         for statement in connection.iterdump():
             digest.update(statement.encode("utf-8"))
-            digest.update(b"\\n")
+            digest.update(b"\n")
     finally:
         connection.close()
     return digest.hexdigest()
