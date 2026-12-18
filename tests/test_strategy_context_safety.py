@@ -140,3 +140,47 @@ def test_strategy_market_preparation_fails_when_all_symbols_are_stale():
 
     with pytest.raises(ValueError, match="过期行情"):
         prepare_market_data(context)
+
+
+
+def test_market_valuation_snapshot_does_not_require_report_publication_date():
+    context = StrategyContext(
+        signal_date=SIGNAL_DATE,
+        market_data=pd.DataFrame({
+            "code": ["A"],
+            "trade_date": ["2026-12-16"],
+            "close": [10.0],
+        }),
+        factor_data=pd.DataFrame({
+            "code": ["A"],
+            "trade_date": ["2026-12-16"],
+            "pe_ttm": [12.5],
+            "pb_mrq": [1.2],
+            "ps_ttm": [2.1],
+            "pcf_ncf_ttm": [8.0],
+            "is_st": [0],
+        }),
+    )
+
+    snapshot = context.get_factor_snapshot()
+
+    assert snapshot["pe_ttm"].tolist() == [12.5]
+
+
+def test_fundamental_pe_ttm_still_requires_report_publication_date():
+    context = StrategyContext(
+        signal_date=SIGNAL_DATE,
+        market_data=pd.DataFrame({
+            "code": ["A"],
+            "trade_date": ["2026-12-16"],
+            "close": [10.0],
+        }),
+        factor_data=pd.DataFrame({
+            "code": ["A"],
+            "trade_date": ["2026-12-16"],
+            "pe_ttm": [12.5],
+        }),
+    )
+
+    with pytest.raises(ValueError, match="report_publish_date"):
+        context.get_factor_snapshot()

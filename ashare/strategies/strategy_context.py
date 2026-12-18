@@ -99,10 +99,23 @@ class StrategyContext:
             data["trade_date"].dt.date == self.signal_date
         ]
 
-        fundamental_columns = {
-            "pe_ttm", "pb", "roe", "revenue_growth",
-            "profit_growth", "debt_ratio",
+        # The market-data query enriches adjusted price bars with the
+        # same-day Baostock valuation snapshot (pe_ttm/pb_mrq/ps_ttm/
+        # pcf_ncf_ttm/is_st). Those are point-in-time market fields and do
+        # not carry a financial-report publication date. Keep the stricter
+        # publication-date requirement for fundamental inputs, including
+        # pe_ttm when it is supplied without the market-snapshot markers.
+        market_snapshot_columns = {
+            "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
         }
+        has_market_snapshot = bool(
+            market_snapshot_columns.intersection(data.columns)
+        )
+        fundamental_columns = {
+            "pb", "roe", "revenue_growth", "profit_growth", "debt_ratio",
+        }
+        if not has_market_snapshot:
+            fundamental_columns.add("pe_ttm")
         has_fundamental_values = bool(
             fundamental_columns.intersection(data.columns)
         )
