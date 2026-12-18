@@ -97,6 +97,35 @@ docker compose exec stock1 python database_admin.py backup --database data/ashar
 
 When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. The latter is the container-side mount path and is mounted at the same location in both API (read-only) and scheduler (read-write) services; if you change it, Compose updates both mount targets together. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
 
+For the V1.0.0 manual-backup workflow, export the online backup from the persistent
+volume to the independent host destination explicitly. The API service mounts the
+host export directory read-only by design, so do not try to write directly to
+`/external-backups` from `docker compose exec stock1`. Instead:
+
+```bash
+# 1. Create a verified online backup in the persistent data volume.
+docker compose exec stock1 python database_admin.py backup \
+  --database data/ashare.db --backup-dir data/backups
+
+# 2. Ensure the host destination exists, then copy both the database and its
+#    adjacent .sha256 manifest out of the running API container.
+mkdir -p ./external-backups
+docker compose cp stock1:/app/data/backups/. ./external-backups/
+
+# 3. Verify the copied backup manifest on the host.
+cd ./external-backups
+sha256sum -c ashare_backup_YYYYMMDD_HHMMSS_ffffff.db.sha256
+```
+
+Replace the example backup filename with the exact filename printed by the
+backup command. Keep the database and its matching `.sha256` file together.
+If `STOCK1_BACKUP_HOST_DIR` points to a different host path, use that path as
+the `docker compose cp` destination. With the Nginx Proxy Manager overlay,
+prefix each Compose command with `-f compose.yaml -f compose.npm.yaml` (including
+the `cp` command). Record the destination path, backup filename, checksum
+verification result, and timestamp as release evidence. The export folder must
+be on a separate protected disk or network share for independent recovery.
+
 For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility requires an adjacent `.sha256` manifest and verifies its filename and SHA-256 before checking SQLite integrity. For a legacy backup without a manifest, add `--allow-legacy-unverified-backup` only after independently verifying its provenance. Restore refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only inside the one-off container. The command below uses the default `/external-backups` target; if `STOCK1_BACKUP_EXPORT_DIR` was customized, replace that path with the configured container-side mount target:
 
 ```powershell
