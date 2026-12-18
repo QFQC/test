@@ -1330,3 +1330,47 @@ def test_scheduler_lock_rejects_symlink_swapped_during_open(monkeypatch, tmp_pat
     assert lock_path.is_symlink()
     assert external.read_bytes() == b"external lock target"
     assert external.stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_backup_export_hardlink_publication_failure_fails_closed(
+    monkeypatch, tmp_path, fail_on
+):
+    _, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup = backup_dir / "ashare_backup_20261217_020000_000006.db"
+    backup.write_bytes(b"verified sqlite backup")
+    monkeypatch.setattr(
+        database_admin,
+        "backup_database",
+        lambda source, target: backup,
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+    real_link = scheduler.os.link
+    calls = 0
+
+    def fail_selected_link(source_path, destination_path, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == fail_on:
+            raise OSError("simulated export hard-link publication failure")
+        return real_link(source_path, destination_path, *args, **kwargs)
+
+    monkeypatch.setattr(scheduler.os, "link", fail_selected_link)
+    with pytest.raises(OSError, match="export hard-link publication failure"):
+        scheduler.run_database_backup_job()
+
+    exported = export_dir / backup.name
+    manifest = exported.with_name(exported.name + ".sha256")
+    if fail_on == 1:
+        assert not exported.exists()
+        assert not manifest.exists()
+    else:
+        assert exported.read_bytes() == backup.read_bytes()
+        assert not manifest.exists()
+    assert not list(export_dir.glob(".stock1-backup-export-*"))
