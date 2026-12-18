@@ -532,8 +532,10 @@ def test_backup_freshness_reports_fresh_export(monkeypatch, tmp_path):
     _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
     backup = export_dir / "ashare_backup_20261218_020000_000001.db"
     backup.write_bytes(b"backup")
+    import hashlib
+    digest = hashlib.sha256(b"backup").hexdigest()
     backup.with_name(backup.name + ".sha256").write_text(
-        "checksum  backup\\n", encoding="ascii"
+        f"{digest}  {backup.name}\\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
@@ -568,7 +570,7 @@ def test_backup_freshness_alerts_when_export_is_stale(monkeypatch, tmp_path):
     backup = export_dir / "ashare_backup_20261216_020000_000001.db"
     backup.write_bytes(b"old backup")
     backup.with_name(backup.name + ".sha256").write_text(
-        "checksum  backup\\n", encoding="ascii"
+        "0" * 64 + f"  {backup.name}\\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 37 * 3600)
@@ -601,6 +603,28 @@ def test_backup_freshness_alerts_when_manifest_is_missing(monkeypatch, tmp_path)
     assert result["status"] == "incomplete"
     assert alerts[0][0] == "backup_manifest_missing"
 
+
+
+def test_backup_freshness_detects_checksum_mismatch(monkeypatch, tmp_path):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261218_020000_000003.db"
+    backup.write_bytes(b"tampered")
+    backup.with_name(backup.name + ".sha256").write_text(
+        "0" * 64 + f"  {backup.name}\\n", encoding="ascii"
+    )
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "corrupt"
+    assert result["manifest_valid"] is False
+    assert alerts[0][0] == "backup_export_integrity_failed"
 
 def test_scheduler_registers_backup_freshness_monitor():
     built = scheduler.build_scheduler()

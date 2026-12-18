@@ -475,17 +475,26 @@ def _latest_backup_export_status(
     )
     if max_age_hours is None:
         freshness_status = "invalid_threshold"
+        manifest_valid = False
     elif not manifest_present:
         freshness_status = "manifest_missing"
-    elif age_seconds > max_age_hours * 3600:
-        freshness_status = "stale"
+        manifest_valid = False
     else:
-        freshness_status = "fresh"
+        from ashare.data.backup_manifest import verify_backup_manifest
+        manifest_check = verify_backup_manifest(latest, manifest)
+        manifest_valid = manifest_check["valid"]
+        if not manifest_valid:
+            freshness_status = "corrupt"
+        elif age_seconds > max_age_hours * 3600:
+            freshness_status = "stale"
+        else:
+            freshness_status = "fresh"
     return {
         "available": True,
         "filename": latest.name,
         "age_seconds": age_seconds,
         "manifest_present": manifest_present,
+        "manifest_valid": manifest_valid,
         "freshness_status": freshness_status,
         "max_age_hours": max_age_hours,
     }

@@ -423,6 +423,17 @@ def check_backup_freshness() -> dict:
         )
         return {"status": "incomplete", **details}
 
+    from ashare.data.backup_manifest import verify_backup_manifest
+    manifest_check = verify_backup_manifest(latest, manifest)
+    details["manifest_valid"] = manifest_check["valid"]
+    if not manifest_check["valid"]:
+        _send_alert(
+            "backup_export_integrity_failed",
+            "外部SQLite备份SHA256清单校验失败",
+            {**details, "reason": manifest_check["reason"]},
+        )
+        return {"status": "corrupt", **details}
+
     if age_seconds > max_age_hours * 3600:
         _send_alert(
             "backup_export_stale",
