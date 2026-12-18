@@ -154,7 +154,12 @@ jobs:
             fi
             sleep 2
           done
-          test "$ready" = true
+          if [ "$ready" != true ]; then
+            echo "Readiness probe did not succeed; container diagnostics follow."
+            docker logs stock1-ci-smoke || true
+            docker inspect stock1-ci-smoke || true
+            exit 1
+          fi
           grep -q '"status":"ready"' /tmp/stock1-ready.json
 
           curl --fail --silent \
