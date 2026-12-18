@@ -70,7 +70,7 @@ within the approved window.
    documented `database_admin.py restore` command with `--confirm`. The backup
    must have a valid adjacent SHA-256 manifest. Never restore over a database
    that is still open or has a non-empty WAL, SHM or rollback journal; reject
-   symlinked sidecars even when their targets are empty or missing.
+   symlinked sidecars, special files (for example FIFOs), and non-empty sidecars.
 6. Run `database_admin.py verify` against the restored database and confirm
    integrity and foreign-key checks pass.
 7. Redeploy the previously recorded immutable image digest and prior Compose
