@@ -956,3 +956,31 @@ def test_cash_income_rejects_cash_overflow_atomically():
         )
 
     assert ledger.export_state() == before
+
+
+
+def test_strategy_roll_trade_day_rejects_invalid_later_sleeve_atomically():
+    ledger = StrategySleeveLedger(2000.0, {"alpha": 1, "beta": 1})
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=100, sellable_quantity=0, cost_basis=500.0),
+        "beta": _SleevePosition(quantity=2**63, sellable_quantity=0, cost_basis=500.0),
+    }
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="T\+1 持仓数量/可卖数量无效"):
+        ledger.roll_trade_day()
+
+    assert ledger.export_state() == before
+
+
+def test_strategy_roll_trade_day_releases_all_valid_sleeves():
+    ledger = StrategySleeveLedger(2000.0, {"alpha": 1, "beta": 1})
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=100, sellable_quantity=0, cost_basis=500.0),
+        "beta": _SleevePosition(quantity=200, sellable_quantity=100, cost_basis=500.0),
+    }
+
+    ledger.roll_trade_day()
+
+    assert ledger._positions["sh600000"]["alpha"].sellable_quantity == 100
+    assert ledger._positions["sh600000"]["beta"].sellable_quantity == 200
