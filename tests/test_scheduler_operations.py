@@ -733,6 +733,9 @@ def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypat
             return self
         def order_by(self, *args):
             return self
+        def limit(self, value):
+            self.limit_value = value
+            return self
         def all(self):
             return [(42,)]
 
@@ -764,6 +767,9 @@ def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypat
     result = scheduler.recover_stale_market_refreshes()
 
     assert result["failed"] == [{"task_id": 42, "exception_type": "RuntimeError"}]
+    assert result["candidate_count"] == 1
+    assert result["batch_limit"] == 20
+    assert not result["batch_full"]
     assert "sensitive" not in repr(result)
     assert alerts == [{"task_id": 42, "exception_type": "RuntimeError"}]
 
