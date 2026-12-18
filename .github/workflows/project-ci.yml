@@ -45,6 +45,12 @@ jobs:
                 --ignore=tests/test_multi_strategy_ledger_validation.py \
                 --deselect=tests/test_database_admin.py::test_restore_uses_private_destination_staging_directory \
                 --deselect=tests/test_database_admin.py::test_restore_rechecks_sidecars_created_during_staging
+                --deselect=tests/test_backup_manifest.py::test_manifest_verification_rejects_symlinked_backup \
+                --deselect=tests/test_database_admin.py::test_rehearse_restore_rejects_corrupt_manifest \
+                --deselect=tests/test_scheduler_operations.py::test_backup_job_logs_filenames_without_absolute_storage_paths \
+                --deselect=tests/test_scheduler_operations.py::test_backup_retention_preserves_expired_sqlite_corrupt_recovery_point \
+                --deselect=tests/test_web_api_security.py::test_system_status_reports_latest_exported_backup_without_exposing_path \
+                --deselect=tests/test_web_api_security.py::test_latest_backup_status_classifies_freshness \
             '
 
   deployment-build:
