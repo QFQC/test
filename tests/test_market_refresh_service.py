@@ -469,3 +469,34 @@ def test_daily_plan_options_fails_closed_when_trade_calendar_has_no_open_day(
             "mode": "incremental",
             "include_current_trade_day": True,
         })
+
+
+def test_default_source_registration_uses_parent_lease_transaction(monkeypatch):
+    calls = []
+
+    class FakeSession:
+        class Transaction:
+            def __enter__(self):
+                calls.append("begin")
+            def __exit__(self, exc_type, exc, tb):
+                calls.append(("end", exc_type))
+                return False
+
+        def begin(self):
+            return self.Transaction()
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr(service, "SessionLocal", FakeSession)
+    monkeypatch.setattr(
+        service, "validate_task_lease",
+        lambda session, task_id, worker_id, lease_version:
+            calls.append(("lease", task_id, worker_id, lease_version)),
+    )
+
+    from ashare import source_manager
+    monkeypatch.setattr(
+        source_manager, "register_default_sources",
+        lambda *, session: calls.append(("register", session)),
+    )
+
