@@ -75,6 +75,24 @@ logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
 
+# Factor and strategy calculations materialize multiple pandas frames per request.
+# Keep only one such request active in the default low-memory single-process API.
+_COMPUTE_REQUEST_SLOTS = __import__("threading").BoundedSemaphore(value=1)
+
+
+def require_compute_slot():
+    """Limit memory-heavy research requests and fail fast instead of queueing work."""
+    if not _COMPUTE_REQUEST_SLOTS.acquire(blocking=False):
+        raise HTTPException(
+            status_code=503,
+            detail="Research compute capacity is busy; retry the request shortly.",
+            headers={"Retry-After": "5"},
+        )
+    try:
+        yield
+    finally:
+        _COMPUTE_REQUEST_SLOTS.release()
+
 
 HTTP_REQUESTS = Counter(
     "stock1_http_requests_total",
@@ -720,7 +738,7 @@ def daily_bars(
     return {"code": code, "count": len(rows), "items": rows}
 
 
-@app.post("/api/v1/analysis/factors/calculate", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/analysis/factors/calculate", dependencies=[Depends(require_api_key), Depends(require_compute_slot)])
 def calculate_factor_api(request: FactorCalculationRequest):
     normalized, market_data = _load_market_frame(
         request.codes,
@@ -767,7 +785,7 @@ def calculate_factor_api(request: FactorCalculationRequest):
         "items": items,
     }
 
-@app.post("/api/v1/strategies/run", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/strategies/run", dependencies=[Depends(require_api_key), Depends(require_compute_slot)])
 def run_strategy_api(request: StrategyRunRequest):
     import ashare.strategies  # noqa: F401
     from ashare.strategies.strategy_registry import strategy_registry
