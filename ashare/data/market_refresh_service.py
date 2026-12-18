@@ -641,15 +641,17 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     stage_results = dict(state.get("stage_results", {}))
     warnings = []
 
-    # Do not let an executor whose parent lease was already fenced mutate even
-    # the idempotent source registry before its first stage event is recorded.
-    _assert_parent_lease(task_id, worker_id, lease_version)
-
-    # Ensure the default source registry exists before any collection stage.
-    # This is idempotent and does not overwrite an operator's existing
-    # enabled/disabled state or cooldown configuration.
+    # Register defaults in the same transaction as the parent-lease check.
+    # A stale worker must not commit registry writes after a newer worker has
+    # claimed the parent task.
     from ashare.source_manager import register_default_sources
-    register_default_sources()
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            register_default_sources(session=session)
+    finally:
+        session.close()
 
     def start(stage):
         _record_stage(task_id, worker_id, lease_version, stage, "stage_started", {})
