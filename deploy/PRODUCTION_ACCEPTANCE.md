@@ -32,13 +32,13 @@ The V1.0.0 release does not require the scheduler profile to be enabled. Keep
 scheduled jobs disabled until the V1.0.1 operational acceptance below is complete.
 Manual market refresh and operator-triggered backup/restore remain available.
 
-The V1.0.0 blocking regression suite excludes only the explicitly deferred
-advanced backtest/accounting tests and scheduler-operations tests listed in the
-CI workflow. Those tests still run in a separate non-blocking evidence job so
-their failures remain visible and are not silently discarded. The deterministic
-baseline backtest smoke and all shared data, API, migration, recovery, and
-deployment tests remain release-blocking. V2 exclusions do not waive a defect
-that affects V1 shared code or the baseline scenario.
+For the original V1.0.0 release, scheduler-operations tests were treated as
+post-launch evidence. V1.1.0 promotes scheduler operations into the blocking
+Linux and Windows regression suites. Only the explicitly deferred advanced
+backtest/accounting tests remain in the separate non-blocking evidence job.
+The deterministic baseline backtest smoke and all shared data, API, migration,
+recovery, scheduler and deployment tests remain release-blocking. V2 exclusions
+do not waive a defect that affects V1 shared code or the baseline scenario.
 
 ## V1.1.0 mandatory acceptance (current release candidate)
 
