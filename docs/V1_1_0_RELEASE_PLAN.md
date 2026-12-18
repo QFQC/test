@@ -92,3 +92,19 @@ version's release gates pass.
 Each increment records its branch commit, focused tests, full CI result,
 remaining limitations and operational prerequisites. A feature is not called
 complete solely because its code or documentation exists.
+
+## Implementation progress (development branch)
+
+The following implementation increments have been committed to `dev-1.1.0`;
+they are feature-development milestones, not release acceptance:
+
+- Data-quality summary API with bounded issue scanning and deterministic ranking.
+- Exchange-calendar-based market coverage API with listing-interval eligibility,
+  missing-symbol samples and failed-quality visibility.
+- Read-only operations summary for refresh parent tasks, including bounded
+  recent-task metadata and scheduler schedule configuration visibility.
+- Factor and strategy responses now disclose requested/included/excluded symbol
+  counts and an explicit data-coverage ratio.
+- External backup freshness monitoring verifies the SHA-256 manifest contents
+  and filename binding, not merely the presence of a sidecar file.
+- V1.1.0 full regression remains deferred until feature freeze by request.
