@@ -30,6 +30,7 @@ production deployment or scheduler activation by itself.
   database path and persistent volume identity.
 - Create a pre-upgrade SQLite online backup and its SHA-256 sidecar. Verify the
   manifest, SQLite integrity and foreign keys before applying any migration.
+- Protect both the local backup directory and external export directory so only the service account and explicitly trusted operators can create, replace or delete entries. Retention uses path-based unlink after verifying a pinned snapshot; it assumes the containing directory is not writable by an untrusted principal. If that ownership/permission boundary cannot be guaranteed, disable automatic retention until the directory is remediated.
 - Confirm sufficient disk space for the backup, migration and rollback copy.
 - Confirm that the external backup destination is a separately protected disk
   or network share. A same-host directory is not disaster recovery.
