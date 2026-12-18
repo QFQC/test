@@ -71,6 +71,11 @@ complete current test suite still runs at the final V1 regression gate.
    - Perform a complete restore drill against a disposable database.
 
 8. **Deployment acceptance**
+   - On the actual 2 GB target profile, measure host and container memory during
+     a controlled historical-refresh soak using a disposable database copy or
+     an approved maintenance window. Confirm bounded per-security quality and
+     integrity processing, no OOM kill, healthy SQLite writes, and responsive API.
+     Record peak RSS, elapsed time, and disk growth; do not overlap refresh jobs.
    - Build the production image and validate Compose startup ordering.
    - Parse the Nginx TLS reverse-proxy configuration using a temporary CI certificate; separately verify real host certificates and TLS reachability during deployment.
    - Verify API and scheduler containers run as non-root with bounded writable storage.
