@@ -21,7 +21,18 @@ def summarize_refresh_operations(session, *, recent_limit=10):
         .limit(recent_limit)
         .all()
     )
+    last_successful_at = (
+        session.query(func.max(CollectTask.finished_at))
+        .filter(
+            CollectTask.task_type == "market_refresh",
+            CollectTask.status == "completed",
+        )
+        .scalar()
+    )
     return {
+        "last_successful_at": (
+            last_successful_at.isoformat() if last_successful_at else None
+        ),
         "task_type": "market_refresh",
         "status_counts": counts,
         "total_tasks": sum(counts.values()),
