@@ -581,3 +581,37 @@ def test_mark_to_market_rejects_invalid_status_without_mutation():
         )
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    "quantity,sellable_quantity,pending_bonus_quantity",
+    [
+        (2**63, 2**63, 0),
+        (2**63 - 1, 2**63 - 1, 1),
+        (100, 101, 0),
+    ],
+)
+def test_portfolio_sell_rejects_corrupt_position_bounds_atomically(
+    quantity, sellable_quantity, pending_bonus_quantity,
+):
+    from ashare.backtest.models import Fill
+
+    portfolio = Portfolio(10_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=quantity,
+        sellable_quantity=sellable_quantity,
+        pending_bonus_quantity=pending_bonus_quantity,
+        average_cost=10.0, last_price=10.0, market_value=1_000.0,
+    )
+    before = portfolio.export_state()
+    fill = Fill(
+        order_id=1, code="sh600000", side="sell", trade_date=date(2026, 1, 2),
+        quantity=1, price=10.0, gross_amount=10.0, commission=0.0,
+        stamp_duty=0.0, transfer_fee=0.0, slippage=0.0,
+        net_cash_change=10.0,
+    )
+
+    with pytest.raises(ValueError):
+        portfolio.apply_sell(fill)
+
+    assert portfolio.export_state() == before

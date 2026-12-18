@@ -133,16 +133,38 @@ class Portfolio:
         stamp = _require_action_number(fill.stamp_duty, "印花税", minimum=0)
         transfer = _require_action_number(fill.transfer_fee, "过户费", minimum=0)
         pos = self.positions.get(code)
-        if pos is None or quantity > pos.sellable_quantity or quantity > pos.quantity:
+        if pos is None:
             raise ValueError("卖出数量超过可卖持仓")
-        cost_basis = pos.average_cost * quantity
+        position_quantity = _require_action_quantity(
+            pos.quantity, "持仓数量", allow_zero=False
+        )
+        sellable_quantity = _require_action_quantity(
+            pos.sellable_quantity, "可卖持仓数量"
+        )
+        pending_quantity = _require_action_quantity(
+            pos.pending_bonus_quantity, "待到账股份数量"
+        )
+        if sellable_quantity > position_quantity:
+            raise ValueError("可卖持仓数量不能超过实际持仓数量")
+        if position_quantity + pending_quantity > 2**63 - 1:
+            raise ValueError("卖出前经济持仓数量超过 int64 上限")
+        if quantity > sellable_quantity or quantity > position_quantity:
+            raise ValueError("卖出数量超过可卖持仓")
+        average_cost = _require_action_number(
+            pos.average_cost, "持仓平均成本", minimum=0
+        )
+        last_price = _require_action_number(
+            pos.last_price, "持仓最新价格", minimum=0
+        )
+        cost_basis = average_cost * quantity
         net_proceeds = gross - commission - stamp - transfer
         new_cash = self.cash + fill.net_cash_change
-        new_quantity = pos.quantity - quantity
-        new_sellable = pos.sellable_quantity - quantity
-        new_market_value = (
-            (new_quantity + pos.pending_bonus_quantity) * pos.last_price
-        )
+        new_quantity = position_quantity - quantity
+        new_sellable = sellable_quantity - quantity
+        new_economic_quantity = new_quantity + pending_quantity
+        if new_economic_quantity > 2**63 - 1:
+            raise ValueError("卖出后经济持仓数量超过 int64 上限")
+        new_market_value = new_economic_quantity * last_price
         pnl = net_proceeds - cost_basis
         realized_return = net_proceeds / cost_basis - 1 if cost_basis else None
         if not all(isfinite(value) for value in (
