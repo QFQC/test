@@ -173,7 +173,7 @@ jobs:
           name: v1.0-candidate-evidence-${{ github.run_id }}
           path: |
             v1.0-candidate-evidence.txt
-            "$RUNNER_TEMP/stock1-build-metadata.json"
+            ${{ runner.temp }}/stock1-build-metadata.json
             v1.0-regression.log
             dependency-check.txt
           if-no-files-found: warn
