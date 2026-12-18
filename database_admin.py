@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 from datetime import datetime
 from pathlib import Path
 
