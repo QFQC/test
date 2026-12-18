@@ -740,3 +740,19 @@ def test_backup_writes_manifest_with_one_real_trailing_newline(tmp_path):
     assert raw.count(b"\n") == 1
     assert b"\\n" not in raw
     assert verify_backup_manifest(backup)["verified"] is True
+
+
+def test_backup_database_rejects_symlink_source(tmp_path):
+    source = tmp_path / "source.db"
+    link = tmp_path / "source-link.db"
+    make_database(source, 123)
+    try:
+        link.symlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable")
+
+    with pytest.raises(RuntimeError, match="备份源不能是符号链接"):
+        backup_database(link, tmp_path / "backups")
+
+    assert read_value(source) == 123
+    assert not (tmp_path / "backups").exists()
