@@ -261,7 +261,7 @@ def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
 
     assert sent == [(
         "scheduled_job_failed",
-        {"job_id": "daily_database_backup", "exception_type": "RuntimeError"},
+        {"job_id": "daily_market_refresh", "exception_type": "RuntimeError"},
     )]
 
 
