@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import stat
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -406,14 +407,18 @@ def run_database_backup_job() -> dict:
         exported_backup = export_dir / backup.name
         if exported_backup.resolve() == backup.resolve():
             raise ValueError("backup export destination must differ from local backup")
-        temporary_export = exported_backup.with_name(exported_backup.name + ".tmp")
         manifest = exported_backup.with_name(exported_backup.name + ".sha256")
-        temporary_manifest = manifest.with_name(manifest.name + ".tmp")
-        manifest_published = False
-        export_published = False
-        try:
-            temporary_export.unlink(missing_ok=True)
-            temporary_manifest.unlink(missing_ok=True)
+        if os.path.lexists(exported_backup) or os.path.lexists(manifest):
+            raise FileExistsError(
+                f"backup export recovery point already exists: {exported_backup.name}"
+            )
+        # Stage inside the destination filesystem. Hard-link publication is
+        # atomic and never overwrites an existing export or manifest.
+        with tempfile.TemporaryDirectory(
+            prefix=".stock1-backup-export-", dir=str(export_dir)
+        ) as staging_directory:
+            temporary_export = Path(staging_directory) / exported_backup.name
+            temporary_manifest = Path(staging_directory) / (exported_backup.name + ".sha256")
             shutil.copy2(backup, temporary_export)
             _restrict_file_permissions(temporary_export)
             with temporary_export.open("rb+") as stream:
@@ -424,27 +429,23 @@ def run_database_backup_job() -> dict:
             with temporary_export.open("rb") as stream:
                 exported_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
             if source_sha256 != exported_sha256:
-                raise RuntimeError("Backup export checksum does not match the verified local backup.")
-            with temporary_manifest.open("w", encoding="ascii", newline="\n") as stream:
+                raise RuntimeError(
+                    "Backup export checksum does not match the verified local backup."
+                )
+            with temporary_manifest.open(
+                "w", encoding="ascii", newline="\n"
+            ) as stream:
                 stream.write(f"{exported_sha256}  {exported_backup.name}\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             _restrict_file_permissions(temporary_manifest)
-            # Publish the manifest first: a crash can leave an orphan manifest,
-            # but never a seemingly complete export without its checksum.
-            temporary_manifest.replace(manifest)
-            manifest_published = True
-            temporary_export.replace(exported_backup)
-            export_published = True
+
+            # Publish the database first and its manifest last. If interrupted
+            # between links, freshness checks report an incomplete export.
+            os.link(temporary_export, exported_backup)
+            os.link(temporary_manifest, manifest)
             _fsync_directory(export_dir)
-        except Exception:
-            temporary_export.unlink(missing_ok=True)
-            temporary_manifest.unlink(missing_ok=True)
-            if export_published:
-                exported_backup.unlink(missing_ok=True)
-            if manifest_published:
-                manifest.unlink(missing_ok=True)
-            raise
+
 
     cutoff = time.time() - retention_days * 86400
     removed = 0
