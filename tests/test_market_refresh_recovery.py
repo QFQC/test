@@ -926,6 +926,7 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         "stage_results": {
             "stock_basic": {"industry_error": None},
             "trade_calendar": {"processed": 20},
+            "daily_bars": {"status": "completed", "errors": []},
             "valuation_snapshot": {"status": "completed"},
             "data_quality": {"total": 10, "passed": 9, "failed": 1},
             "market_integrity": {
@@ -989,4 +990,5 @@ def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
     }
     result = market_refresh_service._run_stages(43, "parent-worker", 1, state["options"], state=state)
     assert calls == {"quality": 0, "integrity": 1}
-    assert result["status"] == "completed"
+    assert result["warnings"] == [], result["warnings"]
+    assert result["status"] == "completed", result["warnings"]
