@@ -1124,3 +1124,45 @@ def test_send_alert_suppresses_concurrent_duplicate_delivery(monkeypatch):
     assert result == [True]
     assert len(requests) == 1
     assert not scheduler._ALERT_IN_FLIGHT
+
+def test_stale_refresh_recovery_keyset_pages_do_not_starve_later_tasks(monkeypatch):
+    monkeypatch.setenv("STOCK1_RECOVERY_BATCH_SIZE", "2")
+    pages = {
+        0: [1, 2],
+        2: [3, 4],
+        4: [],
+    }
+    loaded = []
+    resumed = []
+
+    def load_page(after_task_id, stale_before, limit):
+        loaded.append((after_task_id, limit))
+        return pages[after_task_id]
+
+    def resume(task_id):
+        resumed.append(task_id)
+        if task_id == 1:
+            raise RuntimeError("provider payload must not leak")
+
+        return {"task_id": task_id, "status": "completed"}
+
+    monkeypatch.setattr(scheduler, "_load_stale_refresh_task_ids", load_page)
+    monkeypatch.setattr(scheduler, "now_shanghai_naive", lambda: __import__("datetime").datetime(2026, 12, 18, 8, 0))
+    monkeypatch.setattr(scheduler, "_send_alert", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        "ashare.data.market_refresh_service.resume_market_refresh", resume
+    )
+
+    result = scheduler.recover_stale_market_refreshes()
+
+    assert loaded == [(0, 2), (2, 2), (4, 2)]
+    assert resumed == [1, 2, 3, 4]
+    assert result["candidate_count"] == 4
+    assert result["batch_count"] == 2
+    assert result["failed"] == [{"task_id": 1, "exception_type": "RuntimeError"}]
+    assert result["resumed"] == [
+        {"task_id": 2, "status": "completed"},
+        {"task_id": 3, "status": "completed"},
+        {"task_id": 4, "status": "completed"},
+    ]
+
