@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - development
+      - 'integration/**'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/')
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -68,7 +69,7 @@ jobs:
 
 
   windows-regression:
-    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/')
     name: windows-regression-shard-${{ matrix.shard }}
     strategy:
       fail-fast: false
@@ -125,7 +126,7 @@ jobs:
           pytest -q $selected --timeout=180 --timeout-method=thread
 
   deployment-build:
-    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/')
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -229,7 +230,7 @@ jobs:
             nginx:stable-alpine nginx -t
 
   deferred-v2-regression:
-    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0'
+    if: github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/')
     continue-on-error: true
     timeout-minutes: 60
     runs-on: ubuntu-latest
