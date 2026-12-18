@@ -1,15 +1,12 @@
-"""Single-instance scheduler for daily market refresh and verified DB backups."""
+"""Single-instance scheduler for daily market refresh and stale-task recovery."""
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import logging
 import math
 import os
-import shutil
 import signal
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
@@ -21,7 +18,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
-from ashare.config import PROJECT_ROOT, get_config_value
+from ashare.config import PROJECT_ROOT
 from ashare.database import assert_schema_migrated, now_shanghai_naive
 from ashare.observability import configure_logging
 
@@ -130,13 +127,6 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
         return False
 
 
-def _database_path() -> Path:
-    configured = Path(
-        get_config_value("database", "path", default="data/ashare.db")
-    ).expanduser()
-    if not configured.is_absolute():
-        configured = PROJECT_ROOT / configured
-    return configured.resolve()
 
 
 def run_market_refresh_job() -> dict:
@@ -254,192 +244,9 @@ def recover_stale_market_refreshes() -> dict:
     return summary
 
 
-def run_database_backup_job() -> dict:
-    """Create and verify a local online backup, then prune expired local copies."""
-    assert_schema_migrated()
-    from database_admin import (
-        _fsync_directory,
-        _restrict_file_permissions,
-        backup_database,
-        verify_database,
-    )
-
-    database = _database_path()
-    backup_dir = Path(
-        os.getenv("STOCK1_BACKUP_DIR", str(database.parent / "backups"))
-    ).expanduser().resolve()
-    retention_days = _bounded_int(
-        "STOCK1_BACKUP_RETENTION_DAYS", 30, 1, 3650
-    )
-
-    backup = backup_database(database, backup_dir)
-    verification = verify_database(backup)
-    exported_backup = None
-    exported_sha256 = None
-    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
-    if export_dir_value:
-        export_dir = Path(export_dir_value).expanduser().resolve()
-        export_dir.mkdir(parents=True, exist_ok=True)
-        exported_backup = export_dir / backup.name
-        if exported_backup.resolve() == backup.resolve():
-            raise ValueError("backup export destination must differ from local backup")
-        temporary_export = exported_backup.with_name(exported_backup.name + ".tmp")
-        manifest = exported_backup.with_name(exported_backup.name + ".sha256")
-        temporary_manifest = manifest.with_name(manifest.name + ".tmp")
-        manifest_published = False
-        export_published = False
-        try:
-            temporary_export.unlink(missing_ok=True)
-            temporary_manifest.unlink(missing_ok=True)
-            shutil.copy2(backup, temporary_export)
-            _restrict_file_permissions(temporary_export)
-            with temporary_export.open("rb+") as stream:
-                os.fsync(stream.fileno())
-            verify_database(temporary_export)
-            with backup.open("rb") as stream:
-                source_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-            with temporary_export.open("rb") as stream:
-                exported_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-            if source_sha256 != exported_sha256:
-                raise RuntimeError("Backup export checksum does not match the verified local backup.")
-            with temporary_manifest.open("w", encoding="ascii", newline="\n") as stream:
-                stream.write(f"{exported_sha256}  {exported_backup.name}\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            _restrict_file_permissions(temporary_manifest)
-            # Publish the manifest first: a crash can leave an orphan manifest,
-            # but never a seemingly complete export without its checksum.
-            temporary_manifest.replace(manifest)
-            manifest_published = True
-            temporary_export.replace(exported_backup)
-            export_published = True
-            _fsync_directory(export_dir)
-        except Exception:
-            temporary_export.unlink(missing_ok=True)
-            temporary_manifest.unlink(missing_ok=True)
-            if export_published:
-                exported_backup.unlink(missing_ok=True)
-            if manifest_published:
-                manifest.unlink(missing_ok=True)
-            raise
-
-    cutoff = time.time() - retention_days * 86400
-    removed = 0
-    for candidate in backup_dir.glob(f"{database.stem}_backup_*.db"):
-        if candidate.is_file() and not candidate.is_symlink():
-            if candidate.stat().st_mtime < cutoff:
-                candidate.unlink()
-                candidate.with_name(candidate.name + ".sha256").unlink(
-                    missing_ok=True
-                )
-                removed += 1
-
-    exported_removed = 0
-    if export_dir_value:
-        for candidate in export_dir.glob(f"{database.stem}_backup_*.db"):
-            if candidate.is_file() and not candidate.is_symlink():
-                if candidate.stat().st_mtime < cutoff:
-                    candidate.unlink()
-                    candidate.with_name(candidate.name + ".sha256").unlink(missing_ok=True)
-                    exported_removed += 1
-
-    result = {
-        "database": str(database),
-        "backup": str(backup),
-        "verification": verification,
-        "exported_backup": str(exported_backup) if exported_backup else None,
-        "exported_sha256": exported_sha256,
-        "retention_days": retention_days,
-        "expired_backups_removed": removed,
-        "expired_exports_removed": exported_removed,
-    }
-    logger.info(
-        "database_backup_finished",
-        extra={
-            "backup": str(backup),
-            "exported_backup": str(exported_backup) if exported_backup else None,
-            "sha256": exported_sha256,
-            "expired_backups_removed": removed,
-            "expired_exports_removed": exported_removed,
-        },
-    )
-    return result
 
 
 
-def check_backup_freshness() -> dict:
-    """Alert when the configured external backup export is missing or stale."""
-    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
-    if not export_dir_value:
-        return {"status": "disabled"}
-
-    max_age_hours = _bounded_int(
-        "STOCK1_BACKUP_MAX_AGE_HOURS", 36, 1, 168
-    )
-    export_dir = Path(export_dir_value).expanduser().resolve()
-    if not export_dir.is_dir():
-        _send_alert(
-            "backup_export_missing",
-            "外部备份目录不存在或不可访问",
-            {"max_age_hours": max_age_hours},
-        )
-        return {"status": "missing", "age_seconds": None}
-
-    database_stem = _database_path().stem
-    candidates = []
-    for candidate in export_dir.glob(f"{database_stem}_backup_*.db"):
-        if candidate.is_symlink() or not candidate.is_file():
-            continue
-        try:
-            modified_at = candidate.stat().st_mtime
-        except OSError:
-            continue
-        candidates.append((modified_at, candidate))
-
-    if not candidates:
-        _send_alert(
-            "backup_export_missing",
-            "未找到可用的外部SQLite备份文件",
-            {"max_age_hours": max_age_hours},
-        )
-        return {"status": "missing", "age_seconds": None}
-
-    modified_at, latest = max(candidates, key=lambda item: item[0])
-    age_seconds = max(0, int(time.time() - modified_at))
-    manifest = latest.with_name(latest.name + ".sha256")
-    manifest_present = manifest.is_file() and not manifest.is_symlink()
-    details = {
-        "filename": latest.name,
-        "age_seconds": age_seconds,
-        "max_age_hours": max_age_hours,
-        "manifest_present": manifest_present,
-    }
-
-    if not manifest_present:
-        _send_alert(
-            "backup_manifest_missing",
-            "最新外部备份缺少SHA256清单",
-            details,
-        )
-        return {"status": "incomplete", **details}
-
-    if age_seconds > max_age_hours * 3600:
-        _send_alert(
-            "backup_export_stale",
-            "外部SQLite备份已超过允许的新鲜度阈值",
-            details,
-        )
-        return {"status": "stale", **details}
-
-    logger.info(
-        "backup_export_fresh",
-        extra={
-            "backup_filename": latest.name,
-            "age_seconds": age_seconds,
-            "max_age_hours": max_age_hours,
-        },
-    )
-    return {"status": "fresh", **details}
 
 
 def _job_listener(event) -> None:
@@ -522,8 +329,6 @@ def _release_scheduler_lock(stream) -> None:
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
-    backup_hour = _bounded_int("STOCK1_BACKUP_HOUR", 2, 0, 23)
-    backup_minute = _bounded_int("STOCK1_BACKUP_MINUTE", 30, 0, 59)
     recovery_interval = _bounded_int(
         "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
     )
@@ -555,30 +360,6 @@ def build_scheduler() -> BlockingScheduler:
         misfire_grace_time=recovery_interval,
         replace_existing=True,
     )
-    scheduler.add_job(
-        check_backup_freshness,
-        CronTrigger(hour=9, minute=0, timezone=TZ),
-        id="check_backup_freshness",
-        name="检查外部备份新鲜度",
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3600,
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        run_database_backup_job,
-        CronTrigger(
-            hour=backup_hour,
-            minute=backup_minute,
-            timezone=TZ,
-        ),
-        id="daily_database_backup",
-        name="SQLite 在线备份与校验",
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3600,
-        replace_existing=True,
-    )
     return scheduler
 
 
@@ -586,22 +367,17 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Stock1 定时任务调度器")
     parser.add_argument(
         "--once",
-        choices=("market-refresh", "backup"),
+        choices=("market-refresh",),
         help="立即执行一次指定任务后退出",
     )
     args = parser.parse_args(argv)
 
-    if args.once in {"market-refresh", "backup"}:
-        # One-shot maintenance commands must share the same process lock as the
-        # long-running scheduler; otherwise an operator can accidentally launch
-        # a second refresh/backup while the scheduled instance is active.
+    if args.once == "market-refresh":
+        # One-shot refresh shares the process lock with the long-running scheduler.
         lock_stream = _acquire_scheduler_lock()
         try:
             try:
-                if args.once == "market-refresh":
-                    run_market_refresh_job()
-                else:
-                    run_database_backup_job()
+                run_market_refresh_job()
             except Exception as exc:
                 _send_alert(
                     "one_shot_job_failed",
