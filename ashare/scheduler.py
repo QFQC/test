@@ -156,6 +156,9 @@ def run_market_refresh_job() -> dict:
             "STOCK1_CALENDAR_START_DATE", "2020-01-01"
         ),
         "calendar_end_date": today.isoformat(),
+        # The calendar stage runs before planning and will resolve this to
+        # today on trading sessions, or the latest prior session on holidays.
+        "include_current_trade_day": True,
     }
     created = create_market_refresh(options)
     result = run_market_refresh(
