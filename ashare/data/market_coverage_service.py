@@ -37,9 +37,15 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     # The security master is small compared with the daily-bar universe.
     # Load its listing intervals once instead of rescanning the stocks table
     # for every exchange session in a multi-month coverage request.
-    stock_rows = session.query(
+    stock_query = session.query(
         Stock.code, Stock.listing_date, Stock.delisting_date
-    ).all()
+    )
+    if market is not None:
+        # Stock.market stores provider exchange prefixes (sh/sz/bj), while
+        # TradeCalendar.market stores the calendar family (cn/hk).
+        exchanges = {"cn": ("sh", "sz", "bj")}.get(market, (market,))
+        stock_query = stock_query.filter(func.lower(Stock.market).in_(exchanges))
+    stock_rows = stock_query.all()
     known_listing_date_symbols = sum(
         1 for _, listing_date, _ in stock_rows if listing_date is not None
     )
