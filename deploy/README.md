@@ -58,7 +58,7 @@ The external network must already exist (it is managed by NPM). The application
 remains published only on host loopback by the base Compose file; do not add a
 public host binding for port 8000. NPM reaches the API over the shared Docker
 network using the service DNS name `stock1`. Keep using the same two Compose
-files for subsequent operations, including upgrades, restarts and backup/restore.
+files for subsequent operations, including upgrades and maintenance.
 
 ## Failure notifications
 
@@ -78,6 +78,8 @@ It alerts when no export is present, the newest export has no `.sha256` manifest
 or its age exceeds `STOCK1_BACKUP_MAX_AGE_HOURS` (default 36; allowed 1–168).
 The check reports manifest presence only; checksum verification remains part of
 the backup/restore workflow and is not inferred from the existence of the file.
+These scheduler checks are disabled with the scheduler in V1.0.0 and are
+post-launch operational scope.
 
 ## Operations
 
@@ -98,24 +100,28 @@ Container log rotation is capped at 10 MB × 5 files.
 
 Create an online backup while the service is running. The command publishes the verified SQLite file together with an adjacent `.sha256` manifest. Restore requires this checksum manifest by default and verifies both its filename and SHA-256 before checking SQLite integrity. Older backups without a manifest require the explicit `--allow-legacy-unverified-backup` flag and should only be used when their provenance is independently trusted:
 
-```powershell
+```bash
 docker compose -f compose.yaml -f compose.npm.yaml exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
 ```
 
-When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. The latter is the container-side mount path and is mounted at the same location in both API (read-only) and scheduler (read-write) services; if you change it, Compose updates both mount targets together. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
+For V1.0.0, keep the verified backup and its matching manifest in the server-local
+protected directory. A host-mounted export directory may be used for convenience,
+but it may reside on the same server and filesystem. This is accepted for the
+first release; it does not protect against loss of the host or its disk. Off-host
+replication, cloud storage, retention automation and disaster-recovery workflows
+are deferred beyond V1.0.0. When the scheduler is enabled in a later release, it
+can export a verified copy and SHA-256 manifest to the host-mounted directory
+configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`.
 
-For the V1.0.0 manual-backup workflow, export the online backup from the persistent
-volume to the independent host destination explicitly. The API service mounts the
-host export directory read-only by design, so do not try to write directly to
-`/external-backups` from `docker compose -f compose.yaml -f compose.npm.yaml exec stock1`. Instead:
+To copy a manual backup from the persistent Docker volume to a host-local
+directory and verify it:
 
 ```bash
 # 1. Create a verified online backup in the persistent data volume.
 docker compose -f compose.yaml -f compose.npm.yaml exec stock1 python database_admin.py backup \
   --database data/ashare.db --backup-dir data/backups
 
-# 2. Ensure the host destination exists, then copy both the database and its
-#    adjacent .sha256 manifest out of the running API container.
+# 2. Copy the database and matching manifest to a host-local directory.
 mkdir -p ./external-backups
 docker compose -f compose.yaml -f compose.npm.yaml cp stock1:/app/data/backups/. ./external-backups/
 
@@ -126,14 +132,44 @@ sha256sum -c ashare_backup_YYYYMMDD_HHMMSS_ffffff.db.sha256
 
 Replace the example backup filename with the exact filename printed by the
 backup command. Keep the database and its matching `.sha256` file together.
-If `STOCK1_BACKUP_HOST_DIR` points to a different host path, use that path as
-the `docker compose cp` destination. All Compose commands in this runbook use the Nginx Proxy Manager overlay. Record the destination path, backup filename, checksum
-verification result, and timestamp as release evidence. The export folder must
-be on a separate protected disk or network share for independent recovery.
+Record the local destination path, backup filename, checksum verification
+result, and timestamp as release evidence. The `external-backups` name does
+not imply that the directory is on a separate disk; confirm its actual path
+and filesystem if documenting its storage location.
 
-For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility requires an adjacent `.sha256` manifest and verifies its filename and SHA-256 before checking SQLite integrity. For a legacy backup without a manifest, add `--allow-legacy-unverified-backup` only after independently verifying its provenance. Restore refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only inside the one-off container. The command below uses the default `/external-backups` target; if `STOCK1_BACKUP_EXPORT_DIR` was customized, replace that path with the configured container-side mount target:
+### Isolated restore rehearsal
 
-```powershell
+Perform the V1.0.0 restore rehearsal against a disposable target database path,
+not the production database. This one-off command can run while the API and
+historical collection continue operating because it writes only the separate
+target file:
+
+```bash
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 \
+  python database_admin.py restore \
+  --backup /app/data/backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db \
+  --database data/restore-rehearsal.db --confirm
+
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 \
+  python database_admin.py verify --database data/restore-rehearsal.db
+```
+
+Use the actual verified backup filename and confirm the one-off container can
+read the backup path. Record checksum, integrity and foreign-key results. Do not
+overwrite the live database or stop/restart the production service for this
+isolated rehearsal. Remove the disposable rehearsal database only after its
+results have been recorded and only when no process is using it.
+
+### Production restore
+
+A production restore is a separate, potentially disruptive maintenance action.
+Never restore while any process is connected to the production database. Schedule
+an approved maintenance window, verify that no historical collection task is
+running, preserve the current volume and backup, then stop the API (and scheduler
+if enabled) before replacing the live database. Do not interrupt an active
+historical collection task to perform a restore.
+
+```bash
 docker compose -f compose.yaml -f compose.npm.yaml stop stock1
 # If the scheduler profile is active:
 docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler stop scheduler
@@ -144,7 +180,10 @@ docker compose -f compose.yaml -f compose.npm.yaml up -d
 docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler up -d
 ```
 
-Never restore while another process is connected to the database. Follow with integrity and foreign-key verification before restarting.
+The restore utility requires an adjacent `.sha256` manifest and verifies its
+filename and SHA-256 before checking SQLite integrity. It refuses to replace a
+target database that has a non-empty WAL or rollback journal. Follow with
+integrity and foreign-key verification before restarting.
 
 ## Security boundaries
 
@@ -155,4 +194,4 @@ Never restore while another process is connected to the database. Follow with in
 - Health probes disclose only service/database readiness.
 - The container runs as an unprivileged user, drops Linux capabilities, and uses a read-only root filesystem.
 - Keep `.env`, database files, backups and task-registry data out of Git.
-- Before production use, test the actual host's persistent-volume permissions, backup export, restore procedure, TLS proxy and monitoring.
+- Before production use, test the actual host's persistent-volume permissions, local backup checksum, isolated restore procedure, TLS proxy and basic monitoring.
