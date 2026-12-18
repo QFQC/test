@@ -449,6 +449,7 @@ def readiness():
     }
 
 
+@app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
 def system_status():
     database_value = engine.url.database
     database_path = (
