@@ -8,6 +8,24 @@
 - During implementation, use code review and dependency/schema inspection. Do not describe unexecuted tests as passed.
 - Run the complete validation gate only after the planned functional scope is implemented and frozen.
 
+## V1/V2 feature boundary
+
+V1 release work prioritizes market data, data quality, factor/strategy research,
+SQLite lifecycle, API/dashboard, scheduler/recovery, observability, and secure
+deployment. The existing backtest is retained as a research-only baseline and
+receives a deterministic smoke check only.
+
+V2 owns the deferred backtest hardening backlog:
+- Deep order/fill lifecycle and partial-fill accounting edge cases.
+- Full physical-portfolio versus multi-strategy sleeve cash, quantity, cost-basis,
+  receivable and equity reconciliation.
+- Expanded corporate-action, T+1, delisting and share-exchange accounting cases.
+- Additional extreme numeric-boundary hardening and advanced execution features.
+
+This is a feature-scope deferral, not an instruction to delete existing tests or
+ignore a defect that compromises shared data integrity or system safety. The
+complete current test suite still runs at the final V1 regression gate.
+
 ## Final validation sequence
 
 1. **Static and packaging checks**
@@ -34,18 +52,13 @@
    - Validate trading-status, pre-close, turnover, percentage-change, and data-quality rules.
    - Run a separately approved live data-source smoke test when credentials/network access are available.
 
-5. **Research and backtesting**
+5. **Research and baseline backtest**
    - Test factor registry, factor input validation, strategy signal generation, risk filters, and no-look-ahead restrictions.
-   - Test source-attributed effective-dated fee schedule loading, overlap/gap rejection, first-fill order fee locking, and checkpoint persistence.
    - Reject malformed/non-finite historical factor numerics and out-of-range factor coverage/count fields while preserving explicitly missing factor values.
-   - Test single-stock, multi-stock, portfolio, benchmark, costs, suspensions, and checkpoint resume, including pending bonus shares and unpaid dividend receivables across physical/sleeve ledgers.
-   - Test historical limit-rule precedence (exact daily prices, ST-specific rules, wildcard rules), IPO no-limit windows, overlapping periods, and fail-closed gaps.
-   - Verify corporate-action, delisting-settlement, and share-exchange event dates are valid exchange sessions; reject non-session dates rather than silently skipping events.
-   - Reject every non-empty malformed corporate-action date field, including optional cash/share/rights/split dates, rather than coercing bad values into absent events.
-   - Verify cash dividends accrue as receivables on ex-date using record-date holdings, remain unavailable as cash until pay date, and reconcile across physical and strategy-sleeve ledgers/checkpoints; strict mode must require explicit cash ex-dates.
-   - Verify strict corporate-action mode requires a source coverage manifest, matching CSV SHA-256, complete date range, and all requested securities; record that provider completeness remains an external attestation.
-   - Test optimization registration, experiment association, and result integrity.
+   - Run one deterministic baseline backtest smoke scenario to prove the existing research workflow starts, completes, and produces its expected report/checkpoint artifacts.
+   - Test optimization registration, experiment association, and result integrity where these support the V1 research workflow.
    - Test effective-dated industry membership, transition boundaries, overlap rejection, and explicit warnings for static mappings.
+   - Do not expand V1 scope with advanced broker lifecycle, multi-strategy ledger reconciliation, exhaustive corporate-action accounting, or extreme numeric-boundary hardening; these are explicitly deferred to V2. Existing automated tests remain in the overall regression suite, but new hardening work in these areas is not a V1 feature deliverable.
 
 6. **API and dashboard**
    - Test API-key startup guard and unauthorized requests.
