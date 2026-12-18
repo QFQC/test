@@ -774,6 +774,45 @@ def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypat
     assert alerts == [{"task_id": 42, "exception_type": "RuntimeError"}]
 
 
+def test_backup_retention_only_removes_expired_matching_regular_files(
+    monkeypatch, tmp_path
+):
+    import time
+
+    _, backup_dir, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
+
+    current = backup_dir / "ashare_backup_current.db"
+    current.write_bytes(b"current backup")
+    expired = backup_dir / "ashare_backup_expired.db"
+    expired.write_bytes(b"expired backup")
+    expired_manifest = expired.with_name(expired.name + ".sha256")
+    expired_manifest.write_text("expired manifest", encoding="ascii")
+    old_time = time.time() - 3 * 86400
+    os.utime(expired, (old_time, old_time))
+    os.utime(expired_manifest, (old_time, old_time))
+
+    unrelated = backup_dir / "important.db"
+    unrelated.write_bytes(b"keep this file")
+
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: current
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    result = scheduler.run_database_backup_job()
+
+    assert result["expired_backups_removed"] == 1
+    assert not expired.exists()
+    assert not expired_manifest.exists()
+    assert current.exists()
+    assert unrelated.read_bytes() == b"keep this file"
+
+
 def test_backup_job_logs_filenames_without_absolute_storage_paths(
     monkeypatch, tmp_path, caplog
 ):
