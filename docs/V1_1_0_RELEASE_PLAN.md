@@ -151,6 +151,7 @@ they are feature-development milestones, not release acceptance:
   manifest, SQLite integrity, foreign keys and logical SQL-dump equivalence in
   an isolated temporary copy; this is code coverage, not a production restore
   rehearsal or measured recovery-time acceptance.
+- Market-refresh quality auditing now streams daily-bar rows in bounded keyset pages (2,000 rows / 500 codes by default) and bulk-loads existing quality identities in conservative 200-key chunks, avoiding a full-history in-memory materialization and per-row lookup queries.
 - V1.1.0 full regression remains deferred until feature freeze by request.
 
 
