@@ -622,3 +622,80 @@ def test_all_market_snapshot_rejects_response_for_another_date(monkeypatch):
 
     with pytest.raises(ValueError, match="日期与请求日期不一致"):
         provider.get_daily_market_snapshot("2026-12-16")
+
+def test_history_normalizes_blank_turnover_only_for_suspended_rows(monkeypatch):
+    """仅停牌且成交量/成交额同时缺失时，才标准化为零。"""
+    import ashare.data.baostock_provider as module
+
+    fields = [
+        "date", "code", "open", "high", "low", "close", "preclose",
+        "volume", "amount", "adjustflag", "turn", "tradestatus", "pctChg",
+    ]
+    rows = [
+        ["2022-05-25", "sh.600006", "6.0", "6.0", "6.0", "6.0",
+         "6.0", "", "", "2", "", "0", ""],
+        ["2022-05-26", "sh.600006", "6.0", "6.0", "6.0", "6.0",
+         "6.0", "100", "600", "2", "0.1", "1", "0"],
+    ]
+    result = FakeResult([rows], page_size=2000)
+    result.fields = fields
+
+    monkeypatch.setattr(
+        module.bs,
+        "query_history_k_data_plus",
+        lambda *args, **kwargs: result,
+    )
+    provider = BaostockProvider()
+    provider.logged_in = True
+
+    frame = provider.get_daily_history(
+        "sh.600006", "2022-05-25", "2022-05-26"
+    )
+
+    suspended = frame.loc[frame["tradestatus"] == 0].iloc[0]
+    traded = frame.loc[frame["tradestatus"] == 1].iloc[0]
+    assert suspended["volume"] == 0
+    assert suspended["amount"] == 0
+    assert traded["volume"] == 100
+    assert traded["amount"] == 600
+
+
+@pytest.mark.parametrize(
+    "tradestatus,volume,amount",
+    [
+        ("1", "", "0"),
+        ("1", "100", ""),
+        ("0", "", "10"),
+        ("0", "10", ""),
+        ("1", "-1", "10"),
+    ],
+)
+def test_history_rejects_invalid_turnover_outside_suspended_blank_pair(
+    monkeypatch, tradestatus, volume, amount
+):
+    """正常交易日缺失、停牌日单字段缺失和负成交量必须拒绝。"""
+    import ashare.data.baostock_provider as module
+
+    fields = [
+        "date", "code", "open", "high", "low", "close", "preclose",
+        "volume", "amount", "adjustflag", "turn", "tradestatus", "pctChg",
+    ]
+    row = [
+        "2022-05-25", "sh.600006", "6.0", "6.0", "6.0", "6.0",
+        "6.0", volume, amount, "2", "0.1", tradestatus, "0",
+    ]
+    result = FakeResult([[row]], page_size=2000)
+    result.fields = fields
+    monkeypatch.setattr(
+        module.bs,
+        "query_history_k_data_plus",
+        lambda *args, **kwargs: result,
+    )
+    provider = BaostockProvider()
+    provider.logged_in = True
+
+    with pytest.raises(ValueError, match="成交量数据异常|成交额数据异常"):
+        provider.get_daily_history(
+            "sh.600006", "2022-05-25", "2022-05-25"
+        )
+
