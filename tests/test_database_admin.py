@@ -874,7 +874,7 @@ def test_logical_database_hash_uses_newline_byte_delimiters(tmp_path):
     try:
         for statement in connection.iterdump():
             digest.update(statement.encode("utf-8"))
-            digest.update(b"\\n")
+            digest.update(b"\n")
     finally:
         connection.close()
 
