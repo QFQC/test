@@ -16,7 +16,7 @@ def test_production_image_uses_documented_non_root_uid():
     assert "USER stock1" in dockerfile
 
 
-def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
+def test_compose_keeps_api_loopback_only_without_backup_mounts():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
 
     api = compose["services"]["stock1"]
@@ -26,14 +26,10 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
     assert api["read_only"] is True
     assert "no-new-privileges:true" in api["security_opt"]
     assert "ALL" in api["cap_drop"]
-    assert any(
-        isinstance(volume, str) and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}:ro")
-        for volume in api["volumes"]
-    )
-    assert any(
-        isinstance(volume, str) and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}")
-        for volume in scheduler["volumes"]
-    )
+    assert len(api["volumes"]) == 1
+    assert len(scheduler["volumes"]) == 1
+    assert not any("BACKUP" in key for key in api["environment"])
+    assert not any("BACKUP" in key for key in scheduler["environment"])
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
     assert api["environment"]["STOCK1_BACKUP_MAX_AGE_HOURS"] == "${STOCK1_BACKUP_MAX_AGE_HOURS:-36}"
 
