@@ -90,3 +90,14 @@ def test_full_acceptance_workflow_is_manual_and_development_only():
     assert workflow.count("if: github.ref == 'refs/heads/development'") == 3
     assert "timeout-minutes: 45" in workflow
     assert "timeout-minutes: 60" in workflow
+
+
+
+def test_scheduler_calendar_start_date_is_documented_in_env_example():
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+
+    assert "STOCK1_CALENDAR_START_DATE=2020-01-01" in env_example
+    assert compose["services"]["scheduler"]["environment"][
+        "STOCK1_CALENDAR_START_DATE"
+    ] == "${STOCK1_CALENDAR_START_DATE:-2020-01-01}"
