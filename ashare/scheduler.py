@@ -400,8 +400,7 @@ def run_database_backup_job() -> dict:
     verification = verify_database(backup)
     exported_backup = None
     exported_sha256 = None
-    if export_dir_value:
-        export_dir = Path(export_dir_value).expanduser().resolve()
+    if export_dir is not None:
         export_dir.mkdir(parents=True, exist_ok=True)
         exported_backup = export_dir / backup.name
         if exported_backup.resolve() == backup.resolve():
