@@ -1,10 +1,7 @@
 name: Stock1 project-wide isolated CI
 
 on:
-  # Run the V1.0.0 release gates automatically for every integrated development commit.
-  push:
-    branches:
-      - development
+  # Full release acceptance is intentionally manual to avoid heavy test runs during feature development.
   workflow_dispatch:
 
 permissions:
