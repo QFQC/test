@@ -18,7 +18,7 @@
    ```
 
 5. Open the configured HTTPS domain in Nginx Proxy Manager (currently `https://stock.wcloude.asia/`). Enter the API key in the dashboard.
-6. Keep the scheduler disabled for the V1.0.0 first release. Scheduled market refresh and task recovery are post-launch operational scope; do not set `STOCK1_SCHEDULER_ENABLED=true` or start the scheduler profile during initial production acceptance. SQLite backup scheduling, export, checksum verification and restore workflows are not planned V1.0.x features.
+6. Keep the scheduler disabled for the V1.0.0 first release. Scheduled market refresh and task recovery are post-launch operational scope; do not set `STOCK1_SCHEDULER_ENABLED=true` or start the scheduler profile during initial production acceptance. The scheduler only manages market-refresh jobs; SQLite backup scheduling and backup freshness monitoring are not part of the runtime.
 
 The published port is bound to loopback only. This project does not run or configure its own Nginx/Certbot service. Use the existing Nginx Proxy Manager container as the only reverse proxy and TLS endpoint; do not expose the API directly to the public internet.
 
@@ -89,7 +89,7 @@ Container log rotation is capped at 10 MB × 5 files.
 
 ## Database lifecycle
 
-Initialize the SQLite database and apply the versioned migrations before starting the service. SQLite backup/export, checksum-based backup verification and isolated restore workflows are not planned V1.0.x features or release gates. Existing legacy utilities and files are not modified by this documentation change. A future MySQL migration must define its own durability, recovery, access-control and operational safeguards before adoption.
+Initialize the SQLite database and apply the versioned migrations before starting the service. SQLite backup/export, checksum-based backup verification and isolated restore workflows are not planned V1.0.x features or release gates. The legacy `database_admin.py` backup/restore commands remain in the repository for compatibility only; they are not wired into Compose, the scheduler, API or dashboard and are not supported V1.0.x operating procedures. Existing backup files are not touched. A future MySQL migration must define its own durability, recovery, access-control and operational safeguards before adoption.
 
 ## Security boundaries
 

@@ -1,186 +1,9 @@
 from __future__ import annotations
 
-import hashlib
 import os
-from pathlib import Path
-
 import pytest
 
-import database_admin
 import ashare.scheduler as scheduler
-
-
-def _prepare_backup_environment(monkeypatch, tmp_path):
-    database = tmp_path / "ashare.db"
-    database.write_bytes(b"database")
-    backup_dir = tmp_path / "backups"
-    export_dir = tmp_path / "external"
-    backup_dir.mkdir()
-    export_dir.mkdir()
-
-    monkeypatch.setattr(scheduler, "_database_path", lambda: database)
-    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
-    monkeypatch.setenv("STOCK1_BACKUP_DIR", str(backup_dir))
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
-    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "30")
-    monkeypatch.setenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36")
-    return database, backup_dir, export_dir
-
-
-def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
-    database, backup_dir, export_dir = _prepare_backup_environment(
-        monkeypatch, tmp_path
-    )
-    backup = backup_dir / "ashare_backup_20261217_020000_000001.db"
-    backup.write_bytes(b"verified sqlite backup")
-    verification_calls = []
-
-    monkeypatch.setattr(
-        database_admin,
-        "backup_database",
-        lambda source, target: backup,
-    )
-
-    def verify(path):
-        verification_calls.append(Path(path))
-        return {"integrity_check": "ok", "foreign_key_errors": 0}
-
-    monkeypatch.setattr(database_admin, "verify_database", verify)
-
-    result = scheduler.run_database_backup_job()
-
-    exported = export_dir / backup.name
-    manifest = export_dir / (backup.name + ".sha256")
-    expected_hash = hashlib.sha256(backup.read_bytes()).hexdigest()
-
-    assert result["backup"] == str(backup)
-    assert result["exported_backup"] == str(exported)
-    assert result["exported_sha256"] == expected_hash
-    assert exported.read_bytes() == backup.read_bytes()
-    assert manifest.read_text(encoding="ascii") == (
-        f"{expected_hash}  {backup.name}\n"
-    )
-    assert verification_calls == [backup, export_dir / (backup.name + ".tmp")]
-    assert not (export_dir / (backup.name + ".tmp")).exists()
-    assert database.exists()
-
-
-def test_backup_export_failure_removes_partial_export_and_manifest(
-    monkeypatch, tmp_path
-):
-    _, backup_dir, export_dir = _prepare_backup_environment(
-        monkeypatch, tmp_path
-    )
-    backup = backup_dir / "ashare_backup_20261217_020000_000002.db"
-    backup.write_bytes(b"verified sqlite backup")
-    calls = 0
-
-    monkeypatch.setattr(
-        database_admin,
-        "backup_database",
-        lambda source, target: backup,
-    )
-
-    def verify(path):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise RuntimeError("export verification failed")
-        return {"integrity_check": "ok", "foreign_key_errors": 0}
-
-    monkeypatch.setattr(database_admin, "verify_database", verify)
-
-    with pytest.raises(RuntimeError, match="export verification failed"):
-        scheduler.run_database_backup_job()
-
-    assert not (export_dir / backup.name).exists()
-    assert not (export_dir / (backup.name + ".tmp")).exists()
-    assert not (export_dir / (backup.name + ".sha256.tmp")).exists()
-    assert not (export_dir / (backup.name + ".sha256")).exists()
-
-
-def test_backup_job_prunes_expired_local_and_exported_backups(
-    monkeypatch, tmp_path
-):
-    _, backup_dir, export_dir = _prepare_backup_environment(
-        monkeypatch, tmp_path
-    )
-    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
-
-    backup = backup_dir / "ashare_backup_20261217_020000_000003.db"
-    backup.write_bytes(b"new backup")
-    expired_local = backup_dir / "ashare_backup_20200101_000000_000000.db"
-    expired_local.write_bytes(b"expired local")
-    expired_local_manifest = expired_local.with_name(
-        expired_local.name + ".sha256"
-    )
-    expired_local_manifest.write_text("old checksum\\n", encoding="ascii")
-    expired_export = export_dir / expired_local.name
-    expired_export.write_bytes(b"expired export")
-    expired_manifest = export_dir / (expired_local.name + ".sha256")
-    expired_manifest.write_text("old checksum\n", encoding="ascii")
-
-    old_timestamp = 1_600_000_000
-    os.utime(expired_local, (old_timestamp, old_timestamp))
-    os.utime(expired_export, (old_timestamp, old_timestamp))
-
-    monkeypatch.setattr(
-        database_admin,
-        "backup_database",
-        lambda source, target: backup,
-    )
-    monkeypatch.setattr(
-        database_admin,
-        "verify_database",
-        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
-    )
-
-    result = scheduler.run_database_backup_job()
-
-    assert result["expired_backups_removed"] == 1
-    assert result["expired_exports_removed"] == 1
-    assert not expired_local.exists()
-    assert not expired_local_manifest.exists()
-    assert not expired_export.exists()
-    assert not expired_manifest.exists()
-    assert backup.exists()
-    assert (export_dir / backup.name).exists()
-
-
-
-def test_backup_export_copy_failure_leaves_no_partial_final_file(
-    monkeypatch, tmp_path
-):
-    _, backup_dir, export_dir = _prepare_backup_environment(
-        monkeypatch, tmp_path
-    )
-    backup = backup_dir / "ashare_backup_20261217_020000_000004.db"
-    backup.write_bytes(b"verified sqlite backup")
-
-    monkeypatch.setattr(
-        database_admin,
-        "backup_database",
-        lambda source, target: backup,
-    )
-    monkeypatch.setattr(
-        database_admin,
-        "verify_database",
-        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
-    )
-
-    def partial_copy(source, destination):
-        Path(destination).write_bytes(b"partial")
-        raise OSError("simulated interrupted copy")
-
-    monkeypatch.setattr(scheduler.shutil, "copy2", partial_copy)
-
-    with pytest.raises(OSError, match="interrupted copy"):
-        scheduler.run_database_backup_job()
-
-    assert not (export_dir / backup.name).exists()
-    assert not (export_dir / (backup.name + ".tmp")).exists()
-    assert not (export_dir / (backup.name + ".sha256")).exists()
-
 
 
 def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
@@ -192,7 +15,9 @@ def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
     assert job.max_instances == 1
     assert job.coalesce is True
     assert job.misfire_grace_time == 45
-
+    assert {item.id for item in built.get_jobs()} == {
+        "daily_market_refresh", "recover_stale_market_refreshes"
+    }
 
 
 @pytest.mark.parametrize("value", ["0", "14", "3601", "invalid"])
@@ -204,17 +29,7 @@ def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
         scheduler.build_scheduler()
 
 
-
-@pytest.mark.parametrize(
-    ("mode", "job_name"),
-    [
-        ("market-refresh", "run_market_refresh_job"),
-        ("backup", "run_database_backup_job"),
-    ],
-)
-def test_one_shot_scheduler_jobs_hold_process_lock(
-    monkeypatch, mode, job_name
-):
+def test_one_shot_market_refresh_holds_and_releases_process_lock(monkeypatch):
     lock = object()
     events = []
     monkeypatch.setattr(
@@ -226,15 +41,20 @@ def test_one_shot_scheduler_jobs_hold_process_lock(
         lambda stream: events.append(("unlock", stream)),
     )
     monkeypatch.setattr(
-        scheduler, job_name,
+        scheduler, "run_market_refresh_job",
         lambda: events.append("job"),
     )
 
-    assert scheduler.main(["--once", mode]) == 0
+    assert scheduler.main(["--once", "market-refresh"]) == 0
     assert events == ["lock", "job", ("unlock", lock)]
 
 
-def test_one_shot_scheduler_releases_lock_when_job_fails(monkeypatch):
+def test_scheduler_rejects_legacy_backup_one_shot_command():
+    with pytest.raises(SystemExit):
+        scheduler.main(["--once", "backup"])
+
+
+def test_one_shot_market_refresh_releases_lock_when_job_fails(monkeypatch):
     lock = object()
     released = []
     monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
@@ -244,16 +64,12 @@ def test_one_shot_scheduler_releases_lock_when_job_fails(monkeypatch):
     )
 
     def fail():
-        raise RuntimeError("backup failed")
+        raise RuntimeError("market refresh failed")
 
-    monkeypatch.setattr(scheduler, "run_database_backup_job", fail)
-
-    with pytest.raises(RuntimeError, match="backup failed"):
-        scheduler.main(["--once", "backup"])
-
+    monkeypatch.setattr(scheduler, "run_market_refresh_job", fail)
+    with pytest.raises(RuntimeError, match="market refresh failed"):
+        scheduler.main(["--once", "market-refresh"])
     assert released == [lock]
-
-
 
 def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
     lock = object()
@@ -274,7 +90,6 @@ def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
         scheduler.main([])
 
     assert released == [lock]
-
 
 
 def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
@@ -322,7 +137,6 @@ def test_scheduler_handles_sigterm_with_graceful_shutdown(monkeypatch):
     )
 
 
-
 def test_scheduler_lock_file_is_owner_only_on_posix(monkeypatch, tmp_path):
     import stat
 
@@ -337,38 +151,6 @@ def test_scheduler_lock_file_is_owner_only_on_posix(monkeypatch, tmp_path):
         assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
     finally:
         scheduler._release_scheduler_lock(stream)
-
-
-
-def test_exported_backup_and_manifest_permissions_are_owner_only_on_posix(
-    monkeypatch, tmp_path
-):
-    import stat
-
-    if os.name == "nt":
-        pytest.skip("POSIX permission bits are not enforced on Windows")
-
-    _, backup_dir, export_dir = _prepare_backup_environment(
-        monkeypatch, tmp_path
-    )
-    backup = backup_dir / "ashare_backup_20261217_020000_000005.db"
-    backup.write_bytes(b"verified sqlite backup")
-    monkeypatch.setattr(
-        database_admin, "backup_database", lambda source, target: backup
-    )
-    monkeypatch.setattr(
-        database_admin,
-        "verify_database",
-        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
-    )
-
-    scheduler.run_database_backup_job()
-
-    exported = export_dir / backup.name
-    manifest = exported.with_name(exported.name + ".sha256")
-    assert stat.S_IMODE(exported.stat().st_mode) == 0o600
-    assert stat.S_IMODE(manifest.stat().st_mode) == 0o600
-
 
 
 def test_send_alert_posts_json_to_https_webhook(monkeypatch):
@@ -401,14 +183,14 @@ def test_send_alert_posts_json_to_https_webhook(monkeypatch):
     monkeypatch.setattr(scheduler, "build_opener", lambda *handlers: FakeOpener())
 
     assert scheduler._send_alert(
-        "scheduled_job_failed", "定时任务执行失败", {"job_id": "daily_database_backup"}
+        "scheduled_job_failed", "定时任务执行失败", {"job_id": "daily_market_refresh"}
     )
     assert captured["url"].endswith("/secret-token")
     assert captured["method"] == "POST"
     assert captured["timeout"] == 3.0
     assert captured["payload"]["event"] == "scheduled_job_failed"
     assert captured["payload"]["details"] == {
-        "job_id": "daily_database_backup"
+        "job_id": "daily_market_refresh"
     }
 
 
@@ -439,7 +221,6 @@ def test_send_alert_rejects_unbounded_timeout(monkeypatch):
     assert not scheduler._send_alert("test", "test")
 
 
-
 def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
     from types import SimpleNamespace
 
@@ -450,12 +231,12 @@ def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
     )
 
     scheduler._job_listener(SimpleNamespace(
-        exception=RuntimeError("failed"), job_id="daily_database_backup"
+        exception=RuntimeError("failed"), job_id="daily_market_refresh"
     ))
 
     assert sent == [(
         "scheduled_job_failed",
-        {"job_id": "daily_database_backup", "exception_type": "RuntimeError"},
+        {"job_id": "daily_market_refresh", "exception_type": "RuntimeError"},
     )]
 
 
@@ -476,7 +257,6 @@ def test_scheduler_job_listener_alerts_missed_runs(monkeypatch):
         "scheduled_job_missed",
         {"job_id": "daily_market_refresh"},
     )]
-
 
 
 def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
@@ -526,83 +306,3 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
     )]
 
 
-def test_backup_freshness_reports_fresh_export(monkeypatch, tmp_path):
-    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
-    backup = export_dir / "ashare_backup_20261218_020000_000001.db"
-    backup.write_bytes(b"backup")
-    backup.with_name(backup.name + ".sha256").write_text(
-        "checksum  backup\\n", encoding="ascii"
-    )
-    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
-    monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
-
-    result = scheduler.check_backup_freshness()
-
-    assert result["status"] == "fresh"
-    assert result["age_seconds"] == 60
-    assert result["manifest_present"] is True
-
-
-def test_backup_freshness_alerts_when_export_is_missing(monkeypatch, tmp_path):
-    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
-    alerts = []
-    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
-    monkeypatch.setattr(
-        scheduler, "_send_alert",
-        lambda event, message, details=None: alerts.append((event, details)) or True,
-    )
-
-    result = scheduler.check_backup_freshness()
-
-    assert result["status"] == "missing"
-    assert alerts == [(
-        "backup_export_missing",
-        {"max_age_hours": 36},
-    )]
-
-
-def test_backup_freshness_alerts_when_export_is_stale(monkeypatch, tmp_path):
-    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
-    backup = export_dir / "ashare_backup_20261216_020000_000001.db"
-    backup.write_bytes(b"old backup")
-    backup.with_name(backup.name + ".sha256").write_text(
-        "checksum  backup\\n", encoding="ascii"
-    )
-    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
-    monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 37 * 3600)
-    alerts = []
-    monkeypatch.setattr(
-        scheduler, "_send_alert",
-        lambda event, message, details=None: alerts.append((event, details)) or True,
-    )
-
-    result = scheduler.check_backup_freshness()
-
-    assert result["status"] == "stale"
-    assert result["age_seconds"] == 37 * 3600
-    assert alerts[0][0] == "backup_export_stale"
-
-
-def test_backup_freshness_alerts_when_manifest_is_missing(monkeypatch, tmp_path):
-    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
-    backup = export_dir / "ashare_backup_20261218_020000_000002.db"
-    backup.write_bytes(b"backup")
-    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
-    alerts = []
-    monkeypatch.setattr(
-        scheduler, "_send_alert",
-        lambda event, message, details=None: alerts.append((event, details)) or True,
-    )
-
-    result = scheduler.check_backup_freshness()
-
-    assert result["status"] == "incomplete"
-    assert alerts[0][0] == "backup_manifest_missing"
-
-
-def test_scheduler_registers_backup_freshness_monitor():
-    built = scheduler.build_scheduler()
-    job = built.get_job("check_backup_freshness")
-    assert job is not None
-    assert job.max_instances == 1
-    assert job.coalesce is True
