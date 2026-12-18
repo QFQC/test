@@ -535,6 +535,40 @@ def system_status():
         database_path.stem if database_path else None,
         max_age_hours=backup_max_age_hours,
     )
+    export_free_disk = None
+    export_capacity_status = "unconfigured" if not export_dir_value else "unknown"
+    backup_min_free_bytes = None
+    backup_required_free_bytes = None
+    if export_dir_value:
+        try:
+            raw_min_free = int(os.getenv(
+                "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
+            ).strip())
+            if 0 <= raw_min_free <= 1099511627776:
+                backup_min_free_bytes = raw_min_free
+        except (TypeError, ValueError):
+            backup_min_free_bytes = None
+        export_probe = export_dir
+        while not export_probe.exists() and export_probe != export_probe.parent:
+            export_probe = export_probe.parent
+        try:
+            if export_probe.is_dir():
+                export_free_disk = shutil.disk_usage(export_probe).free
+        except OSError:
+            export_free_disk = None
+        if database_size is not None and backup_min_free_bytes is not None:
+            backup_required_free_bytes = (
+                database_size + max(database_size // 4, 16777216)
+                + backup_min_free_bytes
+            )
+        if export_free_disk is not None and backup_required_free_bytes is not None:
+            export_capacity_status = (
+                "sufficient" if export_free_disk >= backup_required_free_bytes
+                else "insufficient"
+            )
+        elif backup_min_free_bytes is None:
+            export_capacity_status = "invalid_threshold"
+
     export_filesystem_differs = None
     if export_dir and database_path and export_dir.is_dir():
         try:
@@ -603,6 +637,10 @@ def system_status():
         "backup": {
             "export_configured": bool(export_dir_value),
             "storage_filesystem_differs_from_database": export_filesystem_differs,
+            "export_free_disk_bytes": export_free_disk,
+            "minimum_free_disk_bytes": backup_min_free_bytes,
+            "required_free_disk_bytes": backup_required_free_bytes,
+            "export_capacity_status": export_capacity_status,
             "latest_export": latest_backup,
         },
     }
