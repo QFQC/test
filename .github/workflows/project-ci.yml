@@ -40,11 +40,19 @@ jobs:
         run: |
           set -euo pipefail
           created="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          docker build --pull \
+          docker buildx build --pull --load \
+            --metadata-file "$RUNNER_TEMP/stock1-build-metadata.json" \
             --build-arg VCS_REF="$GITHUB_SHA" \
             --build-arg VERSION="$IMAGE_VERSION" \
             --build-arg CREATED="$created" \
             -t stock1:ci .
+          image_manifest_digest="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
+          descriptor_digest="$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/stock1-build-metadata.json")"
+          image_config_digest="$(jq -er '."containerimage.config.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
+          [[ "$image_manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$image_manifest_digest" = "$descriptor_digest"
+          image_config_id="$(docker image inspect --format '{{.Id}}' stock1:ci)"
+          test "$image_config_digest" = "$image_config_id"
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
           test "$image_revision" = "$GITHUB_SHA"
 
@@ -135,6 +143,7 @@ jobs:
         run: |
           set -euo pipefail
           image_id="$(docker image inspect --format '{{.Id}}' stock1:ci)"
+          image_manifest_digest="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
           image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:ci)"
           image_created="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.created" }}' stock1:ci)"
@@ -147,6 +156,7 @@ jobs:
           workflow_run_id=$GITHUB_RUN_ID
           image_tag=stock1:ci
           image_config_id=$image_id
+          image_manifest_digest=$image_manifest_digest
           oci_revision=$image_revision
           oci_version=$image_version
           oci_created=$image_created
@@ -162,6 +172,7 @@ jobs:
           name: v1.0-candidate-evidence-${{ github.run_id }}
           path: |
             v1.0-candidate-evidence.txt
+            "$RUNNER_TEMP/stock1-build-metadata.json"
             v1.0-regression.log
             dependency-check.txt
           if-no-files-found: warn
