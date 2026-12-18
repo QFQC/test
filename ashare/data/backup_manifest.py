@@ -27,6 +27,16 @@ def _open_private_regular_file(path):
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise _UnsafeArtifactError("artifact must be a regular file with exactly one hard link")
+        # On platforms without O_NOFOLLOW, make sure the directory entry
+        # still names the descriptor we opened. This rejects a symlink swap
+        # between the pre-open check and os.open().
+        path_info = os.stat(path, follow_symlinks=False)
+        if (
+            not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_dev != info.st_dev
+            or path_info.st_ino != info.st_ino
+        ):
+            raise _UnsafeArtifactError("artifact path changed during open")
         return os.fdopen(descriptor, "rb")
     except Exception:
         os.close(descriptor)
