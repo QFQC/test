@@ -155,6 +155,8 @@ def rebuild_state(events):
     active_stages = set()
 
     for event in events:
+        if state["status"] == "completed":
+            raise MarketRefreshEventError("已完成的父任务事件流不可继续追加事件")
         if not isinstance(event, dict):
             raise MarketRefreshEventError("父任务事件必须是字典")
         kind = event.get("event_type")

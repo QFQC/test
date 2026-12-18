@@ -620,3 +620,36 @@ def test_event_rebuild_accepts_terminal_parent_status_after_stage_failure():
     ])
     assert state["status"] == "failed"
     assert state["stage_status"]["daily_bars"] == "failed"
+
+
+def test_event_rebuild_rejects_events_after_parent_completed():
+    with pytest.raises(MarketRefreshEventError, match="不可继续追加"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "parent_status", "payload": {"status": "completed"}},
+            {"event_type": "parent_status", "payload": {"status": "running"}},
+        ])
+
+
+def test_event_rebuild_rejects_new_stage_after_parent_completed():
+    with pytest.raises(MarketRefreshEventError, match="不可继续追加"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "parent_status", "payload": {"status": "completed"}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+        ])
+
+
+def test_event_rebuild_allows_resume_after_failed_parent_status():
+    state = rebuild_state([
+        {"event_type": "created", "payload": {"options": OPTIONS}},
+        {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+        {"event_type": "stage_failed", "payload": {
+            "stage": "daily_bars", "error": "temporary provider failure",
+        }},
+        {"event_type": "parent_status", "payload": {"status": "failed"}},
+        {"event_type": "parent_status", "payload": {"status": "resuming"}},
+        {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+    ])
+    assert state["status"] == "running"
+    assert state["stage_status"]["daily_bars"] == "running"
