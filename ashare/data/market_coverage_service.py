@@ -6,7 +6,7 @@ from ashare.database import DailyBar, DataQuality, Stock, TradeCalendar
 
 def summarize_market_coverage(session, *, start_date: date, end_date: date,
                               source="baostock", adjust_type="qfq",
-                              sample_limit=100):
+                              sample_limit=100, market=None):
     """Count expected/listed symbol-date observations, bars and quality exclusions.
 
     Expected symbols require a known listing_date and are eligible through the
@@ -22,9 +22,18 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     if isinstance(sample_limit, bool) or not isinstance(sample_limit, int) or not 1 <= sample_limit <= 500:
         raise ValueError("sample_limit must be between 1 and 500")
 
-    days = [r[0] for r in session.query(TradeCalendar.trade_date).filter(
+    if market is not None:
+        if not isinstance(market, str) or not market.strip() or len(market.strip()) > 10:
+            raise ValueError("market must contain 1 to 10 characters")
+        market = market.strip().lower()
+
+    calendar_query = session.query(TradeCalendar.trade_date).filter(
         TradeCalendar.is_open == 1, TradeCalendar.trade_date >= start_date,
-        TradeCalendar.trade_date <= end_date).distinct().order_by(TradeCalendar.trade_date).all()]
+        TradeCalendar.trade_date <= end_date
+    )
+    if market is not None:
+        calendar_query = calendar_query.filter(TradeCalendar.market == market)
+    days = [r[0] for r in calendar_query.distinct().order_by(TradeCalendar.trade_date).all()]
     # The security master is small compared with the daily-bar universe.
     # Load its listing intervals once instead of rescanning the stocks table
     # for every exchange session in a multi-month coverage request.
