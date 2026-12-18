@@ -730,3 +730,15 @@ def test_broker_order_close_rejects_missing_order_and_empty_reason():
     )
     with pytest.raises(ValueError, match="非空字符串"):
         broker.expire_order(order.order_id, "   ")
+
+
+@pytest.mark.parametrize("quantity", [2**63, 2**80])
+def test_market_order_rejects_quantity_above_signed_int64(quantity):
+    broker = _broker()
+    with pytest.raises(ValueError, match="int64"):
+        broker.submit_market_order(
+            "sh600000", "buy", date(2025, 1, 1),
+            date(2025, 1, 2), quantity,
+        )
+    assert broker.orders == []
+    assert broker.export_state()["next_order_id"] == 1
