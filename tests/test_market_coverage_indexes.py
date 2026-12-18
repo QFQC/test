@@ -175,3 +175,24 @@ def test_market_coverage_index_migration_rejects_partial_index_collision(
 
     with pytest.raises(RuntimeError, match="覆盖率索引验证失败"):
         migration.upgrade(database)
+
+
+def test_fresh_orm_schema_declares_the_same_coverage_indexes():
+    from sqlalchemy import create_engine, inspect
+
+    from ashare.database import Base
+
+    engine = create_engine("sqlite://")
+    try:
+        Base.metadata.create_all(engine)
+        inspector = inspect(engine)
+        for index_name, (table_name, expected_columns) in migration.INDEXES.items():
+            indexes = {
+                item["name"]: item
+                for item in inspector.get_indexes(table_name)
+            }
+            assert index_name in indexes
+            assert indexes[index_name]["column_names"] == list(expected_columns)
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()

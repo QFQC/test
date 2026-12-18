@@ -169,6 +169,36 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert bootstrap_record[0] == str(pre_registry_backup)
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        # The versioned runner must apply migration 0008, not merely expose
+        # the standalone migration script.
+        assert migrate.migration_status(database)[-1]["version"] == "0008_market_coverage_indexes"
+        assert migrate.migration_status(database)[-1]["status"] == "applied"
+        expected_indexes = {
+            "idx_daily_bars_coverage": (
+                "daily_bars", ["trade_date", "source", "adjust_type", "code"]
+            ),
+            "idx_data_quality_coverage": (
+                "data_quality",
+                ["trade_date", "source", "adjust_type", "quality_status", "code"],
+            ),
+            "idx_trade_calendar_open_date": (
+                "trade_calendar", ["is_open", "trade_date"]
+            ),
+        }
+        for index_name, (table_name, expected_columns) in expected_indexes.items():
+            index_table = connection.execute(
+                "SELECT tbl_name FROM sqlite_master "
+                "WHERE type='index' AND name=?",
+                (index_name,),
+            ).fetchone()
+            assert index_table == (table_name,)
+            actual_columns = [
+                row[2]
+                for row in connection.execute(
+                    f"PRAGMA index_info({index_name})"
+                ).fetchall()
+            ]
+            assert actual_columns == expected_columns
     finally:
         connection.close()
 
