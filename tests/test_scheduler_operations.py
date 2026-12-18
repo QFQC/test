@@ -949,3 +949,51 @@ def test_scheduler_drains_running_jobs_and_restores_signal_on_start_error(
     assert fake.wait is True
     assert released == [lock]
     assert installed_handlers[-1] == (scheduler.signal.SIGTERM, "previous-handler")
+
+
+def test_backup_export_failure_preserves_expired_recovery_points(
+    monkeypatch, tmp_path
+):
+    import time
+
+    _, backup_dir, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
+
+    new_backup = backup_dir / "ashare_backup_current.db"
+    new_backup.write_bytes(b"new backup")
+    expired_local = backup_dir / "ashare_backup_expired.db"
+    expired_local.write_bytes(b"old local recovery point")
+    expired_local_manifest = expired_local.with_name(expired_local.name + ".sha256")
+    expired_local_manifest.write_text("old local manifest", encoding="ascii")
+
+    expired_export = export_dir / expired_local.name
+    expired_export.write_bytes(b"old external recovery point")
+    expired_export_manifest = expired_export.with_name(expired_export.name + ".sha256")
+    expired_export_manifest.write_text("old external manifest", encoding="ascii")
+
+    old_timestamp = time.time() - 3 * 86400
+    for path in (expired_local, expired_local_manifest, expired_export, expired_export_manifest):
+        os.utime(path, (old_timestamp, old_timestamp))
+
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: new_backup
+    )
+    verification_calls = 0
+
+    def verify(path):
+        nonlocal verification_calls
+        verification_calls += 1
+        if verification_calls == 2:
+            raise RuntimeError("external export verification failed")
+        return {"integrity_check": "ok", "foreign_key_errors": 0}
+
+    monkeypatch.setattr(database_admin, "verify_database", verify)
+
+    with pytest.raises(RuntimeError, match="external export verification failed"):
+        scheduler.run_database_backup_job()
+
+    assert expired_local.exists()
+    assert expired_local_manifest.exists()
+    assert expired_export.exists()
+    assert expired_export_manifest.exists()
+    assert new_backup.exists()
