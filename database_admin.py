@@ -14,6 +14,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from ashare.data.backup_manifest import _open_private_regular_file
+
 
 def _fsync_directory(directory: str | Path) -> bool:
     """Persist directory-entry updates after atomic publication on POSIX."""
@@ -140,55 +142,57 @@ def backup_database(
 
 def verify_backup_manifest(backup_path: str | Path) -> dict | None:
     """Verify an adjacent SHA-256 manifest when one is present."""
-    backup_input = Path(backup_path).expanduser()
-    if backup_input.is_symlink():
-        raise RuntimeError("备份文件不能是符号链接")
-    backup = backup_input.resolve()
-    if not backup.is_file():
-        raise FileNotFoundError("备份文件不存在或不是普通文件")
-    manifest = backup.with_name(backup.name + ".sha256")
-    # Check symlinks before exists(): Path.exists() follows links and returns
-    # False for a dangling symlink, which must not be mistaken for a legacy
-    # backup with no manifest.
-    if manifest.is_symlink():
-        raise RuntimeError(f"备份校验清单不能是符号链接：{manifest}")
-    if not manifest.exists():
-        return None
-    if not manifest.is_file():
-        raise RuntimeError(f"备份校验清单必须是普通文件：{manifest}")
-
+    backup = Path(backup_path).expanduser().absolute()
     try:
-        content = manifest.read_text(encoding="ascii")
-    except (OSError, UnicodeError) as exc:
-        raise RuntimeError(f"无法读取备份校验清单：{manifest}") from exc
+        backup_stream = _open_private_regular_file(backup)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError("备份文件不存在或不是普通文件") from exc
+    except OSError as exc:
+        raise RuntimeError("备份文件必须是普通文件且仅有一个硬链接") from exc
 
-    # The generated format is one SHA-256 digest, exactly two spaces, and the
-    # bound filename. Accept one optional sha256sum binary marker, never an
-    # arbitrary run of '*' or additional lines/whitespace.
-    if content.endswith("\n"):
-        content = content[:-1]
-    if "\n" in content or "\r" in content:
-        raise RuntimeError(f"备份校验清单格式无效：{manifest}")
-    parts = content.split("  ")
-    if (
-        len(parts) != 2
-        or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0])
-        or parts[1] not in (backup.name, f"*{backup.name}")
-    ):
-        raise RuntimeError(f"备份校验清单格式无效：{manifest}")
-    expected_hash = parts[0]
+    with backup_stream:
+        manifest = backup.with_name(backup.name + ".sha256")
+        # Preserve the legacy-backup distinction, but never mistake a dangling
+        # symlink or an unsafe manifest object for an absent manifest.
+        if manifest.is_symlink():
+            raise RuntimeError(f"备份校验清单不能是符号链接：{manifest}")
+        if not manifest.exists():
+            return None
 
+        try:
+            with _open_private_regular_file(manifest) as stream:
+                content = stream.read().decode("ascii")
+        except (OSError, UnicodeError) as exc:
+            raise RuntimeError(
+                f"备份校验清单必须是仅一个硬链接的普通文件且可读取：{manifest}"
+            ) from exc
 
-    with backup.open("rb") as stream:
-        actual_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-    if not hmac.compare_digest(actual_hash, expected_hash.lower()):
-        raise RuntimeError(f"备份 SHA-256 校验失败：{backup}")
+        # The generated format is one SHA-256 digest, exactly two spaces, and the
+        # bound filename. Accept one optional sha256sum binary marker, never an
+        # arbitrary run of '*' or additional lines/whitespace.
+        if content.endswith("\\n"):
+            content = content[:-1]
+        if "\\n" in content or "\\r" in content:
+            raise RuntimeError(f"备份校验清单格式无效：{manifest}")
+        parts = content.split("  ")
+        if (
+            len(parts) != 2
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0])
+            or parts[1] not in (backup.name, f"*{backup.name}")
+        ):
+            raise RuntimeError(f"备份校验清单格式无效：{manifest}")
+        expected_hash = parts[0]
 
-    return {
-        "manifest": str(manifest),
-        "sha256": actual_hash,
-        "verified": True,
-    }
+        backup_stream.seek(0)
+        actual_hash = hashlib.file_digest(backup_stream, "sha256").hexdigest()
+        if not hmac.compare_digest(actual_hash, expected_hash.lower()):
+            raise RuntimeError(f"备份 SHA-256 校验失败：{backup}")
+
+        return {
+            "manifest": str(manifest),
+            "sha256": actual_hash,
+            "verified": True,
+        }
 
 
 def restore_database(
