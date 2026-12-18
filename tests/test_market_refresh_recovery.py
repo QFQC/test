@@ -304,6 +304,58 @@ def test_daily_stage_stops_before_child_work_after_parent_lease_loss(monkeypatch
     assert resumed == []
 
 
+def test_daily_stage_stops_after_resumed_child_if_parent_lease_was_lost(monkeypatch):
+    from ashare.data.task_lease import TaskLeaseLostError
+    from ashare.data import market_refresh_service
+
+    parent_id, child_id = _create_parent_and_state(child_status="failed")
+    session = SessionLocal()
+    try:
+        state = rebuild_state(read_events(session, parent_id))
+    finally:
+        session.close()
+
+    validation_calls = []
+    resumed = []
+
+    def lose_lease_after_child_resume(*args, **kwargs):
+        validation_calls.append(True)
+        if len(validation_calls) == 3:
+            raise TaskLeaseLostError("parent lease was taken over")
+
+    def fake_resume(task_id):
+        resumed.append(task_id)
+        return {"task_id": task_id, "status": "completed"}
+
+    monkeypatch.setattr(
+        market_refresh_service,
+        "validate_task_lease",
+        lose_lease_after_child_resume,
+    )
+    monkeypatch.setattr(
+        "ashare.data.collection_service.resume_collect_task",
+        fake_resume,
+    )
+
+    with pytest.raises(TaskLeaseLostError, match="taken over"):
+        _execute_daily_stage(
+            parent_id,
+            "parent-worker",
+            1,
+            OPTIONS,
+            state,
+            lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("persisted plan must be reused")
+            ),
+            lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("existing child must not be recreated")
+            ),
+        )
+
+    assert resumed == [child_id]
+    assert len(validation_calls) == 3
+
+
 def test_daily_stage_resumes_failed_child_using_original_id(monkeypatch):
     parent_id, child_id = _create_parent_and_state(child_status="failed")
     session = SessionLocal()
