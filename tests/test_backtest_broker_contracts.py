@@ -645,3 +645,88 @@ def test_broker_snapshot_rejects_order_quantity_above_signed_64_bit_range():
 
     with pytest.raises(ValueError, match="订单编号/数量无效"):
         _broker().restore_state(state)
+
+
+@pytest.mark.parametrize(
+    ("method", "terminal_status"),
+    [("cancel_order", "cancelled"), ("expire_order", "expired")],
+)
+def test_broker_can_close_pending_order_and_prevent_later_execution(
+    method, terminal_status
+):
+    broker = _broker()
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+
+    assert getattr(broker, method)(order.order_id) is True
+    assert order.status == terminal_status
+    assert getattr(broker, method)(order.order_id) is False
+    assert broker.execute_order(
+        order,
+        {"open": 10.0, "high": 10.0, "low": 10.0, "volume": 100_000,
+         "_no_price_limit": True},
+        date(2025, 1, 2),
+    ) is None
+    assert broker.fills == []
+
+
+@pytest.mark.parametrize(
+    ("method", "terminal_status"),
+    [("cancel_order", "cancelled"), ("expire_order", "expired")],
+)
+def test_broker_closing_partially_filled_order_preserves_fills_and_snapshot(
+    method, terminal_status
+):
+    config = BacktestConfig(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        strategy_name="test",
+        initial_cash=100_000,
+        commission_rate=0,
+        min_commission=0,
+        stamp_duty_rate=0,
+        transfer_fee_rate=0,
+        slippage_rate=0,
+        max_participation_rate=0.1,
+    )
+    broker = SimulatedBroker(config, Portfolio(config.initial_cash), {})
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 2_000,
+    )
+    bar = {
+        "open": 10.0, "high": 10.0, "low": 10.0,
+        "volume": 10_000, "_no_price_limit": True,
+    }
+    first_fill = broker.execute_order(order, bar, date(2025, 1, 2))
+    assert first_fill.quantity == 1_000
+    assert order.status == "partially_filled"
+
+    assert getattr(broker, method)(order.order_id, "manual close") is True
+    assert order.status == terminal_status
+    assert order.filled_quantity == 1_000
+    assert broker.fills == [first_fill]
+
+    restored = SimulatedBroker(config, Portfolio(config.initial_cash), {})
+    restored.restore_state(broker.export_state())
+    assert restored.orders[0].status == terminal_status
+    assert restored.orders[0].filled_quantity == 1_000
+    assert len(restored.fills) == 1
+
+
+@pytest.mark.parametrize("order_id", [0, -1, True, "1"])
+def test_broker_order_close_rejects_invalid_order_ids(order_id):
+    broker = _broker()
+    with pytest.raises(ValueError, match="订单编号"):
+        broker.cancel_order(order_id)
+
+
+def test_broker_order_close_rejects_missing_order_and_empty_reason():
+    broker = _broker()
+    with pytest.raises(KeyError, match="订单不存在"):
+        broker.cancel_order(999)
+    order = broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2), 100,
+    )
+    with pytest.raises(ValueError, match="非空字符串"):
+        broker.expire_order(order.order_id, "   ")
