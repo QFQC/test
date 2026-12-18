@@ -871,3 +871,41 @@ def test_strategy_share_exchange_rejects_cash_overflow_atomically():
         )
 
     assert ledger.export_state() == before
+
+
+@pytest.mark.parametrize("total_quantity,sellable_quantity", [
+    (2**63, 0),
+    (1, 2**63),
+])
+def test_reconcile_position_rejects_int64_quantity_overflow_atomically(
+    total_quantity, sellable_quantity,
+):
+    ledger = _ledger()
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    before = ledger.export_state()
+
+    with pytest.raises(ValueError, match="int64"):
+        ledger.reconcile_position(
+            "sh600000", total_quantity, 1000.0, date(2025, 1, 3),
+            sellable_quantity=sellable_quantity,
+        )
+
+    assert ledger.export_state() == before
+
+
+def test_reconcile_position_rejects_aggregate_existing_quantity_overflow_atomically():
+    ledger = StrategySleeveLedger(1000.0, {"alpha": 1, "beta": 1})
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(2**63 - 1, 2**63 - 1, 500.0),
+        "beta": _SleevePosition(1, 1, 500.0),
+    }
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="合计持仓数量超过 int64"):
+        ledger.reconcile_position(
+            "sh600000", 100, 1000.0, date(2025, 1, 3),
+        )
+
+    assert ledger.export_state() == before

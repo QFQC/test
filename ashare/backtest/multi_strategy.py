@@ -934,19 +934,28 @@ class StrategySleeveLedger:
         """
         key = _require_ledger_code(code)
         _require_ledger_date(trade_date)
-        if isinstance(total_quantity, bool) or not isinstance(total_quantity, int):
-            raise ValueError("total_quantity 必须是非负整数")
+        if (isinstance(total_quantity, bool) or not isinstance(total_quantity, int)
+                or total_quantity < 0 or total_quantity > 2**63 - 1):
+            raise ValueError("total_quantity 必须是 int64 范围内的非负整数")
         qty = total_quantity
         cost = _require_ledger_real(total_cost_basis, "total_cost_basis")
         if sellable_quantity is not None and (
-            isinstance(sellable_quantity, bool) or not isinstance(sellable_quantity, int)
+            isinstance(sellable_quantity, bool)
+            or not isinstance(sellable_quantity, int)
+            or sellable_quantity < 0
+            or sellable_quantity > 2**63 - 1
         ):
-            raise ValueError("sellable_quantity 必须是非负整数")
+            raise ValueError("sellable_quantity 必须是 int64 范围内的非负整数")
         sellable = qty if sellable_quantity is None else sellable_quantity
         if qty < 0 or sellable < 0 or sellable > qty or not isfinite(cost) or cost < -1e-8:
             raise ValueError("组合持仓数量/可卖数量/成本无效")
         book = self._positions.get(key, {})
         old_total = sum(p.quantity for p in book.values())
+        if old_total > 2**63 - 1:
+            raise BacktestError(f"{key} 公司行为前策略合计持仓数量超过 int64 上限")
+        old_cost = sum(p.cost_basis for p in book.values())
+        if not isfinite(old_cost) or old_cost < -1e-8:
+            raise BacktestError(f"{key} 公司行为前策略合计成本无效")
         if qty == 0:
             if sellable != 0 or cost > 1e-8:
                 raise ValueError("零持仓时可卖数量和成本必须为零")
@@ -962,18 +971,39 @@ class StrategySleeveLedger:
         order = sorted(raw, key=lambda n: (raw[n] - assigned[n], book[n].quantity, n), reverse=True)
         for name in order[:remainder]:
             assigned[name] += 1
-        old_cost = sum(p.cost_basis for p in book.values())
-        for name, pos in list(book.items()):
+        allocated_cost = 0.0
+        active_names = [name for name in sorted(book) if assigned.get(name, 0) > 0]
+        for index, name in enumerate(sorted(book)):
+            pos = book[name]
             pos.quantity = assigned.get(name, 0)
             pos.sellable_quantity = (
                 int(sellable * pos.quantity / qty) if qty > 0 else 0
             )
-            if old_cost > 0:
-                pos.cost_basis = cost * pos.cost_basis / old_cost
+            if pos.quantity > 0:
+                if old_cost > 0:
+                    part_cost = (
+                        cost - allocated_cost if name == active_names[-1]
+                        else cost * (pos.cost_basis / old_cost)
+                    )
+                else:
+                    part_cost = cost * pos.quantity / qty
+                if not isfinite(part_cost) or part_cost < -1e-8:
+                    raise BacktestError(f"{key}/{name} 公司行为后策略成本无效")
+                pos.cost_basis = max(0.0, part_cost)
+                allocated_cost += pos.cost_basis
             else:
-                pos.cost_basis = cost * pos.quantity / qty
-            if pos.quantity <= 0:
                 book.pop(name, None)
+        if book:
+            residue = cost - sum(p.cost_basis for p in book.values())
+            if not isfinite(residue) or abs(residue) > max(0.02, abs(cost) * 1e-10):
+                # Keep the physical aggregate exactly reconcilable without
+                # assigning a materially negative or unbounded cost remainder.
+                raise BacktestError(f"{key} 公司行为后策略成本分配无法对账")
+            last = sorted(book)[-1]
+            adjusted = book[last].cost_basis + residue
+            if not isfinite(adjusted) or adjusted < -1e-8:
+                raise BacktestError(f"{key}/{last} 公司行为后成本余额无效")
+            book[last].cost_basis = max(0.0, adjusted)
         if book:
             sellable_assigned = sum(pos.sellable_quantity for pos in book.values())
             sellable_remainder = sellable - sellable_assigned
