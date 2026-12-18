@@ -45,6 +45,27 @@ def test_create_market_refresh_persists_parent_and_created_event():
         _cleanup(created["task_id"])
 
 
+def test_bounded_parent_detail_streams_all_events_but_returns_only_recent_tail():
+    created = _create_parent()
+    task_id = created["task_id"]
+    try:
+        service._set_status(
+            task_id, created["worker_id"], created["lease_version"], "completed"
+        )
+
+        full_detail = service.get_market_refresh_detail(task_id)
+        bounded_detail = service.get_market_refresh_detail(task_id, event_limit=1)
+
+        assert bounded_detail["event_count"] == full_detail["event_count"] == 2
+        assert bounded_detail["events_returned"] == 1
+        assert bounded_detail["events_truncated"] is True
+        assert bounded_detail["events"] == full_detail["events"][-1:]
+        assert bounded_detail["state"] == full_detail["state"]
+        assert bounded_detail["state"]["status"] == "completed"
+    finally:
+        _cleanup(task_id)
+
+
 def test_parent_claim_rejects_active_lease_then_claims_stale_worker():
     created = _create_parent()
     task_id = created["task_id"]
