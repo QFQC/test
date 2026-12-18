@@ -436,3 +436,42 @@ def test_send_alert_rejects_unbounded_timeout(monkeypatch):
     )
     monkeypatch.setenv("STOCK1_ALERT_TIMEOUT_SECONDS", "999")
     assert not scheduler._send_alert("test", "test")
+
+
+
+def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: sent.append((event, details)) or True,
+    )
+
+    scheduler._job_listener(SimpleNamespace(
+        exception=RuntimeError("failed"), job_id="daily_database_backup"
+    ))
+
+    assert sent == [(
+        "scheduled_job_failed",
+        {"job_id": "daily_database_backup", "exception_type": "RuntimeError"},
+    )]
+
+
+def test_scheduler_job_listener_alerts_missed_runs(monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: sent.append((event, details)) or True,
+    )
+
+    scheduler._job_listener(SimpleNamespace(
+        exception=None, job_id="daily_market_refresh"
+    ))
+
+    assert sent == [(
+        "scheduled_job_missed",
+        {"job_id": "daily_market_refresh"},
+    )]
