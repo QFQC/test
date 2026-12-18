@@ -742,3 +742,43 @@ def test_market_order_rejects_quantity_above_signed_int64(quantity):
         )
     assert broker.orders == []
     assert broker.export_state()["next_order_id"] == 1
+
+
+def _snapshot_with_fill_quantities(order_quantity, fill_quantities):
+    broker = _broker()
+    broker.submit_market_order(
+        "sh600000", "buy", date(2025, 1, 1), date(2025, 1, 2),
+        order_quantity,
+    )
+    state = broker.export_state()
+    total = sum(fill_quantities)
+    reconciled_quantity = min(total, order_quantity)
+    state["orders"][0].update({
+        "status": "filled" if reconciled_quantity == order_quantity else "partially_filled",
+        "filled_quantity": reconciled_quantity,
+        "gross_filled_amount": float(reconciled_quantity),
+    })
+    state["fills"] = [
+        {
+            "order_id": 1, "code": "sh600000", "side": "buy",
+            "trade_date": "2025-01-02", "quantity": quantity,
+            "price": 1.0, "gross_amount": float(quantity),
+            "commission": 0.0, "stamp_duty": 0.0,
+            "transfer_fee": 0.0, "slippage": 0.0,
+            "net_cash_change": -float(quantity),
+        }
+        for quantity in fill_quantities
+    ]
+    return state
+
+
+def test_broker_snapshot_rejects_single_fill_quantity_above_int64():
+    state = _snapshot_with_fill_quantities(100, [2**63])
+    with pytest.raises(ValueError, match="成交数量.*int64"):
+        _broker().restore_state(state)
+
+
+def test_broker_snapshot_rejects_aggregate_fill_quantity_above_int64():
+    state = _snapshot_with_fill_quantities(2**63 - 1, [2**62, 2**62])
+    with pytest.raises(ValueError, match="累计成交数量.*int64"):
+        _broker().restore_state(state)

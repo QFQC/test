@@ -233,8 +233,13 @@ class SimulatedBroker:
             ):
                 raise ValueError("Broker 快照成交记录缺少有效对应订单")
             quantity = row.get("quantity")
-            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
-                raise ValueError("Broker 快照成交数量必须是正整数")
+            if (
+                isinstance(quantity, bool)
+                or not isinstance(quantity, int)
+                or quantity <= 0
+                or quantity > 2**63 - 1
+            ):
+                raise ValueError("Broker 快照成交数量必须是正整数且不超过 int64 上限")
             fill_code = row.get("code")
             if not isinstance(fill_code, str) or not fill_code.strip():
                 raise ValueError("Broker 快照成交证券代码无效")
@@ -291,10 +296,20 @@ class SimulatedBroker:
                 )
             total["last_trade_date"] = fill.trade_date
             total["quantity"] += fill.quantity
+            if total["quantity"] > 2**63 - 1:
+                raise ValueError(
+                    f"Broker 快照订单 {fill.order_id} 累计成交数量超过 int64 上限"
+                )
             total["gross"] += fill.gross_amount
             total["commission"] += fill.commission
             total["stamp"] += fill.stamp_duty
             total["transfer"] += fill.transfer_fee
+            if not all(isfinite(total[key]) for key in (
+                "gross", "commission", "stamp", "transfer"
+            )):
+                raise ValueError(
+                    f"Broker 快照订单 {fill.order_id} 累计成交金额/费用溢出"
+                )
         order_lookup = {order.order_id: order for order in orders}
         for order in orders:
             total = fill_totals.get(order.order_id, {"quantity": 0, "gross": 0.0, "commission": 0.0, "stamp": 0.0, "transfer": 0.0})
