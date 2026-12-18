@@ -35,10 +35,10 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     )
     unknown_listing_date_symbols = len(stock_rows) - known_listing_date_symbols
 
-    daily, missing_samples, failed_samples = [], [], []
+    daily, missing_samples, failed_samples, unverified_samples = [], [], [], []
     totals = dict(expected_observations=0, bar_observations=0,
-                  failed_quality_observations=0, researchable_observations=0,
-                  missing_observations=0)
+                  failed_quality_observations=0, unverified_quality_observations=0,
+                  researchable_observations=0, missing_observations=0)
     for day in days:
         expected = {
             code for code, listing_date, delisting_date in stock_rows
@@ -53,14 +53,21 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         # Quality failures are independent observations: retain failures
         # even when the corresponding bar is absent. This lets operators see
         # both missing data and a failed quality record for the same symbol-day.
+        quality_observed = {r[0] for r in session.query(distinct(DataQuality.code)).filter(
+            DataQuality.trade_date == day, DataQuality.source == source,
+            DataQuality.adjust_type == adjust_type,
+            DataQuality.code.in_(expected) if expected else False).all()}
         failed = {r[0] for r in session.query(distinct(DataQuality.code)).filter(
             DataQuality.trade_date == day, DataQuality.source == source,
             DataQuality.adjust_type == adjust_type,
             DataQuality.quality_status == "failed",
             DataQuality.code.in_(expected) if expected else False).all()}
-        missing, failed, researchable = expected - present, expected & failed, present - failed
+        missing, failed = expected - present, expected & failed
+        unverified = present - quality_observed
+        researchable = present - failed
         row = dict(trade_date=day.isoformat(), expected_symbols=len(expected),
                    bar_symbols=len(present), failed_quality_symbols=len(failed),
+                   unverified_quality_symbols=len(unverified),
                    researchable_symbols=len(researchable), missing_symbols=len(missing),
                    bar_coverage_rate=len(present)/len(expected) if expected else None,
                    researchable_coverage_rate=len(researchable)/len(expected) if expected else None)
@@ -68,12 +75,15 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         totals["expected_observations"] += len(expected)
         totals["bar_observations"] += len(present)
         totals["failed_quality_observations"] += len(failed)
+        totals["unverified_quality_observations"] += len(unverified)
         totals["researchable_observations"] += len(researchable)
         totals["missing_observations"] += len(missing)
         missing_samples.extend({"trade_date": day.isoformat(), "code": c}
                                for c in sorted(missing)[:max(0, sample_limit-len(missing_samples))])
         failed_samples.extend({"trade_date": day.isoformat(), "code": c}
                               for c in sorted(failed)[:max(0, sample_limit-len(failed_samples))])
+        unverified_samples.extend({"trade_date": day.isoformat(), "code": c}
+                                  for c in sorted(unverified)[:max(0, sample_limit-len(unverified_samples))])
     denom = totals["expected_observations"]
     totals["bar_coverage_rate"] = totals["bar_observations"]/denom if denom else None
     totals["researchable_coverage_rate"] = totals["researchable_observations"]/denom if denom else None
@@ -91,6 +101,8 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         "samples": {"limit_per_category": sample_limit, "missing": missing_samples,
                     "missing_truncated": totals["missing_observations"] > len(missing_samples),
                     "failed_quality": failed_samples,
-                    "failed_quality_truncated": totals["failed_quality_observations"] > len(failed_samples)},
+                    "failed_quality_truncated": totals["failed_quality_observations"] > len(failed_samples),
+                    "unverified_quality": unverified_samples,
+                    "unverified_quality_truncated": totals["unverified_quality_observations"] > len(unverified_samples)},
         "daily": daily,
     }
