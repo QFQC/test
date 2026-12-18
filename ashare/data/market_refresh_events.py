@@ -51,33 +51,37 @@ def _decode(message):
     return value
 
 
-def read_events(session, task_id):
-    """Read this parent's journal in database order and verify sequence."""
-    logs = session.scalars(
+def iter_events(session, task_id, *, batch_size=256):
+    """Yield a validated journal in database order with a bounded ORM batch."""
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+
+    result = session.scalars(
         select(CollectLog)
         .where(
             CollectLog.task_id == task_id,
             CollectLog.source == EVENT_SOURCE,
         )
         .order_by(CollectLog.id)
-    ).all()
+    ).yield_per(batch_size)
 
-    events = []
-    for log in logs:
+    for expected, log in enumerate(result, start=1):
         event = _decode(log.message)
         if event is None:
             raise MarketRefreshEventError(
                 f"父任务事件格式无效：log_id={log.id}"
             )
-        events.append(event)
-
-    for expected, event in enumerate(events, start=1):
         if event["sequence"] != expected:
             raise MarketRefreshEventError(
                 f"父任务事件序号不连续：期望 {expected}，"
                 f"实际 {event['sequence']}"
             )
-    return events
+        yield event
+
+
+def read_events(session, task_id):
+    """Read the complete validated journal when callers need a materialized list."""
+    return list(iter_events(session, task_id))
 
 
 def append_event(
