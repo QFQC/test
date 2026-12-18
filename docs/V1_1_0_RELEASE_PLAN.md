@@ -122,7 +122,7 @@ python database_admin.py rehearse \\
 
 The command requires the adjacent SHA-256 manifest, copies the backup into a
 new temporary directory under the supplied rehearsal directory, verifies the
-SQLite integrity and foreign keys, compares the copied bytes by SHA-256, and
+SQLite integrity and foreign keys, compares deterministic SQL-dump digests of the source and restored copy, and
 removes the disposable copy on exit. It does not accept a live database target
 and never invokes the production restore operation. This validates the
 recovery artifact and copy path; operators must separately document an

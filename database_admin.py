@@ -254,9 +254,10 @@ def rehearse_restore(
     This rehearsal never accepts or modifies an application database target.
     The temporary restored copy is integrity-checked and removed on exit.
     """
-    backup = Path(backup_path).expanduser().resolve()
-    if not backup.is_file() or backup.is_symlink():
+    backup_input = Path(backup_path).expanduser()
+    if backup_input.is_symlink() or not backup_input.is_file():
         raise FileNotFoundError("恢复演练备份必须是存在的普通文件")
+    backup = backup_input.resolve()
     manifest_result = verify_backup_manifest(backup)
     if manifest_result is None:
         raise RuntimeError("恢复演练要求备份具有 SHA-256 校验清单")
