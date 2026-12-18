@@ -964,12 +964,12 @@ def test_backup_export_failure_preserves_expired_recovery_points(
     expired_local = backup_dir / "ashare_backup_expired.db"
     expired_local.write_bytes(b"old local recovery point")
     expired_local_manifest = expired_local.with_name(expired_local.name + ".sha256")
-    expired_local_manifest.write_text("old local manifest\\n", encoding="ascii")
+    expired_local_manifest.write_text("old local manifest", encoding="ascii")
 
     expired_export = export_dir / expired_local.name
     expired_export.write_bytes(b"old external recovery point")
     expired_export_manifest = expired_export.with_name(expired_export.name + ".sha256")
-    expired_export_manifest.write_text("old external manifest\\n", encoding="ascii")
+    expired_export_manifest.write_text("old external manifest", encoding="ascii")
 
     old_timestamp = time.time() - 3 * 86400
     for path in (expired_local, expired_local_manifest, expired_export, expired_export_manifest):
