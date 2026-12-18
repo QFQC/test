@@ -197,6 +197,13 @@ def test_factor_api_excludes_stale_symbols(monkeypatch):
     assert [item["code"] for item in response["items"]] == ["sh600000"]
     assert response["excluded_stale_codes"] == ["sz000001"]
     assert response["data_coverage"] == {"sh600000": "2026-12-16"}
+    assert response["data_coverage_summary"] == {
+        "requested_symbols": 2,
+        "included_symbols": 1,
+        "excluded_symbols": 1,
+        "coverage_rate": 0.5,
+        "excluded_codes": ["sz000001"],
+    }
 
 
 def test_factor_api_rejects_when_all_symbols_are_stale(monkeypatch):
