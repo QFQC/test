@@ -1186,7 +1186,9 @@ class StrategySleeveLedger:
             cost = snapshot_real(row.get("cost_basis"), "cost_basis")
             if (not code or not name or isinstance(quantity, bool) or not isinstance(quantity, int)
                     or isinstance(sellable, bool) or not isinstance(sellable, int)
-                    or quantity <= 0 or sellable < 0 or sellable > quantity
+                    or quantity <= 0 or quantity > 2**63 - 1
+                    or sellable < 0 or sellable > quantity
+                    or sellable > 2**63 - 1
                     or not isfinite(cost) or cost < -1e-8):
                 raise BacktestError("策略账本快照持仓数量/成本无效")
             key = (code, name)
