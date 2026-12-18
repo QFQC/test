@@ -383,7 +383,7 @@ def test_market_coverage_filters_calendar_by_requested_market():
             session, start_date=day, end_date=day, source="v110", market="cn"
         )
         hk_result = summarize_market_coverage(
-            session, start_date=day, end_date=day, source="v110", market="hk"
+            session, start_date=hk_day, end_date=hk_day, source="v110", market="hk"
         )
     finally:
         session.rollback()
