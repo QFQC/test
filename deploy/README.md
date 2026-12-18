@@ -12,18 +12,18 @@
    docker compose run --rm --no-deps stock1 python -m ashare.database_init
    docker compose run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
    docker compose run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
-   docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
-   docker compose up -d
+   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
+   docker compose -f compose.yaml -f compose.npm.yaml up -d
    docker compose ps
    docker compose logs --tail 100 stock1
    ```
 
 5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
-6. Optional: set `STOCK1_SCHEDULER_ENABLED=true` in `.env` so the dashboard reports the scheduler as configured, then enable the scheduled refresh/backup worker with `docker compose --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. After refreshing the trading calendar, the scheduled market job includes the current date when it is an open trading session; on weekends and holidays it resolves to the latest prior trading session. Manual/history refreshes keep their explicitly requested date range. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup and then every `STOCK1_RECOVERY_INTERVAL_SECONDS` (default 60, allowed 15–3600), it scans for stale interrupted market-refresh parent tasks and resumes them using their existing task IDs and lease records. Recovery runs with a single concurrent instance and coalesces missed intervals.
+6. Optional: set `STOCK1_SCHEDULER_ENABLED=true` in `.env` so the dashboard reports the scheduler as configured, then enable the scheduled refresh/backup worker with `docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. After refreshing the trading calendar, the scheduled market job includes the current date when it is an open trading session; on weekends and holidays it resolves to the latest prior trading session. Manual/history refreshes keep their explicitly requested date range. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup and then every `STOCK1_RECOVERY_INTERVAL_SECONDS` (default 60, allowed 15–3600), it scans for stale interrupted market-refresh parent tasks and resumes them using their existing task IDs and lease records. Recovery runs with a single concurrent instance and coalesces missed intervals.
 
-The published port is bound to loopback only. A sample Nginx TLS reverse-proxy configuration is provided at `deploy/nginx/stock1.conf`; replace the example hostname and certificate paths before use. Add network access controls and do not expose the service directly to the public internet.
+The published port is bound to loopback only. This project does not run or configure its own Nginx/Certbot service. Use the existing Nginx Proxy Manager container as the only reverse proxy and TLS endpoint; do not expose the API directly to the public internet.
 
-## Existing Nginx Proxy Manager (Docker)
+## Required reverse proxy: existing Nginx Proxy Manager (Docker)
 
 When Nginx Proxy Manager runs as a Docker container on the same host, use the
 optional `compose.npm.yaml` overlay. It attaches the API container to the
@@ -81,18 +81,25 @@ the backup/restore workflow and is not inferred from the existence of the file.
 
 ## Operations
 
-- Health: `http://127.0.0.1:8000/health/live` and `/health/ready`.
-- Restart: `docker compose restart stock1` (and `docker compose restart scheduler` when enabled).
-- Scheduler status: `docker compose --profile scheduler ps`.
-- Upgrade: back up the data volume, update the source, then `docker compose up -d --build`.
-- Logs: `docker compose logs -f stock1` (container log rotation is capped at 10 MB × 5 files).
+For this NPM deployment, keep using both Compose files for every command:
+
+```bash
+docker compose -f compose.yaml -f compose.npm.yaml ps
+docker compose -f compose.yaml -f compose.npm.yaml restart stock1
+docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler ps
+docker compose -f compose.yaml -f compose.npm.yaml up -d --build
+docker compose -f compose.yaml -f compose.npm.yaml logs -f stock1
+```
+
+The API remains loopback-published and is reached externally only through NPM.
+Container log rotation is capped at 10 MB × 5 files.
 
 ## SQLite backup and restore
 
 Create an online backup while the service is running. The command publishes the verified SQLite file together with an adjacent `.sha256` manifest. Restore requires this checksum manifest by default and verifies both its filename and SHA-256 before checking SQLite integrity. Older backups without a manifest require the explicit `--allow-legacy-unverified-backup` flag and should only be used when their provenance is independently trusted:
 
 ```powershell
-docker compose exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
+docker compose -f compose.yaml -f compose.npm.yaml exec stock1 python database_admin.py backup --database data/ashare.db --backup-dir data/backups
 ```
 
 When the scheduler is enabled, a verified copy and SHA-256 manifest are also exported to the host-mounted backup directory configured by `STOCK1_BACKUP_HOST_DIR` / `STOCK1_BACKUP_EXPORT_DIR`. The latter is the container-side mount path and is mounted at the same location in both API (read-only) and scheduler (read-write) services; if you change it, Compose updates both mount targets together. Point this directory at a separate disk or protected network share for independent recovery; the default `./external-backups` folder is still on the same host and is not off-site disaster recovery. On Linux hosts, create the directory before deployment and grant the container UID 10001 write access (for example, `sudo chown 10001:10001 ./external-backups`). Manual backups created by the CLI remain in the data volume until copied out.
@@ -110,7 +117,7 @@ docker compose exec stock1 python database_admin.py backup \
 # 2. Ensure the host destination exists, then copy both the database and its
 #    adjacent .sha256 manifest out of the running API container.
 mkdir -p ./external-backups
-docker compose cp stock1:/app/data/backups/. ./external-backups/
+docker compose -f compose.yaml -f compose.npm.yaml cp stock1:/app/data/backups/. ./external-backups/
 
 # 3. Verify the copied backup manifest on the host.
 cd ./external-backups
@@ -120,19 +127,17 @@ sha256sum -c ashare_backup_YYYYMMDD_HHMMSS_ffffff.db.sha256
 Replace the example backup filename with the exact filename printed by the
 backup command. Keep the database and its matching `.sha256` file together.
 If `STOCK1_BACKUP_HOST_DIR` points to a different host path, use that path as
-the `docker compose cp` destination. With the Nginx Proxy Manager overlay,
-prefix each Compose command with `-f compose.yaml -f compose.npm.yaml` (including
-the `cp` command). Record the destination path, backup filename, checksum
+the `docker compose cp` destination. All commands above already use the Nginx Proxy Manager overlay. Record the destination path, backup filename, checksum
 verification result, and timestamp as release evidence. The export folder must
 be on a separate protected disk or network share for independent recovery.
 
 For a restore, stop the API service first and, if the scheduler profile is active, stop the scheduler as well. Preserve the current volume externally, then run the explicit restore command against a verified backup with `--confirm`. The restore utility requires an adjacent `.sha256` manifest and verifies its filename and SHA-256 before checking SQLite integrity. For a legacy backup without a manifest, add `--allow-legacy-unverified-backup` only after independently verifying its provenance. Restore refuses to replace a target database that has a non-empty WAL or rollback journal. The host-mounted export directory is available read-only inside the one-off container. The command below uses the default `/external-backups` target; if `STOCK1_BACKUP_EXPORT_DIR` was customized, replace that path with the configured container-side mount target:
 
 ```powershell
-docker compose stop stock1
+docker compose -f compose.yaml -f compose.npm.yaml stop stock1
 # If the scheduler profile is active:
-docker compose --profile scheduler stop scheduler
-docker compose run --rm --no-deps stock1 python database_admin.py restore --backup /external-backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
+docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler stop scheduler
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py restore --backup /external-backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
 docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
 docker compose up -d
 # If the scheduler profile was enabled before the restore:
