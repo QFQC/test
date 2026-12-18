@@ -50,10 +50,14 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             DailyBar.trade_date == day, DailyBar.source == source,
             DailyBar.adjust_type == adjust_type,
             DailyBar.code.in_(expected) if expected else False).all()}
+        # Quality failures are independent observations: retain failures
+        # even when the corresponding bar is absent. This lets operators see
+        # both missing data and a failed quality record for the same symbol-day.
         failed = {r[0] for r in session.query(distinct(DataQuality.code)).filter(
             DataQuality.trade_date == day, DataQuality.source == source,
-            DataQuality.adjust_type == adjust_type, DataQuality.quality_status == "failed",
-            DataQuality.code.in_(present) if present else False).all()}
+            DataQuality.adjust_type == adjust_type,
+            DataQuality.quality_status == "failed",
+            DataQuality.code.in_(expected) if expected else False).all()}
         missing, failed, researchable = expected - present, expected & failed, present - failed
         row = dict(trade_date=day.isoformat(), expected_symbols=len(expected),
                    bar_symbols=len(present), failed_quality_symbols=len(failed),

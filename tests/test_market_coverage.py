@@ -12,7 +12,8 @@ def test_market_coverage_uses_exchange_calendar_listing_dates_and_quality():
                    TradeCalendar(market="V110",trade_date=days[0],is_open=1),
                    TradeCalendar(market="V110",trade_date=days[1],is_open=1),
                    DailyBar(code=codes[0],trade_date=days[0],open=10,high=10,low=10,close=10,volume=1,amount=10,source="v110",adjust_type="qfq"),
-                   DataQuality(code=codes[0],trade_date=days[0],source="v110",adjust_type="qfq",quality_status="failed",issues_json='["bad"]')])
+                   DataQuality(code=codes[0],trade_date=days[0],source="v110",adjust_type="qfq",quality_status="failed",issues_json='["bad"]'),
+                   DataQuality(code=codes[1],trade_date=days[1],source="v110",adjust_type="qfq",quality_status="failed",issues_json='["missing bar"]')])
         s.commit()
         r=summarize_market_coverage(s,start_date=days[0],end_date=days[1],source="v110")
     finally:
@@ -27,6 +28,9 @@ def test_market_coverage_uses_exchange_calendar_listing_dates_and_quality():
     assert r["daily"][0]["failed_quality_symbols"] == 1
     assert r["daily"][0]["researchable_symbols"] == 0
     assert r["daily"][1]["missing_symbols"] == 2
+    # Failed quality rows are counted even when the corresponding bar is absent.
+    assert r["daily"][1]["failed_quality_symbols"] == 1
+    assert r["totals"]["failed_quality_observations"] == 2
 
 
 @pytest.mark.parametrize("limit",[0,-1,501,True,1.5])
