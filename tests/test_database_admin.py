@@ -104,6 +104,48 @@ def test_verify_backup_snapshot_checks_sqlite_integrity_on_pinned_copy(tmp_path)
     assert result["foreign_key_violations"] == 0
 
 
+def test_verify_backup_snapshot_treats_sqlite_operational_error_as_unverified(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.db"
+    make_database(source, 83)
+    backup = backup_database(source)
+
+    def fail_with_io_error(path):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(database_admin, "verify_database", fail_with_io_error)
+
+    result = database_admin.verify_backup_snapshot(backup)
+
+    assert result["manifest_valid"] is True
+    assert result["sqlite_integrity"] is None
+    assert result["reason"] == "snapshot_verification_failed"
+    assert result["sqlite_exception_type"] == "OperationalError"
+
+
+def test_verify_backup_snapshot_classifies_malformed_sqlite_as_corrupt(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.db"
+    make_database(source, 84)
+    backup = backup_database(source)
+
+    def fail_with_malformed_database(path):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(
+        database_admin, "verify_database", fail_with_malformed_database
+    )
+
+    result = database_admin.verify_backup_snapshot(backup)
+
+    assert result["manifest_valid"] is True
+    assert result["sqlite_integrity"] == "failed"
+    assert result["reason"] == "snapshot_verification_failed"
+    assert result["sqlite_exception_type"] == "DatabaseError"
+
+
 def test_verify_backup_snapshot_rejects_source_replacement_after_manifest_check(
     tmp_path, monkeypatch
 ):
