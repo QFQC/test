@@ -26,7 +26,7 @@ must have recorded evidence before the release is exposed to users:
 | API/dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
 | Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx TLS syntax |
 | Target host | Persistent-volume ownership, secret handling, TLS/firewall, independent backup destination and rollback sign-off |
-| Regression | Full V1.0.0 in-scope suite on Linux and Windows with Python 3.13; deterministic baseline smoke retained; exact release commit and image digest recorded |
+| Regression | Full V1.0.0 in-scope suite executed inside the production Docker image with Python 3.13; deterministic baseline smoke retained; exact release commit and image digest recorded |
 
 The V1.0.0 release does not require the scheduler profile to be enabled. Keep
 scheduled jobs disabled until the V1.0.1 operational acceptance below is complete.
@@ -34,8 +34,8 @@ Manual market refresh and operator-triggered backup/restore remain available.
 
 The V1.0.0 blocking regression suite excludes only the explicitly deferred
 advanced backtest/accounting tests and scheduler-operations tests listed in the
-CI workflow. Those tests still run in a separate non-blocking evidence job so
-their failures remain visible and are not silently discarded. The deterministic
+CI workflow. Excluded suites are outside the V1.0 release gate; any defect found
+in shared V1 code or the deterministic baseline scenario remains release-blocking. The deterministic
 baseline backtest smoke and all shared data, API, migration, recovery, and
 deployment tests remain release-blocking. V2 exclusions do not waive a defect
 that affects V1 shared code or the baseline scenario.
@@ -98,10 +98,7 @@ python -m pytest -q tests \
   --ignore=tests/test_scheduler_operations.py
 ```
 
-Run the same compile and V1.0.0 in-scope test commands on Windows with Python 3.13.
-The CI workflow also runs the excluded V2/V1.0.1 suites in a separate
-non-blocking evidence job; any shared-code or baseline regression remains a
-release blocker regardless of test-file classification.
+Run the compile and V1.0.0 in-scope test commands inside the candidate production Docker image. Native Windows validation is not a V1.0 release gate because the supported deployment artifact is Docker. The CI workflow runs on a Linux Docker host only to build and execute the container; application tests run inside the container. Any shared-code or baseline regression remains a release blocker regardless of test-file classification.
 
 Validate the deployment artifacts from the integrated commit:
 
@@ -120,10 +117,15 @@ docker run --rm \
   nginx:stable-alpine nginx -t
 ```
 
+## Automated V1.0 acceptance trigger
+
+The isolated V1.0 acceptance workflow runs automatically when a pull request targets `development` and is opened, updated, or reopened. It can also be started manually with `workflow_dispatch` on `development`. A successful PR run validates the proposed commit in CI; it does not replace the separate 2 GB target-host soak, backup-restore rehearsal, or operator sign-off below.
+
 ## Target-host checks (must be completed by the deployment operator)
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
 - Confirm the candidate image uses conservative low-memory runtime defaults (MALLOC_ARENA_MAX=2 and single-threaded BLAS/OpenMP/NumExpr); measure actual resident memory on the target host rather than treating these defaults as a substitute for the required 2 GB historical-refresh soak.
+- Verify that factor-calculation and strategy-signal endpoints allow only one concurrent heavy compute request per API process; overlapping requests must fail fast with HTTP 503 and `Retry-After: 5` rather than accumulating pandas workloads in the request thread pool. This is a per-process guard, so keep the production API at one worker unless a separately measured memory budget justifies more.
 - On the 2 GB target host, record baseline available RAM and swap, then perform
   a controlled historical-refresh soak against a disposable database copy or
   during an explicitly approved maintenance window. Observe host memory and
@@ -155,8 +157,8 @@ environment and must be recorded separately from the isolated software suite.
 For each run, record:
 
 - Integrated `development` commit SHA.
-- Python version, operating system and dependency lock/install output.
-- Linux and Windows test summaries, including failures and skips.
+- Candidate Docker image digest, Python version inside the container, and dependency install/check output.
+- Docker-container regression summary, including failures and skips.
 - Docker image build result and image digest.
 - Compose and Nginx validation results.
 - SQLite migration, backup, restore, integrity and foreign-key results.
