@@ -618,7 +618,7 @@ def _acquire_scheduler_lock():
         stream = lock_path.open("a+b")
     else:
         # O_NOFOLLOW closes the check/open race for a symlinked lock file.
-        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(str(lock_path), flags, 0o600)
         stream = os.fdopen(descriptor, "a+b")
