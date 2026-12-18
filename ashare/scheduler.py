@@ -3,12 +3,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
+import math
 import os
 import shutil
 import signal
 import time
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
@@ -35,6 +40,84 @@ def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
     return value
+
+
+def _bounded_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    raw = os.getenv(name, str(default))
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if not math.isfinite(value) or not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _send_alert(event_name: str, message: str, details: dict | None = None) -> bool:
+    """Send a bounded, secret-safe JSON alert to an optional HTTPS webhook."""
+    endpoint = os.getenv("STOCK1_ALERT_WEBHOOK_URL", "").strip()
+    if not endpoint:
+        logger.warning(
+            "alert_not_configured",
+            extra={"alert_event": event_name},
+        )
+        return False
+
+    parsed = urlsplit(endpoint)
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or parsed.fragment
+    ):
+        logger.error(
+            "alert_configuration_invalid",
+            extra={"alert_event": event_name},
+        )
+        return False
+
+    timeout = _bounded_float(
+        "STOCK1_ALERT_TIMEOUT_SECONDS", 5.0, 1.0, 15.0
+    )
+    payload = json.dumps({
+        "source": "stock1",
+        "severity": "error",
+        "event": event_name,
+        "message": message,
+        "details": details or {},
+        "timestamp": now_shanghai_naive().isoformat(),
+    }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    request = Request(
+        endpoint,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    class _NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, new_url):
+            return None
+
+    try:
+        opener = build_opener(HTTPSHandler(), _NoRedirect)
+        with opener.open(request, timeout=timeout) as response:
+            if not 200 <= response.status < 300:
+                raise RuntimeError("webhook returned a non-success status")
+        logger.info(
+            "alert_delivered",
+            extra={"alert_event": event_name},
+        )
+        return True
+    except Exception as exc:
+        # Never log the endpoint, response body, or exception text: webhook
+        # URLs commonly contain credentials or opaque routing tokens.
+        logger.error(
+            "alert_delivery_failed",
+            extra={
+                "alert_event": event_name,
+                "exception": type(exc).__name__,
+            },
+        )
+        return False
 
 
 def _database_path() -> Path:
@@ -125,6 +208,11 @@ def recover_stale_market_refreshes() -> dict:
                     "task_id": task_id,
                     "exception": f"{type(exc).__name__}: {exc}",
                 },
+            )
+            _send_alert(
+                "market_refresh_recovery_failed",
+                "市场刷新任务恢复失败",
+                {"task_id": task_id, "exception_type": type(exc).__name__},
             )
 
     summary = {
@@ -263,10 +351,20 @@ def _job_listener(event) -> None:
                 "exception": repr(event.exception),
             },
         )
+        _send_alert(
+            "scheduled_job_failed",
+            "定时任务执行失败",
+            {"job_id": event.job_id, "exception_type": type(event.exception).__name__},
+        )
     else:
         logger.warning(
             "scheduled_job_missed",
             extra={"job_id": event.job_id},
+        )
+        _send_alert(
+            "scheduled_job_missed",
+            "定时任务错过计划执行时间",
+            {"job_id": event.job_id},
         )
 
 
@@ -389,10 +487,21 @@ def main(argv=None) -> int:
         # a second refresh/backup while the scheduled instance is active.
         lock_stream = _acquire_scheduler_lock()
         try:
-            if args.once == "market-refresh":
-                run_market_refresh_job()
-            else:
-                run_database_backup_job()
+            try:
+                if args.once == "market-refresh":
+                    run_market_refresh_job()
+                else:
+                    run_database_backup_job()
+            except Exception as exc:
+                _send_alert(
+                    "one_shot_job_failed",
+                    "手动单次运维任务执行失败",
+                    {
+                        "job_id": args.once,
+                        "exception_type": type(exc).__name__,
+                    },
+                )
+                raise
         finally:
             _release_scheduler_lock(lock_stream)
         return 0
@@ -412,6 +521,11 @@ def main(argv=None) -> int:
             logger.error(
                 "market_refresh_recovery_startup_failed",
                 extra={"exception": f"{type(exc).__name__}: {exc}"},
+            )
+            _send_alert(
+                "market_refresh_recovery_startup_failed",
+                "调度器启动时恢复中断任务失败",
+                {"exception_type": type(exc).__name__},
             )
         # Scheduler construction and startup logging are inside the lock's
         # finally scope too: invalid environment settings must not leak a
