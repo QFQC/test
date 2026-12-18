@@ -182,6 +182,8 @@ def _database_path() -> Path:
     ).expanduser()
     if not configured.is_absolute():
         configured = PROJECT_ROOT / configured
+    if configured.is_symlink():
+        raise RuntimeError("Scheduler 数据库路径不能是符号链接")
     return configured.resolve()
 
 
