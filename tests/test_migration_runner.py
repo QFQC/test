@@ -319,3 +319,86 @@ def test_migration_lock_detects_path_replacement_after_open(monkeypatch, tmp_pat
     assert swapped is True
     assert target.read_bytes() == b"preserve"
     assert lock_path.is_symlink()
+
+
+def test_migration_runner_recovers_if_process_stops_before_registry_record(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    monkeypatch.setattr(
+        migrate,
+        "ROOT",
+        Path(__file__).resolve().parents[1],
+    )
+
+    calls = {"apply": 0}
+
+    def idempotent_migration(path):
+        calls["apply"] += 1
+        connection = sqlite3.connect(path)
+        try:
+            with connection:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS crash_recovery_probe "
+                    "(value INTEGER PRIMARY KEY)"
+                )
+                connection.execute(
+                    "INSERT OR IGNORE INTO crash_recovery_probe(value) VALUES (1)"
+                )
+        finally:
+            connection.close()
+        return None
+
+    monkeypatch.setattr(
+        migrate,
+        "MIGRATIONS",
+        (
+            migrate.Migration(
+                "test_crash_recovery",
+                "simulated interrupted migration",
+                ("migrate.py",),
+                idempotent_migration,
+            ),
+        ),
+    )
+
+    original_connect = migrate._connect
+    connect_calls = {"count": 0}
+
+    def fail_before_registry_record(path):
+        connect_calls["count"] += 1
+        if connect_calls["count"] == 5:
+            raise RuntimeError("simulated stop before migration registry commit")
+        return original_connect(path)
+
+    monkeypatch.setattr(migrate, "_connect", fail_before_registry_record)
+    with pytest.raises(RuntimeError, match="simulated stop"):
+        migrate.apply_migrations(database)
+
+    # The schema change committed, but the migration registry did not.
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM crash_recovery_probe"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM schema_migrations"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
+
+    monkeypatch.setattr(migrate, "_connect", original_connect)
+    assert migrate.apply_migrations(database) == ["test_crash_recovery"]
+    assert calls["apply"] == 2
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM crash_recovery_probe"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT version FROM schema_migrations"
+        ).fetchall() == [("test_crash_recovery",)]
+    finally:
+        connection.close()
