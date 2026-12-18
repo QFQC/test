@@ -104,6 +104,7 @@ they are feature-development milestones, not release acceptance:
   missing-symbol samples and failed-quality visibility.
 - Read-only operations summary for refresh parent tasks, including bounded
   recent-task metadata and scheduler schedule configuration visibility.
+- Refresh operations status separately counts active parent tasks with missing heartbeats and active parent tasks whose heartbeat is at least 120 seconds old; these are diagnostic signals, not proof that a worker is dead or permission to force-recover it.
 - Factor and strategy responses now disclose requested/included/excluded symbol
   counts and an explicit data-coverage ratio.
 - Research API regression coverage now asserts factor/strategy stale-symbol
