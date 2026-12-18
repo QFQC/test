@@ -639,14 +639,18 @@ class SimulatedBroker:
             price, amount, fee["commission"], fee["stamp_duty"],
             fee["transfer_fee"], abs(price - open_price) * quantity, net,
         )
-        if order.fee_schedule is None:
-            order.fee_schedule = fee_schedule_to_dict(fee_schedule)
-        if not order.fee_schedule_source:
-            order.fee_schedule_source = fee_schedule_source
+        # Persist the fee schedule only after the portfolio has accepted
+        # the fill. A rejected booking must not freeze a historical schedule
+        # before the order's first successful execution.
         if order.side == "buy":
             self.portfolio.apply_buy(fill)
         else:
             self.portfolio.apply_sell(fill)
+
+        if order.fee_schedule is None:
+            order.fee_schedule = fee_schedule_to_dict(fee_schedule)
+        if not order.fee_schedule_source:
+            order.fee_schedule_source = fee_schedule_source
 
         order.filled_quantity += quantity
         order.gross_filled_amount = cumulative_amount
