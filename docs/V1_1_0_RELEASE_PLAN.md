@@ -205,3 +205,10 @@ application-level recovery exercise and measured recovery time objective.
   locking. This closes the pre-check/open symlink replacement window on
   platforms without `O_NOFOLLOW`; a focused race regression is present and
   awaits the frozen-candidate CI run.
+
+- Backup manifest verification opens backup databases and SHA-256 manifests as
+  pinned regular-file descriptors, rejects symlinks, hard-link aliases and
+  special files, then compares the post-open path entry with the descriptor
+  identity. This closes the symlink replacement window on platforms without
+  `O_NOFOLLOW`; focused race tests cover both artifact types and await the
+  frozen-candidate CI run.
