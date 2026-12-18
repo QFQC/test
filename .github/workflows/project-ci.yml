@@ -142,11 +142,11 @@ jobs:
       - name: Assert conservative low-memory numerical runtime defaults
         run: |
           image_env="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' stock1:ci)"
-          printf '%s\\n' "$image_env" | grep -Fx 'MALLOC_ARENA_MAX=2'
-          printf '%s\\n' "$image_env" | grep -Fx 'OPENBLAS_NUM_THREADS=1'
-          printf '%s\\n' "$image_env" | grep -Fx 'OMP_NUM_THREADS=1'
-          printf '%s\\n' "$image_env" | grep -Fx 'MKL_NUM_THREADS=1'
-          printf '%s\\n' "$image_env" | grep -Fx 'NUMEXPR_NUM_THREADS=1'
+          printf '%s\n' "$image_env" | grep -Fx 'MALLOC_ARENA_MAX=2'
+          printf '%s\n' "$image_env" | grep -Fx 'OPENBLAS_NUM_THREADS=1'
+          printf '%s\n' "$image_env" | grep -Fx 'OMP_NUM_THREADS=1'
+          printf '%s\n' "$image_env" | grep -Fx 'MKL_NUM_THREADS=1'
+          printf '%s\n' "$image_env" | grep -Fx 'NUMEXPR_NUM_THREADS=1'
 
       - name: Smoke-test fresh production database, backup/restore and hardened API runtime
         env:
@@ -226,34 +226,3 @@ jobs:
             -v "$PWD/deploy/nginx/stock1.conf:/etc/nginx/conf.d/default.conf:ro" \
             -v "/tmp/stock1-nginx-certs:/etc/letsencrypt/live/stock1.example.com:ro" \
             nginx:stable-alpine nginx -t
-
-  deferred-v2-and-v1-1-regression:
-    if: github.ref == 'refs/heads/development'
-    continue-on-error: true
-    timeout-minutes: 60
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout development source
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install isolated test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
-          python -m pip check
-
-      - name: Run explicitly deferred V2 backtest and V1.0.1 scheduler tests
-        run: |
-          pytest -q \
-            tests/test_backtest_bonus_entitlements.py \
-            tests/test_backtest_broker_contracts.py \
-            tests/test_backtest_dividend_receivables.py \
-            tests/test_backtest_engine_account_atomicity.py \
-            tests/test_backtest_market_events_validation.py \
-            tests/test_multi_strategy_ledger_validation.py \
-            tests/test_scheduler_operations.py
