@@ -66,6 +66,32 @@ def test_backup_is_consistent_and_verifiable_with_wal(tmp_path):
     ).hexdigest()
 
 
+@pytest.mark.parametrize("explicit_destination", [False, True])
+def test_backup_rejects_symlink_destination_directory(
+    tmp_path, explicit_destination
+):
+    source = tmp_path / "source.db"
+    make_database(source, 17)
+    real_destination = tmp_path / "real-backups"
+    real_destination.mkdir()
+    if explicit_destination:
+        destination = tmp_path / "linked-backups"
+    else:
+        destination = source.parent / "backups"
+    try:
+        destination.symlink_to(real_destination, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+
+    with pytest.raises(RuntimeError, match="备份目标目录不能是符号链接"):
+        if explicit_destination:
+            backup_database(source, destination)
+        else:
+            backup_database(source)
+
+    assert not list(real_destination.iterdir())
+
+
 def test_backup_refuses_missing_database(tmp_path):
     with pytest.raises(FileNotFoundError):
         backup_database(tmp_path / "missing.db")

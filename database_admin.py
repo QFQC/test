@@ -98,11 +98,14 @@ def backup_database(
     source = source_input.resolve()
     if not source.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{source}")
-    destination_dir = (
-        Path(backup_dir).expanduser().resolve()
+    destination_dir_input = (
+        Path(backup_dir).expanduser()
         if backup_dir is not None
         else source.parent / "backups"
     )
+    if destination_dir_input.is_symlink():
+        raise RuntimeError("备份目标目录不能是符号链接")
+    destination_dir = destination_dir_input.resolve()
     destination_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     destination = destination_dir / f"{source.stem}_backup_{stamp}.db"
