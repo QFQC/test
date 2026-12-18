@@ -172,3 +172,9 @@ removes the disposable copy on exit. It does not accept a live database target
 and never invokes the production restore operation. This validates the
 recovery artifact and copy path; operators must separately document an
 application-level recovery exercise and measured recovery time objective.
+
+
+- Market coverage now reports bar observations that have no matching quality-audit
+  record as a separate unverified-quality count and bounded sample. This is
+  additive reporting: it does not silently redefine the existing researchable
+  metric or change factor/strategy query eligibility.
