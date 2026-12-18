@@ -26,7 +26,7 @@ services:
       - "127.0.0.1:${STOCK1_PORT:-8000}:8000"
     volumes:
       - stock1-data:/app/data
-      - ${STOCK1_BACKUP_HOST_DIR:-./external-backups}:/external-backups:ro
+      - ${STOCK1_BACKUP_HOST_DIR:-./external-backups}:${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}:ro
     read_only: true
     tmpfs:
       - /tmp
@@ -80,7 +80,7 @@ services:
       STOCK1_ALERT_TIMEOUT_SECONDS: ${STOCK1_ALERT_TIMEOUT_SECONDS:-5}
     volumes:
       - stock1-data:/app/data
-      - ${STOCK1_BACKUP_HOST_DIR:-./external-backups}:/external-backups
+      - ${STOCK1_BACKUP_HOST_DIR:-./external-backups}:${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}
     depends_on:
       stock1:
         condition: service_healthy

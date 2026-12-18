@@ -27,11 +27,11 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
     assert "no-new-privileges:true" in api["security_opt"]
     assert "ALL" in api["cap_drop"]
     assert any(
-        isinstance(volume, str) and volume.endswith(":/external-backups:ro")
+        isinstance(volume, str) and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}:ro")
         for volume in api["volumes"]
     )
     assert any(
-        isinstance(volume, str) and volume.endswith(":/external-backups")
+        isinstance(volume, str) and volume.endswith(":${STOCK1_BACKUP_EXPORT_DIR:-/external-backups}")
         for volume in scheduler["volumes"]
     )
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
