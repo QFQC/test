@@ -127,9 +127,43 @@ def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
     assert manifest.read_text(encoding="ascii") == (
         f"{expected_hash}  {backup.name}\n"
     )
-    assert verification_calls == [backup, export_dir / (backup.name + ".tmp")]
-    assert not (export_dir / (backup.name + ".tmp")).exists()
+    assert verification_calls[0] == backup
+    assert verification_calls[1].name == backup.name
+    assert verification_calls[1].parent.name.startswith(".stock1-backup-export-")
+    assert not verification_calls[1].parent.exists()
     assert database.exists()
+
+
+def test_backup_export_refuses_to_overwrite_existing_recovery_point(
+    monkeypatch, tmp_path
+):
+    _, backup_dir, export_dir = _prepare_backup_environment(
+        monkeypatch, tmp_path
+    )
+    backup = backup_dir / "ashare_backup_20261217_020000_000005.db"
+    backup.write_bytes(b"new verified backup")
+    exported = export_dir / backup.name
+    exported.write_bytes(b"existing recovery point")
+    manifest = exported.with_name(exported.name + ".sha256")
+    manifest.write_bytes(b"existing manifest")
+
+    monkeypatch.setattr(
+        database_admin,
+        "backup_database",
+        lambda source, target: backup,
+    )
+    monkeypatch.setattr(
+        database_admin,
+        "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    with pytest.raises(FileExistsError):
+        scheduler.run_database_backup_job()
+
+    assert exported.read_bytes() == b"existing recovery point"
+    assert manifest.read_bytes() == b"existing manifest"
+    assert not list(export_dir.glob(".stock1-backup-export-*"))
 
 
 def test_backup_export_failure_removes_partial_export_and_manifest(
