@@ -1,7 +1,10 @@
 name: Stock1 project-wide isolated CI
 
 on:
-  # Full regression is intentionally manual until the feature-complete milestone.
+  # Run the V1.0.0 release gates automatically for every integrated development commit.
+  push:
+    branches:
+      - development
   workflow_dispatch:
 
 permissions:
@@ -43,7 +46,7 @@ jobs:
       - name: Reject tracked local databases and backup artifacts
         run: |
           tracked_files="$(git ls-files)"
-          if printf '%s\n' "$tracked_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/|[.](scheduler|migration)[.]lock$)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
+          if printf '%s\\n' "$tracked_files" | grep -Ei '(^|/)(__pycache__/|_backup_|_patch_|backups/|[.](scheduler|migration)[.]lock$)|[.](db|sqlite|sqlite3|bak|pyc|zip|sha256)$'; then
             echo "Tracked database, backup, bytecode, or patch artifacts are not allowed."
             exit 1
           fi
@@ -96,7 +99,12 @@ jobs:
       - name: Build production container image
         run: docker build --pull -t stock1:ci .
 
-      - name: Smoke-test fresh production database initialization and API startup
+      - name: Assert production image defaults to an unprivileged user
+        run: |
+          image_user="$(docker image inspect --format '{{.Config.User}}' stock1:ci)"
+          test "$image_user" = "stock1"
+
+      - name: Smoke-test fresh production database, backup/restore and hardened API runtime
         env:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
         run: |
@@ -108,30 +116,35 @@ jobs:
           }
           trap cleanup EXIT
 
-          # Match the production image's non-root runtime ownership.
-          docker run --rm --user root \
-            -v stock1-ci-data:/app/data \
+          # Prepare the persistent volume for the image's non-root runtime user.
+          docker run --rm --user root \\
+            -v stock1-ci-data:/app/data \\
             --entrypoint chown stock1:ci -R 10001:10001 /app/data
 
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \\
             python -m ashare.database_init
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \\
             python migrate.py --database data/ashare.db apply
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \\
             python database_admin.py verify --database data/ashare.db
-          backup_path="$(docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+          backup_path="$(docker run --rm -v stock1-ci-data:/app/data stock1:ci \\
             python database_admin.py backup --database data/ashare.db --backup-dir data/ci-backups)"
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
-            python database_admin.py restore --backup "$backup_path" \
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \\
+            python database_admin.py restore --backup "$backup_path" \\
             --database data/restore-smoke.db --confirm
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \\
             python database_admin.py verify --database data/restore-smoke.db
 
-          docker run -d --name stock1-ci-smoke \
-            -p 127.0.0.1:18000:8000 \
-            -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
-            -v stock1-ci-data:/app/data \
+          docker run -d --name stock1-ci-smoke \\
+            --read-only --tmpfs /tmp --cap-drop ALL \\
+            --security-opt no-new-privileges:true \\
+            -p 127.0.0.1:18000:8000 \\
+            -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \\
+            -v stock1-ci-data:/app/data \\
             stock1:ci
+
+          runtime_security="$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}|{{join .HostConfig.CapDrop ","}}|{{join .HostConfig.SecurityOpt ","}}' stock1-ci-smoke)"
+          test "$runtime_security" = "true|ALL|no-new-privileges:true"
 
           ready=false
           for attempt in $(seq 1 30); do
@@ -144,23 +157,23 @@ jobs:
           test "$ready" = true
           grep -q '"status":"ready"' /tmp/stock1-ready.json
 
-          curl --fail --silent \
-            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+          curl --fail --silent \\
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \\
             http://127.0.0.1:18000/api/v1/system/status >/tmp/stock1-status.json
           grep -q '"name":"stock1"' /tmp/stock1-status.json
 
-          unauthorized_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+          unauthorized_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \\
             http://127.0.0.1:18000/api/v1/system/status)"
           test "$unauthorized_status" = "401"
 
       - name: Validate Nginx TLS reverse-proxy configuration
         run: |
           mkdir -p /tmp/stock1-nginx-certs
-          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
-            -keyout /tmp/stock1-nginx-certs/privkey.pem \
-            -out /tmp/stock1-nginx-certs/fullchain.pem \
+          openssl req -x509 -nodes -days 1 -newkey rsa:2048 \\
+            -keyout /tmp/stock1-nginx-certs/privkey.pem \\
+            -out /tmp/stock1-nginx-certs/fullchain.pem \\
             -subj "/CN=stock1.example.com"
-          docker run --rm \
-            -v "$PWD/deploy/nginx/stock1.conf:/etc/nginx/conf.d/default.conf:ro" \
-            -v "/tmp/stock1-nginx-certs:/etc/letsencrypt/live/stock1.example.com:ro" \
+          docker run --rm \\
+            -v "$PWD/deploy/nginx/stock1.conf:/etc/nginx/conf.d/default.conf:ro" \\
+            -v "/tmp/stock1-nginx-certs:/etc/letsencrypt/live/stock1.example.com:ro" \\
             nginx:stable-alpine nginx -t
