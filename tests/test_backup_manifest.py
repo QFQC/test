@@ -204,7 +204,7 @@ def test_manifest_verification_rejects_fifo_artifacts_without_blocking(
 
 
 
-@pytest.mark.skipif(not hasattr(os, "symlink"), reason="symlinks unavailable")
+@pytest.mark.skipif(not hasattr(__import__("os"), "symlink"), reason="symlinks unavailable")
 @pytest.mark.parametrize("artifact", ["backup", "manifest"])
 def test_manifest_verification_rejects_symlink_swap_during_open(
     monkeypatch, tmp_path, artifact
@@ -221,6 +221,7 @@ def test_manifest_verification_rejects_symlink_swap_during_open(
     candidate = backup if artifact == "backup" else manifest
     external = tmp_path / f"external-{artifact}"
     external.write_bytes(candidate.read_bytes())
+    external_before = external.read_bytes()
     original_open = os.open
     real_os = __import__("ashare.data.backup_manifest", fromlist=["os"]).os
     monkeypatch.delattr(real_os, "O_NOFOLLOW", raising=False)
@@ -236,4 +237,4 @@ def test_manifest_verification_rejects_symlink_swap_during_open(
 
     assert result["valid"] is False
     assert candidate.is_symlink()
-    assert external.read_bytes() == (b"sqlite snapshot" if artifact == "backup" else manifest.read_bytes())
+    assert external.read_bytes() == external_before
