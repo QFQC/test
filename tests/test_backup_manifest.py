@@ -201,3 +201,39 @@ def test_manifest_verification_rejects_fifo_artifacts_without_blocking(
         else "manifest_missing_or_unsafe"
     )
     assert candidate.exists()
+
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="symlinks unavailable")
+@pytest.mark.parametrize("artifact", ["backup", "manifest"])
+def test_manifest_verification_rejects_symlink_swap_during_open(
+    monkeypatch, tmp_path, artifact
+):
+    import os
+    from pathlib import Path
+
+    backup = tmp_path / "snapshot.db"
+    backup.write_bytes(b"sqlite snapshot")
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = Path(str(backup) + ".sha256")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
+
+    candidate = backup if artifact == "backup" else manifest
+    external = tmp_path / f"external-{artifact}"
+    external.write_bytes(candidate.read_bytes())
+    original_open = os.open
+    real_os = __import__("ashare.data.backup_manifest", fromlist=["os"]).os
+    monkeypatch.delattr(real_os, "O_NOFOLLOW", raising=False)
+
+    def raced_open(path, flags, mode=0o777):
+        if Path(path) == candidate:
+            candidate.unlink()
+            candidate.symlink_to(external)
+        return original_open(path, flags, mode)
+
+    monkeypatch.setattr(real_os, "open", raced_open)
+    result = verify_backup_manifest(backup, manifest)
+
+    assert result["valid"] is False
+    assert candidate.is_symlink()
+    assert external.read_bytes() == (b"sqlite snapshot" if artifact == "backup" else manifest.read_bytes())
