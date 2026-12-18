@@ -370,22 +370,78 @@ def test_daily_plan_options_preserves_manual_date_rules_without_scheduler_flag()
 
 
 
-def test_market_quality_audit_persists_report_without_mutating_source_rows():
+def test_market_quality_audit_processes_one_security_per_bounded_batch(monkeypatch):
+    from types import SimpleNamespace
+
+    class FakeQuery:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter(self, *conditions):
+            return self
+
+        def order_by(self, *columns):
+            return self
+
+        def all(self):
+            return list(self.rows)
+
+    class FakeSession:
+        def __init__(self):
+            self.queries = 0
+            self.expunge_calls = 0
+            self.closed = False
+
+        def begin(self):
+            from contextlib import nullcontext
+            return nullcontext()
+
+        def query(self, model):
+            self.queries += 1
+            code = "sh600000" if self.queries == 1 else "sz000001"
+            return FakeQuery([SimpleNamespace(
+                code=code,
+                trade_date=date(2026, 12, 17),
+                open=10.0,
+                high=10.0,
+                low=10.0,
+                close=10.0,
+                volume=100.0,
+                amount=1000.0,
+                preclose=10.0,
+                turn=1.0,
+                tradestatus=1,
+                pct_chg=0.0,
+                source="baostock",
+                adjust_type="qfq",
+            )])
+
+        def expunge_all(self):
+            self.expunge_calls += 1
+
+        def close(self):
+            self.closed = True
+
+    fake_session = FakeSession()
+    monkeypatch.setattr(service, "SessionLocal", lambda: fake_session)
     calls = []
 
-    def fake_check(frame, *, persist):
-        calls.append((frame.copy(), persist))
+    def fake_check(frame, *, persist, session):
+        calls.append((frame.copy(), persist, session))
         return {"total": len(frame), "passed": len(frame), "failed": 0}
 
-    rows = [{
-        "code": "sh600000",
-        "trade_date": date(2026, 12, 17),
-        "close": 10.0,
-    }]
+    scopes = [(
+        ["sh600000", "sz000001"],
+        date(2020, 1, 1),
+        date(2026, 12, 17),
+    )]
+    result = service._persist_market_quality_audit(scopes, fake_check)
 
-    result = service._persist_market_quality_audit(rows, fake_check)
-
-    assert result == {"total": 1, "passed": 1, "failed": 0}
-    assert calls[0][1] is True
-    assert calls[0][0]["code"].tolist() == ["sh600000"]
-    assert rows[0]["close"] == 10.0
+    assert result == {"total": 2, "passed": 2, "failed": 0}
+    assert len(calls) == 2
+    assert [call[0]["code"].iloc[0] for call in calls] == [
+        "sh600000", "sz000001"
+    ]
+    assert all(call[1] is True and call[2] is fake_session for call in calls)
+    assert fake_session.expunge_calls == 2
+    assert fake_session.closed
