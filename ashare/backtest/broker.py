@@ -334,6 +334,34 @@ class SimulatedBroker:
         else:
             order.status = "rejected"
 
+    def _close_order(self, order_id, status, reason):
+        """Move an active order to a terminal state without undoing prior fills."""
+        from numbers import Integral
+
+        if isinstance(order_id, bool) or not isinstance(order_id, Integral) or order_id <= 0:
+            raise ValueError("订单编号必须是正整数")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("订单结束原因必须是非空字符串")
+        order = next(
+            (item for item in self.orders if item.order_id == int(order_id)),
+            None,
+        )
+        if order is None:
+            raise KeyError(f"订单不存在：{order_id}")
+        if order.status not in ("pending", "partially_filled"):
+            return False
+        order.status = status
+        order.reject_reason = reason.strip()
+        return True
+
+    def cancel_order(self, order_id, reason="用户撤单"):
+        """Cancel the unfilled remainder; previously executed fills remain booked."""
+        return self._close_order(order_id, "cancelled", reason)
+
+    def expire_order(self, order_id, reason="订单过期"):
+        """Expire the unfilled remainder; previously executed fills remain booked."""
+        return self._close_order(order_id, "expired", reason)
+
     def execute_order(self, order, bar, trade_date):
         if order.status not in ("pending", "partially_filled"):
             return None
