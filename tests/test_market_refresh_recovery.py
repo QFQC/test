@@ -678,3 +678,29 @@ def test_event_rebuild_rejects_child_links_not_matching_plan_group(link):
             {"event_type": "plan_created", "payload": {"plan": PLAN}},
             {"event_type": "child_task_created", "payload": link},
         ])
+
+
+def test_safe_child_task_summary_redacts_provider_error_messages():
+    from ashare.data.market_refresh_service import _safe_child_task_summary
+
+    result = _safe_child_task_summary({
+        "task_id": 123,
+        "status": "partial",
+        "total_count": 10,
+        "success_count": 8,
+        "failed_count": 2,
+        "error_messages": [
+            "provider response included private endpoint details",
+            "database path /private/data/ashare.db",
+        ],
+    })
+
+    assert result == {
+        "task_id": 123,
+        "status": "partial",
+        "total_count": 10,
+        "success_count": 8,
+        "failed_count": 2,
+        "error_count": 2,
+    }
+    assert "private" not in repr(result)
