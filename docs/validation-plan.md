@@ -56,7 +56,7 @@ The CI Docker gate also validates:
 - Fresh database initialization and hardened API smoke behavior.
 - Nginx Proxy Manager Compose overlay and external-network integration configuration.
 
-A successful pull-request workflow validates the proposed commit in CI. It does not replace target-host acceptance or operator sign-off.
+A successful pull-request workflow validates the proposed change in CI; after merge, the development push workflow validates the exact integrated commit. Neither CI run replaces target-host acceptance or operator sign-off.
 
 ## Target-host acceptance (operator evidence required)
 
