@@ -2,43 +2,42 @@
 
 ## Delivery decision
 
-Ship a deliberately small **V1.0.0 first production release** as soon as its release gates pass. Do not hold the first release for every capability originally listed under V1. Deliver the remaining work in short, independently verifiable iterations.
+Ship a deliberately small **V1.0.0 first production release** as soon as its release gates pass. Do not hold the first release for every capability originally listed under V1. Deliver remaining work in short, independently verifiable iterations.
 
 V1.0.0 is a single-node, self-hosted A-share research service. It is read-only at the API boundary and supports market-data inspection plus stateless factor/strategy research. It is not a brokerage gateway, live-trading system, or promise of investment returns.
 
 ## V1.0.0 — first usable release
 
 ### Included
-- Production Docker image and Compose deployment, persistent SQLite volume, non-root/read-only container hardening, loopback binding and TLS reverse-proxy pattern.
+- Production Docker image and Compose deployment, persistent SQLite volume, non-root/read-only container hardening, loopback binding and externally managed Nginx Proxy Manager.
 - Explicit database initialization and versioned migration checks.
 - API-key-protected read-only data and research endpoints, request limits, health/readiness probes and basic dashboard.
 - Existing market-data query, quality-report visibility and stateless factor/strategy research.
-- Manual operator-triggered market refresh and history repair; do not require scheduler automation for the first cut.
-- Operator-triggered SQLite backup, manifest/hash verification and restore procedure.
+- Manual operator-triggered market refresh and history repair; scheduler automation is not required for the first cut.
 - No brokerage credentials, broker connections, live orders or account access.
 
 ### Release blockers
-- Linux and Windows Python 3.13 V1.0.0 in-scope regression suites and source compilation pass. The CI workflow lists the deferred V2 backtest/accounting and V1.0.1 scheduler test files explicitly and continues to run them in a separate non-blocking evidence job; shared-code and baseline failures remain blockers.
-- Production image builds; Compose and Nginx configuration validate.
+- V1.0.0 in-scope regression suite and source compilation pass inside the production Docker image with Python 3.13.
+- Production image builds; base Compose and Nginx Proxy Manager overlay validate.
 - Fresh database initialization/migration and authenticated API startup smoke pass.
 - API-key enforcement, readiness, no-broker/no-order boundary and non-root runtime verified.
-- Backup/restore against a disposable database copy passes integrity and foreign-key checks.
-- Target host confirms persistent-volume permissions, secret handling, TLS/firewall, backup location and rollback.
+- Target host confirms persistent-volume permissions, secret handling, NPM/TLS/firewall, resource profile, monitoring and rollback.
 - Exact release commit and deployment image digest are recorded.
 
 ### Explicitly not required to launch V1.0.0
-- Scheduled automatic market refresh and scheduled backup execution; keep scheduler disabled until its dedicated acceptance is complete.
-- Automatic stale-task recovery under real process termination, alert routing to a production webhook, long-running soak tests and multi-day backup freshness observation.
+- Scheduler automation, scheduled market refresh and automated task recovery.
+- Production webhook alert routing and long-running scheduler soak.
 - Broad historical valuation snapshot backfill or comprehensive coverage of every security/date.
 - Advanced backtest/order/fill and multi-strategy accounting hardening (V2).
 
-Items above are not silently considered complete. They remain visible in the follow-up backlog and must not be enabled in production until validated.
+SQLite is the current V1.0.0 storage engine. SQLite backup/export, checksum-based backup verification, isolated restore workflows and backup freshness monitoring are not planned V1.0.x deliverables or release gates. Existing legacy utilities may remain in the repository for compatibility, but they are not part of the supported V1 operating procedure and must not be treated as a data-protection guarantee. The later MySQL migration must define and validate its own durability, recovery, access-control and operational-safeguard architecture before production adoption.
 
 ## V1.0.1 — operational hardening
-- Scheduler single-instance, graceful shutdown, startup and stale-task recovery under controlled interruption.
-- Scheduled market refresh and daily backup, backup export to separate storage, freshness alert and webhook delivery.
-- Production host monitoring, log collection, disk-space alert and rollback rehearsal.
-- Market refresh integration scenarios covering idempotent replay, lease fencing, partial failure and data coverage.
+- Scheduler single-instance behavior, graceful shutdown, startup and stale-task recovery under controlled interruption.
+- Scheduled market refresh, production webhook delivery and scheduler operational acceptance.
+- Production host monitoring, log collection, disk-space alerting and rollback rehearsal.
+- Market-refresh integration scenarios covering idempotent replay, lease fencing, partial failure and data coverage.
+- No SQLite backup scheduler, export, checksum, restore-drill or freshness-monitoring feature is planned.
 
 ## V1.1.0 — research and data completeness
 - Strategy/factor API end-to-end coverage and point-in-time/no-lookahead acceptance.
@@ -47,9 +46,9 @@ Items above are not silently considered complete. They remain visible in the fol
 - Research usability improvements driven by first-release feedback.
 
 ## V1.2.0 — scale and reliability
-- Longer-running scheduler/backup soak, recovery drills and operational dashboards.
-- Performance, database growth, retention and restore-time objectives.
+- Performance, database-growth measurements and service availability/recovery behavior.
 - Additional provider resilience and data reconciliation where evidence shows a need.
+- MySQL migration design and implementation only when separately prioritized and validated; it must include a complete data-durability and recovery architecture.
 
 ## V2 — advanced backtest
 - Deep order/fill lifecycle and partial-fill edge cases.
@@ -61,4 +60,4 @@ Items above are not silently considered complete. They remain visible in the fol
 - Each iteration has a narrow scope, focused tests and a mergeable increment.
 - Do not run the scheduler or live data collection against a production database as part of CI.
 - A feature marked deferred is not advertised as available; a manual procedure is not described as automated.
-- Any newly discovered security, data-integrity, migration, backup/restore or broker-boundary defect blocks release regardless of its planned iteration.
+- Security, data-integrity, migration, API-boundary or broker-boundary defects remain release-blocking. SQLite backup/restore is not a V1.0.x deliverable; future MySQL data protection is a separate architecture gate.
