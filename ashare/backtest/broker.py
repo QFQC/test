@@ -387,6 +387,11 @@ class SimulatedBroker:
         return self._close_order(order_id, "expired", reason)
 
     def execute_order(self, order, bar, trade_date):
+        # Orders are owned by the broker that issued them. Accepting a detached
+        # or foreign order can book a fill into this portfolio while mutating a
+        # different broker's order state, making both snapshots unreconcilable.
+        if not any(owned is order for owned in self.orders):
+            raise ValueError("订单不属于当前模拟券商实例")
         if order.status not in ("pending", "partially_filled"):
             return None
         if type(trade_date) is not date:
