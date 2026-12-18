@@ -376,3 +376,111 @@ def check_daily_bars(
         "failed": len(results) - passed,
         "results": results,
     }
+
+def summarize_data_quality(
+    session,
+    *,
+    start_date,
+    end_date,
+    source=None,
+    adjust_type=None,
+    issue_limit=5000,
+):
+    """Summarize persisted quality results with bounded issue-detail scanning.
+
+    Aggregate status counts cover the full filtered date range. Issue rankings
+    are derived from at most issue_limit most recently checked records and
+    report truncation explicitly, avoiding unbounded memory use.
+    """
+    from sqlalchemy import func
+
+    if start_date > end_date:
+        raise ValueError("start_date must not be later than end_date")
+    if (
+        isinstance(issue_limit, bool)
+        or not isinstance(issue_limit, int)
+        or not 1 <= issue_limit <= 10000
+    ):
+        raise ValueError("issue_limit must be between 1 and 10000")
+
+    query = session.query(DataQuality).filter(
+        DataQuality.trade_date >= start_date,
+        DataQuality.trade_date <= end_date,
+    )
+    if source:
+        query = query.filter(DataQuality.source == source)
+    if adjust_type:
+        query = query.filter(DataQuality.adjust_type == adjust_type)
+
+    status_rows = query.with_entities(
+        DataQuality.quality_status,
+        func.count(DataQuality.id),
+    ).group_by(DataQuality.quality_status).all()
+    status_counts = {str(status): int(count) for status, count in status_rows}
+    total_records = sum(status_counts.values())
+    passed_records = status_counts.get("passed", 0)
+    failed_records = status_counts.get("failed", 0)
+
+    sampled_rows = (
+        query.order_by(
+            DataQuality.checked_at.desc(),
+            DataQuality.id.desc(),
+        )
+        .limit(issue_limit + 1)
+        .all()
+    )
+    issue_scan_truncated = len(sampled_rows) > issue_limit
+    sampled_rows = sampled_rows[:issue_limit]
+
+    issue_counts = {}
+    records_with_issues = 0
+    malformed_issue_records = 0
+    for record in sampled_rows:
+        try:
+            parsed = json.loads(record.issues_json) if record.issues_json else []
+        except (TypeError, json.JSONDecodeError):
+            malformed_issue_records += 1
+            continue
+        if not isinstance(parsed, list):
+            malformed_issue_records += 1
+            continue
+        normalized_issues = {
+            item.strip()
+            for item in parsed
+            if isinstance(item, str) and item.strip()
+        }
+        if normalized_issues:
+            records_with_issues += 1
+        for issue in normalized_issues:
+            issue_counts[issue] = issue_counts.get(issue, 0) + 1
+
+    ranked_issues = [
+        {"issue": issue, "records": count}
+        for issue, count in sorted(
+            issue_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:20]
+    ]
+
+    return {
+        "period": {
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+        },
+        "filters": {"source": source, "adjust_type": adjust_type},
+        "total_records": total_records,
+        "status_counts": dict(sorted(status_counts.items())),
+        "passed_records": passed_records,
+        "failed_records": failed_records,
+        "other_status_records": total_records - passed_records - failed_records,
+        "pass_rate": passed_records / total_records if total_records else None,
+        "failure_rate": failed_records / total_records if total_records else None,
+        "issue_scan": {
+            "limit": issue_limit,
+            "scanned_records": len(sampled_rows),
+            "truncated": issue_scan_truncated,
+            "records_with_issues": records_with_issues,
+            "malformed_issue_records": malformed_issue_records,
+        },
+        "top_issues": ranked_issues,
+    }
