@@ -1,7 +1,10 @@
 name: Stock1 project-wide isolated CI
 
 on:
-  # Full regression is intentionally manual until the feature-complete milestone.
+  # Run the V1.0.0 release gates automatically for every integrated development commit.
+  push:
+    branches:
+      - development
   workflow_dispatch:
 
 permissions:
@@ -96,7 +99,12 @@ jobs:
       - name: Build production container image
         run: docker build --pull -t stock1:ci .
 
-      - name: Smoke-test fresh production database initialization and API startup
+      - name: Assert production image defaults to an unprivileged user
+        run: |
+          image_user="$(docker image inspect --format '{{.Config.User}}' stock1:ci)"
+          test "$image_user" = "stock1"
+
+      - name: Smoke-test fresh production database, backup/restore and hardened API runtime
         env:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
         run: |
@@ -108,7 +116,7 @@ jobs:
           }
           trap cleanup EXIT
 
-          # Match the production image's non-root runtime ownership.
+          # Prepare the persistent volume for the image's non-root runtime user.
           docker run --rm --user root \
             -v stock1-ci-data:/app/data \
             --entrypoint chown stock1:ci -R 10001:10001 /app/data
@@ -128,10 +136,15 @@ jobs:
             python database_admin.py verify --database data/restore-smoke.db
 
           docker run -d --name stock1-ci-smoke \
+            --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true \
             -p 127.0.0.1:18000:8000 \
             -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
             -v stock1-ci-data:/app/data \
             stock1:ci
+
+          runtime_security="$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}|{{join .HostConfig.CapDrop ","}}|{{join .HostConfig.SecurityOpt ","}}' stock1-ci-smoke)"
+          test "$runtime_security" = "true|ALL|no-new-privileges:true"
 
           ready=false
           for attempt in $(seq 1 30); do
