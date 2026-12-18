@@ -3,7 +3,7 @@ import math
 
 import pandas as pd
 
-from ashare.database import SessionLocal, DailyBar
+from ashare.database import SessionLocal, DailyBar, DataQuality
 from ashare.data.stock_service import normalize_stock_code
 
 
@@ -83,6 +83,7 @@ def get_daily_bars(
     source=DEFAULT_SOURCE,
     adjust_type=DEFAULT_ADJUST_TYPE,
     as_dataframe=True,
+    exclude_failed_quality=False,
 ):
     """
     查询日线行情。
@@ -91,6 +92,7 @@ def get_daily_bars(
     start_date/end_date: 可选，支持 YYYY-MM-DD / YYYYMMDD。
     source/adjust_type: 默认 baostock/qfq。
     as_dataframe: True 返回 DataFrame，否则返回字典列表。
+    exclude_failed_quality: 排除已持久化为 failed 的质量审计记录。
     """
     normalized_codes = _normalize_codes(codes)
 
@@ -112,6 +114,15 @@ def get_daily_bars(
             query = query.filter(DailyBar.trade_date >= start)
         if end:
             query = query.filter(DailyBar.trade_date <= end)
+        if exclude_failed_quality:
+            failed_quality = session.query(DataQuality.id).filter(
+                DataQuality.code == DailyBar.code,
+                DataQuality.trade_date == DailyBar.trade_date,
+                DataQuality.source == DailyBar.source,
+                DataQuality.adjust_type == DailyBar.adjust_type,
+                DataQuality.quality_status == "failed",
+            ).exists()
+            query = query.filter(~failed_quality)
 
         rows = query.order_by(
             DailyBar.code.asc(),
