@@ -2,6 +2,9 @@ name: Stock1 project-wide isolated CI
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - dev-1.1.0
 
 permissions:
   contents: read
@@ -12,7 +15,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/'))
+    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/'))) || (github.event_name == 'push' && github.ref == 'refs/heads/dev-1.1.0')
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -54,7 +57,7 @@ jobs:
             '
 
   deployment-build:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/'))
+    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/'))) || (github.event_name == 'push' && github.ref == 'refs/heads/dev-1.1.0')
     timeout-minutes: 35
     runs-on: ubuntu-latest
     steps:
@@ -132,7 +135,7 @@ jobs:
           test "$unauthorized_status" = "401"
 
   deferred-v2-regression:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/'))
+    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/development' || github.ref == 'refs/heads/dev-1.1.0' || startsWith(github.ref, 'refs/heads/integration/'))) || (github.event_name == 'push' && github.ref == 'refs/heads/dev-1.1.0')
     continue-on-error: true
     timeout-minutes: 60
     runs-on: ubuntu-latest
