@@ -65,7 +65,7 @@ Record evidence for the exact release commit and image digest:
 2. **Persistent storage:** verify volume ownership and permissions for UID/GID 10001.
 3. **Secrets and API security:** verify `.env` is outside source control; API key is unique, random, at least 32 bytes, and absent from logs/artifacts; verify unauthorized API requests are rejected.
 4. **Network/TLS:** verify DNS, firewall, real certificate chain/renewal, reverse-proxy reachability, and HTTPS from outside the host.
-6. **Monitoring and rollback:** verify service logs and basic availability/resource/disk monitoring, an approved application rollback procedure. Scheduler-specific automated alerts and scheduled operations remain V1.0.1 post-launch scope.
+5. **Monitoring and rollback:** verify service logs and basic availability/resource/disk monitoring, an approved application rollback procedure. Scheduler-specific automated alerts and scheduled operations remain V1.0.1 post-launch scope.
 
 Do not run a target-host soak if it could compete with or interrupt a live historical collection task. Defer it to a safe maintenance window instead.
 
