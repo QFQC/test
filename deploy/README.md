@@ -10,8 +10,8 @@
    ```powershell
    docker compose build
    docker compose run --rm --no-deps stock1 python -m ashare.database_init
-   docker compose run --rm --no-deps stock1 python migrate.py status --database data/ashare.db
-   docker compose run --rm --no-deps stock1 python migrate.py apply --database data/ashare.db
+   docker compose run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
+   docker compose run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
    docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
    docker compose up -d
    docker compose ps
