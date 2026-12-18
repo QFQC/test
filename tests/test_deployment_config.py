@@ -38,37 +38,28 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
     assert api["environment"]["STOCK1_BACKUP_MAX_AGE_HOURS"] == "${STOCK1_BACKUP_MAX_AGE_HOURS:-36}"
 
 
-def test_reverse_proxy_enforces_tls_security_and_request_limits():
-    nginx = (ROOT / "deploy" / "nginx" / "stock1.conf").read_text(
-        encoding="utf-8"
-    )
+def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwarding():
+    compose = yaml.safe_load((ROOT / "compose.npm.yaml").read_text(encoding="utf-8"))
+    stock1 = compose["services"]["stock1"]
 
-    for directive in (
-        "ssl_protocols TLSv1.2 TLSv1.3",
-        "ssl_session_tickets off",
-        "client_body_timeout 10s",
-        "client_header_timeout 10s",
-        "proxy_set_header X-Forwarded-For $remote_addr",
-        "proxy_hide_header X-Powered-By",
-        "Strict-Transport-Security",
-        "X-Content-Type-Options",
-        "X-Frame-Options",
-        "Content-Security-Policy",
-        "client_max_body_size 1m",
-        "limit_req zone=stock1_api",
-        "proxy_read_timeout 120s",
-    ):
-        assert directive in nginx
+    assert stock1["networks"]["npm-network"]["external"] is True
+    deployment_guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+    assert "X-API-Key" in deployment_guide
+    assert "NPM" in deployment_guide
+    assert "stock1" in deployment_guide
 
 
-def test_full_regression_workflow_is_manual_during_feature_development():
+def test_ci_runs_on_push_and_executes_python_checks_inside_docker():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
-    assert "\npush:" not in workflow
-    assert "\npull_request:" not in workflow
+    assert "\npush:" in workflow
+    assert "docker run --rm" in workflow
+    assert "windows-regression:" not in workflow
+    assert "python -m pip install" in workflow
+    assert "runs-on: windows-latest" not in workflow
 
 
 
@@ -80,16 +71,18 @@ def test_production_docker_image_disables_implicit_database_initialization():
 
 
 
-def test_full_acceptance_workflow_is_manual_and_development_only():
+def test_ci_covers_release_and_integration_branches_without_host_python_matrix():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
-    assert "\npush:" not in workflow
-    assert "\npull_request:" not in workflow
-    assert workflow.count("if: github.ref == 'refs/heads/development'") == 4
-    assert "timeout-minutes: 45" in workflow
+    assert "      - development" in workflow
+    assert "      - dev-1.1.0" in workflow
+    assert "      - 'integration/**'" in workflow
     assert "timeout-minutes: 60" in workflow
+    assert "python -m compileall -q ashare" in workflow
+    assert "pytest -q tests" in workflow
+    assert "windows-regression:" not in workflow
 
 
 
@@ -111,12 +104,14 @@ def test_scheduler_compose_passes_alert_dedupe_cooldown():
     )
 
 
-def test_deployment_smoke_runs_non_destructive_restore_rehearsal():
+def test_ci_does_not_make_backup_restore_or_project_nginx_acceptance_requirements():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
-    assert "python database_admin.py rehearse --backup" in workflow
-    assert "--rehearsal-dir data/rehearsal-smoke" in workflow
+    assert "database_admin.py rehearse" not in workflow
+    assert "sha256" not in workflow.lower()
+    assert "nginx:alpine" not in workflow
+    assert "Validate Nginx TLS" not in workflow
 
 
 def test_v1_1_scheduler_operations_are_release_blocking():
@@ -130,4 +125,5 @@ def test_v1_1_scheduler_operations_are_release_blocking():
     assert "tests/test_scheduler_operations.py" not in workflow.split(
         "deferred-v2-regression:", 1
     )[1]
-    assert "Scheduler operations are part of the" in acceptance
+    assert "Scheduler single-instance lock" in acceptance
+    assert "graceful shutdown" in acceptance
