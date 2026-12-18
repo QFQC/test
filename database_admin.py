@@ -243,7 +243,8 @@ def restore_database(
                 staged_stream.flush()
                 os.fsync(staged_stream.fileno())
 
-        staged_digest = hashlib.sha256(staged_backup.read_bytes()).hexdigest()
+        with staged_backup.open("rb") as staged_stream:
+            staged_digest = hashlib.file_digest(staged_stream, "sha256").hexdigest()
         if manifest_result is not None and not hmac.compare_digest(
             staged_digest, manifest_result["sha256"]
         ):
@@ -251,31 +252,30 @@ def restore_database(
         verify_database(staged_backup)
 
         # SQLite sidecars may contain committed or shared state. Refuse links,
-    # special files (including FIFOs/sockets), and non-empty regular files.
-    # Empty regular sidecars are harmless remnants and may be replaced.
-    for suffix, label in (
-        ("-wal", "WAL"),
-        ("-shm", "SQLite WAL 共享内存"),
-        ("-journal", "SQLite rollback journal"),
-    ):
-        sidecar = Path(str(target) + suffix)
-        if sidecar.is_symlink():
-            raise RuntimeError(
-                f"检测到 {label} 符号链接：{sidecar}。"
-                "请先停止所有数据库进程并完成检查。"
-            )
-        if sidecar.exists():
-            if not sidecar.is_file():
+        # special files (including FIFOs/sockets), and non-empty regular files.
+        # Empty regular sidecars are harmless remnants and may be replaced.
+        for suffix, label in (
+            ("-wal", "WAL"),
+            ("-shm", "SQLite WAL 共享内存"),
+            ("-journal", "SQLite rollback journal"),
+        ):
+            sidecar = Path(str(target) + suffix)
+            if sidecar.is_symlink():
                 raise RuntimeError(
-                    f"检测到非普通文件 SQLite sidecar：{sidecar}。"
+                    f"检测到 {label} 符号链接：{sidecar}。"
                     "请先停止所有数据库进程并完成检查。"
                 )
-            if sidecar.stat().st_size:
-                raise RuntimeError(
-                    f"检测到非空 {label} 文件：{sidecar}。"
-                    "请先停止所有数据库进程并完成检查。"
-                )
-
+            if sidecar.exists():
+                if not sidecar.is_file():
+                    raise RuntimeError(
+                        f"检测到非普通文件 SQLite sidecar：{sidecar}。"
+                        "请先停止所有数据库进程并完成检查。"
+                    )
+                if sidecar.stat().st_size:
+                    raise RuntimeError(
+                        f"检测到非空 {label} 文件：{sidecar}。"
+                        "请先停止所有数据库进程并完成检查。"
+                    )
 
         recovery_point = None
         if target.is_file():
