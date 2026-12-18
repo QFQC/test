@@ -725,30 +725,3 @@ class BaostockProvider:
             _SESSION_LOCK.release()
 
         return False
-@pytest.mark.parametrize("tradestatus", ["", "2", "-1"])
-def test_history_rejects_invalid_trading_status(monkeypatch, tradestatus):
-    import ashare.data.baostock_provider as module
-
-    fields = [
-        "date", "code", "open", "high", "low", "close", "preclose",
-        "volume", "amount", "adjustflag", "turn", "tradestatus", "pctChg",
-    ]
-    row = [
-        "2022-05-25", "sh.600006", "6.0", "6.0", "6.0", "6.0",
-        "6.0", "100", "600", "2", tradestatus, "0",
-    ]
-    result = FakeResult([[row]], page_size=2000)
-    result.fields = fields
-    monkeypatch.setattr(
-        module.bs,
-        "query_history_k_data_plus",
-        lambda *args, **kwargs: result,
-    )
-    provider = BaostockProvider()
-    provider.logged_in = True
-
-    with pytest.raises(ValueError, match="交易状态数据异常"):
-        provider.get_daily_history(
-            "sh.600006", "2022-05-25", "2022-05-25"
-        )
-
