@@ -1,0 +1,91 @@
+# V1.1.0 release and rollback runbook
+
+This runbook supplements `deploy/PRODUCTION_ACCEPTANCE.md`. It does not authorize
+production deployment or scheduler activation by itself.
+
+## 1. Freeze and identify the candidate
+
+1. Complete all feature work on `dev-1.1.0`; merge feature pull requests only
+   after reviewing their diffs and confirming that their changes are isolated.
+2. Record the exact `dev-1.1.0` candidate SHA. Do not validate a moving branch:
+   run the complete Linux, Windows, Docker, API, backup and restore checks against
+   that exact commit.
+3. Resolve every blocking failure and repeat the affected checks. A prior green
+   run for a different SHA is not evidence for this candidate.
+4. Merge into `development` only after the release decision is GO. Record both
+   the candidate SHA and the resulting `development` merge SHA.
+
+## 2. Production preflight
+
+- Obtain an approved maintenance window and confirm that no historical market
+  collection or other database-writing task is active. Do not terminate or
+  restart an in-progress historical collection task to make the window fit.
+- Keep `STOCK1_SCHEDULER_ENABLED=false`; do not enable the scheduler during
+  deployment or initial acceptance.
+- Record the currently deployed image digest, Compose configuration revision,
+  database path and persistent volume identity.
+- Create a pre-upgrade SQLite online backup and its SHA-256 sidecar. Verify the
+  manifest, SQLite integrity and foreign keys before applying any migration.
+- Confirm sufficient disk space for the backup, migration and rollback copy.
+- Confirm that the external backup destination is a separately protected disk
+  or network share. A same-host directory is not disaster recovery.
+
+## 3. Deployment and acceptance
+
+1. Build and deploy the immutable image corresponding to the approved candidate.
+2. Apply only the versioned migrations included in that candidate.
+3. Verify the database integrity and foreign keys.
+4. Start the API with the scheduler still disabled.
+5. Verify liveness, readiness, API-key enforcement, read-only research routes,
+   dashboard operational status, logs and reverse-proxy/TLS behavior.
+6. Complete a non-destructive restore rehearsal against a disposable copy.
+7. Record the image digest, database migration state, test evidence and operator
+   sign-off in the release evidence record.
+
+Do not enable automated market refresh or backup scheduling until every mandatory
+acceptance gate has passed and a separate deployment approval explicitly allows
+scheduler activation.
+
+## 4. Rollback decision and sequence
+
+Rollback is required when a blocking readiness, data-integrity, authentication,
+research-correctness or deployment check fails and cannot be safely corrected
+within the approved window.
+
+1. Keep the scheduler disabled. Do not resume stale tasks or launch a new market
+   refresh as part of rollback.
+2. Confirm no database writer is active. If a historical collection task is
+   still running, do not kill it; coordinate a safe stop and maintenance window.
+3. Preserve the failed deployment's database and logs as diagnostic evidence.
+   Do not overwrite the only copy.
+4. Stop the API and, if present, the scheduler container:
+
+   ```bash
+   docker compose stop stock1
+   docker compose --profile scheduler stop scheduler
+   ```
+
+5. Restore the verified pre-upgrade backup to the application database using the
+   documented `database_admin.py restore` command with `--confirm`. The backup
+   must have a valid adjacent SHA-256 manifest. Never restore over a database
+   that is still open or has a non-empty WAL/rollback journal.
+6. Run `database_admin.py verify` against the restored database and confirm
+   integrity and foreign-key checks pass.
+7. Redeploy the previously recorded immutable image digest and prior Compose
+   configuration. Do not use a floating `latest` tag as the rollback identity.
+8. Start the API only, then verify readiness, authentication and read-only API
+   behavior. Keep the scheduler disabled pending a new approval.
+9. Record the rollback commit/image digest, backup filename and verification
+   output, operator, time and unresolved cause.
+
+If the restore or integrity check fails, do not start the application against the
+uncertain database. Preserve all copies and escalate for database recovery.
+
+## 5. Prohibited shortcuts
+
+- Do not merge an unvalidated candidate into `development` and call it released.
+- Do not enable the scheduler merely because the application starts successfully.
+- Do not run production collection, migrations or restore operations as part of CI.
+- Do not delete the pre-upgrade backup until the new release has been accepted
+  and the retention policy has preserved the required recovery points.
+- Do not treat a different filesystem device number as proof of off-site backup.
