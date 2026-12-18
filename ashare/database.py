@@ -191,6 +191,10 @@ class DailyBar(Base):
             name="uq_daily_bars_identity",
         ),
         Index("idx_daily_code_date", "code", "trade_date"),
+        Index(
+            "idx_daily_bars_coverage",
+            "trade_date", "source", "adjust_type", "code",
+        ),
     )
 
 
@@ -258,6 +262,10 @@ class DataQuality(Base):
 
     __table_args__ = (
         Index("idx_quality_code_date", "code", "trade_date"),
+        Index(
+            "idx_data_quality_coverage",
+            "trade_date", "source", "adjust_type", "quality_status", "code",
+        ),
     )
 
 
@@ -465,6 +473,7 @@ class TradeCalendar(Base):
             "market", "trade_date",
             name="uq_trade_calendar_market_date"
         ),
+        Index("idx_trade_calendar_open_date", "is_open", "trade_date"),
     )
 
 

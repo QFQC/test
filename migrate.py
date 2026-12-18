@@ -125,6 +125,12 @@ def _apply_daily_valuation_fields(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_market_coverage_indexes(database: Path) -> Path | None:
+    import upgrade_market_coverage_indexes as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -167,6 +173,12 @@ MIGRATIONS = (
         "日线估值指标与点时 ST 标记",
         ("upgrade_daily_valuation_fields.py",),
         _apply_daily_valuation_fields,
+    ),
+    Migration(
+        "0008_market_coverage_indexes",
+        "行情覆盖率与数据质量查询复合索引",
+        ("upgrade_market_coverage_indexes.py",),
+        _apply_market_coverage_indexes,
     ),
 )
 
