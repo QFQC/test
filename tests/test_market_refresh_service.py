@@ -507,3 +507,28 @@ def test_default_source_registration_uses_parent_lease_transaction(monkeypatch):
     assert calls[2][0] == "register"
     assert calls[2][1] is not None
     assert calls[-2:] == [("end", None), "close"]
+
+def test_find_circular_reference_reports_actual_container_cycle():
+    cyclic = {"stage_results": {}}
+    cyclic["stage_results"]["self"] = cyclic
+
+    path = service._find_circular_reference(cyclic)
+
+    assert path is not None
+    assert "self" in path
+
+
+def test_find_circular_reference_allows_shared_non_cyclic_values():
+    shared = {"status": "completed"}
+    value = {"first": shared, "second": shared}
+
+    assert service._find_circular_reference(value) is None
+
+
+def test_find_circular_reference_handles_nested_list_and_tuple_cycles():
+    values = []
+    nested = (values,)
+    values.append(nested)
+
+    assert service._find_circular_reference(values) is not None
+
