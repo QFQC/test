@@ -37,6 +37,10 @@ class StrategyRegistry:
 
         return self._strategies[key]
 
+    def get(self, name):
+        """Return the registered strategy class for read-only registry inspection."""
+        return self.get_class(name)
+
     def create(self, name, **params):
         return self.get_class(name)(**params)
 
