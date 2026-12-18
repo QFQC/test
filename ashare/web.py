@@ -449,10 +449,10 @@ def _latest_backup_export_status(
     )
     if max_age_hours is None:
         freshness_status = "invalid_threshold"
-    elif age_seconds > max_age_hours * 3600:
-        freshness_status = "stale"
     elif not manifest_present:
         freshness_status = "manifest_missing"
+    elif age_seconds > max_age_hours * 3600:
+        freshness_status = "stale"
     else:
         freshness_status = "fresh"
     return {
