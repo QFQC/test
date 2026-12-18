@@ -972,7 +972,7 @@ def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
 
     def integrity_check(*args, **kwargs):
         calls["integrity"] += 1
-        return {"groups_checked": 1, "results": [{"total_count": 10, "passed_count": 10, "warning_count": 0, "unverifiable_count": 0}], "errors": []}
+        return {"total_count": 10, "passed_count": 10, "warning_count": 0, "unverifiable_count": 0, "groups_checked": 1, "results": [{"total_count": 10, "passed_count": 10, "warning_count": 0, "unverifiable_count": 0}], "errors": []}
 
     monkeypatch.setattr(data_quality_service, "check_daily_bars", quality_check)
     monkeypatch.setattr(market_integrity_service, "check_daily_bar_integrity", integrity_check)
