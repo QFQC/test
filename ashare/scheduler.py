@@ -241,6 +241,9 @@ def recover_stale_market_refreshes() -> dict:
         resume_market_refresh,
     )
 
+    batch_limit = _bounded_int(
+        "STOCK1_RECOVERY_BATCH_SIZE", 20, 1, 500
+    )
     stale_before = now_shanghai_naive() - timedelta(seconds=STALE_SECONDS)
     session = SessionLocal()
     try:
@@ -251,7 +254,7 @@ def recover_stale_market_refreshes() -> dict:
                 (CollectTask.heartbeat_at.is_(None))
                 | (CollectTask.heartbeat_at <= stale_before)
             ),
-        ).order_by(CollectTask.id.asc()).all()
+        ).order_by(CollectTask.id.asc()).limit(batch_limit).all()
         task_ids = [row[0] for row in candidates]
     finally:
         session.close()
@@ -288,6 +291,8 @@ def recover_stale_market_refreshes() -> dict:
 
     summary = {
         "candidate_count": len(task_ids),
+        "batch_limit": batch_limit,
+        "batch_full": len(task_ids) == batch_limit,
         "resumed": resumed,
         "failed": failed,
     }
