@@ -845,6 +845,43 @@ def test_backup_freshness_rejects_sqlite_corruption_with_valid_manifest(
     assert result["sqlite_exception_type"] == "DatabaseError"
     assert alerts[0][0] == "backup_export_sqlite_integrity_failed"
 
+
+def test_backup_freshness_reports_unverified_when_snapshot_check_is_unavailable(
+    monkeypatch, tmp_path
+):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261218_020000_000005.db"
+    backup.write_bytes(b"backup bytes")
+    import hashlib
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    backup.with_name(backup.name + ".sha256").write_text(
+        f"{digest}  {backup.name}\n", encoding="ascii"
+    )
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    import database_admin
+    monkeypatch.setattr(
+        database_admin, "verify_backup_snapshot",
+        lambda path: {
+            "manifest_valid": True,
+            "reason": "snapshot_verification_failed",
+            "sqlite_integrity": None,
+            "sqlite_exception_type": "OSError",
+        },
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "unverified"
+    assert result["manifest_valid"] is True
+    assert result["verification_exception_type"] == "OSError"
+    assert alerts[0][0] == "backup_export_verification_unavailable"
+
+
 def test_scheduler_registers_backup_freshness_monitor():
     built = scheduler.build_scheduler()
     job = built.get_job("check_backup_freshness")
