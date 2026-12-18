@@ -92,6 +92,44 @@ def test_backup_rejects_symlink_destination_directory(
     assert not list(real_destination.iterdir())
 
 
+def test_verify_backup_snapshot_checks_sqlite_integrity_on_pinned_copy(tmp_path):
+    source = tmp_path / "source.db"
+    make_database(source, 81)
+    backup = backup_database(source)
+
+    result = database_admin.verify_backup_snapshot(backup)
+
+    assert result["manifest_valid"] is True
+    assert result["sqlite_integrity"] == "ok"
+    assert result["foreign_key_violations"] == 0
+
+
+def test_verify_backup_snapshot_rejects_source_replacement_after_manifest_check(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.db"
+    make_database(source, 82)
+    backup = backup_database(source)
+    replacement = tmp_path / "replacement.db"
+    replacement.write_bytes(b"replacement after manifest verification")
+    original_stage = database_admin._stage_verified_backup
+
+    def replace_before_staging(path, manifest_result, staging_directory):
+        replacement.replace(path)
+        return original_stage(path, manifest_result, staging_directory)
+
+    monkeypatch.setattr(
+        database_admin, "_stage_verified_backup", replace_before_staging
+    )
+
+    result = database_admin.verify_backup_snapshot(backup)
+
+    assert result["manifest_valid"] is True
+    assert result["sqlite_integrity"] == "failed"
+    assert result["reason"] == "snapshot_verification_failed"
+    assert result["sqlite_exception_type"] == "RuntimeError"
+
+
 def test_backup_refuses_missing_database(tmp_path):
     with pytest.raises(FileNotFoundError):
         backup_database(tmp_path / "missing.db")

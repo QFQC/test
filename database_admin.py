@@ -237,6 +237,61 @@ def _stage_verified_backup(
     return staged_backup
 
 
+def verify_backup_snapshot(backup_path: str | Path) -> dict:
+    """Verify manifest and SQLite integrity against one pinned staged snapshot.
+
+    The source path is opened and copied into a private directory; the staged
+    digest must still match the already-verified manifest before SQLite opens
+    the staged copy. This prevents a path replacement between checksum and
+    integrity verification from producing a false-positive result.
+    """
+    backup = Path(backup_path).expanduser().absolute()
+    try:
+        manifest_result = verify_backup_manifest(backup)
+    except Exception as exc:
+        return {
+            "manifest_valid": False,
+            "reason": "manifest_invalid",
+            "manifest_exception_type": type(exc).__name__,
+        }
+
+    if manifest_result is None:
+        return {
+            "manifest_valid": False,
+            "reason": "manifest_missing",
+        }
+
+    import tempfile
+
+    try:
+        # The source may be mounted read-only by the API container; stage
+        # on the runtime's private temporary filesystem, not beside the backup.
+        with tempfile.TemporaryDirectory(
+            prefix=".stock1-verify-backup-"
+        ) as staging_directory:
+            staged_backup = _stage_verified_backup(
+                backup, manifest_result, staging_directory
+            )
+            sqlite_verification = verify_database(staged_backup)
+    except Exception as exc:
+        return {
+            "manifest_valid": True,
+            "reason": "snapshot_verification_failed",
+            "sqlite_integrity": "failed",
+            "sqlite_exception_type": type(exc).__name__,
+        }
+
+    return {
+        "manifest_valid": True,
+        "reason": None,
+        "sha256": manifest_result["sha256"],
+        "sqlite_integrity": sqlite_verification.get("integrity", "ok"),
+        "foreign_key_violations": sqlite_verification.get(
+            "foreign_key_violations", 0
+        ),
+    }
+
+
 def _validate_restore_target_sidecars(target: Path) -> None:
     """Reject unsafe or non-empty SQLite sidecars before replacing a database."""
     for suffix, label in (
