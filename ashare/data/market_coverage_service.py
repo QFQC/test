@@ -1,6 +1,6 @@
 """Exchange-calendar-based market-data coverage aggregation."""
 from datetime import date
-from sqlalchemy import distinct
+from sqlalchemy import case, distinct, func
 from ashare.database import DailyBar, DataQuality, Stock, TradeCalendar
 
 
@@ -53,15 +53,19 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         # Quality failures are independent observations: retain failures
         # even when the corresponding bar is absent. This lets operators see
         # both missing data and a failed quality record for the same symbol-day.
-        quality_observed = {r[0] for r in session.query(distinct(DataQuality.code)).filter(
-            DataQuality.trade_date == day, DataQuality.source == source,
+        quality_rows = session.query(
+            DataQuality.code,
+            func.max(case((DataQuality.quality_status == "failed", 1), else_=0)),
+        ).filter(
+            DataQuality.trade_date == day,
+            DataQuality.source == source,
             DataQuality.adjust_type == adjust_type,
-            DataQuality.code.in_(expected) if expected else False).all()}
-        failed = {r[0] for r in session.query(distinct(DataQuality.code)).filter(
-            DataQuality.trade_date == day, DataQuality.source == source,
-            DataQuality.adjust_type == adjust_type,
-            DataQuality.quality_status == "failed",
-            DataQuality.code.in_(expected) if expected else False).all()}
+            DataQuality.code.in_(expected) if expected else False,
+        ).group_by(DataQuality.code).all()
+        quality_observed = {code for code, _ in quality_rows}
+        # Multiple audit rows can exist for one symbol-day. Any failed row
+        # keeps that observation failed; a passing row must not mask it.
+        failed = {code for code, has_failure in quality_rows if has_failure}
         missing, failed = expected - present, expected & failed
         unverified = present - quality_observed
         researchable = present - failed
