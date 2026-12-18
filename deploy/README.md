@@ -14,7 +14,6 @@
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
-   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
    docker compose -f compose.yaml -f compose.npm.yaml up -d
    docker compose -f compose.yaml -f compose.npm.yaml ps
    docker compose -f compose.yaml -f compose.npm.yaml logs --tail 100 stock1
@@ -50,6 +49,7 @@ docker compose -f compose.yaml -f compose.npm.yaml build
 docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python -m ashare.database_init
 docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
 docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
 docker compose -f compose.yaml -f compose.npm.yaml up -d
 docker compose -f compose.yaml -f compose.npm.yaml ps
 docker compose -f compose.yaml -f compose.npm.yaml logs --tail 100 stock1
