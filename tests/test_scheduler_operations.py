@@ -658,9 +658,15 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
 def test_backup_freshness_reports_fresh_export(monkeypatch, tmp_path):
     _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
     backup = export_dir / "ashare_backup_20261218_020000_000001.db"
-    backup.write_bytes(b"backup")
+    import sqlite3
+    connection = sqlite3.connect(backup)
+    try:
+        connection.execute("CREATE TABLE freshness_probe (value INTEGER)")
+        connection.commit()
+    finally:
+        connection.close()
     import hashlib
-    digest = hashlib.sha256(b"backup").hexdigest()
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     backup.with_name(backup.name + ".sha256").write_text(
         f"{digest}  {backup.name}\n", encoding="ascii"
     )
@@ -754,6 +760,35 @@ def test_backup_freshness_detects_checksum_mismatch(monkeypatch, tmp_path):
     assert result["status"] == "corrupt"
     assert result["manifest_valid"] is False
     assert alerts[0][0] == "backup_export_integrity_failed"
+
+
+
+def test_backup_freshness_rejects_sqlite_corruption_with_valid_manifest(
+    monkeypatch, tmp_path
+):
+    _, _, export_dir = _prepare_backup_environment(monkeypatch, tmp_path)
+    backup = export_dir / "ashare_backup_20261218_020000_000004.db"
+    backup.write_bytes(b"not a SQLite database")
+    import hashlib
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    backup.with_name(backup.name + ".sha256").write_text(
+        f"{digest}  {backup.name}\n", encoding="ascii"
+    )
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.check_backup_freshness()
+
+    assert result["status"] == "corrupt"
+    assert result["manifest_valid"] is True
+    assert result["sqlite_integrity"] == "failed"
+    assert result["sqlite_exception_type"] == "DatabaseError"
+    assert alerts[0][0] == "backup_export_sqlite_integrity_failed"
 
 def test_scheduler_registers_backup_freshness_monitor():
     built = scheduler.build_scheduler()

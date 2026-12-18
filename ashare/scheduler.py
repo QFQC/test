@@ -600,6 +600,25 @@ def check_backup_freshness() -> dict:
         )
         return {"status": "stale", **details}
 
+    try:
+        from database_admin import verify_database
+
+        sqlite_verification = verify_database(latest)
+    except Exception as exc:
+        details["sqlite_integrity"] = "failed"
+        details["sqlite_exception_type"] = type(exc).__name__
+        _send_alert(
+            "backup_export_sqlite_integrity_failed",
+            "外部SQLite备份未通过数据库完整性或外键检查",
+            details,
+        )
+        return {"status": "corrupt", **details}
+
+    details["sqlite_integrity"] = sqlite_verification.get("integrity", "ok")
+    details["foreign_key_violations"] = sqlite_verification.get(
+        "foreign_key_violations", 0
+    )
+
     logger.info(
         "backup_export_fresh",
         extra={
