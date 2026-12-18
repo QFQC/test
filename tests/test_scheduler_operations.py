@@ -1273,6 +1273,9 @@ def test_scheduler_lock_rejects_symlink_swapped_during_open(monkeypatch, tmp_pat
     external = tmp_path / "external.lock"
     external.write_bytes(b"external lock target")
     original_open = os.open
+    # Simulate a platform without O_NOFOLLOW so the descriptor/path identity
+    # check, rather than the POSIX open flag, must reject the raced symlink.
+    monkeypatch.delattr(scheduler.os, "O_NOFOLLOW", raising=False)
 
     def raced_open(path, flags, mode=0o777):
         if Path(path) == lock_path:
