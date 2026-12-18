@@ -46,7 +46,11 @@ jobs:
             --build-arg VERSION="$IMAGE_VERSION" \
             --build-arg CREATED="$created" \
             -t stock1:ci .
-          image_manifest_digest="$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
+          echo "Buildx metadata:"
+          cat "$RUNNER_TEMP/stock1-build-metadata.json"
+          echo "Buildx metadata keys:"
+          jq -r 'keys[]' "$RUNNER_TEMP/stock1-build-metadata.json"
+          image_manifest_digest="$(jq -er '."containerimage.digest" // ."containerimage.descriptor".digest' "$RUNNER_TEMP/stock1-build-metadata.json")"
           descriptor_digest="$(jq -er '."containerimage.descriptor".digest // ."containerimage.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
           image_config_digest="$(jq -er '."containerimage.config.digest"' "$RUNNER_TEMP/stock1-build-metadata.json")"
           image_config_id="$(docker image inspect --format '{{.Id}}' stock1:ci)"
