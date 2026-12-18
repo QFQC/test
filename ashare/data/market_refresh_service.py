@@ -934,7 +934,6 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             finalize_result,
             ensure_ascii=False,
             separators=(",", ":"),
-            default=str,
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(
