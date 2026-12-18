@@ -480,6 +480,25 @@ class BaostockProvider:
             errors="coerce"
         ).dt.date
 
+        # Baostock 对停牌日（tradestatus=0）可能将 volume/amount
+        # 返回为空字符串。仅当两个字段同时缺失时，按停牌语义标准化为 0；
+        # 正常交易日缺失、停牌日仅单字段缺失等情况仍由下方校验拒绝。
+        suspended = (
+            df["tradestatus"].astype(str).str.strip().eq("0")
+        )
+        volume_missing = (
+            df["volume"].isna()
+            | df["volume"].astype(str).str.strip().eq("")
+        )
+        amount_missing = (
+            df["amount"].isna()
+            | df["amount"].astype(str).str.strip().eq("")
+        )
+        suspended_missing_turnover = (
+            suspended & volume_missing & amount_missing
+        )
+        df.loc[suspended_missing_turnover, ["volume", "amount"]] = "0"
+
         # 数值转换
         for col in self.NUMERIC_COLUMNS:
             df[col] = pd.to_numeric(
