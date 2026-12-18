@@ -44,14 +44,18 @@ def main(argv=None):
         if args.command == "create":
             options = {
                 "scope": args.scope,
-                "pool_id": args.pool_id,
-                "codes": args.codes,
                 "mode": args.mode,
                 "start_date": args.start_date,
                 "end_date": args.end_date,
                 "calendar_start_date": args.calendar_start_date,
                 "active_only": not args.include_inactive,
             }
+            # The service validates key presence, not just values. Omit
+            # scope-specific options entirely when they were not supplied.
+            if args.pool_id is not None:
+                options["pool_id"] = args.pool_id
+            if args.codes is not None:
+                options["codes"] = args.codes
             if args.calendar_end_date:
                 options["calendar_end_date"] = args.calendar_end_date
             created = create_market_refresh(options)
