@@ -35,13 +35,16 @@ jobs:
               python -m pip install -r requirements-dev.txt &&
               python -m pip check &&
               python -m compileall -q ashare &&
-              pytest -q tests -k "not backup and not restore" \
+              # Backup/restore-only cases are outside V1 acceptance; their source remains.
+              pytest -q tests -k "not backup and not rehearse_restore" \
                 --ignore=tests/test_backtest_bonus_entitlements.py \
                 --ignore=tests/test_backtest_broker_contracts.py \
                 --ignore=tests/test_backtest_dividend_receivables.py \
                 --ignore=tests/test_backtest_engine_account_atomicity.py \
                 --ignore=tests/test_backtest_market_events_validation.py \
-                --ignore=tests/test_multi_strategy_ledger_validation.py
+                --ignore=tests/test_multi_strategy_ledger_validation.py \
+                --deselect=tests/test_database_admin.py::test_restore_uses_private_destination_staging_directory \
+                --deselect=tests/test_database_admin.py::test_restore_rechecks_sidecars_created_during_staging
             '
 
   deployment-build:
