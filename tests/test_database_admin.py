@@ -585,3 +585,34 @@ def test_restore_manifest_verification_rejects_fifo_without_blocking(
         verify_backup_manifest(backup)
 
     assert candidate.exists()
+
+
+def test_restore_uses_the_exact_snapshot_verified_before_source_path_swap(
+    monkeypatch, tmp_path
+):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    replacement = tmp_path / "replacement.db"
+    make_database(backup, 73)
+    make_database(target, 11)
+    make_database(replacement, 88)
+    write_manifest(backup)
+
+    original_online_copy = database_admin._online_copy
+    swapped = False
+
+    def swap_source_after_staging(source_path, destination_path):
+        nonlocal swapped
+        if Path(source_path).name == "verified-source.db" and not swapped:
+            backup.unlink()
+            replacement.replace(backup)
+            swapped = True
+        return original_online_copy(source_path, destination_path)
+
+    monkeypatch.setattr(database_admin, "_online_copy", swap_source_after_staging)
+
+    restore_database(backup, target, confirm=True)
+
+    assert swapped is True
+    assert read_value(target) == 73
+    assert read_value(backup) == 88

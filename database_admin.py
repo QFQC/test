@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import os
 import re
+import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -225,51 +226,72 @@ def restore_database(
             "备份缺少 SHA-256 校验清单；如确需恢复旧版备份，"
             "必须显式启用 allow_legacy_unverified。"
         )
-    verify_database(backup)
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    # SQLite sidecars may contain committed or shared state. Refuse links,
-    # special files (including FIFOs/sockets), and non-empty regular files.
-    # Empty regular sidecars are harmless remnants and may be replaced.
-    for suffix, label in (
-        ("-wal", "WAL"),
-        ("-shm", "SQLite WAL 共享内存"),
-        ("-journal", "SQLite rollback journal"),
-    ):
-        sidecar = Path(str(target) + suffix)
-        if sidecar.is_symlink():
-            raise RuntimeError(
-                f"检测到 {label} 符号链接：{sidecar}。"
-                "请先停止所有数据库进程并完成检查。"
-            )
-        if sidecar.exists():
-            if not sidecar.is_file():
+    # Pin the exact backup bytes that will be restored. Manifest verification
+    # and SQLite checks must not be followed by another path-based open of the
+    # untrusted source: an attacker could replace that path between operations.
+    import tempfile
+
+    with tempfile.TemporaryDirectory(
+        prefix=".stock1-restore-source-", dir=str(target.parent)
+    ) as staging_directory:
+        staged_backup = Path(staging_directory) / "verified-source.db"
+        with _open_private_regular_file(backup) as source_stream:
+            with staged_backup.open("xb") as staged_stream:
+                shutil.copyfileobj(source_stream, staged_stream)
+                staged_stream.flush()
+                os.fsync(staged_stream.fileno())
+
+        with staged_backup.open("rb") as staged_stream:
+            staged_digest = hashlib.file_digest(staged_stream, "sha256").hexdigest()
+        if manifest_result is not None and not hmac.compare_digest(
+            staged_digest, manifest_result["sha256"]
+        ):
+            raise RuntimeError("备份文件在校验后发生变化，拒绝恢复")
+        verify_database(staged_backup)
+
+        # SQLite sidecars may contain committed or shared state. Refuse links,
+        # special files (including FIFOs/sockets), and non-empty regular files.
+        # Empty regular sidecars are harmless remnants and may be replaced.
+        for suffix, label in (
+            ("-wal", "WAL"),
+            ("-shm", "SQLite WAL 共享内存"),
+            ("-journal", "SQLite rollback journal"),
+        ):
+            sidecar = Path(str(target) + suffix)
+            if sidecar.is_symlink():
                 raise RuntimeError(
-                    f"检测到非普通文件 SQLite sidecar：{sidecar}。"
+                    f"检测到 {label} 符号链接：{sidecar}。"
                     "请先停止所有数据库进程并完成检查。"
                 )
-            if sidecar.stat().st_size:
-                raise RuntimeError(
-                    f"检测到非空 {label} 文件：{sidecar}。"
-                    "请先停止所有数据库进程并完成检查。"
-                )
+            if sidecar.exists():
+                if not sidecar.is_file():
+                    raise RuntimeError(
+                        f"检测到非普通文件 SQLite sidecar：{sidecar}。"
+                        "请先停止所有数据库进程并完成检查。"
+                    )
+                if sidecar.stat().st_size:
+                    raise RuntimeError(
+                        f"检测到非空 {label} 文件：{sidecar}。"
+                        "请先停止所有数据库进程并完成检查。"
+                    )
 
+        recovery_point = None
+        if target.is_file():
+            recovery_point = backup_database(target)
 
-    recovery_point = None
-    if target.is_file():
-        recovery_point = backup_database(target)
-
-    temporary = target.with_name(target.name + ".restore.tmp")
-    temporary.unlink(missing_ok=True)
-    try:
-        _online_copy(backup, temporary)
-        _restrict_file_permissions(temporary)
-        verify_database(temporary)
-        temporary.replace(target)
-        _fsync_directory(target.parent)
-    except Exception:
+        temporary = target.with_name(target.name + ".restore.tmp")
         temporary.unlink(missing_ok=True)
-        raise
+        try:
+            _online_copy(staged_backup, temporary)
+            _restrict_file_permissions(temporary)
+            verify_database(temporary)
+            temporary.replace(target)
+            _fsync_directory(target.parent)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
 
     verify_database(target)
     return recovery_point or target
