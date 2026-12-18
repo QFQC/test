@@ -870,3 +870,81 @@ def test_child_task_detail_redacts_raw_error_message():
     assert detail["logs"][0]["message"] == "log details redacted"
     assert detail["logs"][0]["has_error_details"] is True
     assert secret not in repr(detail)
+
+def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch):
+    from ashare import source_manager
+    from ashare.data import (
+        data_quality_service,
+        market_integrity_service,
+        market_refresh_service,
+    )
+
+    calls = {"quality": 0, "integrity": 0}
+    stage_events = []
+
+    def quality_check(*args, **kwargs):
+        calls["quality"] += 1
+        raise AssertionError("completed quality stage must not be rescanned")
+
+    def integrity_check(*args, **kwargs):
+        calls["integrity"] += 1
+        raise AssertionError("completed integrity stage must not be rerun")
+
+    monkeypatch.setattr(source_manager, "register_default_sources", lambda: None)
+    monkeypatch.setattr(
+        market_refresh_service, "_assert_parent_lease", lambda *args: None
+    )
+    monkeypatch.setattr(
+        market_refresh_service,
+        "_execute_daily_stage",
+        lambda *args, **kwargs: (PLAN, {"status": "completed"}, []),
+    )
+    monkeypatch.setattr(
+        market_refresh_service,
+        "_record_stage",
+        lambda task_id, worker_id, lease_version, stage, event, payload:
+            stage_events.append((stage, event)),
+    )
+    monkeypatch.setattr(data_quality_service, "check_daily_bars", quality_check)
+    monkeypatch.setattr(
+        market_integrity_service, "check_daily_bar_integrity", integrity_check
+    )
+
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": PLAN,
+        "finished_stages": [
+            "stock_basic",
+            "trade_calendar",
+            "valuation_snapshot",
+            "data_quality",
+            "market_integrity",
+        ],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 20},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 10, "passed": 9, "failed": 1},
+            "market_integrity": {
+                "groups_checked": 1,
+                "results": [{
+                    "total_count": 10,
+                    "passed_count": 9,
+                    "warning_count": 1,
+                    "unverifiable_count": 0,
+                }],
+                "errors": [],
+            },
+        },
+    }
+
+    result = market_refresh_service._run_stages(
+        42, "parent-worker", 1, state["options"], state=state
+    )
+
+    assert calls == {"quality": 0, "integrity": 0}
+    assert not any(stage in {"data_quality", "market_integrity"} for stage, _ in stage_events)
+    assert "日线数据质量检查发现异常" in result["warnings"]
+    assert "行情完整性检查存在 warning 或 unverifiable" in result["warnings"]
+    assert result["status"] == "partial"
+
