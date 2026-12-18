@@ -772,7 +772,7 @@ def test_backup_freshness_rejects_sqlite_corruption_with_valid_manifest(
     import hashlib
     digest = hashlib.sha256(backup.read_bytes()).hexdigest()
     backup.with_name(backup.name + ".sha256").write_text(
-        f"{digest}  {backup.name}\\n", encoding="ascii"
+        f"{digest}  {backup.name}\n", encoding="ascii"
     )
     monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
     monkeypatch.setattr(scheduler.time, "time", lambda: backup.stat().st_mtime + 60)
@@ -789,7 +789,8 @@ def test_backup_freshness_rejects_sqlite_corruption_with_valid_manifest(
     assert result["sqlite_integrity"] == "failed"
     assert result["sqlite_exception_type"] == "DatabaseError"
     assert alerts[0][0] == "backup_export_sqlite_integrity_failed"
-\ndef test_scheduler_registers_backup_freshness_monitor():
+
+def test_scheduler_registers_backup_freshness_monitor():
     built = scheduler.build_scheduler()
     job = built.get_job("check_backup_freshness")
     assert job is not None
