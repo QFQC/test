@@ -35,6 +35,7 @@ def test_compose_keeps_api_loopback_only_and_backup_mount_read_only():
         for volume in scheduler["volumes"]
     )
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
+    assert api["environment"]["STOCK1_BACKUP_MAX_AGE_HOURS"] == "${STOCK1_BACKUP_MAX_AGE_HOURS:-36}"
 
 
 def test_reverse_proxy_enforces_tls_security_and_request_limits():
