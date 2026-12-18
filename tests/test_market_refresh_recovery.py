@@ -890,7 +890,10 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         calls["integrity"] += 1
         raise AssertionError("completed integrity stage must not be rerun")
 
-    monkeypatch.setattr(source_manager, "register_default_sources", lambda: None)
+    monkeypatch.setattr(
+        market_refresh_service, "_register_default_sources_with_lease",
+        lambda *args: None,
+    )
     monkeypatch.setattr(
         market_refresh_service, "_assert_parent_lease", lambda *args: None
     )
@@ -955,7 +958,10 @@ def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
     from ashare.data import data_quality_service, market_integrity_service, market_refresh_service
 
     calls = {"quality": 0, "integrity": 0}
-    monkeypatch.setattr(source_manager, "register_default_sources", lambda: None)
+    monkeypatch.setattr(
+        market_refresh_service, "_register_default_sources_with_lease",
+        lambda *args: None,
+    )
     monkeypatch.setattr(market_refresh_service, "_assert_parent_lease", lambda *args: None)
     monkeypatch.setattr(market_refresh_service, "_execute_daily_stage", lambda *args, **kwargs: (PLAN, {"status": "completed"}, []))
     monkeypatch.setattr(market_refresh_service, "_record_stage", lambda *args, **kwargs: None)
