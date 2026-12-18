@@ -1166,3 +1166,43 @@ def test_stale_refresh_recovery_keyset_pages_do_not_starve_later_tasks(monkeypat
         {"task_id": 4, "status": "completed"},
     ]
 
+
+def test_backup_retention_never_deletes_symlinked_recovery_point(
+    monkeypatch, tmp_path
+):
+    import time
+
+    _, backup_dir, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
+    monkeypatch.setenv("STOCK1_BACKUP_RETENTION_DAYS", "1")
+
+    new_backup = backup_dir / "ashare_backup_current.db"
+    new_backup.write_bytes(b"new verified backup")
+    external_target = tmp_path / "external-recovery-point.db"
+    external_target.write_bytes(b"keep external recovery point")
+    linked_backup = backup_dir / "ashare_backup_linked.db"
+    try:
+        linked_backup.symlink_to(external_target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable")
+
+    linked_manifest = linked_backup.with_name(linked_backup.name + ".sha256")
+    linked_manifest.write_text("external manifest", encoding="ascii")
+    old = time.time() - 3 * 86400
+    os.utime(external_target, (old, old))
+    os.utime(linked_manifest, (old, old))
+
+    monkeypatch.setattr(
+        database_admin, "backup_database", lambda source, target: new_backup
+    )
+    monkeypatch.setattr(
+        database_admin, "verify_database",
+        lambda path: {"integrity_check": "ok", "foreign_key_errors": 0},
+    )
+
+    result = scheduler.run_database_backup_job()
+
+    assert result["expired_backups_removed"] == 0
+    assert linked_backup.is_symlink()
+    assert linked_manifest.exists()
+    assert external_target.read_bytes() == b"keep external recovery point"
