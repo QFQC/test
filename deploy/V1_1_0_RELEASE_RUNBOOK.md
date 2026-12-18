@@ -38,8 +38,9 @@ production deployment or scheduler activation by itself.
 4. Start the API with the scheduler still disabled.
 5. Verify liveness, readiness, API-key enforcement, read-only research routes,
    dashboard operational status, logs and reverse-proxy/TLS behavior.
-6. Complete a non-destructive restore rehearsal against a disposable copy.
-7. Record the image digest, database migration state, test evidence and operator
+6. Inspect the authenticated refresh operations summary. Investigate any active parent task with a missing heartbeat or a heartbeat at least 120 seconds old; do not force-recover it until the owning process and lease state have been independently verified.
+7. Complete a non-destructive restore rehearsal against a disposable copy.
+8. Record the image digest, database migration state, test evidence and operator
    sign-off in the release evidence record.
 
 Do not enable automated market refresh or backup scheduling until every mandatory
