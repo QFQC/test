@@ -628,6 +628,19 @@ def _acquire_scheduler_lock():
             raise RuntimeError(
                 "Scheduler lock path must be a regular file with exactly one hard link"
             )
+        # On platforms without O_NOFOLLOW, the path may be swapped for a
+        # symlink between the pre-open check and os.open(). Compare the
+        # post-open directory entry with the pinned descriptor before chmod
+        # or locking so a raced symlink cannot redirect the lock operation.
+        path_info = os.lstat(lock_path)
+        if (
+            not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_dev != lock_info.st_dev
+            or path_info.st_ino != lock_info.st_ino
+        ):
+            raise RuntimeError(
+                "Scheduler lock path changed during open or is not a regular file"
+            )
         if os.name != "nt":
             # Lock files can live beside private task/database state; keep
             # their metadata owner-readable/writable only.
