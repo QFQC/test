@@ -1475,22 +1475,44 @@ class StrategySleeveLedger:
             if not isfinite(value) or value < 0:
                 continue
             for name, pos in sleeves.items():
-                market_values[name] = market_values.get(name, 0.0) + pos.quantity * value
+                contribution = pos.quantity * value
+                total = market_values.get(name, 0.0) + contribution
+                if not isfinite(contribution) or not isfinite(total):
+                    raise BacktestError(
+                        f"策略权益估值市值溢出：{code}/{name}"
+                    )
+                market_values[name] = total
+
         receivables_by_strategy = {name: 0.0 for name in self.cash_by_strategy}
         for allocations in self.dividend_receivables_by_event.values():
             for name, amount in allocations.items():
-                receivables_by_strategy[name] = receivables_by_strategy.get(name, 0.0) + float(amount)
-        return [
-            {
+                value = float(amount)
+                total = receivables_by_strategy.get(name, 0.0) + value
+                if not isfinite(value) or value < 0 or not isfinite(total):
+                    raise BacktestError(
+                        f"策略权益估值股利应收无效或溢出：{name}"
+                    )
+                receivables_by_strategy[name] = total
+
+        result = []
+        for name, cash in sorted(self.cash_by_strategy.items()):
+            receivables = receivables_by_strategy.get(name, 0.0)
+            market_value = market_values.get(name, 0.0)
+            equity = cash + receivables + market_value
+            if (
+                not isfinite(cash) or cash < -1e-8
+                or not isfinite(equity)
+            ):
+                raise BacktestError(f"策略权益估值现金或总权益无效/溢出：{name}")
+            result.append({
                 "trade_date": trade_date.isoformat(),
                 "strategy_name": name,
                 "cash": cash,
-                "dividend_receivables": receivables_by_strategy.get(name, 0.0),
-                "market_value": market_values.get(name, 0.0),
-                "equity": cash + receivables_by_strategy.get(name, 0.0) + market_values.get(name, 0.0),
-            }
-            for name, cash in sorted(self.cash_by_strategy.items())
-        ]
+                "dividend_receivables": receivables,
+                "market_value": market_value,
+                "equity": equity,
+            })
+        return result
 
     def snapshot(self) -> list[dict]:
         return [{"code": code, "strategy_name": name, "quantity": pos.quantity,
