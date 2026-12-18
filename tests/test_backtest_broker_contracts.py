@@ -752,10 +752,11 @@ def _snapshot_with_fill_quantities(order_quantity, fill_quantities):
     )
     state = broker.export_state()
     total = sum(fill_quantities)
+    reconciled_quantity = min(total, order_quantity)
     state["orders"][0].update({
-        "status": "filled" if total == order_quantity else "partially_filled",
-        "filled_quantity": total,
-        "gross_filled_amount": float(total),
+        "status": "filled" if reconciled_quantity == order_quantity else "partially_filled",
+        "filled_quantity": reconciled_quantity,
+        "gross_filled_amount": float(reconciled_quantity),
     })
     state["fills"] = [
         {
