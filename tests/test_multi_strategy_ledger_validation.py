@@ -909,3 +909,50 @@ def test_reconcile_position_rejects_aggregate_existing_quantity_overflow_atomica
         )
 
     assert ledger.export_state() == before
+
+
+
+def test_strategy_sell_fill_rejects_cash_overflow_atomically():
+    ledger = _ledger()
+    ledger.cash_by_strategy["alpha"] = 1.7e308
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=100, sellable_quantity=100, cost_basis=1000.0)
+    }
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="现金溢出"):
+        ledger.register_sell_fill(
+            "sh600000", 100, 1e308, date(2025, 1, 3),
+            strategy_names=["alpha"], total_cost_basis=1000.0,
+        )
+
+    assert ledger.export_state() == before
+
+
+def test_dividend_receivable_settlement_rejects_cash_overflow_atomically():
+    ledger = _ledger()
+    ledger.cash_by_strategy["alpha"] = 1.7e308
+    ledger.register_cash_receivable(
+        "dividend-overflow", 1e308, {"alpha": 1}, date(2025, 1, 3),
+    )
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="现金溢出"):
+        ledger.settle_cash_receivable(
+            "dividend-overflow", date(2025, 1, 3),
+        )
+
+    assert ledger.export_state() == before
+
+
+def test_cash_income_rejects_cash_overflow_atomically():
+    ledger = _ledger()
+    ledger.cash_by_strategy["alpha"] = 1.7e308
+    before = ledger.export_state()
+
+    with pytest.raises(BacktestError, match="现金溢出"):
+        ledger.register_cash_income(
+            "sh600000", 1e308, {"alpha": 1}, date(2025, 1, 3),
+        )
+
+    assert ledger.export_state() == before
