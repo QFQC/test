@@ -227,3 +227,31 @@ def test_market_coverage_uses_inclusive_delisting_and_excludes_unknown_listing()
     assert result["daily"][0]["expected_symbols"] == 2
     assert result["daily"][0]["bar_symbols"] == 2
     assert result["totals"]["bar_observations"] == 2
+
+@pytest.mark.parametrize(
+    ("start_date", "end_date"),
+    [
+        (date(2026, 12, 19), date(2026, 12, 18)),
+        (date(2026, 12, 18), date(2026, 12, 19)),
+        (date(2025, 12, 17), date(2026, 12, 18)),
+    ],
+)
+def test_market_coverage_api_rejects_reversed_future_and_oversized_ranges(
+    monkeypatch, start_date, end_date
+):
+    from datetime import datetime
+    from fastapi import HTTPException
+    from ashare import database, web
+
+    monkeypatch.setattr(
+        database, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 9, 0, 0),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        web.market_data_coverage(
+            start_date=start_date,
+            end_date=end_date,
+        )
+
+    assert error.value.status_code == 422
