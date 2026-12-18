@@ -12,7 +12,6 @@ import os
 import re
 import shutil
 import sqlite3
-import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -147,24 +146,11 @@ def backup_database(
             published_manifest = True
             _fsync_directory(destination_dir)
         except Exception:
-            # Remove only directory entries that still identify the inode
-            # created by this invocation; never unlink an attacker replacement.
-            for published, final_path, staged_path in (
-                (published_manifest, manifest, manifest_temporary),
-                (published_database, destination, temporary),
-            ):
-                if published:
-                    try:
-                        final_stat = os.stat(final_path, follow_symlinks=False)
-                        staged_stat = os.stat(staged_path, follow_symlinks=False)
-                        if (
-                            stat.S_ISREG(final_stat.st_mode)
-                            and final_stat.st_dev == staged_stat.st_dev
-                            and final_stat.st_ino == staged_stat.st_ino
-                        ):
-                            final_path.unlink()
-                    except FileNotFoundError:
-                        pass
+            # Do not unlink published names after a failure. A path identity
+            # check followed by unlink is itself racy: another process could
+            # replace the name between those operations. Preserve any partial
+            # publication as an orphan for operator review; without its
+            # adjacent manifest it is not an eligible verified recovery point.
             raise
     return destination
 
