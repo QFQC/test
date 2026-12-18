@@ -482,3 +482,20 @@ def test_restore_rejects_sidecar_symlinks_even_when_empty_or_dangling(
 
     assert target.read_bytes() == original_bytes
     assert sidecar.is_symlink()
+
+
+def test_restore_refuses_nonempty_wal_shared_memory_file(tmp_path):
+    backup = tmp_path / "backup.db"
+    target = tmp_path / "target.db"
+    make_database(backup, 10)
+    write_manifest(backup)
+    make_database(target, 20)
+    original_bytes = target.read_bytes()
+    shm_path = tmp_path / "target.db-shm"
+    shm_path.write_bytes(b"active shared memory state")
+
+    with pytest.raises(RuntimeError, match="共享内存"):
+        restore_database(backup, target, confirm=True)
+
+    assert target.read_bytes() == original_bytes
+    assert shm_path.read_bytes() == b"active shared memory state"
