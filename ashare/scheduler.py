@@ -383,19 +383,24 @@ def run_database_backup_job() -> dict:
         "STOCK1_BACKUP_RETENTION_DAYS", 30, 1, 3650
     )
     export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+    export_dir = (
+        Path(export_dir_value).expanduser().resolve()
+        if export_dir_value else None
+    )
+    if export_dir is not None and export_dir == backup_dir:
+        raise ValueError(
+            "backup export destination must differ from local backup directory"
+        )
     capacity_targets = [("local", backup_dir)]
-    if export_dir_value:
-        capacity_targets.append((
-            "export", Path(export_dir_value).expanduser().resolve()
-        ))
+    if export_dir is not None:
+        capacity_targets.append(("export", export_dir))
     capacity = _ensure_backup_capacity(database, capacity_targets)
 
     backup = backup_database(database, backup_dir)
     verification = verify_database(backup)
     exported_backup = None
     exported_sha256 = None
-    if export_dir_value:
-        export_dir = Path(export_dir_value).expanduser().resolve()
+    if export_dir is not None:
         export_dir.mkdir(parents=True, exist_ok=True)
         exported_backup = export_dir / backup.name
         if exported_backup.resolve() == backup.resolve():

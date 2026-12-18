@@ -47,6 +47,23 @@ def test_backup_job_fails_before_writing_when_capacity_is_insufficient(
     assert backup_calls == []
 
 
+def test_backup_job_rejects_export_directory_equal_to_local_before_writing(
+    monkeypatch, tmp_path
+):
+    _, backup_dir, _ = _prepare_backup_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(backup_dir))
+    backup_calls = []
+    monkeypatch.setattr(
+        database_admin, "backup_database",
+        lambda *args: backup_calls.append(args),
+    )
+
+    with pytest.raises(ValueError, match="must differ from local backup directory"):
+        scheduler.run_database_backup_job()
+
+    assert backup_calls == []
+
+
 def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
     database, backup_dir, export_dir = _prepare_backup_environment(
         monkeypatch, tmp_path
