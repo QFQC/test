@@ -535,6 +535,14 @@ def system_status():
         database_path.stem if database_path else None,
         max_age_hours=backup_max_age_hours,
     )
+    export_filesystem_differs = None
+    if export_dir and database_path and export_dir.is_dir():
+        try:
+            export_filesystem_differs = (
+                export_dir.stat().st_dev != database_path.parent.stat().st_dev
+            )
+        except OSError:
+            export_filesystem_differs = None
 
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
@@ -594,6 +602,7 @@ def system_status():
         },
         "backup": {
             "export_configured": bool(export_dir_value),
+            "storage_filesystem_differs_from_database": export_filesystem_differs,
             "latest_export": latest_backup,
         },
     }

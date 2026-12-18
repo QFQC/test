@@ -238,9 +238,11 @@ def test_system_status_reports_storage_without_exposing_database_path(
         connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
         connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
 
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
     monkeypatch.setattr(web, "engine", engine)
     monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", "/external-backups")
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
 
     try:
         result = web.system_status()
@@ -253,6 +255,7 @@ def test_system_status_reports_storage_without_exposing_database_path(
     assert result["database"]["free_disk_bytes"] > 0
     assert result["scheduler"]["configured"] is True
     assert result["scheduler"]["backup_export_configured"] is True
+    assert result["backup"]["storage_filesystem_differs_from_database"] is False
     assert str(database) not in str(result)
 
 
