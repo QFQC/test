@@ -89,7 +89,7 @@ Container log rotation is capped at 10 MB × 5 files.
 
 ## Database lifecycle
 
-Initialize the SQLite database and apply the versioned migrations before starting the service. SQLite backup/export, checksum-based backup verification and isolated restore workflows are not planned V1.0.x features or release gates. Existing legacy utilities and files are not modified by this documentation change. A future MySQL migration must define its own durability, recovery, access-control and operational safeguards before adoption.
+Initialize the SQLite database and apply the versioned migrations before starting the service. SQLite backup/export, checksum-based backup verification and isolated restore workflows are not planned V1.0.x features or release gates. The legacy `database_admin.py` backup/restore commands remain in the repository for compatibility only; they are not wired into Compose, the scheduler, API or dashboard and are not supported V1.0.x operating procedures. Existing backup files are not touched. A future MySQL migration must define its own durability, recovery, access-control and operational safeguards before adoption.
 
 ## Security boundaries
 
