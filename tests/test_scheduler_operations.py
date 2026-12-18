@@ -692,3 +692,61 @@ def test_send_alert_does_not_dedupe_failed_delivery(monkeypatch):
     assert not scheduler._send_alert("delivery_retry_test", "test")
     assert len(attempts) == 2
     assert not scheduler._ALERT_IN_FLIGHT
+
+
+def test_send_alert_clears_in_flight_when_payload_construction_fails(monkeypatch):
+    monkeypatch.setenv(
+        "STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook"
+    )
+    scheduler._ALERT_LAST_SENT.clear()
+    scheduler._ALERT_IN_FLIGHT.clear()
+    monkeypatch.setattr(
+        scheduler, "now_shanghai_naive",
+        lambda: (_ for _ in ()).throw(RuntimeError("clock failure")),
+    )
+
+    assert not scheduler._send_alert("payload_failure", "test")
+    assert not scheduler._ALERT_IN_FLIGHT
+
+
+def test_recover_stale_market_refreshes_does_not_expose_exception_text(monkeypatch):
+    from types import SimpleNamespace
+
+    class Query:
+        def filter(self, *args):
+            return self
+        def order_by(self, *args):
+            return self
+        def all(self):
+            return [(42,)]
+
+    class Session:
+        def query(self, *args):
+            return Query()
+        def close(self):
+            pass
+
+    monkeypatch.setattr(scheduler, "now_shanghai_naive", lambda: __import__(
+        "datetime"
+    ).datetime(2026, 12, 18, 8, 0, 0))
+    monkeypatch.setattr(scheduler, "SessionLocal", lambda: Session(), raising=False)
+    from ashare import database
+    monkeypatch.setattr(database, "SessionLocal", lambda: Session())
+    from ashare.data import market_refresh_service
+    monkeypatch.setattr(
+        market_refresh_service, "resume_market_refresh",
+        lambda task_id: (_ for _ in ()).throw(
+            RuntimeError("sensitive /private/path and SQL details")
+        ),
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append(details) or True,
+    )
+
+    result = scheduler.recover_stale_market_refreshes()
+
+    assert result["failed"] == [{"task_id": 42, "exception_type": "RuntimeError"}]
+    assert "sensitive" not in repr(result)
+    assert alerts == [{"task_id": 42, "exception_type": "RuntimeError"}]

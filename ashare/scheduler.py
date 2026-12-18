@@ -120,27 +120,29 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
             return True
         _ALERT_IN_FLIGHT.add(alert_key)
 
-    payload = json.dumps({
-        "source": "stock1",
-        "severity": "error",
-        "event": event_name,
-        "message": message,
-        "details": details or {},
-        "timestamp": now_shanghai_naive().isoformat(),
-    }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    request = Request(
-        endpoint,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-
     class _NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, new_url):
             return None
 
     delivered = False
     try:
+        # Keep every operation after reserving the in-flight key inside this
+        # try/finally. Serialization, clock and Request construction can fail
+        # too; none may leave a permanent in-flight suppression entry.
+        payload = json.dumps({
+            "source": "stock1",
+            "severity": "error",
+            "event": event_name,
+            "message": message,
+            "details": details or {},
+            "timestamp": now_shanghai_naive().isoformat(),
+        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        request = Request(
+            endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         opener = build_opener(HTTPSHandler(), _NoRedirect)
         with opener.open(request, timeout=timeout) as response:
             if not 200 <= response.status < 300:
@@ -264,15 +266,18 @@ def recover_stale_market_refreshes() -> dict:
                 "status": result.get("status"),
             })
         except Exception as exc:
+            # Exception messages may contain SQL, filesystem paths or provider
+            # payloads. Keep operational summaries and logs type-only.
+            exception_type = type(exc).__name__
             failed.append({
                 "task_id": task_id,
-                "error": f"{type(exc).__name__}: {exc}",
+                "exception_type": exception_type,
             })
             logger.error(
                 "market_refresh_recovery_failed",
                 extra={
                     "task_id": task_id,
-                    "exception": f"{type(exc).__name__}: {exc}",
+                    "exception_type": exception_type,
                 },
             )
             _send_alert(
