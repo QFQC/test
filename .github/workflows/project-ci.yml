@@ -34,15 +34,26 @@ jobs:
           STOCK1_PROXY_NETWORK: ci-npm-network
         run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
-      - name: Build production container image
-        run: docker build --pull -t stock1:ci .
+      - name: Build production container image with source provenance
+        env:
+          IMAGE_VERSION: "1.0.0"
+        run: |
+          set -euo pipefail
+          created="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          docker build --pull \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VERSION="$IMAGE_VERSION" \
+            --build-arg CREATED="$created" \
+            -t stock1:ci .
+          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
+          test "$image_revision" = "$GITHUB_SHA"
 
       - name: Run V1.0.0 regression suite inside the production Docker image
         run: |
           set -euo pipefail
           docker run --rm --user root \
             -v "$PWD:/workspace" -w /workspace stock1:ci \
-            sh -c 'python -m pip install -r requirements-dev.txt && python -m pip check && python -m compileall -q ashare && pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py'
+            sh -c 'set -e; python -m pip install -r requirements-dev.txt; python -m pip check; python -m compileall -q ashare; pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py > /workspace/v1.0-regression.log 2>&1; cat /workspace/v1.0-regression.log'
 
       - name: Assert production image defaults to an unprivileged user
         run: |
@@ -118,3 +129,40 @@ jobs:
             http://127.0.0.1:18000/api/v1/system/status)"
           test "$unauthorized_status" = "401"
 
+
+      - name: Record candidate image and runtime evidence
+        if: success()
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect --format '{{.Id}}' stock1:ci)"
+          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
+          image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:ci)"
+          image_created="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.created" }}' stock1:ci)"
+          python_version="$(docker run --rm stock1:ci python --version 2>&1)"
+          docker run --rm stock1:ci python -m pip check | tee dependency-check.txt
+          test "$image_revision" = "$GITHUB_SHA"
+          cat > v1.0-candidate-evidence.txt <<EOF
+          repository=QFQC/test
+          git_sha=$GITHUB_SHA
+          workflow_run_id=$GITHUB_RUN_ID
+          image_tag=stock1:ci
+          image_config_id=$image_id
+          oci_revision=$image_revision
+          oci_version=$image_version
+          oci_created=$image_created
+          python_version=$python_version
+          production_dependency_check=passed
+          regression_log=v1.0-regression.log
+          EOF
+
+      - name: Upload V1.0 candidate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v1.0-candidate-evidence-${{ github.run_id }}
+          path: |
+            v1.0-candidate-evidence.txt
+            v1.0-regression.log
+            dependency-check.txt
+          if-no-files-found: warn
+          retention-days: 30
