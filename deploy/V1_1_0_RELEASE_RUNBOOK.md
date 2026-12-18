@@ -22,6 +22,10 @@ production deployment or scheduler activation by itself.
   restart an in-progress historical collection task to make the window fit.
 - Keep `STOCK1_SCHEDULER_ENABLED=false`; do not enable the scheduler during
   deployment or initial acceptance.
+- If validating scheduler lock configuration, ensure the lock path is not a
+  symlink, hard link, FIFO or other special file; it must be a private regular
+  file with exactly one hard link. Keep the scheduler disabled until the
+  separate activation approval is recorded.
 - Record the currently deployed image digest, Compose configuration revision,
   database path and persistent volume identity.
 - Create a pre-upgrade SQLite online backup and its SHA-256 sidecar. Verify the
