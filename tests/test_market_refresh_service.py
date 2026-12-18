@@ -370,11 +370,35 @@ def test_daily_plan_options_preserves_manual_date_rules_without_scheduler_flag()
 
 
 
-def test_market_quality_audit_persists_report_without_mutating_source_rows():
+def test_market_quality_audit_persists_only_after_parent_lease_validation(
+    monkeypatch,
+):
     calls = []
 
-    def fake_check(frame, *, persist):
-        calls.append((frame.copy(), persist))
+    class FakeSession:
+        class Transaction:
+            def __enter__(self):
+                calls.append("begin")
+            def __exit__(self, exc_type, exc, tb):
+                calls.append(("end", exc_type))
+                return False
+
+        def begin(self):
+            return self.Transaction()
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr(service, "SessionLocal", FakeSession)
+    monkeypatch.setattr(
+        service, "validate_task_lease",
+        lambda session, task_id, worker_id, lease_version:
+            calls.append(("lease", task_id, worker_id, lease_version)),
+    )
+
+    def fake_check(frame, *, persist, session, before_persist):
+        calls.append(("check", frame.copy(), persist, session))
+        before_persist()
+        calls.append("persist")
         return {"total": len(frame), "passed": len(frame), "failed": 0}
 
     rows = [{
@@ -383,12 +407,49 @@ def test_market_quality_audit_persists_report_without_mutating_source_rows():
         "close": 10.0,
     }]
 
-    result = service._persist_market_quality_audit(rows, fake_check)
+    result = service._persist_market_quality_audit(
+        12, "worker-12", 3, rows, fake_check
+    )
 
     assert result == {"total": 1, "passed": 1, "failed": 0}
-    assert calls[0][1] is True
-    assert calls[0][0]["code"].tolist() == ["sh600000"]
+    assert calls[0] == "begin"
+    assert calls[1][0] == "check"
+    assert calls[2] == ("lease", 12, "worker-12", 3)
+    assert calls[3] == "persist"
+    assert calls[-2:] == [("end", None), "close"]
     assert rows[0]["close"] == 10.0
+
+
+def test_market_quality_audit_stops_when_parent_lease_is_lost(monkeypatch):
+    class FakeSession:
+        class Transaction:
+            def __enter__(self):
+                return None
+            def __exit__(self, exc_type, exc, tb):
+                return False
+        def begin(self):
+            return self.Transaction()
+        def close(self):
+            return None
+
+    monkeypatch.setattr(service, "SessionLocal", FakeSession)
+
+    def lose_lease(*args):
+        raise service.TaskLeaseLostError("lease lost")
+
+    monkeypatch.setattr(service, "validate_task_lease", lose_lease)
+    persisted = []
+
+    def fake_check(frame, *, persist, session, before_persist):
+        before_persist()
+        persisted.append(True)
+
+    with pytest.raises(service.TaskLeaseLostError, match="lease lost"):
+        service._persist_market_quality_audit(
+            13, "stale-worker", 2, [{"code": "sh600000"}], fake_check
+        )
+
+    assert persisted == []
 
 
 

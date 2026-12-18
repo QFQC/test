@@ -175,6 +175,7 @@ def check_daily_bars(
     data,
     persist=True,
     session=None,
+    before_persist=None,
 ):
     """
     检查日线行情数据。
@@ -289,6 +290,8 @@ def check_daily_bars(
 
         try:
             def save_results():
+                if before_persist is not None:
+                    before_persist()
                 checked_at = now_shanghai_naive()
                 persistable = []
                 for result in results:
