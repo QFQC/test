@@ -377,7 +377,8 @@ class Portfolio:
                     or isinstance(stale_sessions, bool) or not isinstance(stale_sessions, int)
                     or stale_sessions < 0 or stale_sessions > 2**63 - 1
                     or valuation_status not in (
-                        "fresh", "stale", "suspended", "delisted", "unknown"
+                        "fresh", "stale", "suspended", "delisted", "unknown",
+                        "corporate_action_estimate",
                     )):
                 raise ValueError("Portfolio 快照持仓数量/价格/成本无效")
             def snapshot_date(field_name):
