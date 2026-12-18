@@ -710,9 +710,10 @@ def test_strategy_api_coverage_summary_counts_excluded_stale_symbols(monkeypatch
         "_load_market_frame",
         lambda *args: (["sh600000", "sz000001"], market.copy()),
     )
+    from importlib import import_module
+    strategy_registry_module = import_module("ashare.strategies.strategy_registry")
     monkeypatch.setattr(
-        "ashare.strategies.strategy_registry.strategy_registry.contains",
-        lambda name: True,
+        strategy_registry_module.strategy_registry, "contains", lambda name: True
     )
     monkeypatch.setattr(
         strategy_service,

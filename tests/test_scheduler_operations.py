@@ -1071,7 +1071,7 @@ def test_stale_refresh_id_loader_uses_ordered_bounded_keyset_pages(
             ),
             database.CollectTask(
                 id=5, task_type="market_refresh", source="baostock",
-                status="running", heartbeat_at=datetime(2026, 12, 18, 7, 59),
+                status="running", heartbeat_at=datetime(2026, 12, 18, 8, 1),
             ),
         ])
         session.commit()

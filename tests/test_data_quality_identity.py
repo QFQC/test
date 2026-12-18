@@ -1,6 +1,7 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 
 from ashare.data.data_quality_service import check_daily_bars
 

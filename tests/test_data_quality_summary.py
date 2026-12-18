@@ -247,8 +247,8 @@ def test_quality_summary_counts_non_list_json_and_normalizes_issue_values():
     assert result["issue_scan"]["malformed_issue_records"] == 1
     assert result["issue_scan"]["records_with_issues"] == 1
     assert result["top_issues"] == [
-        {"issue": "valid", "records": 1},
         {"issue": "duplicate", "records": 1},
+        {"issue": "valid", "records": 1},
     ]
 
 

@@ -2,6 +2,7 @@
 import argparse
 import json
 import sys
+import traceback
 
 from ashare.data.market_refresh_service import (
     create_market_refresh,
@@ -87,6 +88,7 @@ def main(argv=None):
 
     except Exception as exc:
         print(f"执行失败：{exc}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
         return 1
 
     return 2

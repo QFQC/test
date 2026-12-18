@@ -144,6 +144,7 @@ def check_daily_bar_integrity(
     source=DEFAULT_SOURCE,
     adjust_type=DEFAULT_ADJUST_TYPE,
     market="cn",
+    include_details=True,
 ):
     """
     检查指定股票在日期范围内的行情完整性。
@@ -189,48 +190,66 @@ def check_daily_bar_integrity(
             for row in stock_metadata_rows
         }
 
-        rows = (
-            session.query(DailyBar)
-            .filter(
-                DailyBar.code.in_(normalized_codes),
-                DailyBar.trade_date >= start,
-                DailyBar.trade_date <= end,
-                DailyBar.source == source,
-                DailyBar.adjust_type == adjust_type,
-            )
-            .order_by(DailyBar.code, DailyBar.trade_date, DailyBar.id)
-            .all()
-        )
-
-        grouped = {code: [] for code in normalized_codes}
-        for row in rows:
-            grouped.setdefault(row.code, []).append(row)
-
         results = []
+        passed = 0
+        warning = 0
+        unverifiable = 0
 
+        # Do not materialize historical ORM objects. Stream a narrow column
+        # projection for one security at a time; compact mode keeps only date
+        # counters and never accumulates per-row error detail.
         for code in normalized_codes:
-            stock_rows = grouped.get(code, [])
+            stock_rows = (
+                session.query(
+                    DailyBar.trade_date,
+                    DailyBar.open,
+                    DailyBar.high,
+                    DailyBar.low,
+                    DailyBar.close,
+                    DailyBar.volume,
+                    DailyBar.amount,
+                )
+                .filter(
+                    DailyBar.code == code,
+                    DailyBar.trade_date >= start,
+                    DailyBar.trade_date <= end,
+                    DailyBar.source == source,
+                    DailyBar.adjust_type == adjust_type,
+                )
+                .order_by(DailyBar.trade_date, DailyBar.id)
+                .yield_per(1000)
+            )
             date_counts = {}
             value_errors = []
+            value_error_count = 0
+            bar_count = 0
 
             for row in stock_rows:
+                bar_count += 1
                 trade_date = _to_date(row.trade_date)
                 if trade_date:
                     date_counts[trade_date] = date_counts.get(trade_date, 0) + 1
 
                 errors = _check_bar_values(row)
                 if errors:
-                    value_errors.append({
-                        "trade_date": trade_date,
-                        "errors": errors,
-                    })
+                    value_error_count += 1
+                    if include_details:
+                        value_errors.append({
+                            "trade_date": trade_date,
+                            "errors": errors,
+                        })
 
-            duplicate_dates = sorted(
-                trade_date
-                for trade_date, count in date_counts.items()
-                if count > 1
+            duplicate_dates = (
+                sorted(
+                    trade_date
+                    for trade_date, count in date_counts.items()
+                    if count > 1
+                )
+                if include_details else []
             )
-
+            duplicate_count = sum(
+                count > 1 for count in date_counts.values()
+            )
             actual_dates = set(date_counts)
 
             latest_date = max(actual_dates) if actual_dates else None
@@ -261,14 +280,18 @@ def check_daily_bar_integrity(
                 code_expected_dates = []
 
             expected_set = set(code_expected_dates)
-            missing_dates = (
-                sorted(expected_set - actual_dates)
-                if calendar_available and lifetime_known else []
+            missing_set = (
+                expected_set - actual_dates
+                if calendar_available and lifetime_known else set()
             )
-            non_trading_dates = (
-                sorted(actual_dates - expected_set)
-                if calendar_available and lifetime_known else []
+            non_trading_set = (
+                actual_dates - expected_set
+                if calendar_available and lifetime_known else set()
             )
+            missing_count = len(missing_set)
+            non_trading_count = len(non_trading_set)
+            missing_dates = sorted(missing_set) if include_details else []
+            non_trading_dates = sorted(non_trading_set) if include_details else []
             unverifiable_reasons = []
             if not calendar_available:
                 unverifiable_reasons.append("交易日历覆盖不完整")
@@ -276,40 +299,44 @@ def check_daily_bar_integrity(
                 unverifiable_reasons.append("股票上市/退市日期信息不足")
 
             has_data_warnings = bool(
-                duplicate_dates or value_errors or non_trading_dates or missing_dates
+                duplicate_count or value_error_count
+                or non_trading_count or missing_count
             )
             if has_data_warnings:
                 status = "warning"
+                warning += 1
             elif unverifiable_reasons:
                 status = "unverifiable"
+                unverifiable += 1
             else:
                 status = "passed"
+                passed += 1
 
-            results.append({
-                "code": code,
-                "status": status,
-                "bar_count": len(stock_rows),
-                "first_date": first_date,
-                "latest_date": latest_date,
-                "listing_date": listing_date,
-                "delisting_date": delisting_date,
-                "not_applicable": not_applicable,
-                "unverifiable_reasons": unverifiable_reasons,
-                "expected_trade_days": len(code_expected_dates),
-                "actual_trade_days": len(actual_dates),
-                "missing_dates": missing_dates,
-                "missing_count": len(missing_dates),
-                "duplicate_dates": duplicate_dates,
-                "duplicate_count": len(duplicate_dates),
-                "non_trading_dates": non_trading_dates,
-                "non_trading_count": len(non_trading_dates),
-                "value_errors": value_errors,
-                "value_error_count": len(value_errors),
-            })
+            if include_details:
+                results.append({
+                    "code": code,
+                    "status": status,
+                    "bar_count": bar_count,
+                    "first_date": first_date,
+                    "latest_date": latest_date,
+                    "listing_date": listing_date,
+                    "delisting_date": delisting_date,
+                    "not_applicable": not_applicable,
+                    "unverifiable_reasons": unverifiable_reasons,
+                    "expected_trade_days": len(code_expected_dates),
+                    "actual_trade_days": len(actual_dates),
+                    "missing_dates": missing_dates,
+                    "missing_count": missing_count,
+                    "duplicate_dates": duplicate_dates,
+                    "duplicate_count": duplicate_count,
+                    "non_trading_dates": non_trading_dates,
+                    "non_trading_count": non_trading_count,
+                    "value_errors": value_errors,
+                    "value_error_count": value_error_count,
+                })
 
-        passed = sum(item["status"] == "passed" for item in results)
-        warning = sum(item["status"] == "warning" for item in results)
-        unverifiable = sum(item["status"] == "unverifiable" for item in results)
+            # The projection is fully consumed before the next security query.
+            del stock_rows
 
         return {
             "source": source,
@@ -322,7 +349,7 @@ def check_daily_bar_integrity(
             "calendar_required_days": calendar["required_days"],
             "calendar_missing_dates": calendar["missing_dates"],
             "expected_trade_days": len(expected_dates),
-            "total_count": len(results),
+            "total_count": len(normalized_codes),
             "passed_count": passed,
             "warning_count": warning,
             "unverifiable_count": unverifiable,
@@ -339,6 +366,7 @@ def check_stock_pool_integrity(
     source=DEFAULT_SOURCE,
     adjust_type=DEFAULT_ADJUST_TYPE,
     market="cn",
+    include_details=True,
 ):
     """检查指定股票池全部成员的行情完整性。"""
     pool = get_stock_pool(pool_id)
@@ -366,6 +394,7 @@ def check_stock_pool_integrity(
         source=source,
         adjust_type=adjust_type,
         market=market,
+        include_details=include_details,
     )
     result["pool_id"] = pool_id
     result["pool_name"] = pool.get("name")

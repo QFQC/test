@@ -710,6 +710,8 @@ def _acquire_scheduler_lock():
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     if lock_path.is_symlink():
         raise RuntimeError("Scheduler lock path must not be a symbolic link")
+    descriptor = None
+    stream = None
     if os.name == "nt":
         stream = lock_path.open("a+b")
     else:
@@ -717,17 +719,14 @@ def _acquire_scheduler_lock():
         flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NONBLOCK", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(str(lock_path), flags, 0o600)
-        stream = os.fdopen(descriptor, "a+b")
     try:
-        lock_info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(lock_info.st_mode) or lock_info.st_nlink != 1:
-            raise RuntimeError(
-                "Scheduler lock path must be a regular file with exactly one hard link"
-            )
-        # On platforms without O_NOFOLLOW, the path may be swapped for a
-        # symlink between the pre-open check and os.open(). Compare the
-        # post-open directory entry with the pinned descriptor before chmod
-        # or locking so a raced symlink cannot redirect the lock operation.
+        lock_fd = stream.fileno() if stream is not None else descriptor
+        lock_info = os.fstat(lock_fd)
+        if not stat.S_ISREG(lock_info.st_mode):
+            raise RuntimeError("Scheduler lock path must be a regular file")
+        # Compare the pathname with the pinned descriptor before checking link
+        # count. A raced unlink/replace should be reported as a path race, not
+        # misclassified merely as a hard-link violation.
         path_info = os.lstat(lock_path)
         if (
             not stat.S_ISREG(path_info.st_mode)
@@ -737,6 +736,15 @@ def _acquire_scheduler_lock():
             raise RuntimeError(
                 "Scheduler lock path changed during open or is not a regular file"
             )
+        if lock_info.st_nlink != 1:
+            raise RuntimeError(
+                "Scheduler lock path must have exactly one hard link"
+            )
+        if stream is None:
+            # Wrap only after fstat/lstat have rejected FIFOs and other special
+            # files; fdopen("a+b") requires a seekable regular file.
+            stream = os.fdopen(descriptor, "a+b")
+            descriptor = None
         if os.name != "nt":
             # Lock files can live beside private task/database state; keep
             # their metadata owner-readable/writable only.
@@ -755,10 +763,16 @@ def _acquire_scheduler_lock():
 
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except RuntimeError:
-        stream.close()
+        if stream is not None:
+            stream.close()
+        elif descriptor is not None:
+            os.close(descriptor)
         raise
     except (OSError, BlockingIOError) as exc:
-        stream.close()
+        if stream is not None:
+            stream.close()
+        elif descriptor is not None:
+            os.close(descriptor)
         raise RuntimeError(
             f"Another Stock1 scheduler already holds the lock: {lock_path}"
         ) from exc

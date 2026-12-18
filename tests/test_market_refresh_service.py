@@ -507,3 +507,111 @@ def test_default_source_registration_uses_parent_lease_transaction(monkeypatch):
     assert calls[2][0] == "register"
     assert calls[2][1] is not None
     assert calls[-2:] == [("end", None), "close"]
+
+def test_find_circular_reference_reports_actual_container_cycle():
+    cyclic = {"stage_results": {}}
+    cyclic["stage_results"]["self"] = cyclic
+
+    path = service._find_circular_reference(cyclic)
+
+    assert path is not None
+    assert "self" in path
+
+
+def test_find_circular_reference_allows_shared_non_cyclic_values():
+    shared = {"status": "completed"}
+    value = {"first": shared, "second": shared}
+
+    assert service._find_circular_reference(value) is None
+
+
+def test_find_circular_reference_handles_nested_list_and_tuple_cycles():
+    values = []
+    nested = (values,)
+    values.append(nested)
+
+    assert service._find_circular_reference(values) is not None
+
+
+
+def test_finalize_rejects_non_json_stage_payloads(monkeypatch):
+    monkeypatch.setattr(service, "_register_default_sources_with_lease", lambda *args: None)
+    monkeypatch.setattr(service, "_record_stage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_execute_daily_stage",
+        lambda *args, **kwargs: (
+            {"groups": [], "planned_count": 1},
+            {"unexpected": object()},
+            [],
+        ),
+    )
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": {"groups": [], "planned_count": 1},
+        "finished_stages": [
+            "stock_basic",
+            "trade_calendar",
+            "valuation_snapshot",
+            "data_quality",
+            "market_integrity",
+        ],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 1},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 1, "passed": 1, "failed": 0},
+            "market_integrity": {"groups_checked": 0, "results": [], "errors": []},
+        },
+    }
+
+    with pytest.raises(ValueError, match="not JSON serializable"):
+        service._run_stages(
+            99, "worker-99", 1, state["options"], state=state
+        )
+
+
+def test_event_append_uses_latest_sequence_without_replaying_full_journal(monkeypatch):
+    from ashare.data import market_refresh_events
+
+    created = _create_parent()
+    session = SessionLocal()
+    try:
+        monkeypatch.setattr(
+            market_refresh_events,
+            "read_events",
+            lambda *_args: pytest.fail("append must not replay the full journal"),
+        )
+        with session.begin():
+            event = market_refresh_events.append_event(
+                session,
+                created["task_id"],
+                "parent_status",
+                {"status": "running"},
+            )
+        assert event["sequence"] == 2
+    finally:
+        session.close()
+        _cleanup(created["task_id"])
+
+def test_event_append_rejects_non_json_payload_values():
+    from ashare.data import market_refresh_events
+
+    created = _create_parent()
+    session = SessionLocal()
+    try:
+        with pytest.raises(TypeError):
+            with session.begin():
+                market_refresh_events.append_event(
+                    session,
+                    created["task_id"],
+                    "parent_status",
+                    {"status": "running", "unexpected": object()},
+                )
+        with session.begin():
+            events = market_refresh_events.read_events(session, created["task_id"])
+        assert len(events) == 1
+    finally:
+        session.close()
+        _cleanup(created["task_id"])
+

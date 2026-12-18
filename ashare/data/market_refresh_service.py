@@ -35,6 +35,38 @@ SOURCE = "baostock"
 STALE_SECONDS = TASK_LEASE_STALE_SECONDS
 
 
+def _find_circular_reference(value, path="$", active=None):
+    """Return the path of a true container cycle, without flagging shared values."""
+    if active is None:
+        active = {}
+    if not isinstance(value, (dict, list, tuple)):
+        return None
+
+    marker = id(value)
+    if marker in active:
+        return f"{path} -> {active[marker]}"
+    active[marker] = path
+    try:
+        if isinstance(value, dict):
+            items = value.items()
+            for key, item in items:
+                found = _find_circular_reference(
+                    item, f"{path}[{key!r}]", active
+                )
+                if found:
+                    return found
+        else:
+            for index, item in enumerate(value):
+                found = _find_circular_reference(
+                    item, f"{path}[{index}]", active
+                )
+                if found:
+                    return found
+    finally:
+        active.pop(marker, None)
+    return None
+
+
 def _today():
     return now_shanghai_naive().date()
 
@@ -746,12 +778,19 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # calendar confirms it is a trading day; holidays fall back to the latest
     # prior session. Manual/history jobs retain their explicit/default date rules.
     daily_options = _daily_plan_options(options)
-    start("daily_bars")
-    plan, daily_result, child_errors = _execute_daily_stage(
-        task_id, worker_id, lease_version, daily_options, state,
-        plan_daily_bar_update, collect_daily_bars,
-    )
-    stage_results["daily_bars"] = daily_result
+    if "daily_bars" in state.get("finished_stages", []):
+        # A completed daily stage is durable work: replay its saved plan/result
+        # instead of re-running collection when a later stage is incomplete.
+        plan = state.get("plan") or {}
+        daily_result = state.get("stage_results", {}).get("daily_bars", {})
+        child_errors = daily_result.get("errors", [])
+    else:
+        start("daily_bars")
+        plan, daily_result, child_errors = _execute_daily_stage(
+            task_id, worker_id, lease_version, daily_options, state,
+            plan_daily_bar_update, collect_daily_bars,
+        )
+        stage_results["daily_bars"] = daily_result
     if child_errors or plan.get("skipped"):
         warnings.append("日线采集存在失败分组或跳过股票")
     if plan.get("planned_count", 0) == 0:
@@ -864,7 +903,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                     "unverifiable_count": report["unverifiable_count"],
                 })
             except Exception as exc:
-                integrity_errors.append(type(exc).__name__)
+                integrity_errors.append(f"{type(exc).__name__}: {exc}")
         integrity_result = {
             "groups_checked": len(integrity_results),
             "results": integrity_results,
@@ -887,11 +926,27 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # Snapshot prior stage results before finish() inserts the finalize
     # result into stage_results; never embed the dict into itself.
     final_stage_results = dict(stage_results)
-    finish("finalize", {
+    finalize_result = {
         "status": final_status,
         "warnings": list(warnings),
         "stage_results": final_stage_results,
-    })
+    }
+    circular_path = _find_circular_reference(finalize_result)
+    if circular_path:
+        raise ValueError(
+            "finalize result contains a circular reference at " + circular_path
+        )
+    try:
+        json.dumps(
+            finalize_result,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"finalize result is not JSON serializable: {exc}"
+        ) from exc
+    finish("finalize", finalize_result)
     return {
         "status": final_status,
         "warnings": warnings,

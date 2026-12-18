@@ -95,10 +95,11 @@ def upgrade(database: Path) -> Path:
     try:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=30000")
-        # Keep creation and structural verification in one transaction. If an
-        # existing object reuses an expected index name with the wrong table
-        # or a partial definition, roll back every index created by this run.
-        with connection:
+        # sqlite3's legacy transaction mode does not automatically begin a
+        # transaction for DDL. Start one explicitly so a conflicting index
+        # name cannot leave earlier companion indexes partially installed.
+        connection.execute("BEGIN IMMEDIATE")
+        try:
             for index_name, (table, columns) in INDEXES.items():
                 column_sql = ", ".join(columns)
                 connection.execute(
@@ -120,6 +121,10 @@ def upgrade(database: Path) -> Path:
                         f"expected_columns={list(expected_columns)!r}, "
                         f"actual={actual!r}"
                     )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     finally:
         connection.close()
 

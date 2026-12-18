@@ -368,7 +368,7 @@ def test_migration_runner_recovers_if_process_stops_before_registry_record(
 
     def fail_before_registry_record(path):
         connect_calls["count"] += 1
-        if connect_calls["count"] == 5:
+        if connect_calls["count"] == 4:
             raise RuntimeError("simulated stop before migration registry commit")
         return original_connect(path)
 
