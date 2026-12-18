@@ -96,6 +96,56 @@ jobs:
       - name: Build production container image
         run: docker build --pull -t stock1:ci .
 
+      - name: Smoke-test fresh production database initialization and API startup
+        env:
+          STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
+        run: |
+          set -euo pipefail
+          docker volume create stock1-ci-data >/dev/null
+          cleanup() {
+            docker rm -f stock1-ci-smoke >/dev/null 2>&1 || true
+            docker volume rm stock1-ci-data >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          # Match the production image's non-root runtime ownership.
+          docker run --rm --user root \
+            -v stock1-ci-data:/app/data \
+            --entrypoint chown stock1:ci -R 10001:10001 /app/data
+
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python -m ashare.database_init
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python migrate.py --database data/ashare.db apply
+          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
+            python database_admin.py verify --database data/ashare.db
+
+          docker run -d --name stock1-ci-smoke \
+            -p 127.0.0.1:18000:8000 \
+            -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
+            -v stock1-ci-data:/app/data \
+            stock1:ci
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:18000/health/ready >/tmp/stock1-ready.json; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+          grep -q '"status":"ready"' /tmp/stock1-ready.json
+
+          curl --fail --silent \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            http://127.0.0.1:18000/api/v1/system/status >/tmp/stock1-status.json
+          grep -q '"name":"stock1"' /tmp/stock1-status.json
+
+          unauthorized_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            http://127.0.0.1:18000/api/v1/system/status)"
+          test "$unauthorized_status" = "401"
+
       - name: Validate Nginx TLS reverse-proxy configuration
         run: |
           mkdir -p /tmp/stock1-nginx-certs
