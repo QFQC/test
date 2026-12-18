@@ -286,7 +286,9 @@ def test_restore_fsyncs_target_directory_after_atomic_replace(tmp_path, monkeypa
     restore_database(backup, target, confirm=True)
 
     assert read_value(target) == 12
-    assert calls == [target.parent]
+    # Restoring first creates a recovery backup, which fsyncs its own
+    # directory before the restored target directory is fsynced.
+    assert calls == [target.parent / "backups", target.parent]
 
 
 
