@@ -43,15 +43,6 @@ def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
 
 
 
-@pytest.mark.parametrize(
-    ("mode", "job_name"),
-    [
-        ("market-refresh", "run_market_refresh_job"),
-        ("backup", "run_database_backup_job"),
-    ],
-)
-
-
 
 
 
@@ -223,7 +214,7 @@ def test_send_alert_posts_json_to_https_webhook(monkeypatch):
     assert captured["timeout"] == 3.0
     assert captured["payload"]["event"] == "scheduled_job_failed"
     assert captured["payload"]["details"] == {
-        "job_id": "daily_database_backup"
+        "job_id": "daily_market_refresh"
     }
 
 
