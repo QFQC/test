@@ -140,3 +140,64 @@ def test_manifest_verification_rejects_symlinked_manifest(tmp_path):
         "reason": "manifest_missing_or_unsafe",
         "sha256": None,
     }
+
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "link"), reason="hard links unavailable")
+@pytest.mark.parametrize("artifact", ["backup", "manifest"])
+def test_manifest_verification_rejects_hard_linked_artifacts_without_mutation(
+    tmp_path, artifact
+):
+    import os
+
+    backup = tmp_path / "snapshot.db"
+    backup.write_bytes(b"sqlite snapshot")
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = Path(str(backup) + ".sha256")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
+
+    target = tmp_path / f"external-{artifact}"
+    candidate = backup if artifact == "backup" else manifest
+    try:
+        os.link(candidate, target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"hard links unavailable: {exc}")
+
+    before = candidate.read_bytes()
+    result = verify_backup_manifest(backup, manifest)
+
+    assert result["valid"] is False
+    assert result["reason"] == (
+        "backup_missing_or_unsafe" if artifact == "backup"
+        else "manifest_missing_or_unsafe"
+    )
+    assert candidate.read_bytes() == before
+    assert target.read_bytes() == before
+    assert candidate.stat().st_ino == target.stat().st_ino
+    assert candidate.stat().st_nlink == 2
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "mkfifo"), reason="FIFOs require POSIX")
+@pytest.mark.parametrize("artifact", ["backup", "manifest"])
+def test_manifest_verification_rejects_fifo_artifacts_without_blocking(
+    tmp_path, artifact
+):
+    import os
+
+    backup = tmp_path / "snapshot.db"
+    backup.write_bytes(b"sqlite snapshot")
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    manifest = Path(str(backup) + ".sha256")
+    manifest.write_text(f"{digest}  {backup.name}\n", encoding="ascii")
+    candidate = backup if artifact == "backup" else manifest
+    candidate.unlink()
+    os.mkfifo(candidate)
+
+    result = verify_backup_manifest(backup, manifest)
+
+    assert result["valid"] is False
+    assert result["reason"] == (
+        "backup_missing_or_unsafe" if artifact == "backup"
+        else "manifest_missing_or_unsafe"
+    )
+    assert candidate.exists()
