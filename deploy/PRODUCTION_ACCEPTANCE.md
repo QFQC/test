@@ -123,6 +123,7 @@ docker run --rm \
 ## Target-host checks (must be completed by the deployment operator)
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
+- Confirm the candidate image uses conservative low-memory runtime defaults (MALLOC_ARENA_MAX=2 and single-threaded BLAS/OpenMP/NumExpr); measure actual resident memory on the target host rather than treating these defaults as a substitute for the required 2 GB historical-refresh soak.
 - On the 2 GB target host, record baseline available RAM and swap, then perform
   a controlled historical-refresh soak against a disposable database copy or
   during an explicitly approved maintenance window. Observe host memory and
