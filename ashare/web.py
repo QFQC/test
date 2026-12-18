@@ -530,6 +530,37 @@ def system_status():
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
 
+    from ashare.data.operations_status_service import summarize_refresh_operations
+    session = SessionLocal()
+    try:
+        refresh_operations = summarize_refresh_operations(session, recent_limit=10)
+    finally:
+        session.close()
+
+    def _schedule_value(name, default, minimum, maximum):
+        raw = os.getenv(name, str(default)).strip()
+        try:
+            parsed = int(raw)
+        except ValueError:
+            return {"value": None, "valid": False}
+        return {"value": parsed, "valid": minimum <= parsed <= maximum}
+
+    schedule = {
+        "timezone": "Asia/Shanghai",
+        "market_refresh": {
+            "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
+            "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
+            "days": "mon-fri",
+        },
+        "database_backup": {
+            "hour": _schedule_value("STOCK1_BACKUP_HOUR", 2, 0, 23),
+            "minute": _schedule_value("STOCK1_BACKUP_MINUTE", 30, 0, 59),
+        },
+        "recovery_interval_seconds": _schedule_value(
+            "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
+        ),
+    }
+
     return {
         "service": {"name": "stock1", "version": app.version},
         "runtime": {
@@ -549,6 +580,8 @@ def system_status():
                 "STOCK1_SCHEDULER_ENABLED", "false"
             ).strip().lower() in {"1", "true", "yes", "on"},
             "backup_export_configured": bool(export_dir_value),
+            "schedule": schedule,
+            "refresh_operations": refresh_operations,
         },
         "backup": {
             "export_configured": bool(export_dir_value),
@@ -763,6 +796,13 @@ def calculate_factor_api(request: FactorCalculationRequest):
         "factors": request.factors,
         "normalized": False,
         "data_coverage": _market_coverage(market_data, eligible_codes),
+        "data_coverage_summary": {
+            "requested_symbols": len(normalized),
+            "included_symbols": len(eligible_codes),
+            "excluded_symbols": len(stale_codes),
+            "coverage_rate": len(eligible_codes) / len(normalized) if normalized else None,
+            "excluded_codes": stale_codes,
+        },
         "excluded_stale_codes": stale_codes,
         "items": items,
     }
@@ -875,6 +915,13 @@ def run_strategy_api(request: StrategyRunRequest):
     return {
         "result": _json_safe(result.to_dict()),
         "data_coverage": _market_coverage(market_data, normalized),
+        "data_coverage_summary": {
+            "requested_symbols": len(request.codes),
+            "included_symbols": len(normalized),
+            "excluded_symbols": len(excluded_stale_codes),
+            "coverage_rate": len(normalized) / len(request.codes) if request.codes else None,
+            "excluded_codes": excluded_stale_codes,
+        },
         "excluded_stale_codes": excluded_stale_codes,
         "execution_notice": "Research signal output only. No orders are submitted.",
         "risk_filter_limitations": [

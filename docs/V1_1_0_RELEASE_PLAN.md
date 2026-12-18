@@ -67,7 +67,7 @@ version's release gates pass.
    with deterministic bounded aggregation and explicit listing-date eligibility.
 2. Coverage and research-consumption semantics; verify failed-quality rows
    cannot leak into factor/strategy calculations.
-3. Scheduler configuration, task recovery and observability acceptance.
+3. Scheduler configuration, task recovery, refresh-task operational summaries and observability acceptance.
 4. Scheduled backup, export verification, retention and restore rehearsal.
 5. Monitoring and alert integration, including secret-safe failure paths.
 6. End-to-end release acceptance, documentation, deployment and rollback

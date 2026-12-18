@@ -1,0 +1,47 @@
+from datetime import datetime
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from ashare.database import Base, CollectTask
+from ashare.data.operations_status_service import summarize_refresh_operations
+
+
+@pytest.fixture
+def session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    value = sessionmaker(bind=engine)()
+    try:
+        yield value
+    finally:
+        value.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_refresh_operations_summary_is_bounded_and_excludes_other_tasks(session):
+    session.add_all([
+        CollectTask(task_type="market_refresh", source="baostock", status="completed",
+                    total_count=10, success_count=9, failed_count=1,
+                    last_code="sh.600000", lease_version=2,
+                    started_at=datetime(2026, 12, 18, 8, 0)),
+        CollectTask(task_type="market_refresh", source="baostock", status="running",
+                    total_count=20, success_count=5, failed_count=0,
+                    heartbeat_at=datetime(2026, 12, 18, 8, 5), lease_version=3),
+        CollectTask(task_type="daily", source="baostock", status="failed"),
+    ])
+    session.commit()
+    result = summarize_refresh_operations(session, recent_limit=1)
+    assert result["status_counts"] == {"completed": 1, "running": 1}
+    assert result["total_tasks"] == 2
+    assert len(result["recent"]) == 1
+    assert result["recent"][0]["status"] == "running"
+    assert result["recent"][0]["heartbeat_at"] == "2026-12-18T08:05:00"
+    assert "error_message" not in result["recent"][0]
+
+
+@pytest.mark.parametrize("limit", [0, -1, 51, True, 1.5])
+def test_refresh_operations_summary_rejects_invalid_limit(session, limit):
+    with pytest.raises(ValueError, match="recent_limit"):
+        summarize_refresh_operations(session, recent_limit=limit)
