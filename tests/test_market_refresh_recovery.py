@@ -542,3 +542,56 @@ def test_event_decode_accepts_utc_timestamp():
         "payload": {"options": OPTIONS},
     }
     assert _decode(json.dumps(event))["sequence"] == 1
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        ["sh.600000", "sh.600000"],
+        ["sh.600000", " sh.600001"],
+    ],
+)
+def test_event_rebuild_rejects_duplicate_or_noncanonical_plan_codes(codes):
+    invalid_plan = {
+        **PLAN,
+        "groups": [{**PLAN["groups"][0], "codes": codes}],
+    }
+    with pytest.raises(MarketRefreshEventError, match="分组格式无效"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "plan_created", "payload": {"plan": invalid_plan}},
+        ])
+
+
+@pytest.mark.parametrize(
+    "start_date",
+    ["20261201", "2026-12-1"],
+)
+def test_event_rebuild_rejects_noncanonical_plan_dates(start_date):
+    invalid_plan = {
+        **PLAN,
+        "groups": [{**PLAN["groups"][0], "start_date": start_date}],
+    }
+    with pytest.raises(MarketRefreshEventError, match="标准 ISO"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "plan_created", "payload": {"plan": invalid_plan}},
+        ])
+
+
+def test_event_rebuild_rejects_noncanonical_child_link_dates():
+    with pytest.raises(MarketRefreshEventError, match="标准 ISO"):
+        rebuild_state([
+            {"event_type": "created", "payload": {"options": OPTIONS}},
+            {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+            {"event_type": "plan_created", "payload": {"plan": PLAN}},
+            {"event_type": "child_task_created", "payload": {
+                "child_task_id": 123,
+                "group_index": 1,
+                "start_date": "20261201",
+                "end_date": "2026-12-15",
+                "codes": ["sh.600000"],
+            }},
+        ])

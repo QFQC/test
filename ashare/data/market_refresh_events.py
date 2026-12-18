@@ -218,7 +218,11 @@ def rebuild_state(events):
                     not isinstance(group, dict)
                     or not isinstance(group.get("codes"), list)
                     or not group["codes"]
-                    or any(not isinstance(code, str) or not code for code in group["codes"])
+                    or any(
+                        not isinstance(code, str) or not code or code != code.strip()
+                        for code in group["codes"]
+                    )
+                    or len(group["codes"]) != len(set(group["codes"]))
                     or not isinstance(group.get("start_date"), str)
                     or not isinstance(group.get("end_date"), str)
                 ):
@@ -228,6 +232,13 @@ def rebuild_state(events):
                     end = date.fromisoformat(group["end_date"])
                 except ValueError as exc:
                     raise MarketRefreshEventError(f"日线计划分组日期无效：group_index={index}") from exc
+                if (
+                    start.isoformat() != group["start_date"]
+                    or end.isoformat() != group["end_date"]
+                ):
+                    raise MarketRefreshEventError(
+                        f"日线计划分组日期必须使用标准 ISO 格式：group_index={index}"
+                    )
                 if start > end:
                     raise MarketRefreshEventError(f"日线计划分组日期范围颠倒：group_index={index}")
             if state["plan"] is not None and state["plan"] != plan:
@@ -259,9 +270,13 @@ def rebuild_state(events):
                 if not isinstance(payload.get(field), str):
                     raise MarketRefreshEventError(f"子任务关联事件缺少有效 {field}：{child_id}")
                 try:
-                    date.fromisoformat(payload[field])
+                    parsed_date = date.fromisoformat(payload[field])
                 except ValueError as exc:
                     raise MarketRefreshEventError(f"子任务关联事件日期无效：{child_id}") from exc
+                if parsed_date.isoformat() != payload[field]:
+                    raise MarketRefreshEventError(
+                        f"子任务关联事件日期必须使用标准 ISO 格式：{child_id}"
+                    )
             child_ids.add(child_id)
             group_indexes.add(group_index)
             state["child_tasks"].append(child_id)
