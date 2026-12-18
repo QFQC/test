@@ -127,6 +127,8 @@ def test_backup_job_writes_valid_sha256_manifest(monkeypatch, tmp_path):
     assert manifest.read_text(encoding="ascii") == (
         f"{expected_hash}  {backup.name}\n"
     )
+    assert exported.stat().st_nlink == 1
+    assert manifest.stat().st_nlink == 1
     assert verification_calls[0] == backup
     assert verification_calls[1].name == backup.name
     assert verification_calls[1].parent.name.startswith(".stock1-backup-export-")
