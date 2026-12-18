@@ -30,12 +30,12 @@ def test_create_cli_forwards_current_trade_day_option(monkeypatch):
 
 def test_create_cli_defaults_current_trade_day_option_to_false(monkeypatch):
     captured = {}
-    monkeypatch.setattr(
-        market_refresh_cli, "create_market_refresh",
-        lambda options: captured.setdefault("options", options) or {
-            "task_id": 7, "worker_id": "worker", "lease_version": 1
-        },
-    )
+
+    def fake_create(options):
+        captured["options"] = options
+        return {"task_id": 7, "worker_id": "worker", "lease_version": 1}
+
+    monkeypatch.setattr(market_refresh_cli, "create_market_refresh", fake_create)
     monkeypatch.setattr(
         market_refresh_cli, "run_market_refresh",
         lambda *args: {"task_id": 7, "status": "completed"},
