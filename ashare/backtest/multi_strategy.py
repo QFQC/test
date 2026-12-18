@@ -370,8 +370,11 @@ class StrategySleeveLedger:
     def _register_buy_fill_inplace(self, code: str, quantity: int, total_cost: float,
                                    allocations: Mapping[str, float],
                                    trade_date: date) -> dict[str, int]:
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
-            raise ValueError("成交数量必须是正整数")
+        if (
+            isinstance(quantity, bool) or not isinstance(quantity, int)
+            or quantity <= 0 or quantity > 2**63 - 1
+        ):
+            raise ValueError("成交数量必须是正整数且不超过 int64 上限")
         key = _require_ledger_code(code)
         _require_ledger_date(trade_date)
         cost = _require_ledger_real(total_cost, "total_cost")
@@ -405,6 +408,13 @@ class StrategySleeveLedger:
                 )
             cost_by_strategy[name] = part_cost
 
+        book = self._positions.get(key, {})
+        for name in names:
+            current = book.get(name, _SleevePosition()).quantity
+            if current + assigned[name] > 2**63 - 1:
+                raise BacktestError(
+                    f"策略 {name} 买入后持仓数量超过 int64 上限"
+                )
         book = self._positions.setdefault(key, {})
         for name in names:
             pos = book.setdefault(name, _SleevePosition())
@@ -464,8 +474,11 @@ class StrategySleeveLedger:
         aggregate cost basis and realized P&L exactly reconcilable even when a
         strategy liquidates only its own sleeve while other strategies keep holding.
         """
-        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
-            raise ValueError("卖出数量必须是正整数")
+        if (
+            isinstance(quantity, bool) or not isinstance(quantity, int)
+            or quantity <= 0 or quantity > 2**63 - 1
+        ):
+            raise ValueError("卖出数量必须是正整数且不超过 int64 上限")
         proceeds = _require_ledger_real(net_proceeds, "net_proceeds")
         _require_ledger_date(trade_date)
         key = _require_ledger_code(code)
