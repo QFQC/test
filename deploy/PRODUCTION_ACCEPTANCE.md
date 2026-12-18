@@ -60,10 +60,11 @@ that affects V1 shared code or the baseline scenario.
 
 ## Explicit V1/V2 scope boundary
 
-V1 prioritizes the non-backtest production capabilities: market-data ingestion and
+V1.0.0 prioritizes the non-backtest production capabilities: market-data ingestion and
 quality, strategy/factor research APIs, SQLite schema lifecycle, dashboard,
-scheduler/recovery, observability/alerts, and secure Docker deployment behind the
-externally managed Nginx Proxy Manager.
+manual market-refresh operations, basic service observability, and secure Docker
+deployment behind the externally managed Nginx Proxy Manager. Scheduler automation,
+scheduled recovery and automated alert routing remain V1.0.1 post-launch scope.
 
 The existing backtest remains a research-only baseline capability in V1. Only a
 small deterministic smoke scenario is a release gate. The following work is
