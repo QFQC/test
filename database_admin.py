@@ -139,7 +139,11 @@ def backup_database(
             # inside destination_dir), atomic, and never replaces an existing
             # recovery point. Publish the manifest only after the DB link.
             os.link(temporary, destination)
+            # Drop the staging hard link immediately so readers enforcing
+            # single-link artifacts do not reject the published backup.
+            temporary.unlink()
             os.link(manifest_temporary, manifest)
+            manifest_temporary.unlink()
             _fsync_directory(destination_dir)
         except Exception:
             # Do not unlink published names after a failure. A path identity

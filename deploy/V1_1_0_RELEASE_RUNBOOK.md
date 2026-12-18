@@ -104,6 +104,14 @@ uncertain database. Preserve all copies and escalate for database recovery.
   check/use race. The regression test for source-path replacement is included
   in the candidate suite and must pass on the frozen candidate.
 
+- Backup and external-export publication uses same-filesystem hard links
+  from a private staging directory. The destination filesystem must support
+  hard links; otherwise publication fails closed. After each final link is
+  created, the staging link is removed immediately so published artifacts
+  return to a single-link state before verification. A process crash in the
+  tiny link/unlink interval can leave a staging directory and a multi-link
+  artifact; treat that artifact as unverified, preserve it for inspection,
+  and do not restore from it until an operator has safely reconciled it.
 - Backup creation must place the SQLite destination and checksum manifest
   temporary files inside a private temporary directory on the destination
   filesystem; predictable sibling temporary paths must not be passed to SQLite.
