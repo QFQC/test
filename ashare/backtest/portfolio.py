@@ -928,7 +928,7 @@ class Portfolio:
         total_cost = source_average_cost * old_qty
         fractional_cash = fractional * fractional_cash_price
         fractional_cost = (
-            total_cost * fractional / exact_target_qty
+            total_cost * (fractional / exact_target_qty)
             if exact_target_qty > 0 else 0.0
         )
         transferred_cost = max(0.0, total_cost - fractional_cost)
@@ -985,13 +985,24 @@ class Portfolio:
             raise ValueError("换股后目标证券可卖数量超过经济持仓数量")
 
         target_last_price = (
-            existing_target.last_price if existing_target is not None else 0.0
-        )
-        target_last_price_date = (
-            existing_target.last_price_date if existing_target is not None else None
+            _require_action_number(
+                existing_target.last_price, "换股目标证券最新价格", minimum=0
+            )
+            if existing_target is not None else 0.0
         )
         target_stale_sessions = (
-            existing_target.stale_sessions if existing_target is not None else 0
+            _require_action_quantity(
+                existing_target.stale_sessions, "换股目标证券 stale_sessions"
+            )
+            if existing_target is not None else 0
+        )
+        if existing_target is not None and existing_target.valuation_status not in (
+            "fresh", "stale", "suspended", "delisted", "unknown",
+            "corporate_action_estimate",
+        ):
+            raise ValueError("换股目标证券估值状态无效")
+        target_last_price_date = (
+            existing_target.last_price_date if existing_target is not None else None
         )
         target_valuation_status = (
             existing_target.valuation_status if existing_target is not None else "fresh"
