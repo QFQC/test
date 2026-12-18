@@ -1,0 +1,12 @@
+services:
+  stock1:
+    networks:
+      default: {}
+      npm-proxy:
+        aliases:
+          - stock1
+
+networks:
+  npm-proxy:
+    external: true
+    name: ${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}
