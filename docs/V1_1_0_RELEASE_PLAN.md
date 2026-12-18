@@ -118,6 +118,7 @@ they are feature-development milestones, not release acceptance:
   construction fails; refresh-recovery and scheduled-job failure diagnostics
   expose exception types rather than raw exception messages, avoiding accidental
   disclosure of SQL, provider payloads or filesystem paths in operational output.
+- Daily refresh orchestration now revalidates the parent task lease before every child group and immediately before/after resuming an existing child. A stale executor stops before starting subsequent child work; a focused regression test asserts no child resume occurs after parent lease loss.
 - Parent refresh event summaries now retain child task identifiers, statuses and
   bounded counters/error counts without persisting raw provider exception text;
   backup completion logs expose filenames rather than absolute storage paths.

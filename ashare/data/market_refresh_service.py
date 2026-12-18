@@ -274,6 +274,15 @@ def _parent_event(task_id, worker_id, lease_version, event_type, payload):
         session.close()
 
 
+def _assert_parent_lease(task_id, worker_id, lease_version):
+    """Fail fast before child work when this executor no longer owns the parent."""
+    session = SessionLocal()
+    try:
+        validate_task_lease(session, task_id, worker_id, lease_version)
+    finally:
+        session.close()
+
+
 def _set_status(task_id, worker_id, lease_version, status, error=None):
     session = SessionLocal()
     try:
@@ -396,6 +405,9 @@ def _execute_daily_stage(
     child_errors = []
 
     for group_index, group in enumerate(plan["groups"], start=1):
+        # Parent ownership can change while a long provider call is in flight.
+        # Check before every group so a stale executor never starts later work.
+        _assert_parent_lease(task_id, worker_id, lease_version)
         codes = group.get("codes") or []
         if not codes:
             continue
@@ -424,6 +436,7 @@ def _execute_daily_stage(
                     end_date=group["end_date"],
                     task_created_callback=on_child_created,
                 )
+                _assert_parent_lease(task_id, worker_id, lease_version)
                 child_summary = _safe_child_task_summary(result)
                 child_results.append(child_summary)
                 if result.get("status") != "completed":
@@ -497,8 +510,11 @@ def _execute_daily_stage(
                 f"子任务状态无法安全恢复：child_task_id={child_id}, status={child_status}"
             )
 
-        # Existing resume API preserves the child ID and completed item rows.
+        # Revalidate immediately before and after resuming an existing child.
+        # This fences an executor that lost its parent lease during prior work.
+        _assert_parent_lease(task_id, worker_id, lease_version)
         result = resume_collect_task(child_id)
+        _assert_parent_lease(task_id, worker_id, lease_version)
         child_summary = _safe_child_task_summary(result)
         child_results.append(child_summary)
         if result.get("status") != "completed":
