@@ -172,6 +172,17 @@ def run_market_refresh_job() -> dict:
             "failed_count": result.get("failed_count"),
         },
     )
+    if result.get("status") != "completed":
+        warnings = result.get("warnings") or []
+        _send_alert(
+            "market_refresh_incomplete",
+            "行情刷新未完整完成，需检查任务详情和数据质量报告",
+            {
+                "task_id": created["task_id"],
+                "status": result.get("status"),
+                "warning_count": len(warnings),
+            },
+        )
     return result
 
 

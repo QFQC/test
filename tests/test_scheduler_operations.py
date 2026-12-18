@@ -475,3 +475,45 @@ def test_scheduler_job_listener_alerts_missed_runs(monkeypatch):
         "scheduled_job_missed",
         {"job_id": "daily_market_refresh"},
     )]
+
+
+
+def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
+    from ashare.data import market_refresh_service
+
+    alerts = []
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(
+        market_refresh_service,
+        "create_market_refresh",
+        lambda options: {
+            "task_id": "parent-123",
+            "worker_id": "worker-1",
+            "lease_version": 2,
+        },
+    )
+    monkeypatch.setattr(
+        market_refresh_service,
+        "run_market_refresh",
+        lambda *args: {
+            "status": "partial",
+            "warnings": ["日线数据质量检查发现异常"],
+            "stage_results": {},
+        },
+    )
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.run_market_refresh_job()
+
+    assert result["status"] == "partial"
+    assert alerts == [(
+        "market_refresh_incomplete",
+        {
+            "task_id": "parent-123",
+            "status": "partial",
+            "warning_count": 1,
+        },
+    )]
