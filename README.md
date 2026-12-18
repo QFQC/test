@@ -4,7 +4,7 @@
 
 ## 项目统一工程原则
 
-所有版本统一遵循项目开发、部署与验收原则：Docker/Compose 是唯一运行环境；Nginx Proxy Manager（NPM）统一管理域名、HTTPS、证书和反向代理；生产服务与正在运行的行情采集任务必须受到保护。旧文档与权威原则冲突时，以权威原则为准。
+所有版本统一遵循[项目开发原则](docs/DEVELOPMENT_PRINCIPLES.md)：Docker/Compose 是唯一应用运行环境；Linux Docker 是生产部署目标；Nginx Proxy Manager（NPM）统一管理域名、HTTPS、证书和反向代理；生产服务与正在运行的行情采集任务必须受到保护。旧文档与权威原则冲突时，以权威原则为准。
 
 ## 主要模块
 
