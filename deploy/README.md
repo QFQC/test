@@ -8,18 +8,18 @@
 4. Initialize the database and apply the versioned migrations before starting the API. Production containers disable import-time schema creation:
 
    ```powershell
-   docker compose build
-   docker compose run --rm --no-deps stock1 python -m ashare.database_init
-   docker compose run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
-   docker compose run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
+   docker compose -f compose.yaml -f compose.npm.yaml build
+   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python -m ashare.database_init
+   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db status
+   docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python migrate.py --database data/ashare.db apply
    docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
    docker compose -f compose.yaml -f compose.npm.yaml up -d
-   docker compose ps
-   docker compose logs --tail 100 stock1
+   docker compose -f compose.yaml -f compose.npm.yaml ps
+   docker compose -f compose.yaml -f compose.npm.yaml logs --tail 100 stock1
    ```
 
-5. Open `http://127.0.0.1:8000/`. Enter the API key in the dashboard.
-6. Optional: set `STOCK1_SCHEDULER_ENABLED=true` in `.env` so the dashboard reports the scheduler as configured, then enable the scheduled refresh/backup worker with `docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler up -d`. It runs weekday incremental market refresh at 16:30 Asia/Shanghai and a verified SQLite online backup daily at 02:30. After refreshing the trading calendar, the scheduled market job includes the current date when it is an open trading session; on weekends and holidays it resolves to the latest prior trading session. Manual/history refreshes keep their explicitly requested date range. Configure times, backup retention and bounded Baostock reconnect retries in `.env`. The scheduler uses an OS-level lock in the shared data volume and refuses a second active instance. On startup and then every `STOCK1_RECOVERY_INTERVAL_SECONDS` (default 60, allowed 15–3600), it scans for stale interrupted market-refresh parent tasks and resumes them using their existing task IDs and lease records. Recovery runs with a single concurrent instance and coalesces missed intervals.
+5. Open the configured HTTPS domain in Nginx Proxy Manager (currently `https://stock.wcloude.asia/`). Enter the API key in the dashboard.
+6. Keep the scheduler disabled for the V1.0.0 first release. Scheduled refresh, scheduled backup and scheduler recovery are post-launch operational scope; do not set `STOCK1_SCHEDULER_ENABLED=true` or start the scheduler profile during initial production acceptance.
 
 The published port is bound to loopback only. This project does not run or configure its own Nginx/Certbot service. Use the existing Nginx Proxy Manager container as the only reverse proxy and TLS endpoint; do not expose the API directly to the public internet.
 
@@ -107,11 +107,11 @@ When the scheduler is enabled, a verified copy and SHA-256 manifest are also exp
 For the V1.0.0 manual-backup workflow, export the online backup from the persistent
 volume to the independent host destination explicitly. The API service mounts the
 host export directory read-only by design, so do not try to write directly to
-`/external-backups` from `docker compose exec stock1`. Instead:
+`/external-backups` from `docker compose -f compose.yaml -f compose.npm.yaml exec stock1`. Instead:
 
 ```bash
 # 1. Create a verified online backup in the persistent data volume.
-docker compose exec stock1 python database_admin.py backup \
+docker compose -f compose.yaml -f compose.npm.yaml exec stock1 python database_admin.py backup \
   --database data/ashare.db --backup-dir data/backups
 
 # 2. Ensure the host destination exists, then copy both the database and its
@@ -127,7 +127,7 @@ sha256sum -c ashare_backup_YYYYMMDD_HHMMSS_ffffff.db.sha256
 Replace the example backup filename with the exact filename printed by the
 backup command. Keep the database and its matching `.sha256` file together.
 If `STOCK1_BACKUP_HOST_DIR` points to a different host path, use that path as
-the `docker compose cp` destination. All commands above already use the Nginx Proxy Manager overlay. Record the destination path, backup filename, checksum
+the `docker compose cp` destination. All Compose commands in this runbook use the Nginx Proxy Manager overlay. Record the destination path, backup filename, checksum
 verification result, and timestamp as release evidence. The export folder must
 be on a separate protected disk or network share for independent recovery.
 
@@ -138,10 +138,10 @@ docker compose -f compose.yaml -f compose.npm.yaml stop stock1
 # If the scheduler profile is active:
 docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler stop scheduler
 docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py restore --backup /external-backups/ashare_backup_YYYYMMDD_HHMMSS_ffffff.db --database data/ashare.db --confirm
-docker compose run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
-docker compose up -d
+docker compose -f compose.yaml -f compose.npm.yaml run --rm --no-deps stock1 python database_admin.py verify --database data/ashare.db
+docker compose -f compose.yaml -f compose.npm.yaml up -d
 # If the scheduler profile was enabled before the restore:
-docker compose --profile scheduler up -d
+docker compose -f compose.yaml -f compose.npm.yaml --profile scheduler up -d
 ```
 
 Never restore while another process is connected to the database. Follow with integrity and foreign-key verification before restarting.
