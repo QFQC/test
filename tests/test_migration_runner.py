@@ -1,5 +1,7 @@
 import os
+import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -270,3 +272,51 @@ def test_migration_lock_rejects_fifo(tmp_path):
             pass
 
     assert lock_path.exists()
+
+
+def test_migration_cli_path_rejects_database_symlink(tmp_path):
+    target = tmp_path / "real.db"
+    sqlite3.connect(target).close()
+    link = tmp_path / "linked.db"
+    link.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.resolve_database_path(str(link))
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.migration_status(link)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.apply_migrations(link)
+
+    assert target.exists()
+    assert not (tmp_path / "real.db.migration.lock").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor/path race semantics")
+def test_migration_lock_detects_path_replacement_after_open(monkeypatch, tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    lock_path = database.with_name(database.name + ".migration.lock")
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"preserve")
+    real_open = os.open
+    swapped = False
+
+    monkeypatch.delattr(migrate.os, "O_NOFOLLOW", raising=False)
+
+    def open_then_swap(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal swapped
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if Path(path) == lock_path and not swapped:
+            lock_path.unlink()
+            lock_path.symlink_to(target)
+            swapped = True
+        return descriptor
+
+    monkeypatch.setattr(migrate.os, "open", open_then_swap)
+    with pytest.raises(RuntimeError, match="打开期间发生变化"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert swapped is True
+    assert target.read_bytes() == b"preserve"
+    assert lock_path.is_symlink()

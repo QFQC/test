@@ -33,6 +33,8 @@ def resolve_database_path(raw_path: str) -> Path:
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
         path = ROOT / path
+    if path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     path = path.resolve()
     if not path.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{path}")
@@ -245,6 +247,8 @@ def _ensure_registry(database: Path, bootstrap_backup: Path | None = None) -> No
 
 
 def migration_status(database: Path) -> list[dict]:
+    if database.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     connection = _connect(database)
@@ -389,6 +393,8 @@ def _migration_lock(database: Path):
 
 
 def apply_migrations(database: Path) -> list[str]:
+    if database.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     with _migration_lock(database):
