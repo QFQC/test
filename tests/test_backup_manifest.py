@@ -65,3 +65,37 @@ def test_system_status_backup_metadata_detects_corrupt_export(tmp_path):
     assert result["manifest_present"] is True
     assert result["manifest_valid"] is False
     assert result["freshness_status"] == "corrupt"
+
+
+def test_backup_freshness_checks_newest_export_even_if_older_backup_is_valid(
+    monkeypatch, tmp_path
+):
+    import hashlib
+    import os
+    import ashare.scheduler as scheduler
+
+    export_dir = tmp_path / "exports"
+    export_dir.mkdir()
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
+    monkeypatch.setenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36")
+    monkeypatch.setattr(scheduler, "_database_path", lambda: tmp_path / "ashare.db")
+    monkeypatch.setattr(scheduler.time, "time", lambda: 2_000_000_000)
+
+    older = export_dir / "ashare_backup_older.db"
+    older.write_bytes(b"older verified backup")
+    older.with_name(older.name + ".sha256").write_text(
+        f"{hashlib.sha256(older.read_bytes()).hexdigest()}  {older.name}\\n",
+        encoding="ascii",
+    )
+    newer = export_dir / "ashare_backup_newer.db"
+    newer.write_bytes(b"newer but corrupt backup")
+    newer.with_name(newer.name + ".sha256").write_text(
+        f"{'0' * 64}  {newer.name}\\n", encoding="ascii"
+    )
+    os.utime(older, (1_999_999_000, 1_999_999_000))
+    os.utime(newer, (1_999_999_900, 1_999_999_900))
+
+    result = scheduler.check_backup_freshness()
+    assert result["status"] == "corrupt"
+    assert result["filename"] == newer.name
+    assert result["manifest_valid"] is False
