@@ -894,9 +894,11 @@ def run_strategy_api(request: StrategyRunRequest):
                     "missing_codes": missing_st_status,
                 },
             )
+        known_master_codes = set(
+            market_data.loc[market_data["listing_status"].notna(), "code"]
+        )
         missing_master = [
-            code for code in normalized
-            if code not in set(market_data.loc[market_data["listing_status"].notna(), "code"])
+            code for code in normalized if code not in known_master_codes
         ]
         if missing_master:
             raise HTTPException(
