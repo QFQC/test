@@ -76,8 +76,11 @@ before relying on it for production incident routing.
 The scheduler also checks exported-backup freshness daily at 09:00 Asia/Shanghai.
 It alerts when no export is present, the newest export has no `.sha256` manifest,
 or its age exceeds `STOCK1_BACKUP_MAX_AGE_HOURS` (default 36; allowed 1–168).
-The check reports manifest presence only; checksum verification remains part of
-the backup/restore workflow and is not inferred from the existence of the file.
+The check validates the manifest contents, exact backup filename binding and
+SHA-256 digest of the newest export; a missing or mismatched manifest is reported
+as an incomplete or corrupt backup and triggers an alert. This verifies file
+integrity, but does not prove that the export is on an independent physical host
+or that a full application restore has succeeded.
 
 ## Operations
 
