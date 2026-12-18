@@ -1,5 +1,7 @@
 from datetime import date
 
+import pandas as pd
+
 from ashare.data.market_query_service import get_daily_bars
 from ashare.database import DataQuality, DailyBar, SessionLocal
 
@@ -141,3 +143,37 @@ def test_failed_quality_filter_matches_full_data_identity():
 
     assert len(research) == 1
     assert research.loc[0, "adjust_type"] == "hfq"
+
+
+
+def test_research_query_does_not_join_failed_valuation_snapshot():
+    session = SessionLocal()
+    try:
+        session.add(_bar("qfq", 12.5))
+        session.add(_bar("none", 10.5, pe_ttm=8.2, is_st=1))
+        session.add(DataQuality(
+            code="sh600000",
+            trade_date=date(2026, 12, 16),
+            source="baostock",
+            adjust_type="none",
+            quality_status="failed",
+            checks_json="{}",
+            issues_json='["估值快照质量异常"]',
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    frame = get_daily_bars(
+        "sh600000",
+        start_date="2026-12-16",
+        end_date="2026-12-16",
+        source="baostock",
+        adjust_type="qfq",
+        as_dataframe=True,
+        exclude_failed_quality=True,
+    )
+
+    assert len(frame) == 1
+    assert pd.isna(frame.loc[0, "pe_ttm"])
+    assert pd.isna(frame.loc[0, "is_st"])
