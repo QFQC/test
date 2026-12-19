@@ -287,6 +287,41 @@ def test_share_exchange_rejects_target_quantity_that_cash_settles_whole_shares()
     assert ledger.export_state() == before
 
 
+def test_share_exchange_caps_sellable_allocation_to_sleeve_target_quantity():
+    ledger = StrategySleeveLedger(1000, {"alpha": 1, "beta": 1})
+    ledger.register_buy_fill(
+        "sh600000", 100, 100.0, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.register_buy_fill(
+        "sh600000", 1, 1.0, {"beta": 1}, date(2025, 1, 2)
+    )
+    ledger.roll_trade_day()
+    # Both sleeves have one sellable source share. Under a 1:2 exchange,
+    # largest-remainder whole-share allocation gives alpha 50 target shares
+    # and beta none; beta's half-share is settled in cash.
+    ledger._positions["sh600000"]["alpha"].sellable_quantity = 1
+    ledger._positions["sh600000"]["beta"].sellable_quantity = 1
+
+    ledger.apply_share_exchange(
+        "sh600000", "sh600001", 0.5, 50, 5.0, date(2025, 1, 3),
+        target_sellable_quantity=1,
+    )
+
+    target = ledger._positions["sh600001"]
+    assert target["alpha"].quantity == 50
+    assert target["alpha"].sellable_quantity == 1
+    assert "beta" not in target
+    assert sum(pos.quantity for pos in target.values()) == 50
+    assert sum(pos.sellable_quantity for pos in target.values()) == 1
+    cash_events = [
+        row for row in ledger.realized
+        if row["event_type"] == "share_exchange_fractional_cash"
+    ]
+    assert [(row["strategy_name"], row["quantity"]) for row in cash_events] == [
+        ("beta", pytest.approx(0.5))
+    ]
+
+
 def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     ledger = StrategySleeveLedger(3000, {"alpha": 1, "beta": 1})
     ledger.register_buy_fill(
