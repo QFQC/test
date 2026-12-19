@@ -12,6 +12,8 @@ from uuid import uuid4
 from sqlalchemy import func, select, update
 
 from ashare.database import (
+    DailyBar,
+    DailyPriceLimit,
     PaperAccount,
     PaperFill,
     PaperLedgerEntry,
@@ -417,6 +419,60 @@ def cancel_order(order_id: str) -> dict | None:
             session.flush()
             return _order_dict(order)
 
+
+
+
+def load_paper_market_snapshot(
+    code: str,
+    trade_date,
+    *,
+    bar_source: str,
+    limit_source: str,
+) -> dict | None:
+    """Load a completed, unadjusted bar and matching historical limit snapshot.
+
+    Returns None when either side is missing. It deliberately does not fall
+    back to adjusted bars, today's security status, or inferred price limits.
+    """
+    from datetime import date
+
+    if not isinstance(code, str) or len(code) != 8 or code[:2] not in {"sh", "sz"} or not code[2:].isdigit():
+        raise ValueError("证券代码必须是 sh/sz 加六位数字")
+    if type(trade_date) is not date:
+        raise ValueError("trade_date 必须是纯 date")
+    if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
+        raise ValueError("必须显式指定行情和涨跌停数据来源")
+
+    with SessionLocal() as session:
+        bar = session.scalar(select(DailyBar).where(
+            DailyBar.code == code,
+            DailyBar.trade_date == trade_date,
+            DailyBar.source == bar_source.strip(),
+            DailyBar.adjust_type == "none",
+        ))
+        limit = session.scalar(select(DailyPriceLimit).where(
+            DailyPriceLimit.code == code,
+            DailyPriceLimit.trade_date == trade_date,
+            DailyPriceLimit.source == limit_source.strip(),
+        ))
+        if bar is None or limit is None:
+            return None
+        return {
+            "code": code,
+            "trade_date": trade_date,
+            "open": bar.open,
+            "high": bar.high,
+            "low": bar.low,
+            "close": bar.close,
+            "volume": bar.volume,
+            "source": bar.source,
+            "adjust_type": bar.adjust_type,
+            "quality_status": bar.quality_status,
+            "security_status": limit.security_status,
+            "upper_limit": str(limit.upper_limit),
+            "lower_limit": str(limit.lower_limit),
+            "price_limit_source": limit.source,
+        }
 
 
 def evaluate_daily_limit_fill(

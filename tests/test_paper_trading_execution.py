@@ -100,3 +100,51 @@ def test_daily_limit_order_does_not_fill_locked_limit_up_or_down():
         _bar(open="8.90", high="8.90", low="8.90"),
         date(2026, 12, 19),
     ) is None
+
+
+def test_market_snapshot_loader_requires_unadjusted_bar_and_matching_limit_sources():
+    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal
+    from ashare.paper_trading.service import load_paper_market_snapshot
+
+    day = date(2026, 12, 19)
+    with SessionLocal() as session:
+        with session.begin():
+            session.add(DailyBar(
+                code="sh600000", trade_date=day,
+                open=9.9, high=10.2, low=9.8, close=10.0,
+                volume=100000, amount=1000000, source="trusted_bars",
+                adjust_type="none", quality_status="passed",
+            ))
+            session.add(DailyPriceLimit(
+                code="sh600000", trade_date=day, source="trusted_limits",
+                upper_limit=Decimal("10.90"), lower_limit=Decimal("8.90"),
+                security_status="active",
+            ))
+
+    snapshot = load_paper_market_snapshot(
+        "sh600000", day, bar_source="trusted_bars",
+        limit_source="trusted_limits",
+    )
+    assert snapshot["quality_status"] == "passed"
+    assert snapshot["adjust_type"] == "none"
+    assert snapshot["upper_limit"] == "10.9000"
+    assert snapshot["security_status"] == "active"
+
+
+def test_market_snapshot_loader_fails_closed_when_limit_snapshot_missing():
+    from ashare.database import DailyBar, SessionLocal
+    from ashare.paper_trading.service import load_paper_market_snapshot
+
+    day = date(2026, 12, 19)
+    with SessionLocal() as session:
+        with session.begin():
+            session.add(DailyBar(
+                code="sh600000", trade_date=day,
+                open=9.9, high=10.2, low=9.8, close=10.0,
+                volume=100000, amount=1000000, source="trusted_bars",
+                adjust_type="none", quality_status="passed",
+            ))
+    assert load_paper_market_snapshot(
+        "sh600000", day, bar_source="trusted_bars",
+        limit_source="trusted_limits",
+    ) is None
