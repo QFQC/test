@@ -686,6 +686,15 @@ def require_user_or_api_key(
     return None
 
 
+
+def _ensure_paper_account_access(account_id: str, user: dict | None) -> None:
+    if user is None:
+        return
+    from ashare.auth.service import assert_paper_account_access
+    if not assert_paper_account_access(account_id=account_id, user_id=user["id"]):
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+
+
 from ashare.ml.api import build_router as build_stock_analysis_router
 
 app.include_router(build_stock_analysis_router(require_api_key))
@@ -1771,7 +1780,7 @@ def list_factors(
 
 
 @app.post("/api/v1/paper/accounts", dependencies=[Depends(require_user_or_api_key)])
-def create_paper_account_api(payload: PaperAccountCreateRequest):
+def create_paper_account_api(payload: PaperAccountCreateRequest, user: dict | None = Depends(require_user_or_api_key)):
     """Create an isolated simulation-only cash account."""
     from ashare.paper_trading.service import create_account
 
@@ -1783,7 +1792,8 @@ def create_paper_account_api(payload: PaperAccountCreateRequest):
 
 
 @app.post("/api/v1/paper/accounts/{account_id}/cash/deposit", dependencies=[Depends(require_user_or_api_key)])
-def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
+def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import apply_cash_movement
 
     try:
@@ -1797,7 +1807,8 @@ def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
 
 
 @app.post("/api/v1/paper/accounts/{account_id}/cash/withdrawal", dependencies=[Depends(require_user_or_api_key)])
-def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
+def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import apply_cash_movement
 
     try:
@@ -1818,7 +1829,8 @@ def list_paper_accounts_api(limit: int = Query(default=100, ge=1, le=500)):
 
 
 @app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_user_or_api_key)])
-def get_paper_account_api(account_id: str):
+def get_paper_account_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import get_account
 
     account = get_account(account_id)
@@ -1828,7 +1840,8 @@ def get_paper_account_api(account_id: str):
 
 
 @app.get("/api/v1/paper/accounts/{account_id}/positions", dependencies=[Depends(require_user_or_api_key)])
-def list_paper_positions_api(account_id: str):
+def list_paper_positions_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_positions
 
     items = list_positions(account_id)
@@ -1838,7 +1851,8 @@ def list_paper_positions_api(account_id: str):
 
 
 @app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_user_or_api_key)])
-def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest):
+def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import set_account_enabled
 
     try:
@@ -1851,7 +1865,8 @@ def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusReq
 
 
 @app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_user_or_api_key)])
-def reconcile_paper_account_api(account_id: str):
+def reconcile_paper_account_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import reconcile_paper_account
 
     report = reconcile_paper_account(account_id)
@@ -1874,7 +1889,8 @@ def list_paper_ledger_api(
 
 
 @app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_user_or_api_key)])
-def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
+def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import submit_limit_order
 
     try:
