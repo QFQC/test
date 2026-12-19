@@ -30,6 +30,7 @@ before deployment:
 
 ```bash
 docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }} {{ index .Config.Labels "org.opencontainers.image.created" }}' "${STOCK1_IMAGE:-stock1:local}"
+```
 
 
 Database initialization and migrations are explicit maintenance operations. Before running them against an existing database, review the exact target and migration plan and obtain approval for the maintenance window. Do not run them against the production database during read-only inspection.
