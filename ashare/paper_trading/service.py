@@ -22,6 +22,7 @@ from ashare.database import (
     PaperPosition,
     SessionLocal,
     Stock,
+    TradeCalendar,
     now_shanghai_naive,
 )
 
@@ -771,6 +772,15 @@ def execute_paper_orders_for_day(
         raise ValueError("trade_date 必须是纯 date")
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须明确指定行情和涨跌停数据来源")
+    with SessionLocal() as calendar_session:
+        calendar_open = calendar_session.scalar(select(TradeCalendar.is_open).where(
+            func.lower(TradeCalendar.market) == "cn",
+            TradeCalendar.trade_date == trade_date,
+        ))
+    if calendar_open is None:
+        raise ValueError("交易日历缺失，拒绝模拟订单执行及到期状态变更")
+    if int(calendar_open) != 1:
+        raise ValueError("指定日期不是 A 股交易日，拒绝模拟订单执行及到期状态变更")
     participation = Decimal(str(max_participation_rate))
     commission_rate = Decimal(str(commission_rate))
     min_commission = _money(min_commission)
