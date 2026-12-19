@@ -99,6 +99,7 @@ jobs:
             --security-opt no-new-privileges:true \
             -p 127.0.0.1:18000:8000 \
             -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
+            -e STOCK1_TASK_STORE_DIR=/app/data/backtests \
             -v stock1-ci-data:/app/data \
             stock1:ci
 
