@@ -6,6 +6,8 @@ import pandas as pd
 
 from ashare.backtest import engine
 from ashare.backtest.cli import main
+from ashare.strategies.short_ma_alignment import MovingAverageAlignmentStrategy
+from ashare.strategies.strategy_registry import strategy_registry
 
 
 def _market_bars(dates, adjust_type):
@@ -37,6 +39,13 @@ def test_managed_backtest_cli_runs_deterministic_isolated_baseline(
     # must remain fully detached from every database, including an empty DB.
     monkeypatch.setenv("STOCK1_DATABASE_AUTO_INIT", "true")
     monkeypatch.delenv("STOCK1_TASK_STORE_DIR", raising=False)
+    # Keep this CLI/engine smoke independent from test-collection order and
+    # any registry isolation performed by other strategy tests.
+    monkeypatch.setitem(
+        strategy_registry._strategies,
+        "short_ma_alignment",
+        MovingAverageAlignmentStrategy,
+    )
 
     dates = list(pd.bdate_range("2025-01-02", periods=24).date)
     signal_bars = _market_bars(dates, "qfq")
