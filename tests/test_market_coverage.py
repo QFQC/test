@@ -453,3 +453,58 @@ def test_market_coverage_batches_sessions_without_cross_day_universe_leaks():
     assert result["daily"][-1]["failed_quality_symbols"] == 1
     assert result["totals"]["expected_observations"] == 1
     assert result["totals"]["failed_quality_observations"] == 1
+
+
+def test_market_coverage_counts_other_quality_states_and_excludes_them_from_researchable():
+    session = SessionLocal()
+    day = date(2026, 12, 19)
+    codes = ("v110016", "v110017", "v110018")
+    try:
+        session.add_all([
+            Stock(code=code, name=code, market="SH", listing_date=day)
+            for code in codes
+        ])
+        session.add(TradeCalendar(market="V110", trade_date=day, is_open=1))
+        session.add_all([
+            DailyBar(
+                code=code, trade_date=day, open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110",
+                adjust_type="qfq",
+            )
+            for code in codes
+        ])
+        session.add_all([
+            DataQuality(
+                code=codes[0], trade_date=day, source="v110",
+                adjust_type="qfq", quality_status="passed", issues_json="[]",
+            ),
+            DataQuality(
+                code=codes[1], trade_date=day, source="v110",
+                adjust_type="qfq", quality_status="pending", issues_json="[]",
+            ),
+        ])
+        session.commit()
+        result = summarize_market_coverage(
+            session, start_date=day, end_date=day, source="v110"
+        )
+    finally:
+        session.rollback()
+        session.query(DataQuality).filter(DataQuality.code.in_(codes)).delete(synchronize_session=False)
+        session.query(DailyBar).filter(DailyBar.code.in_(codes)).delete(synchronize_session=False)
+        session.query(Stock).filter(Stock.code.in_(codes)).delete(synchronize_session=False)
+        session.query(TradeCalendar).filter(
+            TradeCalendar.market == "V110", TradeCalendar.trade_date == day
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.close()
+
+    daily = result["daily"][0]
+    assert daily["passed_quality_symbols"] == 1
+    assert daily["other_quality_symbols"] == 1
+    assert daily["unverified_quality_symbols"] == 1
+    assert daily["researchable_symbols"] == 1
+    assert result["totals"]["passed_quality_observations"] == 1
+    assert result["totals"]["other_quality_observations"] == 1
+    assert result["samples"]["other_quality"] == [
+        {"trade_date": day.isoformat(), "code": codes[1]}
+    ]
