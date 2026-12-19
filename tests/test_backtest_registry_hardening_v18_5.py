@@ -45,3 +45,18 @@ def test_optimization_registration_persists_intermediate_status():
 def test_result_summary_preserves_config_independent_data_fingerprint():
     body = _function_source("summarize_result")
     assert '"data_fingerprint": (result.metadata or {}).get("data_fingerprint")' in body
+
+
+
+def test_optimization_registration_resume_api_reuses_persisted_result_without_rerunning_trials():
+    web_source = (Path(__file__).resolve().parents[1] / "ashare/web.py").read_text(encoding="utf-8")
+    assert '"/api/v1/backtests/optimization-batches/{batch_id}/resume-registration"' in web_source
+    body = web_source.split("def resume_backtest_optimization_registration_api(", 1)[1].split(
+        '\n\n@app.get("/api/v1/backtests/optimization-batches"', 1
+    )[0]
+    assert "registry.get_optimization_batch(batch_id)" in body
+    assert "result= result" not in body
+    assert "result=result" in body
+    assert "registry.register_optimization_result(" in body
+    assert "optimize_parameters(" not in body
+    assert "run_registered_optimization(" not in body
