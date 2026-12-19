@@ -186,7 +186,7 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
             if len(completed) != len(set(completed)) or any(isinstance(value, bool) or
                 not isinstance(value, int) or not 1 <= value <= count for value in completed):
                 raise BacktestError("优化检查点包含重复或无效试验编号")
-            allowed_statuses = {"ok", "failed", "filtered_min_trades", "invalid_objective"}
+            allowed_statuses = {"ok", "failed", "interrupted", "filtered_min_trades", "invalid_objective"}
             combinations = list(product(*(space[name] for name in names)))
             for row in rows:
                 expected_params = dict(zip(names, combinations[row["trial"] - 1]))
@@ -204,7 +204,7 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
     elif resume:
         raise ValueError("resume=True 时必须提供 checkpoint_dir")
 
-    completed_trials = {row["trial"] for row in rows}
+    completed_trials = {row["trial"] for row in rows if row.get("status") != "interrupted"}
     for index, values in enumerate(product(*(space[name] for name in names)), start=1):
         if index in completed_trials:
             continue
@@ -250,6 +250,9 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
                 row["status"] = "ok"
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"
+            if trial_checkpoint is not None and trial_checkpoint.is_file():
+                row["status"] = "interrupted"
+        rows = [saved_row for saved_row in rows if saved_row.get("trial") != index]
         rows.append(row)
         _persist_grid_state(state_path, identity, count, rows, expected_data_fingerprint)
     if inconsistent_data_inputs:
