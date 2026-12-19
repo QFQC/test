@@ -111,3 +111,27 @@
 - Do not create or retain permanent `dev-<version>` branches. Preserve any legacy branch that still contains unintegrated commits until its code has been reviewed and integrated.
 - Do not trigger CI or full automated regression during active feature development. After all planned features are complete and frozen, manually trigger the consolidated CI/release gates against the exact candidate SHA.
 - Never report tests or CI as passed unless they were actually executed and the results were observed.
+
+## 13. Revised two-version delivery strategy (authoritative)
+
+The project now uses one consolidated functional-delivery version followed by one dedicated non-functional optimization version. This section supersedes earlier multi-version sequencing wherever they conflict.
+
+- **Functional delivery: V1.1.0.** Keep the current V1.1.0 integration line and consolidate all remaining product capabilities into this one version. This includes the unfinished V1.1 research/automation work and the previously deferred V1.2/V2 functional scope: complete historical backtest workflows, simulation-only order and fill lifecycle, multi-strategy cash/position/accounting ledger, transaction costs, portfolio aggregation and risk controls, corporate-action/T+1 correctness, point-in-time/no-lookahead protections, reproducible results and user-facing APIs/operations needed to use these capabilities. No brokerage connection, real account access or live order execution is introduced.
+- **Non-functional optimization: V1.2.0.** After the functional version is frozen and accepted, use a separate version for broad performance optimization, throughput/scaling and concurrency-capacity improvements, advanced security hardening, long-duration stability/soak and capacity work, backup/checksum/restore and isolated-recovery acceptance, and production rollback rehearsal/runbooks.
+- **No separate V1.3/V2 feature train is planned under this strategy.** The former V1.2 performance/reliability items and V2 backtest/simulation/accounting feature items are reassigned as above; do not continue developing them as independent release trains.
+
+### Non-functional deferral does not waive minimum correctness or safety
+
+The functional version must still meet baseline production-quality requirements: authentication and authorization, secret-safe handling, safe input validation, no unintended public exposure, non-root/container safety defaults, database transaction and migration integrity, deterministic calculations, point-in-time/no-lookahead correctness, idempotency, race-free state transitions, bounded resource use, actionable error handling, and protection against data corruption or loss. Known critical/high security defects and correctness defects are release blockers. The later optimization version is for deeper hardening and measured capacity/stability improvements, not for repairing knowingly unsafe fundamentals.
+
+Concurrency capacity and throughput scaling may be deferred; concurrency correctness (locking, leases, transaction isolation, idempotency, duplicate execution prevention and safe shutdown) remains part of functional correctness. Performance tuning may be deferred, but obviously unbounded queries, uncontrolled memory growth and pathological resource use must not be shipped.
+
+Existing backup Manifest, backup/restore implementations, maintenance jobs, configuration, tests and recovery utilities must be preserved and kept compatible. Their comprehensive operational acceptance, isolated recovery exercise and measured RTO/RPO may move to V1.2.0; this does not authorize deleting code/data or performing production backup/restore without explicit approval. Likewise, a full production rollback rehearsal may move to V1.2.0, while the functional release must retain a documented safe upgrade/rollback path and must not knowingly introduce irreversible migrations.
+
+### Development and acceptance sequence
+
+1. Continue all remaining functional work on the existing main integration line and its reusable module branches; update the version scope rather than creating parallel release trains.
+2. Finish and integrate backtest, simulation and multi-strategy accounting capabilities alongside market-data automation, scheduler, research APIs and alerts.
+3. Add and maintain focused tests as features are developed, but follow the established feature-freeze policy: do not run CI or full regression during active development; run the consolidated Docker-based acceptance once the complete V1.1.0 feature set is frozen on the exact candidate SHA.
+4. Only after V1.1.0 functional acceptance, open the V1.2.0 non-functional optimization phase and execute its performance, concurrency-capacity, security-hardening, stability, backup/recovery and rollback work.
+5. The single project-wide production rollout remains gated on the required release and operator approvals. Deferring the non-functional program does not mean the functional candidate is automatically approved for production.

@@ -1,4 +1,16 @@
 # Agile release plan
+## Revised delivery strategy — two versions only
+
+The previous V1.1.0 / V1.2.0 / V2.0.0 feature sequencing is superseded by this two-version strategy:
+
+1. **V1.1.0 — consolidated functional delivery.** Complete all remaining product functionality in one version: current market-data automation, scheduler, data quality, research APIs and alerts, plus the previously deferred full backtest workflow, simulation-only order/fill lifecycle, multi-strategy ledger, transaction costs, portfolio/risk functions, corporate-action and T+1 handling, point-in-time/no-lookahead correctness and reproducible research/backtest results. No broker integration, real account access or live orders.
+2. **V1.2.0 — non-functional optimization.** After V1.1.0 functional acceptance, handle broad performance tuning, concurrency capacity/scaling, advanced security hardening, long-duration stability/soak, capacity/resource testing, comprehensive backup/checksum/restore and isolated-recovery acceptance, and production rollback rehearsal.
+
+The former V1.2.0 performance/reliability work moves to the new V1.2.0 non-functional phase; the former V2 backtest/simulation/accounting work moves into V1.1.0. Do not maintain a separate V2 feature release train under this plan.
+
+**Mandatory baseline remains in V1.1.0:** authentication/authorization, secret protection, safe network exposure, container safety, data integrity, migration compatibility, idempotency, race-free task/ledger state transitions, bounded queries/resources, deterministic calculations and point-in-time/no-lookahead correctness. Only deeper optimization and capacity/security/stability programs are deferred. Concurrency correctness is functional correctness and cannot be deferred. Existing backup/recovery code, Manifest, configuration, maintenance utilities and tests must be preserved; only comprehensive recovery acceptance and production rollback rehearsal move to V1.2.0. A deferred item is not advertised as complete or production-accepted.
+
+Development continues on the existing main integration line. Freeze the complete V1.1.0 functional candidate before running the consolidated Docker CI/regression gates; then begin V1.2.0 non-functional work as a separate phase. This strategy does not itself authorize production deployment or scheduler activation.
 
 ## Delivery decision
 
