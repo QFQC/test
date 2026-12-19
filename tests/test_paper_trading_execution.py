@@ -324,6 +324,35 @@ def test_paper_account_reconciliation_rebuilds_cash_from_ledger_amounts():
     )
 
 
+def test_paper_account_reconciliation_detects_fill_ledger_drift():
+    from ashare.database import PaperLedgerEntry, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-fill-ledger-reconcile", "100000")["account_id"]
+    with SessionLocal() as session:
+        with session.begin():
+            # A fill posting with no matching order/fill must not be silently
+            # accepted merely because the account-level cash total still matches.
+            session.add(PaperLedgerEntry(
+                id="paper-fill-ledger-drift",
+                account_id=account_id,
+                idempotency_key="paper-fill-ledger-drift-key",
+                event_type="buy_fill",
+                reference_id="missing-order",
+                amount=Decimal("-100.0000"),
+                balance_after=Decimal("99900.0000"),
+                created_at=datetime.now(),
+            ))
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "orphan_fill_ledger_entry"
+        and item["order_id"] == "missing-order"
+        for item in report["discrepancies"]
+    )
+
+
 def test_paper_account_cannot_resume_when_reconciliation_is_inconsistent():
     from ashare.database import PaperAccount, SessionLocal
     from ashare.paper_trading.service import (
