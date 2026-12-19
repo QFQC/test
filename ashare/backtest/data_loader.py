@@ -2,7 +2,12 @@ from datetime import date
 from pathlib import Path
 import math
 import sqlite3
+from contextlib import contextmanager
+from contextvars import ContextVar
 import pandas as pd
+
+
+_ACTIVE_READ_SNAPSHOT = ContextVar("backtest_read_snapshot", default=None)
 
 
 def _database_path():
@@ -20,12 +25,40 @@ def _database_path():
 
 
 def _readonly_connection():
+    active = _ACTIVE_READ_SNAPSHOT.get()
+    if active is not None:
+        return active
     path = _database_path()
     if not path.exists():
         raise FileNotFoundError(f"数据库文件不存在：{path}")
     conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@contextmanager
+def backtest_read_snapshot():
+    """Pin every SQLite-backed backtest input to one read transaction."""
+    if _ACTIVE_READ_SNAPSHOT.get() is not None:
+        raise RuntimeError("不允许嵌套创建回测数据库快照")
+    conn = _readonly_connection()
+    token = None
+    try:
+        conn.execute("BEGIN")
+        # A read transaction is deferred in SQLite; this first read establishes
+        # the WAL snapshot before any loader can observe mutable tables.
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        token = _ACTIVE_READ_SNAPSHOT.set(conn)
+        yield conn
+    finally:
+        if token is not None:
+            _ACTIVE_READ_SNAPSHOT.reset(token)
+        _close_connection(conn)
+
+
+def _close_connection(conn):
+    if conn is not _ACTIVE_READ_SNAPSHOT.get():
+        conn.close()
 
 
 def _table_columns(conn, table):
