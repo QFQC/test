@@ -300,7 +300,7 @@ def optimize_parameters(base_config: BacktestConfig,
                         objective: str = "sharpe_ratio",
                         max_combinations: int = 100,
                         min_closed_trades: int = 0, checkpoint_dir=None,
-                        resume: bool = False, checkpoint_every: int = 1) -> dict[str, Any]:
+                        resume: bool = False, checkpoint_every: int = 5) -> dict[str, Any]:
     """Run deterministic grid search, optionally persisting resumable trial checkpoints."""
     return _run_grid(
         base_config, parameter_space, objective=objective,
