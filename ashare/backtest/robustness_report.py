@@ -30,6 +30,8 @@ def export_robustness_report(result: dict[str, Any], directory: str | Path) -> P
             writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(flattened)
+    else:
+        (target / "robustness_details.csv").unlink(missing_ok=True)
     rolling = result.get("rolling_stability", {}).get("windows", [])
     if rolling:
         columns = list(dict.fromkeys(key for row in rolling for key in row))
@@ -37,6 +39,8 @@ def export_robustness_report(result: dict[str, Any], directory: str | Path) -> P
             writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rolling)
+    else:
+        (target / "rolling_stability.csv").unlink(missing_ok=True)
     regimes = result.get("regime_performance", {}).get("periods", [])
     if regimes:
         columns = list(dict.fromkeys(key for row in regimes for key in row))
@@ -44,4 +48,6 @@ def export_robustness_report(result: dict[str, Any], directory: str | Path) -> P
             writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(regimes)
+    else:
+        (target / "regime_performance.csv").unlink(missing_ok=True)
     return target
