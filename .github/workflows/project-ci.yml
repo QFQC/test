@@ -113,8 +113,16 @@ jobs:
             sleep 2
           done
           if [ "$ready" != true ]; then
-            echo "Readiness probe did not succeed; container diagnostics follow."
-            docker logs stock1-ci-smoke || true
+            echo "Readiness probe did not succeed; non-secret container diagnostics follow."
+            docker inspect --format 'container_state={{json .State}}' stock1-ci-smoke || true
+            docker inspect --format 'health_state={{if .State.Health}}{{json .State.Health}}{{else}}not_configured{{end}}' stock1-ci-smoke || true
+            docker ps -a --filter name=stock1-ci-smoke || true
+            docker logs --timestamps stock1-ci-smoke || true
+            readiness_status="$(curl --silent --show-error --max-time 5 --output /tmp/stock1-ready-error.json --write-out '%{http_code}' http://127.0.0.1:18000/health/ready || true)"
+            echo "readiness_http_status=$readiness_status"
+            if [ -f /tmp/stock1-ready-error.json ]; then
+              cat /tmp/stock1-ready-error.json
+            fi
             exit 1
           fi
           grep -q '"status":"ready"' /tmp/stock1-ready.json
