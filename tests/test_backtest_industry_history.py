@@ -73,3 +73,21 @@ def test_static_industry_mapping_is_explicitly_marked(tmp_path):
 
     assert frame.attrs.get("static_mapping") is True
     assert industry_on_day(frame, "sh600000", date(2025, 1, 1)) == "银行"
+
+
+def test_industry_snapshot_remains_usable_after_source_file_is_removed(tmp_path):
+    path = tmp_path / "industry.csv"
+    snapshot = (
+        b"code,industry,effective_from,effective_to\n"
+        b"sh600000,bank,2020-01-01,2030-12-31\n"
+    )
+    path.write_bytes(snapshot)
+    captured = path.read_bytes()
+    path.unlink()
+
+    frame = load_industry_map(
+        path, ["sh600000"], date(2024, 1, 1), date(2026, 12, 31),
+        source_bytes=captured,
+    )
+
+    assert industry_on_day(frame, "sh600000", date(2025, 1, 1)) == "bank"
