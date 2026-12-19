@@ -609,6 +609,11 @@ def require_api_key(
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 
+from ashare.ml.api import build_router as build_stock_analysis_router
+
+app.include_router(build_stock_analysis_router(require_api_key))
+
+
 def _json_safe(value):
     if value is None or isinstance(value, (str, int, bool)):
         return value
