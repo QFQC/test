@@ -117,8 +117,9 @@ jobs:
           from decimal import Decimal
           import pandas as pd
           from sqlalchemy import select
-          from ashare.database import DailyBar, DailyPriceLimit, SessionLocal
+          from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, TradeCalendar
           from ashare.data.stock_service import sync_stock_basic
+          from ashare.data.trade_calendar_service import sync_trade_calendar
           from ashare.source_manager import register_default_sources, is_source_available
           from ashare.data.storage import upsert_daily_bars
           from ashare.data.tushare_price_limit_provider import fetch_and_store_daily_price_limits
@@ -175,6 +176,19 @@ jobs:
               }]),
           )
           assert stock_sync["processed"] == 1, stock_sync
+          calendar_sync = sync_trade_calendar(
+              [{"trade_date": date(2026, 12, 18), "is_open": True}],
+              market="CN", source="baostock",
+          )
+          assert calendar_sync["processed"] == 1, calendar_sync
+          calendar_sync_update = sync_trade_calendar(
+              [{"trade_date": date(2026, 12, 18), "is_open": False}],
+              market="CN", source="manual",
+          )
+          assert calendar_sync_update["processed"] == 1, calendar_sync_update
+          with SessionLocal() as session:
+              calendar_row = session.get(TradeCalendar, ("cn", date(2026, 12, 18)))
+              assert calendar_row is not None and calendar_row.is_open is False
 
           class LimitProvider:
               source = "tushare_stk_limit"

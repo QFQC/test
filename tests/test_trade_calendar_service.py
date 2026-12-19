@@ -22,3 +22,23 @@ def test_calendar_record_normalization_rejects_invalid_market_before_writing():
             [{"trade_date": "2026-12-18", "is_open": 1}],
             market="x" * 11,
         )
+
+
+
+def test_trade_calendar_sync_upserts_existing_market_date():
+    from datetime import date
+
+    from ashare.data.trade_calendar_service import sync_trade_calendar
+    from ashare.database import SessionLocal, TradeCalendar
+
+    records = [{"trade_date": date(2026, 12, 18), "is_open": True}]
+    first = sync_trade_calendar(records, market="CN", source="baostock")
+    second = sync_trade_calendar(
+        [{"trade_date": date(2026, 12, 18), "is_open": False}],
+        market="CN", source="manual",
+    )
+    assert first["processed"] == second["processed"] == 1
+    with SessionLocal() as session:
+        row = session.get(TradeCalendar, ("cn", date(2026, 12, 18)))
+        assert row.is_open is False
+        assert row.source == "manual"
