@@ -205,3 +205,34 @@ def test_grid_search_resume_rejects_changed_search_identity(tmp_path, monkeypatc
         optimize_parameters(
             _config(), {"fast": [2]}, checkpoint_dir=checkpoint_dir, resume=True,
         )
+
+
+def test_grid_search_retries_trial_with_engine_checkpoint_after_runtime_interruption(tmp_path, monkeypatch):
+    calls = []
+    interrupted = False
+
+    def fake_run(config, **kwargs):
+        nonlocal interrupted
+        calls.append(config.strategy_params["fast"])
+        checkpoint_path = kwargs.get("checkpoint_path")
+        if checkpoint_path is not None:
+            checkpoint_path.write_text("engine checkpoint", encoding="utf-8")
+        if not interrupted:
+            interrupted = True
+            raise RuntimeError("simulated interrupted engine run")
+        return _result(score=float(config.strategy_params["fast"]))
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    checkpoint_dir = tmp_path / "optimization"
+    first = optimize_parameters(
+        _config(), {"fast": [1, 2]}, checkpoint_dir=checkpoint_dir,
+    )
+    assert first["successful_runs"] == 1
+    assert first["results"][0]["status"] == "interrupted"
+
+    resumed = optimize_parameters(
+        _config(), {"fast": [1, 2]}, checkpoint_dir=checkpoint_dir, resume=True,
+    )
+    assert calls == [1, 1, 2]
+    assert resumed["successful_runs"] == 2
+    assert [row["trial"] for row in resumed["results"]] == [1, 2]
