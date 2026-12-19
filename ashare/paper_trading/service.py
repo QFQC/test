@@ -6,6 +6,7 @@ mutations use the application's SQLAlchemy transaction boundary.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
@@ -518,3 +519,85 @@ def evaluate_daily_limit_fill(
         "gross_amount": str(_money(price * fill_quantity)),
         "execution_policy": "daily_bar_limit_v1",
     }
+
+
+def apply_cash_movement(
+    account_id: str,
+    client_transaction_id: str,
+    event_type: str,
+    amount,
+) -> dict:
+    """Atomically deposit or withdraw simulation cash with idempotent ledgering."""
+    if not isinstance(client_transaction_id, str) or not client_transaction_id.strip() or len(client_transaction_id.strip()) > 128:
+        raise ValueError("client_transaction_id 必须为 1 至 128 个字符")
+    if event_type not in ("deposit", "withdrawal"):
+        raise ValueError("event_type 仅支持 deposit/withdrawal")
+    value = _money(amount)
+    if value <= 0 or value > Decimal("9999999999999999.9999"):
+        raise ValueError("金额必须为允许范围内的正数")
+    signed_amount = value if event_type == "deposit" else -value
+    digest = sha256(f"{account_id}:{client_transaction_id.strip()}".encode("utf-8")).hexdigest()
+    idempotency_key = f"cash:{digest}"
+    now = now_shanghai_naive()
+
+    with SessionLocal() as session:
+        with session.begin():
+            existing = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.idempotency_key == idempotency_key
+            ))
+            if existing is not None:
+                if existing.event_type != event_type or existing.amount != signed_amount:
+                    raise ValueError("client_transaction_id 已用于不同资金操作")
+                account = session.get(PaperAccount, account_id)
+                if account is None:
+                    raise LookupError("模拟账户不存在")
+                return {
+                    "account_id": account_id,
+                    "transaction_id": client_transaction_id.strip(),
+                    "event_type": event_type,
+                    "amount": str(value),
+                    "cash_balance": str(account.cash_balance),
+                    "idempotent_replay": True,
+                }
+
+            account = session.get(PaperAccount, account_id)
+            if account is None:
+                raise LookupError("模拟账户不存在")
+            if account.status != "active":
+                raise ValueError("模拟账户不可用")
+            if event_type == "withdrawal" and account.cash_balance - account.reserved_cash < value:
+                raise ValueError("可用资金不足，不能提取已预留资金")
+
+            new_balance = _money(account.cash_balance + signed_amount)
+            if new_balance < account.reserved_cash:
+                raise ValueError("资金变动会导致账户余额低于已预留资金")
+            changed = session.execute(update(PaperAccount).where(
+                PaperAccount.id == account_id,
+                PaperAccount.version == account.version,
+                PaperAccount.status == "active",
+            ).values(
+                cash_balance=new_balance,
+                version=PaperAccount.version + 1,
+                updated_at=now,
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise ValueError("账户状态已变化，请重试资金操作")
+            session.add(PaperLedgerEntry(
+                id=str(uuid4()),
+                account_id=account_id,
+                idempotency_key=idempotency_key,
+                event_type=event_type,
+                reference_id=client_transaction_id.strip(),
+                amount=signed_amount,
+                balance_after=new_balance,
+                created_at=now,
+            ))
+            session.flush()
+            return {
+                "account_id": account_id,
+                "transaction_id": client_transaction_id.strip(),
+                "event_type": event_type,
+                "amount": str(value),
+                "cash_balance": str(new_balance),
+                "idempotent_replay": False,
+            }
