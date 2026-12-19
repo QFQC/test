@@ -174,6 +174,70 @@ class MultiStrategyExecutionRequest(BaseModel):
             allocation_mode=self.allocation_mode,
         )
 
+class BacktestOptimizationRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    backtest: BacktestExecutionRequest
+    experiment_id: str = Field(min_length=1, max_length=80)
+    parameter_space: dict[str, list[Any]] = Field(min_length=1, max_length=20)
+    method: Literal["grid_search", "holdout", "walk_forward"] = "grid_search"
+    objective: Literal[
+        "total_return", "annualized_return", "max_drawdown",
+        "sharpe_ratio", "win_rate", "profit_loss_ratio",
+    ] = "sharpe_ratio"
+    max_combinations: int = Field(default=50, ge=1, le=50)
+    min_closed_trades: int = Field(default=0, ge=0, le=10000)
+    train_end: date | None = None
+    train_window_days: int = Field(default=504, ge=30, le=3650)
+    test_window_days: int = Field(default=63, ge=5, le=1000)
+    step_days: int | None = Field(default=None, ge=5, le=1000)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    notes: str = Field(default="", max_length=2000)
+
+    def to_execution(self):
+        config = self.backtest.to_backtest_config()
+        normalized_space = {}
+        for name, values in self.parameter_space.items():
+            key = name.strip() if isinstance(name, str) else ""
+            if not key or key in normalized_space:
+                raise ValueError("parameter_space 参数名必须非空且不能重复")
+            if not isinstance(values, list) or not values or len(values) > 20:
+                raise ValueError(f"参数 {key} 的候选值必须是 1–20 个标量")
+            normalized_space[key] = values
+
+        options = {
+            "objective": self.objective,
+            "max_combinations": self.max_combinations,
+            "min_closed_trades": self.min_closed_trades,
+        }
+        if self.method == "holdout":
+            if self.train_end is None:
+                raise ValueError("holdout 方法必须提供 train_end")
+            options["train_end"] = self.train_end
+        elif self.method == "walk_forward":
+            if self.train_end is not None:
+                raise ValueError("walk_forward 方法不接受 train_end")
+            step = self.step_days or self.test_window_days
+            if step < self.test_window_days:
+                raise ValueError("step_days 不得小于 test_window_days")
+            available_days = (config.end_date - config.start_date).days + 1
+            if available_days < self.train_window_days + self.test_window_days:
+                raise ValueError("日期范围不足以形成 walk-forward 窗口")
+            folds = 1 + (
+                available_days - self.train_window_days - self.test_window_days
+            ) // step
+            if folds > 12 or folds * self.max_combinations > 200:
+                raise ValueError("walk_forward 规模超过 API 资源上限")
+            options.update({
+                "train_window_days": self.train_window_days,
+                "test_window_days": self.test_window_days,
+                "step_days": step,
+            })
+        elif self.train_end is not None:
+            raise ValueError("grid_search 方法不接受 train_end")
+        return config, normalized_space, options
+
+
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
@@ -1913,6 +1977,63 @@ def download_backtest_artifact(run_id: str, artifact_name: str):
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest artifact not found.")
     return FileResponse(target, filename=artifact_name)
+
+
+@app.post("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
+def execute_backtest_optimization_api(
+    payload: BacktestOptimizationRequest,
+    _compute_slot: None = Depends(require_compute_slot),
+):
+    """Run a bounded grid/holdout/walk-forward search and register its trials."""
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
+    try:
+        config, parameter_space, options = payload.to_execution()
+        from ashare.backtest.optimization_service import run_registered_optimization
+
+        registered = run_registered_optimization(
+            config,
+            parameter_space,
+            task_store_dir=task_store_dir,
+            experiment_id=payload.experiment_id.strip(),
+            method=payload.method,
+            tags=payload.tags,
+            notes=payload.notes,
+            **options,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "backtest_optimization_api_failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Backtest optimization failed; inspect protected task diagnostics.",
+        ) from exc
+    batch = registered["batch"]
+    return _json_safe({
+        "batch": batch,
+        "result": registered["result"],
+    })
+
+
+@app.get("/api/v1/backtests/optimization-batches/{batch_id}", dependencies=[Depends(require_api_key)])
+def get_backtest_optimization_batch(batch_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", batch_id):
+        raise HTTPException(status_code=422, detail="Invalid optimization batch ID.")
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(status_code=404, detail="Backtest task storage is not configured.")
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry(task_store_dir)
+    try:
+        return _json_safe(registry.get_optimization_batch(batch_id))
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Optimization batch not found.")
 
 
 @app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])

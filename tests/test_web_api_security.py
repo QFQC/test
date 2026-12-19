@@ -1171,3 +1171,116 @@ def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
     assert captured["resume_from"] == checkpoint
     assert captured["experiment_id"] == "exp-resume"
     assert captured["tags"] == ["retry"]
+
+
+
+def test_backtest_optimization_api_registers_bounded_grid_search(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    captured = {}
+
+    def fake_optimization(base_config, parameter_space, **kwargs):
+        captured.update({
+            "config": base_config,
+            "parameter_space": parameter_space,
+            **kwargs,
+        })
+        return {
+            "batch": {
+                "batch_id": "batch-123",
+                "experiment_id": kwargs["experiment_id"] if "experiment_id" in kwargs else "exp-1",
+                "method": "grid_search",
+                "registration_status": "completed",
+                "summary": {"total_combinations": 2, "successful_runs": 2},
+            },
+            "result": {
+                "method": "grid_search",
+                "objective": "sharpe_ratio",
+                "total_combinations": 2,
+                "successful_runs": 2,
+                "results": [],
+            },
+        }
+
+    monkeypatch.setattr(
+        "ashare.backtest.optimization_service.run_registered_optimization",
+        fake_optimization,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/optimization-batches",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "backtest": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "strategy_name": "momentum",
+                "codes": ["sh600000"],
+            },
+            "experiment_id": "exp-1",
+            "parameter_space": {"lookback": [10, 20]},
+            "method": "grid_search",
+            "max_combinations": 10,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["batch"]["batch_id"] == "batch-123"
+    assert captured["config"].codes == ["sh600000"]
+    assert captured["parameter_space"] == {"lookback": [10, 20]}
+    assert captured["method"] == "grid_search"
+    assert captured["max_combinations"] == 10
+
+
+def test_backtest_optimization_api_requires_holdout_train_end(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/optimization-batches",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "backtest": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "strategy_name": "momentum",
+                "codes": ["sh600000"],
+            },
+            "experiment_id": "exp-1",
+            "parameter_space": {"lookback": [10, 20]},
+            "method": "holdout",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_backtest_optimization_batch_detail_is_authenticated(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+
+    class FakeRegistry:
+        def __init__(self, root):
+            assert str(root) == str(tmp_path)
+
+        def get_optimization_batch(self, batch_id):
+            return {"batch": {"batch_id": batch_id}, "result": {"results": []}}
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    client = TestClient(web.app)
+    denied = client.get("/api/v1/backtests/optimization-batches/batch-123")
+    allowed = client.get(
+        "/api/v1/backtests/optimization-batches/batch-123",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert denied.status_code == 401
+    assert allowed.status_code == 200
+    assert allowed.json()["batch"]["batch_id"] == "batch-123"
