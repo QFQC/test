@@ -105,6 +105,46 @@ def test_application_startup_allows_browser_accounts_without_api_key(monkeypatch
         assert response.json()["status"] == "ready"
 
 
+def test_readiness_checks_mysql_foreign_key_enforcement(monkeypatch):
+    from types import SimpleNamespace
+
+    class Result:
+        def scalar_one(self):
+            return 1
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement):
+            return Result()
+
+        def exec_driver_sql(self, statement):
+            assert statement == "SELECT @@foreign_key_checks"
+            return Result()
+
+    class Engine:
+        dialect = SimpleNamespace(name="mysql")
+
+        def connect(self):
+            return Connection()
+
+    monkeypatch.setattr(web, "engine", Engine())
+    monkeypatch.setattr(
+        web, "assert_schema_migrated", lambda _engine: {"migration_count": 12}
+    )
+
+    result = web.readiness()
+
+    assert result["status"] == "ready"
+    assert result["database_dialect"] == "mysql"
+    assert result["mysql_foreign_key_checks"] is True
+    assert result["migration_count"] == 12
+
+
 def test_readiness_fails_closed_when_migrations_are_unavailable(monkeypatch):
     def reject_database(_engine):
         raise RuntimeError("migration registry missing")
