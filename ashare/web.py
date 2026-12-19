@@ -1783,7 +1783,8 @@ def screen_stocks(
         if latest is None:
             return {"trade_date": None, "items": []}
         query = session.query(DailyBar, Stock.name).outerjoin(Stock, Stock.code == DailyBar.code).filter(
-            DailyBar.source == source, DailyBar.adjust_type == adjust_type, DailyBar.trade_date == latest
+            DailyBar.source == source, DailyBar.adjust_type == adjust_type, DailyBar.trade_date == latest,
+            or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
         )
         if min_price is not None: query = query.filter(DailyBar.close >= min_price)
         if max_price is not None: query = query.filter(DailyBar.close <= max_price)
