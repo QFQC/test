@@ -61,7 +61,11 @@ def export_result_bundle(result, directory):
             )
             flattened.append(item)
         export_csv(flattened, directory / "daily_portfolio_risk.csv")
+    else:
+        (directory / "daily_portfolio_risk.csv").unlink(missing_ok=True)
     attribution = metadata.get("trade_attribution_by_industry", [])
     if attribution:
         export_csv(attribution, directory / "trade_attribution_by_industry.csv")
+    else:
+        (directory / "trade_attribution_by_industry.csv").unlink(missing_ok=True)
     return directory
