@@ -25,6 +25,23 @@ def _trial(trial, status="ok", score=1.0):
     return row
 
 
+def test_finalized_run_record_cannot_be_mutated_without_explicit_resume(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="immutable-run", config=_config())
+    registry.update_run(
+        "immutable-run", status="completed",
+        result={"total_return": 0.25},
+        output_dir=tmp_path / "reports",
+    )
+
+    with pytest.raises(BacktestError, match="终态记录不可修改"):
+        registry.update_run("immutable-run", result={"total_return": 0.99})
+
+    record = registry.get_run("immutable-run")
+    assert record["status"] == "completed"
+    assert record["result"]["total_return"] == 0.25
+
+
 def test_grid_holdout_and_walk_forward_batches_register_all_linked_trials(tmp_path):
     registry = BacktestRunRegistry(tmp_path)
     config = _config()
