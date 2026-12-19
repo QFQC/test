@@ -1759,3 +1759,40 @@ def test_daily_price_limit_job_skips_when_no_verified_bars(monkeypatch):
         "status": "skipped",
         "reason": "no_verified_unadjusted_bars",
     }
+
+
+def test_stale_refresh_recovery_alerts_when_resumed_task_is_partial(monkeypatch):
+    monkeypatch.setenv("STOCK1_RECOVERY_BATCH_SIZE", "5")
+    monkeypatch.setattr(
+        scheduler, "_load_stale_refresh_task_ids",
+        lambda after_task_id, stale_before, limit: [17] if after_task_id == 0 else [],
+    )
+    monkeypatch.setattr(
+        scheduler, "now_shanghai_naive",
+        lambda: __import__("datetime").datetime(2026, 12, 19, 8, 0),
+    )
+    monkeypatch.setattr(
+        "ashare.data.market_refresh_service.resume_market_refresh",
+        lambda task_id: {
+            "task_id": task_id,
+            "status": "partial",
+            "warnings": ["quality audit incomplete"],
+        },
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda event, message, details=None: alerts.append((event, details)) or True,
+    )
+
+    result = scheduler.recover_stale_market_refreshes()
+
+    assert result["resumed"] == [{"task_id": 17, "status": "partial"}]
+    assert result["incomplete"] == [{
+        "task_id": 17, "status": "partial", "warning_count": 1,
+    }]
+    assert result["failed"] == []
+    assert alerts == [(
+        "market_refresh_recovery_incomplete",
+        {"task_id": 17, "status": "partial", "warning_count": 1},
+    )]
