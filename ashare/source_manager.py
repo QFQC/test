@@ -40,34 +40,38 @@ DEFAULT_SOURCES = [
 ]
 
 
-def register_default_sources():
+def register_default_sources(session=None):
     """
     登记默认数据源。
     只新增不存在的数据源，不覆盖已有状态和配置。
+
+    When a caller supplies a session, the caller owns its transaction. This
+    allows leased workflows to fence registry writes in the same transaction
+    as their lease validation.
     """
-    added = []
-
-    with SessionLocal() as session:
+    def _register(active_session):
+        added = []
         for item in DEFAULT_SOURCES:
-            existing = session.get(
-                DataSource, item["source"]
-            )
-
+            existing = active_session.get(DataSource, item["source"])
             if existing is None:
-                source = DataSource(
+                active_session.add(DataSource(
                     source=item["source"],
                     provider=item["provider"],
                     enabled=item["enabled"],
                     status="unknown" if item["enabled"] else "disabled",
                     notes=item["notes"],
                     updated_at=now_shanghai(),
-                )
-                session.add(source)
+                ))
                 added.append(item["source"])
+        return added
 
-        session.commit()
+    if session is not None:
+        return _register(session)
 
-    return added
+    with SessionLocal() as own_session:
+        added = _register(own_session)
+        own_session.commit()
+        return added
 
 
 def get_sources():
