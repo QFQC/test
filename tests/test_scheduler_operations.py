@@ -569,6 +569,26 @@ def test_send_alert_rejects_unsafe_webhook_urls(monkeypatch, endpoint):
     assert not scheduler._send_alert("test", "test")
 
 
+def test_send_alert_in_flight_duplicate_is_not_reported_as_delivered(monkeypatch):
+    monkeypatch.setenv(
+        "STOCK1_ALERT_WEBHOOK_URL", "https://alerts.example.invalid/hook"
+    )
+    key_material = scheduler.json.dumps(
+        {"event": "in_flight", "details": {"task_id": 7}},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
+    ).encode("utf-8")
+    import hashlib
+
+    alert_key = hashlib.sha256(key_material).hexdigest()
+    scheduler._ALERT_IN_FLIGHT.add(alert_key)
+    try:
+        assert not scheduler._send_alert(
+            "in_flight", "delivery pending", {"task_id": 7}
+        )
+    finally:
+        scheduler._ALERT_IN_FLIGHT.discard(alert_key)
+
+
 def test_send_alert_is_disabled_without_webhook(monkeypatch):
     monkeypatch.delenv("STOCK1_ALERT_WEBHOOK_URL", raising=False)
     assert not scheduler._send_alert("test", "test")
