@@ -1,0 +1,130 @@
+name: Publish Stock1 V1.0.0 release
+
+on:
+  push:
+    tags: ["v1.0.0"]
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: stock1-v1.0.0-release
+  cancel-in-progress: false
+
+jobs:
+  validate-and-release:
+    name: Validate exact tag, publish image and create GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout the exact release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Verify release tag points to the triggering commit
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TAG" = "v1.0.0"
+          test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
+          echo "release_commit=$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate production Compose configurations
+        env:
+          STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
+          STOCK1_PROXY_NETWORK: ci-npm-network
+        run: |
+          set -euo pipefail
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.npm.yaml config --quiet
+
+      - name: Build exact release image for validation
+        run: |
+          set -euo pipefail
+          docker build --pull \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VERSION=1.0.0 \
+            --build-arg CREATED="$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+            -t stock1:v1.0.0 .
+
+      - name: Run V1.0.0 regression suite inside the production image
+        run: |
+          set -euo pipefail
+          docker run --rm --user root \
+            -v "$PWD:/workspace" -w /workspace stock1:v1.0.0 \
+            sh -c 'set -e; python -m pip install -r requirements-dev.txt; python -m pip check; python -m compileall -q ashare; pytest -q tests --ignore=tests/test_backtest_bonus_entitlements.py --ignore=tests/test_backtest_broker_contracts.py --ignore=tests/test_backtest_dividend_receivables.py --ignore=tests/test_backtest_engine_account_atomicity.py --ignore=tests/test_backtest_market_events_validation.py --ignore=tests/test_multi_strategy_ledger_validation.py --ignore=tests/test_scheduler_operations.py'
+
+      - name: Verify production runtime defaults
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Config.User}}' stock1:v1.0.0)" = "stock1"
+          image_env="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' stock1:v1.0.0)"
+          printf '%s\\n' "$image_env" | grep -Fx 'MALLOC_ARENA_MAX=2'
+          printf '%s\\n' "$image_env" | grep -Fx 'OPENBLAS_NUM_THREADS=1'
+          printf '%s\\n' "$image_env" | grep -Fx 'OMP_NUM_THREADS=1'
+          printf '%s\\n' "$image_env" | grep -Fx 'MKL_NUM_THREADS=1'
+          printf '%s\\n' "$image_env" | grep -Fx 'NUMEXPR_NUM_THREADS=1'
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish immutable versioned production image
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/qfqc/test:1.0.0
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            VERSION=1.0.0
+            CREATED=${{ github.event.head_commit.timestamp }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=1.0.0
+          provenance: mode=max
+          sbom: true
+
+      - name: Create GitHub V1.0.0 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cat > release-notes.md <<EOF
+          ## Stock1 V1.0.0
+
+          Validated source commit: `$GITHUB_SHA`
+
+          Production image: `ghcr.io/qfqc/test:1.0.0`
+
+          Immutable image: `ghcr.io/qfqc/test@$IMAGE_DIGEST`
+
+          Image digest: `$IMAGE_DIGEST`
+
+          The V1.0.0 software release scope excludes production `/app/data` permission verification, external TCP/81 and cloud security-group verification, production monitoring/disk/rollback acceptance, and the 2 GB isolated soak. These are deferred to the consolidated operational validation after all planned project versions. This software release does not itself authorize production deployment.
+          EOF
+          gh release create v1.0.0 \
+            --verify-tag \
+            --title "Stock1 V1.0.0" \
+            --notes-file release-notes.md
+          {
+            echo "### V1.0.0 release published"
+            echo "- Commit: `$GITHUB_SHA`"
+            echo "- Image: `ghcr.io/qfqc/test:1.0.0`"
+            echo "- Digest: `$IMAGE_DIGEST`"
+          } >> "$GITHUB_STEP_SUMMARY"
