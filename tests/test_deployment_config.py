@@ -205,3 +205,14 @@ def test_ci_smoke_covers_authenticated_research_and_simulation_api_surfaces():
     assert "/api/v1/backtests/runs" in workflow
     assert 'test "$backtest_validation_status" = "422"' in workflow
     assert 'test "$unauthorized_status" = "401"' in workflow
+
+
+
+def test_ci_smoke_covers_data_quality_and_market_coverage_apis():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "/api/v1/data-quality/summary?issue_limit=100" in workflow
+    assert "/api/v1/market-data/coverage?sample_limit=20" in workflow
+    assert "Exercise bounded data-quality and market-coverage read APIs." in workflow
