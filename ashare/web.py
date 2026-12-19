@@ -1695,6 +1695,20 @@ def get_paper_order_api(order_id: str):
     return order
 
 
+@app.get("/api/v1/paper/accounts/{account_id}/fills", dependencies=[Depends(require_api_key)])
+def list_paper_fills_api(
+    account_id: str,
+    order_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    from ashare.paper_trading.service import list_fills
+
+    items = list_fills(account_id, order_id=order_id, limit=limit)
+    if items is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    return {"items": items}
+
+
 @app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_api_key)])
 def cancel_paper_order_api(order_id: str):
     from ashare.paper_trading.service import cancel_order
