@@ -243,6 +243,35 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
     assert list_positions(account_id)[0]["sellable_quantity"] == 500
 
 
+def test_paper_execution_watermark_rejects_older_date_with_active_orders():
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_order,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-watermark-order", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "watermark-order-001", "sh600000", "buy", 500, "10.00"
+    )
+    first_day = date(2026, 12, 20)
+    _seed_paper_execution_market(first_day)
+    execute_paper_orders_for_day(
+        first_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    next_day = date(2026, 12, 21)
+    execute_paper_orders_for_day(
+        next_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    with pytest.raises(ValueError, match="单调递增"):
+        execute_paper_orders_for_day(
+            first_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+            account_id=account_id,
+        )
+    assert get_order(submitted["order_id"])["filled_quantity"] == 500
+
+
 def test_paper_sell_execution_uses_only_t1_sellable_shares():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_order,
