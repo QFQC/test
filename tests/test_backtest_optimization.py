@@ -329,3 +329,30 @@ def test_grid_search_preserves_trial_error_when_config_replacement_fails(monkeyp
     assert result["successful_runs"] == 0
     assert result["results"][0]["status"] == "failed"
     assert "invalid strategy parameter configuration" in result["results"][0]["error"]
+
+
+@pytest.mark.parametrize(
+    "persist",
+    [optimization._persist_grid_state, optimization._persist_json_state],
+)
+def test_optimization_state_persistence_syncs_file_and_parent_directory(
+    tmp_path, monkeypatch, persist
+):
+    calls = []
+    real_fsync = optimization.os.fsync
+
+    def recording_fsync(descriptor):
+        calls.append(optimization.os.fstat(descriptor).st_mode)
+        return real_fsync(descriptor)
+
+    monkeypatch.setattr(optimization.os, "fsync", recording_fsync)
+    target = tmp_path / "nested" / "optimization-state.json"
+    target.parent.mkdir()
+
+    if persist is optimization._persist_grid_state:
+        persist(target, "identity", 1, [], None)
+    else:
+        persist(target, {"schema_version": 1, "status": "running"})
+
+    assert target.is_file()
+    assert len(calls) == 2
