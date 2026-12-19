@@ -99,9 +99,13 @@ jobs:
             --security-opt no-new-privileges:true \
             -p 127.0.0.1:18000:8000 \
             -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
-            -e STOCK1_TASK_STORE_DIR=/app/data/backtests \
+            -e STOCK1_TASK_STORE_DIR=/app/data/backtest_tasks \
             -v stock1-ci-data:/app/data \
             stock1:ci
+
+          runtime_task_store="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' stock1-ci-smoke | grep '^STOCK1_TASK_STORE_DIR=' || true)"
+          echo "runtime_task_store_dir=$runtime_task_store"
+          test "$runtime_task_store" = "STOCK1_TASK_STORE_DIR=/app/data/backtest_tasks"
 
           runtime_readonly="$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' stock1-ci-smoke)"
           runtime_cap_drop="$(docker inspect --format '{{json .HostConfig.CapDrop}}' stock1-ci-smoke)"
