@@ -30,6 +30,10 @@ def main(argv=None):
     create.add_argument("--end-date")
     create.add_argument("--calendar-start-date", default="2020-01-01")
     create.add_argument("--calendar-end-date")
+    create.add_argument(
+        "--include-current-trade-day", action="store_true",
+        help="将最新可用交易日纳入增量刷新（仅 incremental 模式）",
+    )
     create.add_argument("--include-inactive", action="store_true")
 
     resume = sub.add_parser("resume", help="恢复父任务并核对、续跑原有日线子任务")
@@ -49,6 +53,7 @@ def main(argv=None):
                 "end_date": args.end_date,
                 "calendar_start_date": args.calendar_start_date,
                 "active_only": not args.include_inactive,
+                "include_current_trade_day": args.include_current_trade_day,
             }
             # The service validates key presence, not just values. Omit
             # scope-specific options entirely when they were not supplied.
