@@ -219,7 +219,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         limit: int = Query(default=50, ge=1, le=500),
         horizon: int | None = Query(default=None, ge=1, le=60),
         min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
-        risk_level: str | None = Query(default=None, pattern="^(low|medium|high|unknown)$"),
+        risk_level: str | None = Query(default=None, pattern="^(高|中|相对较低)$"),
         market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
         industry: str | None = Query(default=None, min_length=1, max_length=80),
     ):
