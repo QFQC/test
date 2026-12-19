@@ -14,11 +14,12 @@ This checklist applies to Docker-only deployments. Docker Compose is the only su
 | Area | Required evidence |
 |---|---|
 | Core data/research | Market query, data-quality visibility, failed-quality row exclusion, strategy/factor and point-in-time checks |
-| API/dashboard | API-key enforcement, request limits including chunked bodies, readiness/liveness, no broker or real-order routes |
+| API/dashboard | API-key and browser-session enforcement, request limits including chunked bodies, database-aware readiness/liveness, no broker or real-order routes |
 | Docker | Production image builds; Compose configuration validates; runtime is non-root with read-only root and dropped capabilities as configured |
 | CI | Compile, dependency checks and regression tests execute inside Docker containers; no host-native Python or Windows test matrix |
-| API smoke | Container readiness succeeds; valid X-API-Key is accepted; missing/invalid key is rejected |
+| API smoke | Container readiness succeeds; valid X-API-Key is accepted; missing/invalid key is rejected; ordinary-user browser routes require a valid session |
 | Research baseline | Deterministic baseline research/backtest smoke and shared safety checks pass |
+| MySQL | MySQL 8 bootstrap DDL executes; required tables and migration registry are present; app readiness validates MySQL foreign-key enforcement; user/session/reset/account ownership lifecycle passes |
 | Evidence | Exact candidate SHA, workflow run IDs, image digest, test summaries and unresolved risks are recorded |
 
 ## V1.1.0 functional acceptance
@@ -29,6 +30,15 @@ This checklist applies to Docker-only deployments. Docker Compose is the only su
 - Historical valuation/ST snapshot coverage and backfill behavior are measured and documented.
 - Monitoring, webhook alert routing, deduplication and secret/path-safe logs are validated.
 - Deployment configuration and container API smoke checks pass.
+
+## V1.2.0 functional acceptance
+
+- Ordinary-user registration, login, logout, password change and SMTP-backed password recovery are available in the browser. Reset tokens are single-use, expire and revoke existing sessions.
+- Stock research provides the documented technical indicator set, market screening and per-user watchlists.
+- Probability models use chronological train/calibration/validation/test windows; prediction output includes horizon, probability, risk level and feature-contribution explanations.
+- Paper trading supports multiple user-owned accounts, cash operations, limit orders, cancellation, account-scoped daily matching, T+1, sourced price limits, fees, holdings and portfolio return metrics.
+- MySQL 8.0.16+ is the production database. The operator runs `sql/v1.2.0_init_mysql.sql` against an empty dedicated application database before upgrading the application. The project does not create a MySQL container or mutate production during development.
+- Tushare `stk_limit` permission and stored price-limit snapshots are required for browser daily paper matching. Without sourced limits, the matcher must fail closed.
 
 Database backup, checksum, restore and isolated-recovery procedures are deferred to the single final project-wide release acceptance. Existing backup Manifest, backup/restore code, maintenance jobs, configuration and tests must remain present and integrated.
 
