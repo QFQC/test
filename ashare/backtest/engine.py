@@ -154,7 +154,7 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 21
+ENGINE_SEMANTICS_VERSION = 22
 
 
 def _filter_listing_lifecycle(frame, metadata):
@@ -162,6 +162,14 @@ def _filter_listing_lifecycle(frame, metadata):
     if frame.empty:
         return frame.copy()
     filtered = frame.copy()
+    metadata = metadata or {}
+    frame_codes = set(filtered["code"].astype(str).unique())
+    missing_metadata = sorted(frame_codes - set(metadata))
+    if missing_metadata:
+        raise BacktestError(
+            "证券主数据缺失，无法核验上市/退市生命周期："
+            + ", ".join(missing_metadata[:20])
+        )
     trade_days = pd.to_datetime(filtered["trade_date"], errors="coerce").dt.date
     if trade_days.isna().any():
         raise BacktestError("行情存在无效交易日期，无法核验证券上市生命周期")
@@ -170,6 +178,15 @@ def _filter_listing_lifecycle(frame, metadata):
         mask = filtered["code"] == code
         if not mask.any():
             continue
+        raw_listing_date = meta.get("listing_date")
+        if (
+            raw_listing_date is None
+            or pd.isna(raw_listing_date)
+            or (isinstance(raw_listing_date, str) and not raw_listing_date.strip())
+        ):
+            raise BacktestError(
+                f"证券 {code} 缺少 listing_date，无法核验上市生命周期"
+            )
         for field, comparison in (("listing_date", "lower"), ("delisting_date", "upper")):
             raw = meta.get(field)
             if raw is None or (isinstance(raw, str) and not raw.strip()):
