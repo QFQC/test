@@ -51,3 +51,10 @@ def test_model_artifacts_are_separated_by_horizon(monkeypatch, tmp_path):
     assert _model_path(5) == tmp_path / "probability_5d.json"
     assert _model_path(20) == tmp_path / "probability_20d.json"
     assert _model_path() == tmp_path / "probability_latest.json"
+
+def test_indicator_api_normalizes_six_digit_a_share_codes():
+    from ashare.ml.api import _normalize_stock_code
+
+    assert _normalize_stock_code("600000") == "sh600000"
+    assert _normalize_stock_code("000001") == "sz000001"
+    assert _normalize_stock_code("830799") == "bj830799"
