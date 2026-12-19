@@ -96,6 +96,33 @@ def revoke_session(token: str) -> None:
         session.close()
 
 
+
+def change_user_password(*, user_id: str, current_password: str, new_password: str, current_token: str) -> bool:
+    """Change a user's password and revoke every other active session."""
+    if not isinstance(current_token, str) or not current_token:
+        raise ValueError("当前会话无效")
+    # Validate the new password before opening a write transaction.
+    new_hash = hash_password(new_password)
+    session = SessionLocal()
+    try:
+        row = session.execute(text("SELECT password_hash FROM app_users WHERE id=:id AND is_active=1"), {"id": user_id}).mappings().first()
+        if row is None or not verify_password(current_password, row["password_hash"]):
+            return False
+        session.execute(text("UPDATE app_users SET password_hash=:password_hash, failed_login_count=0, locked_until=NULL WHERE id=:id"),
+                        {"password_hash": new_hash, "id": user_id})
+        current_digest = hashlib.sha256(current_token.encode()).hexdigest()
+        session.execute(text("""UPDATE app_sessions SET revoked_at=CURRENT_TIMESTAMP
+            WHERE user_id=:user_id AND token_hash<>:current_digest AND revoked_at IS NULL"""),
+                        {"user_id": user_id, "current_digest": current_digest})
+        session.commit()
+        return True
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 def claim_paper_account(*, account_id: str, user_id: str) -> None:
     session = SessionLocal()
     try:
