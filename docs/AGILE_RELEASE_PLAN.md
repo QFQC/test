@@ -68,11 +68,16 @@ There is no separate V2 feature release train.
 
 ## Release operating rules
 
-- `main` is the only long-lived development, integration and release branch. Work proceeds on short-lived `feature/`, `fix/`, `docs/` and `ci/` branches, each merged back to `main` through a reviewed pull request.
-- Do not create permanent `dev-<version>` branches. Track version scope in release documents and PRs; delete short-lived branches only after merge and branch audit.
+- `main` is the only integration and release-source branch. Reuse the fixed V1.1.0 work-branch pool; do not create a new branch for each task:
+  - `work/v1.1.0-market-data`: market refresh, providers and data maintenance.
+  - `work/v1.1.0-scheduler`: scheduler, leases, recovery, operations and alerts.
+  - `work/v1.1.0-research-api`: data quality, coverage, research, backtest and simulation APIs.
+  - `work/v1.1.0-ops-release`: Docker, deployment configuration, CI definitions and documentation.
+- Synchronize a work branch with the latest `main` before each work batch. Keep module ownership separate, submit focused reviewed PRs to `main`, and reuse the same branches after merge. Do not force-push or rewrite shared branch history. Keep legacy `dev-1.1.0` as an audit reference only; do not merge its divergent history wholesale.
+- Do not create permanent `dev-<version>` branches or one-off task branches. Track version scope in the release documents and PRs.
 - Intermediate versions do not create formal GitHub Releases, final production image tags, public release announcements or production deployments. These are consolidated into one project-wide release after all planned versions are complete.
-- Complete all planned functionality on the `main` integration line before manually triggering blocking CI. Do not run CI or automated regression during active development. At feature freeze, manually trigger one consolidated blocking CI run against the exact candidate SHA; if it fails, fix the candidate and rerun the required gates.
+- Complete all planned V1.1.0 functionality on `main` before manually triggering blocking CI. Do not run CI or automated regression during active development. At feature freeze, manually trigger the consolidated blocking CI run against the exact candidate SHA; if it fails, fix the candidate and rerun the required gates.
 - Do not run the scheduler or live data collection against a production database as part of CI.
 - A deferred feature is not advertised as available.
-- Defer target-host NPM/DNS/HTTPS ingress checks, production rollback/soak/capacity checks and consolidated backup/recovery acceptance to the single final project-wide release.
+- Defer target-host NPM/DNS/HTTPS ingress checks, production rollback/soak/capacity checks and comprehensive backup/checksum/isolated-recovery acceptance to the single final project-wide release. Preserve existing backup/recovery code, configuration, tests and maintenance utilities.
 - Do not disrupt existing production containers, Compose projects, networks, volumes or running market-data tasks without explicit approval.
