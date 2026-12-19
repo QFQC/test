@@ -185,6 +185,38 @@ def _filter_listing_lifecycle(frame, metadata):
     return filtered.loc[keep].copy()
 
 
+
+def _assert_no_unresolved_delisted_positions(portfolio):
+    """Do not publish a completed backtest with estimated, unsettled delisted holdings."""
+    unresolved = []
+    for position in portfolio.positions.values():
+        if position.valuation_status != "delisted":
+            continue
+        quantity = int(position.quantity) + int(position.pending_bonus_quantity)
+        if quantity <= 0:
+            continue
+        unresolved.append({
+            "code": str(position.code),
+            "quantity": quantity,
+            "last_price_date": (
+                position.last_price_date.isoformat()
+                if position.last_price_date is not None else None
+            ),
+        })
+    if unresolved:
+        details = "; ".join(
+            f"{item['code']} quantity={item['quantity']} "
+            f"last_price_date={item['last_price_date']}"
+            for item in unresolved
+        )
+        raise BacktestError(
+            "回测结束仍有未完成合同现金结算的退市持仓，"
+            "最后收盘价仅为暂估值，不能作为可实现资产计入最终净值："
+            f"{details}。请补充覆盖结算日的退市现金结算记录，"
+            "或调整回测结束日期至结算完成之后。"
+        )
+
+
 def _infer_board(code, metadata):
     board = str(metadata.get("board") or "").strip()
     if board:
@@ -1779,6 +1811,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             order.status = "expired"
             if not order.reject_reason:
                 order.reject_reason = "回测区间结束，订单仍有未成交余量"
+
+    _assert_no_unresolved_delisted_positions(portfolio)
 
     if not equity_curve:
         raise BacktestError("回测区间没有可用净值记录")
