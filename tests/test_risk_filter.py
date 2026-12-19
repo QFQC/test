@@ -51,3 +51,30 @@ def test_risk_filter_marks_missing_fields_as_unchecked():
     assert result["checks"]["upper_limit"] is False
     assert result["checks"]["lower_limit"] is False
     assert result["checks"]["listing_age"] is False
+
+
+def test_risk_filter_does_not_reinclude_rejected_rows_with_duplicate_indexes():
+    from ashare.strategies.risk_filter import filter_tradeable_stocks
+
+    data = pd.DataFrame(
+        [
+            {
+                "code": "sh600000",
+                "listing_status": "listed",
+                "is_st": False,
+                "tradestatus": 1,
+            },
+            {
+                "code": "sh600001",
+                "listing_status": "listed",
+                "is_st": True,
+                "tradestatus": 1,
+            },
+        ],
+        index=[7, 7],
+    )
+
+    accepted, rejected = filter_tradeable_stocks(data)
+
+    assert accepted["code"].tolist() == ["sh600000"]
+    assert [item["code"] for item in rejected] == ["sh600001"]

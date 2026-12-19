@@ -163,10 +163,10 @@ def filter_tradeable_stocks(
     if min_listing_days < 0:
         raise ValueError("min_listing_days 不能小于 0")
 
-    accepted_indices = []
+    accepted_positions = []
     rejected = []
 
-    for index, row in data.iterrows():
+    for position, (_, row) in enumerate(data.iterrows()):
         result = check_tradeability(
             row,
             min_listing_days=min_listing_days,
@@ -174,7 +174,7 @@ def filter_tradeable_stocks(
         )
 
         if result["eligible"]:
-            accepted_indices.append(index)
+            accepted_positions.append(position)
         else:
             rejected.append({
                 "code": row["code"],
@@ -182,4 +182,4 @@ def filter_tradeable_stocks(
                 "checks": result["checks"],
             })
 
-    return data.loc[accepted_indices].copy(), rejected
+    return data.iloc[accepted_positions].copy(), rejected
