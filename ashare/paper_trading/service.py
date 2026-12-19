@@ -415,3 +415,106 @@ def cancel_order(order_id: str) -> dict | None:
             order.updated_at = now
             session.flush()
             return _order_dict(order)
+
+
+
+def evaluate_daily_limit_fill(
+    order,
+    bar: dict,
+    trade_date,
+    *,
+    max_participation_rate=Decimal("0.05"),
+    lot_size: int = 100,
+) -> dict | None:
+    """Evaluate a limit order against one completed, validated unadjusted daily bar.
+
+    This is a deterministic daily-bar approximation, not an intraday execution
+    guarantee. The caller must obtain the bar and price limits from trusted
+    persisted market data; caller-supplied prices are deliberately unsupported.
+    """
+    from datetime import date
+
+    if not isinstance(order, dict) or not isinstance(bar, dict):
+        raise ValueError("订单和行情快照必须是对象")
+    if type(trade_date) is not date:
+        raise ValueError("撮合日期必须是纯 date")
+    if isinstance(lot_size, bool) or not isinstance(lot_size, int) or lot_size <= 0:
+        raise ValueError("lot_size 必须是正整数")
+    try:
+        participation = Decimal(str(max_participation_rate))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise ValueError("成交量参与率无效") from exc
+    if not participation.is_finite() or not Decimal("0") < participation <= Decimal("1"):
+        raise ValueError("成交量参与率必须在 0 到 1 之间")
+
+    required_order = {"side", "quantity", "filled_quantity", "limit_price", "created_at"}
+    if not required_order.issubset(order):
+        raise ValueError("订单缺少撮合必需字段")
+    if order.get("order_type") != "limit" or order["side"] not in ("buy", "sell"):
+        raise ValueError("仅支持有效限价订单")
+    quantity, filled = order["quantity"], order["filled_quantity"]
+    if (isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0
+            or isinstance(filled, bool) or not isinstance(filled, int)
+            or not 0 <= filled < quantity):
+        raise ValueError("订单数量或已成交数量无效")
+    created_at = order["created_at"]
+    if not hasattr(created_at, "date") or trade_date <= created_at.date():
+        raise ValueError("模拟订单只能使用创建日之后的完整交易日行情")
+    limit_price = _money(order["limit_price"])
+    if limit_price <= 0:
+        raise ValueError("限价必须为正数")
+
+    if bar.get("quality_status") != "passed" or bar.get("adjust_type") != "none":
+        raise ValueError("仅允许质量检查通过的未复权日线行情")
+    if bar.get("security_status") != "active":
+        return None
+    if bar.get("source") in (None, "", "unknown"):
+        raise ValueError("行情来源未验证")
+    try:
+        open_price = _money(bar["open"])
+        high = _money(bar["high"])
+        low = _money(bar["low"])
+        volume = Decimal(str(bar["volume"]))
+        upper = _money(bar["upper_limit"])
+        lower = _money(bar["lower_limit"])
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise ValueError("行情缺少有效 OHLC、成交量或涨跌停价") from exc
+    if (not volume.is_finite() or volume <= 0 or min(open_price, high, low, lower, upper) <= 0
+            or not low <= open_price <= high or lower > upper
+            or low < lower - Decimal("0.005") or high > upper + Decimal("0.005")):
+        raise ValueError("行情 OHLC、成交量或涨跌停区间不一致")
+
+    if order["side"] == "buy":
+        if high == low == upper:
+            return None
+        if open_price <= limit_price:
+            price = open_price
+        elif low <= limit_price:
+            price = limit_price
+        else:
+            return None
+    else:
+        if high == low == lower:
+            return None
+        if open_price >= limit_price:
+            price = open_price
+        elif high >= limit_price:
+            price = limit_price
+        else:
+            return None
+
+    capacity = int(volume * participation)
+    capacity = capacity // lot_size * lot_size
+    remaining = quantity - filled
+    fill_quantity = min(remaining, capacity)
+    if fill_quantity < lot_size and remaining >= lot_size:
+        return None
+    if fill_quantity <= 0:
+        return None
+    return {
+        "trade_date": trade_date.isoformat(),
+        "quantity": fill_quantity,
+        "price": str(price),
+        "gross_amount": str(_money(price * fill_quantity)),
+        "execution_policy": "daily_bar_limit_v1",
+    }
