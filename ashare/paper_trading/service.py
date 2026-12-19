@@ -1055,6 +1055,46 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         }
 
 
+
+def set_account_enabled(account_id: str, enabled: bool) -> dict | None:
+    """Freeze or resume a paper account using optimistic concurrency.
+
+    Resuming is fail-closed: a fresh reconciliation must be clean. Disabling
+    immediately blocks new orders, cash movements, and execution through the
+    existing account-status guards. Existing reservations are preserved.
+    """
+    if type(enabled) is not bool:
+        raise ValueError("enabled 必须为布尔值")
+    with SessionLocal() as session:
+        with session.begin():
+            account = session.get(PaperAccount, account_id)
+            if account is None:
+                return None
+            target = "active" if enabled else "disabled"
+            if account.status == target:
+                return _account_dict(account)
+            if enabled:
+                report = reconcile_paper_account(account_id)
+                if report is None:
+                    return None
+                if report["status"] != "consistent":
+                    raise ValueError("账户账务存在差异，必须完成核查后才能恢复")
+            changed = session.execute(update(PaperAccount).where(
+                PaperAccount.id == account_id,
+                PaperAccount.version == account.version,
+                PaperAccount.status == account.status,
+            ).values(
+                status=target,
+                version=PaperAccount.version + 1,
+                updated_at=now_shanghai_naive(),
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise ValueError("账户状态已变化，请重新核查后重试")
+            account.status = target
+            account.version += 1
+            return _account_dict(account)
+
+
 def apply_cash_movement(
     account_id: str,
     client_transaction_id: str,
