@@ -38,13 +38,13 @@ V1.0.0 is a single-node, self-hosted research service. It is read-only at the AP
 ### Explicitly not required
 - Scheduled automation before its dedicated acceptance and explicit activation approval.
 - Long-running soak tests and broad historical valuation snapshot backfill.
-- Advanced backtest/order/fill and multi-strategy accounting hardening (V2).
+- Full historical backtest, simulation order/fill lifecycle and multi-strategy accounting are included in V1.1.0; see the consolidated V1.1.0 release plan.
 
 Items above are not silently considered complete. They remain visible in the follow-up backlog and must not be enabled in production until validated.
 
-## V1.1.0 — automation and quantitative research operations
+## V1.1.0 — consolidated functional delivery
 
-V1.0.1 operational hardening is folded into V1.1.0.
+V1.0.1 operational hardening and the former V2 backtest/accounting scope are folded into V1.1.0.
 
 - Automated incremental market-data refresh, bounded retries, task recovery and partial-failure visibility.
 - Single-instance scheduler, graceful shutdown, missed-run handling and explicit opt-in controls.
@@ -57,17 +57,14 @@ Database backup, checksum, restore and isolated-recovery procedures are outside 
 
 Detailed scope and acceptance criteria: [V1.1.0 release plan](V1_1_0_RELEASE_PLAN.md).
 
-## V1.2.0 — scale and reliability
+## V1.2.0 — non-functional optimization
 
-- Longer-running scheduler soak, recovery and operational dashboard improvements.
-- Performance and database-growth measurements.
-- Additional provider resilience and data reconciliation where evidence shows a need.
+- Broad performance tuning, concurrency capacity/scaling and resource/capacity testing.
+- Advanced security hardening and long-duration stability/soak acceptance.
+- Comprehensive backup/checksum/restore and isolated-recovery acceptance.
+- Production rollback rehearsal.
 
-## V2 — advanced backtest
-
-- Deep order/fill lifecycle and partial-fill edge cases.
-- Multi-strategy cash, positions, cost-basis and equity reconciliation.
-- Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
+There is no separate V2 feature release train.
 
 ## Release operating rules
 
