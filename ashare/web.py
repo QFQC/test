@@ -627,6 +627,15 @@ class UserPasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
 
+class WatchlistCreateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: str = Field(min_length=1, max_length=100)
+
+
+class WatchlistStockRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    code: str = Field(min_length=1, max_length=20)
+
 
 def _current_user(stock1_session: str | None = Cookie(default=None)):
     from ashare.auth.service import get_session_user
@@ -671,6 +680,116 @@ def logout_account(response: Response, stock1_session: str | None = Cookie(defau
 @app.get("/api/v1/auth/me", tags=["account"])
 def current_account(user: dict = Depends(_current_user)):
     return {"user": user}
+
+@app.get("/api/v1/watchlists", tags=["watchlists"])
+def list_user_watchlists(user: dict = Depends(_current_user)):
+    session = SessionLocal()
+    try:
+        rows = session.execute(text("""
+            SELECT w.id, w.name, w.created_at, COUNT(s.stock_code) AS stock_count
+            FROM user_watchlists w
+            LEFT JOIN user_watchlist_stocks s ON s.watchlist_id=w.id
+            WHERE w.user_id=:user_id
+            GROUP BY w.id, w.name, w.created_at
+            ORDER BY w.created_at DESC, w.id DESC
+        """), {"user_id": user["id"]}).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/watchlists", tags=["watchlists"])
+def create_user_watchlist(payload: WatchlistCreateRequest, user: dict = Depends(_current_user)):
+    from sqlalchemy.exc import IntegrityError
+    session = SessionLocal()
+    try:
+        result = session.execute(text("""
+            INSERT INTO user_watchlists(user_id,name) VALUES (:user_id,:name)
+        """), {"user_id": user["id"], "name": payload.name.strip()})
+        session.commit()
+        return {"id": result.lastrowid, "name": payload.name.strip(), "stock_count": 0}
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="自选股列表名称已存在") from exc
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
+def list_user_watchlist_stocks(watchlist_id: int, user: dict = Depends(_current_user)):
+    session = SessionLocal()
+    try:
+        owned = session.execute(text("""
+            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
+        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        rows = session.execute(text("""
+            SELECT s.stock_code AS code, st.name, s.created_at
+            FROM user_watchlist_stocks s
+            LEFT JOIN stocks st ON st.code=s.stock_code
+            WHERE s.watchlist_id=:id ORDER BY s.created_at DESC, s.stock_code
+        """), {"id": watchlist_id}).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
+def add_user_watchlist_stock(watchlist_id: int, payload: WatchlistStockRequest, user: dict = Depends(_current_user)):
+    from sqlalchemy.exc import IntegrityError
+    from ashare.data.stock_service import normalize_stock_code
+    try:
+        code = normalize_stock_code(payload.code)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    session = SessionLocal()
+    try:
+        owned = session.execute(text("""
+            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
+        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        exists = session.execute(text("SELECT code FROM stocks WHERE code=:code"), {"code": code}).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="股票代码不存在")
+        session.execute(text("""
+            INSERT INTO user_watchlist_stocks(watchlist_id,stock_code)
+            VALUES (:watchlist_id,:code)
+        """), {"watchlist_id": watchlist_id, "code": code})
+        session.commit()
+        return {"watchlist_id": watchlist_id, "code": code, "status": "added"}
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="该股票已在自选列表中") from exc
+    finally:
+        session.close()
+
+
+@app.delete("/api/v1/watchlists/{watchlist_id}/stocks/{code}", tags=["watchlists"])
+def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depends(_current_user)):
+    from ashare.data.stock_service import normalize_stock_code
+    try:
+        normalized = normalize_stock_code(code)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    session = SessionLocal()
+    try:
+        owned = session.execute(text("""
+            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
+        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        result = session.execute(text("""
+            DELETE FROM user_watchlist_stocks WHERE watchlist_id=:id AND stock_code=:code
+        """), {"id": watchlist_id, "code": normalized})
+        session.commit()
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="自选股项目不存在")
+        return {"watchlist_id": watchlist_id, "code": normalized, "status": "removed"}
+    finally:
+        session.close()
+
 
 
 @app.post("/api/v1/auth/change-password", tags=["account"])
