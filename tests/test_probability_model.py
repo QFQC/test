@@ -33,3 +33,13 @@ def test_training_rejects_insufficient_history():
         })
     with pytest.raises(ValueError, match="有效训练样本不足"):
         train_probability_model(pd.DataFrame(rows), horizon=5, minimum_samples=1000)
+
+def test_platt_calibration_returns_finite_parameters():
+    from ashare.ml.probability_model import _fit_platt_calibration
+    logits = pd.Series(range(-60, 60), dtype=float).to_numpy() / 10
+    labels = (logits > 0.2).astype(float)
+    intercept, slope = _fit_platt_calibration(logits, labels)
+    assert pd.notna(intercept)
+    assert pd.notna(slope)
+    assert abs(intercept) < 20
+    assert abs(slope) < 20
