@@ -738,3 +738,41 @@ def test_strategy_api_coverage_summary_counts_excluded_stale_symbols(monkeypatch
         "coverage_rate": 0.5,
         "excluded_codes": ["sz000001"],
     }
+
+
+
+def test_request_middleware_logs_exception_type_without_traceback(monkeypatch):
+    secret_detail = "postgresql://operator:super-secret@db.internal/private"
+    logged = []
+
+    async def fail_request():
+        raise RuntimeError(secret_detail)
+
+    test_path = "/_test/request-log-redaction"
+    web.app.add_api_route(test_path, fail_request, methods=["GET"])
+    test_route = next(
+        route for route in web.app.router.routes
+        if getattr(route, "path", None) == test_path
+    )
+    monkeypatch.setattr(
+        web.logger, "error",
+        lambda message, extra=None: logged.append((message, extra or {})),
+    )
+    monkeypatch.setattr(
+        web.logger, "exception",
+        lambda *args, **kwargs: pytest.fail("request middleware must not log tracebacks"),
+    )
+
+    try:
+        client = TestClient(web.app, raise_server_exceptions=False)
+        response = client.get(test_path)
+    finally:
+        web.app.router.routes.remove(test_route)
+
+    assert response.status_code == 500
+    request_failures = [extra for message, extra in logged if message == "request_failed"]
+    assert len(request_failures) == 1
+    assert request_failures[0]["exception_type"] == "RuntimeError"
+    assert secret_detail not in repr(logged)
+    assert "super-secret" not in repr(logged)
+    assert "db.internal" not in repr(logged)
