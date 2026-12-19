@@ -11,7 +11,7 @@ from .models import BacktestError
 
 def _read_csv(path, label, expected_sha256=None, source_bytes=None):
     p = Path(path).expanduser()
-    if not p.is_file():
+    if source_bytes is None and not p.is_file():
         raise BacktestError(f"找不到{label}文件：{p}")
     try:
         raw = p.read_bytes() if source_bytes is None else source_bytes
