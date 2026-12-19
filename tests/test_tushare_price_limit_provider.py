@@ -107,3 +107,61 @@ def test_tushare_import_uses_unadjusted_bar_for_security_status_and_fails_closed
         unknown = session.get(DailyPriceLimit, ("sz000001", day, "tushare_stk_limit"))
         assert active.security_status == "active"
         assert unknown.security_status == "unknown"
+
+
+
+def test_price_limit_refresh_populates_unadjusted_baostock_bars_for_paper_matching():
+    from ashare.data.tushare_price_limit_provider import fetch_and_store_daily_price_limits
+    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock
+
+    day = date(2026, 12, 18)
+    with SessionLocal() as session, session.begin():
+        session.add(Stock(
+            code="sh600000", name="浦发银行", market="sh",
+            listing_status="listed", source="test",
+        ))
+
+    class LimitProvider:
+        source = "tushare_stk_limit"
+
+        def fetch_trade_date(self, requested_day):
+            assert requested_day == day
+            return [{
+                "code": "sh600000", "trade_date": day,
+                "source": self.source,
+                "upper_limit": Decimal("11"), "lower_limit": Decimal("9"),
+            }]
+
+    class BarsProvider:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get_daily_market_snapshot(self, requested_day):
+            assert requested_day == day
+            return pd.DataFrame([{
+                "code": "sh600000", "trade_date": day,
+                "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.2,
+                "volume": 100000.0, "amount": 1020000.0, "preclose": 10.0,
+                "turn": 1.2, "tradestatus": 1, "pct_chg": 2.0,
+                "pe_ttm": 10.0, "pb_mrq": 1.0, "ps_ttm": 1.2,
+                "pcf_ncf_ttm": 2.0, "is_st": 0,
+                "source": "baostock", "adjust_type": "none",
+            }])
+
+    result = fetch_and_store_daily_price_limits(
+        day, bar_source="baostock",
+        provider=LimitProvider(), bar_provider=BarsProvider(),
+    )
+    assert result["unknown_status"] == 0
+    with SessionLocal() as session:
+        bar = session.query(DailyBar).filter_by(
+            code="sh600000", trade_date=day,
+            source="baostock", adjust_type="none",
+        ).one()
+        limit = session.get(DailyPriceLimit, ("sh600000", day, "tushare_stk_limit"))
+        assert bar.quality_status == "passed"
+        assert bar.tradestatus == 1
+        assert limit.security_status == "active"
