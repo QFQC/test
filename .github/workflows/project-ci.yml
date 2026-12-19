@@ -124,6 +124,31 @@ jobs:
             http://127.0.0.1:18000/api/v1/system/status >/tmp/stock1-status.json
           grep -q '"name":"stock1"' /tmp/stock1-status.json
 
+          # Exercise authenticated, read-only research and simulation API surfaces.
+          curl --fail --silent \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            http://127.0.0.1:18000/api/v1/strategies >/tmp/stock1-strategies.json
+          grep -q '"items":\[' /tmp/stock1-strategies.json
+
+          curl --fail --silent \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            http://127.0.0.1:18000/api/v1/factors >/tmp/stock1-factors.json
+          grep -q '"items":\[' /tmp/stock1-factors.json
+
+          curl --fail --silent \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            http://127.0.0.1:18000/api/v1/paper/accounts >/tmp/stock1-paper-accounts.json
+          grep -q '"items":\[' /tmp/stock1-paper-accounts.json
+
+          # The invalid date range must be rejected before task allocation or execution.
+          backtest_validation_status="$(curl --silent --output /tmp/stock1-backtest-validation.json --write-out '%{http_code}' \
+            -X POST \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            -H "Content-Type: application/json" \
+            --data '{"start_date":"2026-01-02","end_date":"2026-01-01","strategy_name":"momentum","codes":["sh.600000"]}' \
+            http://127.0.0.1:18000/api/v1/backtests/runs)"
+          test "$backtest_validation_status" = "422"
+
           unauthorized_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
             http://127.0.0.1:18000/api/v1/system/status)"
           test "$unauthorized_status" = "401"
