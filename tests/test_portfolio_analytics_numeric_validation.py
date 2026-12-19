@@ -87,3 +87,32 @@ def test_trade_attribution_rejects_boolean_cost_basis_even_when_false():
         build_trade_attribution(
             [{"code": "sh600000", "sell_date": "2026-12-18", "pnl": 10.0, "cost_basis": False}], lookup,
         )
+
+
+@pytest.mark.parametrize("bad_lookback", [True, False, 0, -1, 2.5, "20"])
+def test_annualized_volatility_rejects_invalid_lookback(bad_lookback):
+    import pandas as pd
+
+    from ashare.backtest.portfolio_analytics import estimate_annualized_volatility
+
+    history = pd.DataFrame({
+        "code": ["sh600000"] * 12,
+        "trade_date": pd.date_range("2026-01-01", periods=12, freq="D"),
+        "close": [10.0 + index for index in range(12)],
+    })
+    with pytest.raises(ValueError, match="lookback"):
+        estimate_annualized_volatility(history, lookback=bad_lookback)
+
+
+def test_annualized_volatility_accepts_positive_integer_lookback():
+    import pandas as pd
+
+    from ashare.backtest.portfolio_analytics import estimate_annualized_volatility
+
+    history = pd.DataFrame({
+        "code": ["sh600000"] * 12,
+        "trade_date": pd.date_range("2026-01-01", periods=12, freq="D"),
+        "close": [10.0 + index for index in range(12)],
+    })
+    result = estimate_annualized_volatility(history, lookback=10)
+    assert "sh600000" in result
