@@ -577,6 +577,249 @@ def evaluate_daily_limit_fill(
     }
 
 
+
+
+def execute_paper_orders_for_day(
+    trade_date,
+    *,
+    bar_source: str,
+    limit_source: str,
+    account_id: str | None = None,
+    max_participation_rate=Decimal("0.05"),
+    commission_rate=Decimal("0.0003"),
+    min_commission=Decimal("5"),
+    stamp_duty_rate=Decimal("0.0005"),
+    transfer_fee_rate=Decimal("0.00001"),
+) -> dict:
+    """Execute eligible paper limit orders against persisted daily snapshots.
+
+    Each order/day is one idempotent fill attempt. All accounting effects for
+    an actual fill commit in one transaction. Newly bought shares remain
+    unsellable on the fill date; previous-day purchases become sellable.
+    """
+    from datetime import date
+
+    if type(trade_date) is not date:
+        raise ValueError("trade_date 必须是纯 date")
+    if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
+        raise ValueError("必须明确指定行情和涨跌停数据来源")
+    participation = Decimal(str(max_participation_rate))
+    commission_rate = Decimal(str(commission_rate))
+    min_commission = _money(min_commission)
+    stamp_duty_rate = Decimal(str(stamp_duty_rate))
+    transfer_fee_rate = Decimal(str(transfer_fee_rate))
+    if (not participation.is_finite() or not Decimal("0") < participation <= Decimal("1")
+            or any(not x.is_finite() or x < 0 or x > Decimal("0.1")
+                   for x in (commission_rate, stamp_duty_rate, transfer_fee_rate))
+            or min_commission < 0):
+        raise ValueError("成交参与率或费用参数无效")
+
+    with SessionLocal() as session:
+        query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
+        if account_id is not None:
+            query = query.where(PaperOrder.account_id == account_id)
+        orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
+        order_ids = [row.id for row in orders]
+
+    results = []
+    for order_id in order_ids:
+        now = now_shanghai_naive()
+        with SessionLocal() as session:
+            with session.begin():
+                order = session.get(PaperOrder, order_id)
+                if order is None or order.status not in _ACTIVE_ORDER_STATUSES:
+                    continue
+                if trade_date <= order.created_at.date():
+                    results.append({"order_id": order.id, "status": "not_eligible"})
+                    continue
+                account = session.get(PaperAccount, order.account_id)
+                if account is None or account.status != "active":
+                    results.append({"order_id": order.id, "status": "account_unavailable"})
+                    continue
+                bar = session.scalar(select(DailyBar).where(
+                    DailyBar.code == order.code,
+                    DailyBar.trade_date == trade_date,
+                    DailyBar.source == bar_source.strip(),
+                    DailyBar.adjust_type == "none",
+                ))
+                limit = session.scalar(select(DailyPriceLimit).where(
+                    DailyPriceLimit.code == order.code,
+                    DailyPriceLimit.trade_date == trade_date,
+                    DailyPriceLimit.source == limit_source.strip(),
+                ))
+                if bar is None or limit is None:
+                    results.append({"order_id": order.id, "status": "market_snapshot_missing"})
+                    continue
+                snapshot = {
+                    "open": bar.open, "high": bar.high, "low": bar.low,
+                    "close": bar.close, "volume": bar.volume,
+                    "source": bar.source, "adjust_type": bar.adjust_type,
+                    "quality_status": bar.quality_status,
+                    "security_status": limit.security_status,
+                    "upper_limit": str(limit.upper_limit),
+                    "lower_limit": str(limit.lower_limit),
+                }
+                order_data = {
+                    "order_type": order.order_type, "side": order.side,
+                    "quantity": order.quantity,
+                    "filled_quantity": order.filled_quantity,
+                    "limit_price": order.limit_price,
+                    "created_at": order.created_at,
+                }
+                try:
+                    decision = evaluate_daily_limit_fill(
+                        order_data, snapshot, trade_date,
+                        max_participation_rate=participation,
+                    )
+                except ValueError as exc:
+                    results.append({"order_id": order.id, "status": "market_data_rejected", "reason": str(exc)})
+                    continue
+                if decision is None:
+                    results.append({"order_id": order.id, "status": "not_filled"})
+                    continue
+
+                fill_key = f"paper-fill:{order.id}:{trade_date.isoformat()}"
+                prior = session.scalar(select(PaperFill).where(PaperFill.idempotency_key == fill_key))
+                if prior is not None:
+                    results.append({"order_id": order.id, "status": "already_processed"})
+                    continue
+
+                quantity = int(decision["quantity"])
+                price = _money(decision["price"])
+                gross = _money(price * quantity)
+                prior_commission = _money(order.cumulative_fees)
+                cumulative_gross = gross
+                if order.filled_quantity:
+                    previous_fills = session.scalars(select(PaperFill).where(
+                        PaperFill.order_id == order.id
+                    )).all()
+                    cumulative_gross += sum((item.gross_amount for item in previous_fills), Decimal("0"))
+                total_commission = max(cumulative_gross * commission_rate, min_commission)
+                commission = _money(max(Decimal("0"), total_commission - sum(
+                    (item.commission for item in session.scalars(select(PaperFill).where(PaperFill.order_id == order.id)).all()),
+                    Decimal("0"),
+                )))
+                stamp = _money(gross * stamp_duty_rate) if order.side == "sell" else Decimal("0")
+                transfer = _money(gross * transfer_fee_rate)
+                remaining = order.quantity - order.filled_quantity - quantity
+                now_filled = order.filled_quantity + quantity
+                new_reserved = Decimal("0")
+                if order.side == "buy" and remaining:
+                    remaining_notional = _money(Decimal(remaining) * order.limit_price)
+                    remaining_total_commission = max(
+                        (cumulative_gross + remaining_notional) * commission_rate,
+                        min_commission,
+                    )
+                    remaining_commission = max(Decimal("0"), remaining_total_commission - total_commission)
+                    new_reserved = _money(remaining_notional + remaining_commission + remaining_notional * transfer_fee_rate)
+
+                if order.side == "buy":
+                    cash_change = -(gross + commission + transfer)
+                    if account.cash_balance + cash_change < account.reserved_cash - order.reserved_amount + new_reserved:
+                        raise ValueError("买入成交将突破资金预留，拒绝入账")
+                    position = session.get(PaperPosition, (account.id, order.code))
+                    if position is None:
+                        position = PaperPosition(
+                            account_id=account.id, code=order.code, quantity=0,
+                            sellable_quantity=0, average_cost=Decimal("0"),
+                            version=1, updated_at=now,
+                        )
+                        session.add(position)
+                    old_qty = position.quantity
+                    new_qty = old_qty + quantity
+                    old_cost = position.average_cost * old_qty
+                    position.quantity = new_qty
+                    position.average_cost = _money((old_cost + gross + commission + transfer) / new_qty)
+                    position.version += 1
+                    position.updated_at = now
+                    account.cash_balance = _money(account.cash_balance + cash_change)
+                    account.reserved_cash = _money(account.reserved_cash - order.reserved_amount + new_reserved)
+                    ledger_type = "buy_fill"
+                else:
+                    position = session.get(PaperPosition, (account.id, order.code))
+                    if position is None:
+                        raise ValueError("卖出成交时持仓不存在")
+                    reserved_sells = session.scalar(select(func.coalesce(
+                        func.sum(PaperOrder.quantity - PaperOrder.filled_quantity), 0
+                    )).where(
+                        PaperOrder.account_id == account.id,
+                        PaperOrder.code == order.code,
+                        PaperOrder.side == "sell",
+                        PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+                        PaperOrder.id != order.id,
+                    )) or 0
+                    if quantity > position.sellable_quantity - int(reserved_sells):
+                        raise ValueError("卖出成交超过可卖持仓，拒绝入账")
+                    cash_change = gross - commission - stamp - transfer
+                    position.quantity -= quantity
+                    position.sellable_quantity -= quantity
+                    if position.quantity == 0:
+                        position.average_cost = Decimal("0")
+                    position.version += 1
+                    position.updated_at = now
+                    account.cash_balance = _money(account.cash_balance + cash_change)
+                    ledger_type = "sell_fill"
+
+                account.version += 1
+                account.updated_at = now
+                total_fees = commission + stamp + transfer
+                old_filled = order.filled_quantity
+                order.average_fill_price = _money(
+                    (order.average_fill_price * old_filled + price * quantity) / now_filled
+                )
+                order.filled_quantity = now_filled
+                order.cumulative_fees = _money(order.cumulative_fees + total_fees)
+                order.reserved_amount = new_reserved
+                order.status = "filled" if now_filled == order.quantity else "partially_filled"
+                order.version += 1
+                order.updated_at = now
+                snapshot_id = f"{order.code}:{trade_date.isoformat()}:{bar_source.strip()}:{limit_source.strip()}"
+                order.market_snapshot_id = snapshot_id
+                session.add(PaperFill(
+                    id=str(uuid4()), account_id=account.id, order_id=order.id,
+                    idempotency_key=fill_key, code=order.code, side=order.side,
+                    trade_date=trade_date, quantity=quantity, price=price,
+                    gross_amount=gross, commission=commission, stamp_duty=stamp,
+                    transfer_fee=transfer, slippage=Decimal("0"),
+                    net_cash_change=_money(cash_change),
+                    market_snapshot_id=snapshot_id, created_at=now,
+                ))
+                session.add(PaperLedgerEntry(
+                    id=str(uuid4()), account_id=account.id,
+                    idempotency_key=f"paper-ledger:{order.id}:{trade_date.isoformat()}",
+                    event_type=ledger_type, reference_id=order.id,
+                    amount=_money(cash_change), balance_after=account.cash_balance,
+                    created_at=now,
+                ))
+                session.flush()
+                results.append({
+                    "order_id": order.id, "status": order.status,
+                    "filled_quantity": quantity, "price": str(price),
+                    "cash_change": str(cash_change),
+                })
+
+    # Roll forward T+1 availability from persisted fills. Recompute rather
+    # than increment so repeating this date is safe.
+    with SessionLocal() as session:
+        with session.begin():
+            positions = session.scalars(select(PaperPosition)).all()
+            for position in positions:
+                bought_today = session.scalar(select(func.coalesce(
+                    func.sum(PaperFill.quantity), 0
+                )).where(
+                    PaperFill.account_id == position.account_id,
+                    PaperFill.code == position.code,
+                    PaperFill.side == "buy",
+                    PaperFill.trade_date == trade_date,
+                )) or 0
+                target_sellable = max(0, position.quantity - int(bought_today))
+                if target_sellable != position.sellable_quantity:
+                    position.sellable_quantity = target_sellable
+                    position.version += 1
+                    position.updated_at = now_shanghai_naive()
+    return {"trade_date": trade_date.isoformat(), "processed": len(results), "orders": results}
+
+
 def apply_cash_movement(
     account_id: str,
     client_transaction_id: str,

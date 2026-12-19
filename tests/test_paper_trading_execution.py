@@ -148,3 +148,10 @@ def test_market_snapshot_loader_fails_closed_when_limit_snapshot_missing():
         "sh600000", day, bar_source="trusted_bars",
         limit_source="trusted_limits",
     ) is None
+
+
+def test_paper_execution_service_is_exposed_and_requires_explicit_data_sources():
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+    from datetime import date
+    with pytest.raises(ValueError, match="来源"):
+        execute_paper_orders_for_day(date(2026, 12, 19), bar_source="", limit_source="limits")
