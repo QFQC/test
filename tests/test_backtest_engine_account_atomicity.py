@@ -9,6 +9,7 @@ from ashare.backtest.engine import (
     _assert_multi_strategy_cash_reconciliation,
     _cancel_pending_orders_for_share_ratio_change,
     _unresolved_rights_before_share_ratio_change,
+    _unresolved_bonus_before_share_ratio_change,
 )
 
 
@@ -427,5 +428,25 @@ def test_split_rejects_same_day_rights_credit_until_credit_is_processed():
         actions, pending, "sh600000", split_date
     ) == ["rights-same-day"]
     assert _unresolved_rights_before_share_ratio_change(
+        actions, credited, "sh600000", split_date
+    ) == []
+
+
+def test_split_rejects_same_day_bonus_credit_until_credit_is_processed():
+    import pandas as pd
+
+    actions = pd.DataFrame([{
+        "code": "sh600000", "share_ratio": 0.5,
+        "share_credit_date": pd.Timestamp("2026-01-15"),
+        "event_id": "bonus-same-day",
+    }])
+    pending = {0: {"shares_credited": False}}
+    credited = {0: {"shares_credited": True}}
+    split_date = pd.Timestamp("2026-01-15").date()
+
+    assert _unresolved_bonus_before_share_ratio_change(
+        actions, pending, "sh600000", split_date
+    ) == ["bonus-same-day"]
+    assert _unresolved_bonus_before_share_ratio_change(
         actions, credited, "sh600000", split_date
     ) == []
