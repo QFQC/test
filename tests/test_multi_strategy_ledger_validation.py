@@ -605,6 +605,27 @@ def test_cash_income_reversal_cannot_overdraw_strategy_cash():
 
 
 
+def test_partial_sell_uses_pre_fill_quantity_for_pooled_cost_allocation():
+    ledger = StrategySleeveLedger(4000.0, {"alpha": 1.0, "beta": 1.0})
+    ledger.register_buy_fill(
+        "sh600000", 200, 2000.0, {"alpha": 1, "beta": 1},
+        date(2026, 1, 5),
+    )
+    ledger.roll_trade_day()
+
+    records = ledger.register_sell_fill(
+        "sh600000", 100, 1100.0, date(2026, 1, 6),
+        total_cost_basis=2000.0,
+    )
+
+    # A 100-share partial sale from a 200-share pooled position removes
+    # exactly half of the physical cost basis, regardless of sleeve order.
+    assert sum(row["cost_basis"] for row in records) == pytest.approx(1000.0)
+    assert sum(row["realized_pnl"] for row in records) == pytest.approx(100.0)
+    assert sum(row["cost_basis"] for row in ledger.snapshot()) == pytest.approx(1000.0)
+    assert {row["quantity"] for row in ledger.snapshot()} == {50}
+
+
 def test_forced_cash_settlement_closes_t_plus_one_locked_sleeves_atomically():
     ledger = StrategySleeveLedger(2000.0, {"alpha": 1.0, "beta": 1.0})
     assigned = ledger.register_buy_fill(
