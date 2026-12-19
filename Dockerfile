@@ -1,11 +1,11 @@
 FROM python:3.13-slim
 
 ARG VCS_REF=unknown
-ARG VERSION=1.1.0
+ARG VERSION=1.2.0
 ARG CREATED=unknown
 
 LABEL org.opencontainers.image.title="Stock1" \
-      org.opencontainers.image.description="Self-hosted read-only A-share research service" \
+      org.opencontainers.image.description="Self-hosted A-share research and paper trading service" \
       org.opencontainers.image.source="https://github.com/QFQC/test" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VERSION}" \
