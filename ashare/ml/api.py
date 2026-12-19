@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable
@@ -17,6 +18,9 @@ from ashare.analysis.indicator_service import calculate_indicators, list_indicat
 from ashare.database import DailyBar, SessionLocal, Stock, engine
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
+
+
+_MODEL_TRAIN_LOCK = threading.Lock()
 
 
 class ModelTrainRequest(BaseModel):
@@ -152,6 +156,14 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
 
     @router.post("/models/train")
     def train_model(payload: ModelTrainRequest):
+        if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        try:
+            return _train_model_locked(payload)
+        finally:
+            _MODEL_TRAIN_LOCK.release()
+
+    def _train_model_locked(payload: ModelTrainRequest):
         if payload.start_date >= payload.end_date:
             raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
         bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type)
