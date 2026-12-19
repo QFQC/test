@@ -483,3 +483,25 @@ def test_find_circular_reference_handles_list_cycles():
     cyclic = []
     cyclic.append({"child": cyclic})
     assert service._find_circular_reference(cyclic) == "$[0]['child'] -> $"
+
+
+def test_event_append_rejects_non_json_payload_values():
+    from ashare.data import market_refresh_events
+
+    created = _create_parent()
+    session = SessionLocal()
+    try:
+        with pytest.raises(TypeError):
+            with session.begin():
+                market_refresh_events.append_event(
+                    session,
+                    created["task_id"],
+                    "parent_status",
+                    {"status": "running", "unexpected": object()},
+                )
+        with session.begin():
+            events = market_refresh_events.read_events(session, created["task_id"])
+        assert len(events) == 1
+    finally:
+        session.close()
+        _cleanup(created["task_id"])
