@@ -64,6 +64,16 @@ class PaperCashMovementRequest(BaseModel):
     amount: Decimal = Field(gt=0, le=9999999999999999)
 
 
+class PaperExecutionRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    trade_date: date
+    bar_source: str = Field(min_length=1, max_length=30)
+    limit_source: str = Field(min_length=1, max_length=30)
+    account_id: str | None = Field(default=None, min_length=1, max_length=36)
+    max_participation_rate: Decimal = Field(default=Decimal("0.05"), gt=0, le=1)
+
+
 class PaperLimitOrderRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -1758,6 +1768,23 @@ def cancel_paper_order_api(order_id: str):
     if order is None:
         raise HTTPException(status_code=404, detail="Paper order not found.")
     return order
+
+
+
+@app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_api_key)])
+def execute_paper_orders_api(payload: PaperExecutionRequest):
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    try:
+        return execute_paper_orders_for_day(
+            payload.trade_date,
+            bar_source=payload.bar_source,
+            limit_source=payload.limit_source,
+            account_id=payload.account_id,
+            max_participation_rate=payload.max_participation_rate,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
