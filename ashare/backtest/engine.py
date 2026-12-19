@@ -311,7 +311,7 @@ def _unresolved_rights_before_share_ratio_change(corporate_actions, action_entit
         if (str(action.code) == code and entitlement is not None
                 and float(action.rights_ratio) > 0 and bool(action.rights_subscribe)
                 and not entitlement.get("rights_credited", False)
-                and credit_date is not None and trade_date < credit_date):
+                and credit_date is not None and trade_date <= credit_date):
             unresolved.append(str(action.event_id))
     return unresolved
 
