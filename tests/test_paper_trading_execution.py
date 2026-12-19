@@ -268,6 +268,34 @@ def test_paper_account_reconciliation_reports_clean_account_and_detects_reserve_
     )
 
 
+def test_paper_account_reconciliation_detects_position_quantity_drift():
+    from ashare.database import PaperPosition, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-position-reconcile", "100000")["account_id"]
+    with SessionLocal() as session:
+        with session.begin():
+            session.add(PaperPosition(
+                account_id=account_id,
+                code="sh600000",
+                quantity=100,
+                sellable_quantity=0,
+                average_cost=Decimal("10.0000"),
+                version=1,
+                updated_at=datetime.now(),
+            ))
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "position_fill_quantity_mismatch"
+        and item["security_code"] == "sh600000"
+        and item["position_quantity"] == 100
+        and item["fill_quantity"] == 0
+        for item in report["discrepancies"]
+    )
+
+
 def test_paper_execution_watermark_rejects_older_date_with_active_orders():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_order,
