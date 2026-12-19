@@ -1143,6 +1143,18 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperPosition.account_id == account_id
         ).order_by(PaperPosition.code)).all()
         position_by_code = {item.code: item for item in positions}
+        for position in positions:
+            if (
+                position.quantity < 0
+                or position.sellable_quantity < 0
+                or position.sellable_quantity > position.quantity
+            ):
+                discrepancies.append({
+                    "code": "position_sellable_quantity_out_of_range",
+                    "security_code": position.code,
+                    "quantity": position.quantity,
+                    "sellable_quantity": position.sellable_quantity,
+                })
         for code, reserved_quantity in sorted(reserved_sell_by_code.items()):
             position = position_by_code.get(code)
             sellable = position.sellable_quantity if position is not None else 0
