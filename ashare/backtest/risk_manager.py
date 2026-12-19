@@ -69,11 +69,12 @@ class RiskManager:
             price = close_prices.get(code)
             if price is None:
                 continue
-            try:
-                price = float(price)
-                average_cost = float(pos.average_cost)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise ValueError(f"{code} 风控收盘价/持仓成本必须是有限正数") from exc
+            if (isinstance(price, bool) or not isinstance(price, Real)
+                    or isinstance(pos.average_cost, bool)
+                    or not isinstance(pos.average_cost, Real)):
+                raise ValueError(f"{code} 风控收盘价/持仓成本必须是有限正数")
+            price = float(price)
+            average_cost = float(pos.average_cost)
             if (not isfinite(price) or not isfinite(average_cost)
                     or price <= 0 or average_cost <= 0):
                 raise ValueError(f"{code} 风控收盘价/持仓成本必须是有限正数")
