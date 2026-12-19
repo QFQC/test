@@ -127,6 +127,15 @@ def test_failed_quality_filter_matches_full_data_identity():
             checks_json="{}",
             issues_json='["问题"]',
         ))
+        session.add(DataQuality(
+            code="sh600000",
+            trade_date=date(2026, 12, 16),
+            source="baostock",
+            adjust_type="hfq",
+            quality_status="passed",
+            checks_json="{}",
+            issues_json="[]",
+        ))
         session.commit()
     finally:
         session.close()
@@ -151,6 +160,15 @@ def test_research_query_does_not_join_failed_valuation_snapshot():
     try:
         session.add(_bar("qfq", 12.5))
         session.add(_bar("none", 10.5, pe_ttm=8.2, is_st=1))
+        session.add(DataQuality(
+            code="sh600000",
+            trade_date=date(2026, 12, 16),
+            source="baostock",
+            adjust_type="qfq",
+            quality_status="passed",
+            checks_json="{}",
+            issues_json="[]",
+        ))
         session.add(DataQuality(
             code="sh600000",
             trade_date=date(2026, 12, 16),
