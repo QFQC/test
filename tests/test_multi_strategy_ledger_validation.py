@@ -526,8 +526,12 @@ def test_rights_payment_rejects_insufficient_entitled_sleeve_cash_atomically():
     from ashare.backtest.models import BacktestError
 
     ledger = StrategySleeveLedger(
-        100.0, {"alpha": 0.9, "beta": 0.1}
+        200.0, {"alpha": 0.9, "beta": 0.1}
     )
+    # Equal entitled share counts debit 100 from each sleeve; alpha has
+    # enough cash while beta deliberately does not.
+    ledger.cash_by_strategy["alpha"] = 150.0
+    ledger.cash_by_strategy["beta"] = 50.0
     before = ledger.cash_snapshot()
 
     with pytest.raises(BacktestError, match="策略 beta 配股缴款资金不足"):
@@ -719,6 +723,7 @@ def test_restore_rejects_invalid_realized_fill_date():
     before = ledger.export_state()
     state = before | {
         "realized": [{
+            "code": "sh600000",
             "strategy_name": "alpha",
             "trade_date": "2025-01-03garbage",
             "quantity": 100,
