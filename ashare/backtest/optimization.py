@@ -9,7 +9,12 @@ from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import product
+import hashlib
+import json
 import math
+import os
+from pathlib import Path
+import tempfile
 from numbers import Real
 import statistics
 from typing import Any, Mapping, Sequence
@@ -104,9 +109,31 @@ def _finite_metric(metrics: Mapping[str, Any], objective: str):
     return value if math.isfinite(value) else None
 
 
+def _persist_grid_state(path, identity, total_combinations, rows, data_fingerprint):
+    if path is None:
+        return
+    payload = {"schema_version": 1, "identity": identity, "total_combinations": total_combinations,
+               "results": list(rows), "data_fingerprint": data_fingerprint}
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequence[Any]],
               *, objective: str, max_combinations: int,
-              min_closed_trades: int) -> dict[str, Any]:
+              min_closed_trades: int, checkpoint_dir=None,
+              resume: bool = False, checkpoint_every: int = 5) -> dict[str, Any]:
     _validate_config(base_config)
     space = _normalize_space(parameter_space)
     _validate_search_options(objective, max_combinations, min_closed_trades)
@@ -120,20 +147,82 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
 
     from .engine import run_backtest
 
+    checkpoint_root = Path(checkpoint_dir).expanduser().resolve() if checkpoint_dir is not None else None
+    if isinstance(checkpoint_every, bool) or not isinstance(checkpoint_every, int) or checkpoint_every <= 0:
+        raise ValueError("checkpoint_every 必须是正整数")
     rows = []
     expected_data_fingerprint = None
     inconsistent_data_inputs = False
+    state_path = checkpoint_root / "grid-state.json" if checkpoint_root else None
+    identity = None
+    if checkpoint_root:
+        checkpoint_root.mkdir(parents=True, exist_ok=True)
+        from dataclasses import asdict
+        from .checkpoint import fingerprint_payload
+        identity = fingerprint_payload({"config": asdict(base_config), "parameter_space": space,
+            "objective": objective, "max_combinations": max_combinations,
+            "min_closed_trades": min_closed_trades})
+        if state_path.exists():
+            if not resume:
+                raise BacktestError("优化检查点已存在；请显式启用 resume，或使用新的批次 ID")
+            try:
+                saved = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise BacktestError("优化检查点损坏或不可读取") from exc
+            if (saved.get("schema_version") != 1 or saved.get("identity") != identity
+                    or saved.get("total_combinations") != count):
+                raise BacktestError("优化检查点与当前配置/参数空间不一致，拒绝续算")
+            rows = saved.get("results")
+            expected_data_fingerprint = saved.get("data_fingerprint")
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise BacktestError("优化检查点试验结果格式无效")
+            if any(row.get("status") == "input_changed" for row in rows):
+                raise BacktestError("优化检查点已记录数据输入版本变化，拒绝继续比较试验")
+            if expected_data_fingerprint is not None and (
+                not isinstance(expected_data_fingerprint, str) or len(expected_data_fingerprint) != 64
+            ):
+                raise BacktestError("优化检查点数据指纹格式无效")
+            completed = [row.get("trial") for row in rows]
+            if len(completed) != len(set(completed)) or any(isinstance(value, bool) or
+                not isinstance(value, int) or not 1 <= value <= count for value in completed):
+                raise BacktestError("优化检查点包含重复或无效试验编号")
+            allowed_statuses = {"ok", "failed", "filtered_min_trades", "invalid_objective"}
+            combinations = list(product(*(space[name] for name in names)))
+            for row in rows:
+                expected_params = dict(zip(names, combinations[row["trial"] - 1]))
+                if row.get("params") != expected_params or row.get("status") not in allowed_statuses:
+                    raise BacktestError("优化检查点试验参数或状态与参数空间不一致")
+                row_fingerprint = row.get("data_fingerprint")
+                if row.get("status") in {"ok", "filtered_min_trades", "invalid_objective"}:
+                    if (not isinstance(row_fingerprint, str) or len(row_fingerprint) != 64
+                            or row_fingerprint != expected_data_fingerprint):
+                        raise BacktestError("优化检查点试验数据指纹不一致")
+        elif resume:
+            raise BacktestError("找不到可恢复的优化检查点")
+        else:
+            _persist_grid_state(state_path, identity, count, rows, expected_data_fingerprint)
+    elif resume:
+        raise ValueError("resume=True 时必须提供 checkpoint_dir")
+
+    completed_trials = {row["trial"] for row in rows}
     for index, values in enumerate(product(*(space[name] for name in names)), start=1):
+        if index in completed_trials:
+            continue
         params = dict(base_config.strategy_params or {})
         params.update(dict(zip(names, values)))
-        row: dict[str, Any] = {
-            "trial": index,
-            "params": dict(zip(names, values)),
-            "status": "failed",
-        }
+        row: dict[str, Any] = {"trial": index, "params": dict(zip(names, values)), "status": "failed"}
         try:
             trial_config = replace(base_config, strategy_params=params)
-            result = run_backtest(trial_config)
+            trial_checkpoint = checkpoint_root / f"trial-{index:05d}.checkpoint.json" if checkpoint_root else None
+            trial_run_id = ("opt-" + hashlib.sha256(f"{identity}:{index}".encode("utf-8")).hexdigest()[:24]) if checkpoint_root else None
+            if checkpoint_root:
+                result = run_backtest(
+                    trial_config, checkpoint_path=trial_checkpoint,
+                    resume_from=trial_checkpoint if trial_checkpoint.exists() else None,
+                    checkpoint_every=checkpoint_every, run_id=trial_run_id,
+                )
+            else:
+                result = run_backtest(trial_config)
             metrics = _metric_snapshot(result)
             trial_data_fingerprint = metrics.get("data_fingerprint")
             if not isinstance(trial_data_fingerprint, str) or len(trial_data_fingerprint) != 64:
@@ -146,16 +235,14 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
                 row["status"] = "input_changed"
                 row["error"] = "优化过程中行情或外部数据输入发生变化；拒绝比较不同数据版本的试验结果"
                 rows.append(row)
+                _persist_grid_state(state_path, identity, count, rows, expected_data_fingerprint)
                 break
             score = _finite_metric(metrics, objective)
             row.update(metrics)
             row["score"] = score
             if metrics["closed_trade_count"] < min_closed_trades:
                 row["status"] = "filtered_min_trades"
-                row["error"] = (
-                    f"closed_trade_count={metrics['closed_trade_count']} "
-                    f"小于 min_closed_trades={min_closed_trades}"
-                )
+                row["error"] = f"closed_trade_count={metrics['closed_trade_count']} 小于 min_closed_trades={min_closed_trades}"
             elif score is None:
                 row["status"] = "invalid_objective"
                 row["error"] = f"目标指标 {objective} 缺失或非有限值"
@@ -164,7 +251,7 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"
         rows.append(row)
-
+        _persist_grid_state(state_path, identity, count, rows, expected_data_fingerprint)
     if inconsistent_data_inputs:
         raise BacktestError(
             "参数优化期间检测到数据输入版本变化，已停止搜索；"
@@ -212,12 +299,14 @@ def optimize_parameters(base_config: BacktestConfig,
                         parameter_space: Mapping[str, Sequence[Any]], *,
                         objective: str = "sharpe_ratio",
                         max_combinations: int = 100,
-                        min_closed_trades: int = 0) -> dict[str, Any]:
-    """Run deterministic exhaustive grid search on the supplied date range."""
+                        min_closed_trades: int = 0, checkpoint_dir=None,
+                        resume: bool = False, checkpoint_every: int = 5) -> dict[str, Any]:
+    """Run deterministic grid search, optionally persisting resumable trial checkpoints."""
     return _run_grid(
         base_config, parameter_space, objective=objective,
         max_combinations=max_combinations,
         min_closed_trades=min_closed_trades,
+        checkpoint_dir=checkpoint_dir, resume=resume, checkpoint_every=checkpoint_every,
     )
 
 
