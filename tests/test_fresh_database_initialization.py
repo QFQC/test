@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 import migrate
-from ashare.database import Base, create_database_engine
+from ashare.database import Base, assert_schema_migrated, create_database_engine
 
 
 def test_fresh_database_registration_records_all_migrations_without_backup(tmp_path):
@@ -21,6 +21,13 @@ def test_fresh_database_registration_records_all_migrations_without_backup(tmp_p
 
     assert registered == [item.version for item in migrate.MIGRATIONS]
     assert all(item["status"] == "applied" for item in migrate.migration_status(database))
+    engine = create_database_engine(database)
+    try:
+        guard = assert_schema_migrated(engine)
+    finally:
+        engine.dispose()
+    assert guard["migration_count"] == len(migrate.MIGRATIONS)
+    assert guard["bootstrap_backup_path"] == migrate.FRESH_DATABASE_NO_BACKUP
 
     connection = sqlite3.connect(database)
     try:
