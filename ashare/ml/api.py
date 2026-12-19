@@ -208,11 +208,15 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "algorithm": model["algorithm"],
             "target": model["target"],
             "trained_at": model["trained_at"],
+            "train_period": model["train_period"],
+            "validation_period": model["validation_period"],
+            "test_period": model["test_period"],
             "sample_counts": model["sample_counts"],
             "validation_metrics": model["validation_metrics"],
             "test_metrics": model["test_metrics"],
             "calibration": model.get("calibration", {"method": "none"}),
             "calibration_period": model.get("calibration_period"),
+            "probability_note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
             "model_file": path.name,
         }
 
@@ -220,7 +224,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
     def latest_model(horizon: int | None = Query(default=None, ge=1, le=60)):
         model = _read_model(horizon)
         return {
-            key: model[key]
+            key: model.get(key)
             for key in (
                 "model_version", "algorithm", "target", "horizon", "features", "data_source", "adjust_type", "requested_period",
                 "trained_at", "train_period", "validation_period", "test_period",
