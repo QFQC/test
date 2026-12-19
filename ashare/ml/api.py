@@ -210,7 +210,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             for key in (
                 "model_version", "algorithm", "target", "horizon", "features", "data_source", "adjust_type", "requested_period",
                 "trained_at", "train_period", "validation_period", "test_period",
-                "sample_counts", "validation_metrics", "test_metrics", "calibration", "probability_note",
+                "sample_counts", "validation_metrics", "test_metrics", "calibration", "calibration_period", "probability_note",
             )
         }
 
