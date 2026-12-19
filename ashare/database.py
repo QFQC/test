@@ -757,6 +757,11 @@ def assert_schema_migrated(db_engine=None) -> dict:
         required_tables = {"schema_migrations", "schema_migration_bootstrap"}
         if target_engine.dialect.name == "mysql":
             required_tables.update(Base.metadata.tables.keys())
+            required_tables.update({
+                "app_users", "app_sessions", "app_user_paper_accounts",
+                "user_watchlists", "user_watchlist_stocks",
+                "ml_model_versions", "ml_stock_predictions",
+            })
         missing = sorted(required_tables - table_names)
         if missing:
             raise RuntimeError(
