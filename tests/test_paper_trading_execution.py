@@ -305,3 +305,27 @@ def test_partial_buy_fill_keeps_only_remaining_reservation_and_cancel_releases_i
     cancelled = cancel_order(submitted["order_id"])
     assert cancelled["status"] == "cancelled"
     assert Decimal(get_account(account_id)["reserved_cash"]) == Decimal("0")
+
+
+def test_paper_order_cancellation_does_not_mislabel_rejection_and_is_idempotent():
+    from ashare.paper_trading.service import (
+        cancel_order, create_account, get_order, list_ledger, submit_limit_order,
+    )
+
+    account_id = create_account("paper-cancel-reason", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "cancel-reason-001", "sh600000", "buy", 100, "10.00"
+    )
+    first = cancel_order(submitted["order_id"])
+    second = cancel_order(submitted["order_id"])
+
+    assert first["status"] == "cancelled"
+    assert first["reject_reason"] is None
+    assert second["status"] == "cancelled"
+    assert second["version"] == first["version"]
+    releases = [
+        item for item in list_ledger(account_id)
+        if item["event_type"] == "reservation_release"
+    ]
+    assert len(releases) == 1
+    assert get_order(submitted["order_id"])["reject_reason"] is None
