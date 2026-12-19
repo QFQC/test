@@ -134,6 +134,12 @@ def _apply_market_coverage_indexes(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_daily_price_limits(database: Path) -> Path | None:
+    import upgrade_daily_price_limits as migration
+
+    return migration.upgrade(database)
+
+
 def _apply_paper_trading(database: Path) -> Path | None:
     import upgrade_paper_trading as migration
 
@@ -188,6 +194,12 @@ MIGRATIONS = (
         "行情覆盖率与数据质量查询复合索引",
         ("upgrade_market_coverage_indexes.py",),
         _apply_market_coverage_indexes,
+    ),
+    Migration(
+        "0010_daily_price_limits",
+        "点时历史涨跌停价格与证券状态快照",
+        ("upgrade_daily_price_limits.py",),
+        _apply_daily_price_limits,
     ),
     Migration(
         "0009_paper_trading",
