@@ -169,7 +169,8 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
                 saved = json.loads(state_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
                 raise BacktestError("优化检查点损坏或不可读取") from exc
-            if saved.get("identity") != identity or saved.get("total_combinations") != count:
+            if (saved.get("schema_version") != 1 or saved.get("identity") != identity
+                    or saved.get("total_combinations") != count):
                 raise BacktestError("优化检查点与当前配置/参数空间不一致，拒绝续算")
             rows = saved.get("results")
             expected_data_fingerprint = saved.get("data_fingerprint")
@@ -185,6 +186,17 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
             if len(completed) != len(set(completed)) or any(isinstance(value, bool) or
                 not isinstance(value, int) or not 1 <= value <= count for value in completed):
                 raise BacktestError("优化检查点包含重复或无效试验编号")
+            allowed_statuses = {"ok", "failed", "filtered_min_trades", "invalid_objective"}
+            combinations = list(product(*(space[name] for name in names)))
+            for row in rows:
+                expected_params = dict(zip(names, combinations[row["trial"] - 1]))
+                if row.get("params") != expected_params or row.get("status") not in allowed_statuses:
+                    raise BacktestError("优化检查点试验参数或状态与参数空间不一致")
+                row_fingerprint = row.get("data_fingerprint")
+                if row.get("status") in {"ok", "filtered_min_trades", "invalid_objective"}:
+                    if (not isinstance(row_fingerprint, str) or len(row_fingerprint) != 64
+                            or row_fingerprint != expected_data_fingerprint):
+                        raise BacktestError("优化检查点试验数据指纹不一致")
         elif resume:
             raise BacktestError("找不到可恢复的优化检查点")
         else:
