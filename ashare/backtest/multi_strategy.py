@@ -394,6 +394,16 @@ class StrategySleeveLedger:
         for name in order[:remainder]:
             assigned[name] += 1
         names = [n for n, q in assigned.items() if q]
+        book = self._positions.get(key, {})
+        # Validate integer position bounds before cash checks so an overflowing
+        # share count cannot be masked by an unrelated insufficient-cash error.
+        for name in names:
+            current = book.get(name, _SleevePosition()).quantity
+            if current + assigned[name] > 2**63 - 1:
+                raise BacktestError(
+                    f"策略 {name} 买入后持仓数量超过 int64 上限"
+                )
+
         cost_by_strategy = {}
         allocated_cost = 0.0
         for index, name in enumerate(names):
@@ -413,14 +423,6 @@ class StrategySleeveLedger:
                     f"可用现金 {available:.2f}"
                 )
             cost_by_strategy[name] = part_cost
-
-        book = self._positions.get(key, {})
-        for name in names:
-            current = book.get(name, _SleevePosition()).quantity
-            if current + assigned[name] > 2**63 - 1:
-                raise BacktestError(
-                    f"策略 {name} 买入后持仓数量超过 int64 上限"
-                )
         book = self._positions.setdefault(key, {})
         for name in names:
             pos = book.setdefault(name, _SleevePosition())
@@ -803,12 +805,12 @@ class StrategySleeveLedger:
             new_quantity = pos.quantity + assigned[name]
             new_sellable = pos.sellable_quantity + assigned[name]
             new_cost_basis = pos.cost_basis + part_cost
-            if (
-                new_quantity > 2**63 - 1
-                or new_sellable > 2**63 - 1
-                or not isfinite(new_cost_basis)
-            ):
-                raise BacktestError(f"{code}/{name} 配股到账后持仓数量/成本溢出")
+            if new_quantity > 2**63 - 1 or new_sellable > 2**63 - 1:
+                raise BacktestError(
+                    f"{code}/{name} 配股到账后持仓数量超过 int64 上限"
+                )
+            if not isfinite(new_cost_basis):
+                raise BacktestError(f"{code}/{name} 配股到账后成本溢出")
             pos.quantity = new_quantity
             pos.sellable_quantity = new_sellable
             pos.cost_basis = new_cost_basis
