@@ -629,7 +629,7 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name):
     return frame
 
 
-def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
+def _run_backtest_with_snapshot(config, multi_strategy_config=None, *, checkpoint_path=None,
                  resume_from=None, checkpoint_every=1, run_id=None):
     """
     T日收盘生成信号，下一交易日开盘执行。
@@ -1967,6 +1967,19 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             ),
         },
     )
+
+
+def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
+                 resume_from=None, checkpoint_every=1, run_id=None):
+    """Run against one pinned read-only SQLite snapshot for all DB-backed inputs."""
+    from .data_loader import backtest_read_snapshot
+
+    with backtest_read_snapshot():
+        return _run_backtest_with_snapshot(
+            config, multi_strategy_config=multi_strategy_config,
+            checkpoint_path=checkpoint_path, resume_from=resume_from,
+            checkpoint_every=checkpoint_every, run_id=run_id,
+        )
 
 
 def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_path=None,
