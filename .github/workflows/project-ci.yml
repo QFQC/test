@@ -135,6 +135,15 @@ jobs:
             http://127.0.0.1:18000/api/v1/factors >/tmp/stock1-factors.json
           grep -q '"items":\[' /tmp/stock1-factors.json
 
+          # Exercise bounded data-quality and market-coverage read APIs.
+          curl --fail --silent \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            "http://127.0.0.1:18000/api/v1/data-quality/summary?issue_limit=100" >/tmp/stock1-quality-summary.json
+
+          curl --fail --silent \
+            -H "X-API-Key: $STOCK1_CI_API_KEY" \
+            "http://127.0.0.1:18000/api/v1/market-data/coverage?sample_limit=20" >/tmp/stock1-market-coverage.json
+
           curl --fail --silent \
             -H "X-API-Key: $STOCK1_CI_API_KEY" \
             http://127.0.0.1:18000/api/v1/paper/accounts >/tmp/stock1-paper-accounts.json
