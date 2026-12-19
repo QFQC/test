@@ -1754,6 +1754,8 @@ def run_strategy_api(request: StrategyRunRequest):
 def screen_stocks(
     source: str = Query(default="baostock", min_length=1, max_length=30),
     adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+    market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
+    industry: str | None = Query(default=None, max_length=50),
     min_price: float | None = Query(default=None, gt=0),
     max_price: float | None = Query(default=None, gt=0),
     min_pct_chg: float | None = Query(default=None, ge=-100, le=1000),
@@ -1789,6 +1791,8 @@ def screen_stocks(
             DailyBar.source == source, DailyBar.adjust_type == adjust_type, DailyBar.trade_date == latest,
             or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
         )
+        if market: query = query.filter(Stock.market == market)
+        if industry: query = query.filter(Stock.industry == industry.strip())
         if min_price is not None: query = query.filter(DailyBar.close >= min_price)
         if max_price is not None: query = query.filter(DailyBar.close <= max_price)
         if min_pct_chg is not None: query = query.filter(DailyBar.pct_chg >= min_pct_chg)
