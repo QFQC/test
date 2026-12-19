@@ -77,6 +77,7 @@ def test_ci_is_manual_main_only_and_uses_docker_without_host_python_matrix():
     assert "docker run --rm" in workflow
     assert "python -m compileall -q ashare" in workflow
     assert "pytest -q tests" in workflow
+    assert "--deselect=" not in workflow
     assert "windows-regression:" not in workflow
 
 
