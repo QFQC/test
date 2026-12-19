@@ -24,7 +24,7 @@ def test_cci_is_registered_and_calculates_finite_values():
     assert "cci_20" in result
     assert result["cci_20"].iloc[:19].isna().all()
     assert np.isfinite(result["cci_20"].iloc[19:]).all()
-    assert any(item.get("name") == "cci" for item in list_indicators())
+    assert "cci" in list_indicators()
 
 
 def test_cci_rejects_non_positive_constant():
