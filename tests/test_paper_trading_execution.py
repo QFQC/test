@@ -1141,3 +1141,36 @@ def test_paper_reconciliation_detects_compensating_duplicate_fill_ledger_entries
     codes = {item["code"] for item in report["discrepancies"]}
     assert "fill_ledger_entry_mismatch" in codes
     assert "unexpected_fill_ledger_entry" in codes
+
+
+def test_paper_reconciliation_detects_order_average_fill_price_drift():
+    from ashare.database import PaperOrder, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, reconcile_paper_account,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-average-fill-drift", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "average-fill-drift-001", "sh600000", "buy", 500, "10.00"
+    )
+    trade_day = date(2026, 12, 20)
+    _seed_paper_execution_market(trade_day)
+    execute_paper_orders_for_day(
+        trade_day,
+        bar_source="paper_test_bars",
+        limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+
+    with SessionLocal() as session, session.begin():
+        order = session.get(PaperOrder, submitted["order_id"])
+        order.average_fill_price = Decimal("9.0000")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "order_average_fill_price_mismatch"
+        and item["order_id"] == submitted["order_id"]
+        for item in report["discrepancies"]
+    )

@@ -1228,6 +1228,17 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for order in orders:
             order_fills = fills_by_order.get(order.id, [])
             fill_quantity = sum(item.quantity for item in order_fills)
+            fill_gross = sum((item.gross_amount for item in order_fills), Decimal("0"))
+            expected_average_fill_price = (
+                _money(fill_gross / fill_quantity) if fill_quantity else Decimal("0.0000")
+            )
+            if _money(order.average_fill_price) != expected_average_fill_price:
+                discrepancies.append({
+                    "code": "order_average_fill_price_mismatch",
+                    "order_id": order.id,
+                    "order_average_fill_price": str(_money(order.average_fill_price)),
+                    "fill_average_price": str(expected_average_fill_price),
+                })
             fill_fees = sum((
                 item.commission + item.stamp_duty + item.transfer_fee + item.slippage
                 for item in order_fills
