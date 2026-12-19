@@ -1174,3 +1174,49 @@ def test_paper_reconciliation_detects_order_average_fill_price_drift():
         and item["order_id"] == submitted["order_id"]
         for item in report["discrepancies"]
     )
+
+
+def test_multiple_partial_fills_recompute_average_from_all_fill_gross_amounts():
+    from ashare.database import DailyBar, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_order,
+        reconcile_paper_account, submit_limit_order,
+    )
+    from sqlalchemy import select
+
+    account_id = create_account("paper-multi-fill-average-rounding", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "multi-fill-average-rounding-001",
+        "sh600000", "buy", 300, "10.1000",
+    )
+    prices = ("10.0000", "10.0001", "10.0000")
+    for offset, price in enumerate(prices):
+        trade_day = date(2026, 12, 20 + offset)
+        _seed_paper_execution_market(trade_day)
+        with SessionLocal() as session, session.begin():
+            bar = session.scalar(select(DailyBar).where(
+                DailyBar.code == "sh600000",
+                DailyBar.trade_date == trade_day,
+                DailyBar.source == "paper_test_bars",
+                DailyBar.adjust_type == "none",
+            ))
+            bar.open = Decimal(price)
+            bar.high = Decimal("10.2000")
+            bar.low = Decimal("9.8000")
+            bar.close = Decimal(price)
+            # Five percent participation yields exactly one 100-share lot.
+            bar.volume = 2000
+
+        result = execute_paper_orders_for_day(
+            trade_day,
+            bar_source="paper_test_bars",
+            limit_source="paper_test_limits",
+            account_id=account_id,
+        )
+        assert result["orders"][0]["filled_quantity"] == 100
+
+    order = get_order(submitted["order_id"])
+    assert order["filled_quantity"] == 300
+    assert order["average_fill_price"] == "10.0000"
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "consistent"
