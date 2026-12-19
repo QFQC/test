@@ -1185,7 +1185,7 @@ def test_backtest_artifact_download_is_authenticated_and_allowlisted(
     report_dir = tmp_path / "reports" / "run-artifacts"
     report_dir.mkdir(parents=True)
     artifact = report_dir / "trades.csv"
-    artifact.write_text("code,quantity\\nsh600000,100\\n", encoding="utf-8")
+    artifact.write_text("code,quantity\nsh600000,100\n", encoding="utf-8")
 
     class FakeRegistry:
         def get_run(self, run_id):
