@@ -238,6 +238,60 @@ def run_market_refresh_job() -> dict:
     return result
 
 
+
+
+def run_daily_price_limit_refresh_job() -> dict:
+    """Refresh historical price limits for the latest completed sourced bar date."""
+    assert_schema_migrated()
+    from sqlalchemy import func, select
+
+    from ashare.database import DailyBar, SessionLocal
+
+    bar_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip()
+    if not bar_source:
+        raise ValueError("STOCK1_PRICE_LIMIT_BAR_SOURCE 不能为空")
+    today = now_shanghai_naive().date()
+    with SessionLocal() as session:
+        trade_date = session.scalar(select(func.max(DailyBar.trade_date)).where(
+            DailyBar.source == bar_source,
+            DailyBar.adjust_type == "none",
+            DailyBar.trade_date <= today,
+            DailyBar.quality_status == "passed",
+        ))
+    if trade_date is None:
+        logger.warning(
+            "daily_price_limit_refresh_skipped",
+            extra={"reason": "no_verified_unadjusted_bars", "bar_source": bar_source},
+        )
+        return {"status": "skipped", "reason": "no_verified_unadjusted_bars"}
+
+    from ashare.data.tushare_price_limit_provider import (
+        fetch_and_store_daily_price_limits,
+    )
+
+    result = fetch_and_store_daily_price_limits(
+        trade_date, bar_source=bar_source,
+    )
+    logger.info(
+        "daily_price_limit_refresh_finished",
+        extra={
+            "trade_date": result["trade_date"],
+            "fetched": result["fetched"],
+            "saved": result["saved"],
+            "unknown_status": result["unknown_status"],
+        },
+    )
+    if result["unknown_status"]:
+        _send_alert(
+            "daily_price_limit_status_incomplete",
+            "部分历史涨跌停记录缺少可核验的证券状态，相关证券不会参与模拟撮合",
+            {
+                "trade_date": result["trade_date"],
+                "unknown_status": result["unknown_status"],
+            },
+        )
+    return {"status": "completed", **result}
+
 def _load_stale_refresh_task_ids(after_task_id, stale_before, limit):
     """Load one bounded keyset page of stale refresh IDs."""
     from ashare.database import CollectTask, SessionLocal
@@ -895,6 +949,8 @@ def build_scheduler() -> BlockingScheduler:
     recovery_interval = _bounded_int(
         "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
     )
+    price_limit_hour = _bounded_int("STOCK1_PRICE_LIMIT_HOUR", 17, 0, 23)
+    price_limit_minute = _bounded_int("STOCK1_PRICE_LIMIT_MINUTE", 15, 0, 59)
 
     scheduler = BlockingScheduler(timezone=TZ)
     scheduler.add_listener(_job_listener, EVENT_JOB_ERROR | EVENT_JOB_MISSED)
@@ -908,6 +964,21 @@ def build_scheduler() -> BlockingScheduler:
         ),
         id="daily_market_refresh",
         name="A股日线行情增量刷新",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_daily_price_limit_refresh_job,
+        CronTrigger(
+            day_of_week="mon-fri",
+            hour=price_limit_hour,
+            minute=price_limit_minute,
+            timezone=TZ,
+        ),
+        id="daily_price_limit_refresh",
+        name="A股历史涨跌停价格刷新",
         max_instances=1,
         coalesce=True,
         misfire_grace_time=3600,
