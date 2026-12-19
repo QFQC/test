@@ -64,13 +64,13 @@ Keep these four work branches reusable across the V1.1.0 effort. Before each wor
 
 ### P1 — included when P0 gates are green
 
-5. **Quantitative research usability**
+7. **Quantitative research usability**
    - Improve factor/strategy catalog discoverability and response metadata.
    - Preserve point-in-time inputs, signal-date restrictions, deterministic
      ranking, and explicit excluded-symbol/coverage reporting.
    - Persisted research artifacts, if introduced, must be reproducible and
      must not imply an order was submitted.
-6. **Monitoring and alerts**
+8. **Monitoring and alerts**
    - Structured operational status for refresh, scheduler and quality.
    - HTTPS webhook alerts for failed/missed jobs, partial refreshes and recovery
      failures.
