@@ -20,12 +20,21 @@ def test_backtest_bars_are_limited_to_listing_lifecycle():
     assert result["close"].tolist() == [10.0, 11.0]
 
 
-def test_backtest_lifecycle_filter_preserves_master_rows_without_optional_dates():
+def test_backtest_lifecycle_filter_allows_missing_delisting_date_for_listed_security():
+    frame = pd.DataFrame([
+        {"code": "sh600001", "trade_date": pd.Timestamp("2020-01-02"), "close": 10.0},
+    ])
+    metadata = {"sh600001": {"listing_date": "1999-11-10", "delisting_date": None}}
+    assert _filter_listing_lifecycle(frame, metadata).equals(frame)
+
+
+def test_backtest_lifecycle_filter_rejects_missing_listing_date():
     frame = pd.DataFrame([
         {"code": "sh600001", "trade_date": pd.Timestamp("2020-01-02"), "close": 10.0},
     ])
     metadata = {"sh600001": {"listing_date": None, "delisting_date": None}}
-    assert _filter_listing_lifecycle(frame, metadata).equals(frame)
+    with pytest.raises(BacktestError, match="缺少 listing_date"):
+        _filter_listing_lifecycle(frame, metadata)
 
 
 def test_backtest_lifecycle_filter_rejects_missing_security_master_record():
