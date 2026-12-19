@@ -77,7 +77,11 @@ def _registry_locked(kind: str, argument: str):
             from inspect import signature
             bound = signature(function).bind_partial(self, *args, **kwargs)
             value = bound.arguments.get(argument)
-            if value is None:
+            if value is None and kind == "optimization_batch":
+                value = uuid.uuid4().hex
+                kwargs = dict(kwargs)
+                kwargs[argument] = value
+            elif value is None:
                 return function(self, *args, **kwargs)
             safe = _safe_id(value, f"{kind}_id")
             with _registry_file_lock(self.root, f"{kind}-{safe}"):
