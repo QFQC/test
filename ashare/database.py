@@ -758,7 +758,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
         if target_engine.dialect.name == "mysql":
             required_tables.update(Base.metadata.tables.keys())
             required_tables.update({
-                "app_users", "app_sessions", "app_user_paper_accounts",
+                "app_users", "app_sessions", "password_reset_tokens", "app_user_paper_accounts",
                 "user_watchlists", "user_watchlist_stocks",
                 "ml_model_versions", "ml_stock_predictions",
             })
