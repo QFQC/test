@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Security
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 import pandas as pd
@@ -607,6 +607,69 @@ def require_api_key(
         supplied_key.encode("utf-8"), configured_key.encode("utf-8")
     ):
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+class UserRegisterRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str = Field(min_length=3, max_length=254)
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=10, max_length=256)
+
+
+class UserLoginRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    account: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+def _current_user(stock1_session: str | None = Cookie(default=None)):
+    from ashare.auth.service import get_session_user
+    user = get_session_user(stock1_session or "")
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    return user
+
+
+@app.post("/api/v1/auth/register", tags=["account"])
+def register_account(payload: UserRegisterRequest):
+    from ashare.auth.service import register_user
+    try:
+        return {"user": register_user(email=payload.email, username=payload.username, password=payload.password)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/auth/login", tags=["account"])
+def login_account(payload: UserLoginRequest, response: Response):
+    from ashare.auth.service import login_user
+    result = login_user(account=payload.account, password=payload.password)
+    if result is None:
+        raise HTTPException(status_code=401, detail="账号或密码错误，或账号暂时锁定")
+    user, token, expires = result
+    secure_cookie = os.getenv("STOCK1_COOKIE_SECURE", "true").strip().lower() not in {"0", "false", "no", "off"}
+    response.set_cookie(
+        key="stock1_session", value=token, httponly=True, secure=secure_cookie,
+        samesite="lax", expires=expires, path="/",
+    )
+    return {"user": user, "expires_at": expires.isoformat()}
+
+
+@app.post("/api/v1/auth/logout", tags=["account"])
+def logout_account(response: Response, stock1_session: str | None = Cookie(default=None)):
+    from ashare.auth.service import revoke_session
+    revoke_session(stock1_session or "")
+    response.delete_cookie("stock1_session", path="/", httponly=True, samesite="lax")
+    return {"status": "logged_out"}
+
+
+@app.get("/api/v1/auth/me", tags=["account"])
+def current_account(user: dict = Depends(_current_user)):
+    return {"user": user}
+
+
+@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_page():
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 登录</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(360px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#b42318;min-height:1.4em}</style><main class="panel"><h2>Stock1 账户登录</h2><form id="login"><input name="account" autocomplete="username" placeholder="邮箱或用户名" required><input name="password" type="password" autocomplete="current-password" placeholder="密码" required><button>登录</button></form><p id="message"></p></main><script>document.querySelector('#login').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:f.get('account'),password:f.get('password')})});const d=await r.json();if(r.ok){location.href='/'}else{document.querySelector('#message').textContent=d.detail||'登录失败'}})</script></html>""")
 
 
 from ashare.ml.api import build_router as build_stock_analysis_router
