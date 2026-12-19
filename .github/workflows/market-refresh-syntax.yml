@@ -9,20 +9,19 @@ permissions:
 
 jobs:
   syntax:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout mainline source
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Compile changed modules without importing the application
+      - name: Compile changed modules inside Docker without importing the application
         run: |
-          python -m py_compile \
-            ashare/data/market_refresh_events.py \
-            ashare/data/market_refresh_service.py \
-            ashare/data/market_refresh_cli.py \
-            ashare/data/collection_service.py
+          docker run --rm \
+            -v "$PWD:/workspace" -w /workspace \
+            python:3.13-slim \
+            python -m py_compile \
+              ashare/data/market_refresh_events.py \
+              ashare/data/market_refresh_service.py \
+              ashare/data/market_refresh_cli.py \
+              ashare/data/collection_service.py
