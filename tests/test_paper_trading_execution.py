@@ -514,3 +514,60 @@ def test_paper_account_can_be_frozen_and_only_resumed_after_clean_reconciliation
     enabled = set_account_enabled(account_id, True)
     assert enabled["status"] == "active"
 
+
+
+def test_paper_account_reconciliation_detects_fill_order_identity_drift():
+    from ashare.database import PaperFill, PaperOrder, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-fill-identity-reconcile", "100000")["account_id"]
+    order_id = "paper-fill-identity-order"
+    with SessionLocal() as session:
+        with session.begin():
+            session.add(PaperOrder(
+                id=order_id,
+                account_id=account_id,
+                client_order_id="identity-check-001",
+                code="sh600000",
+                side="buy",
+                order_type="limit",
+                quantity=100,
+                limit_price=Decimal("10.0000"),
+                status="pending",
+                filled_quantity=0,
+                average_fill_price=Decimal("0"),
+                cumulative_fees=Decimal("0"),
+                reserved_amount=Decimal("0"),
+                reason="",
+                version=1,
+                created_at=datetime.now(),
+                updated_at=datetime.now(),
+            ))
+            session.add(PaperFill(
+                id="paper-fill-identity-drift",
+                account_id=account_id,
+                order_id=order_id,
+                idempotency_key="paper-fill-identity-drift-key",
+                code="sz000001",
+                side="sell",
+                trade_date=date(2026, 12, 19),
+                quantity=100,
+                price=Decimal("10.0000"),
+                gross_amount=Decimal("1000.0000"),
+                commission=Decimal("5.0000"),
+                stamp_duty=Decimal("5.0000"),
+                transfer_fee=Decimal("0.0100"),
+                slippage=Decimal("0"),
+                net_cash_change=Decimal("994.9900"),
+                market_snapshot_id=None,
+                created_at=datetime.now(),
+            ))
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "fill_order_identity_mismatch"
+        and item["fill_id"] == "paper-fill-identity-drift"
+        and item["order_id"] == order_id
+        for item in report["discrepancies"]
+    )
