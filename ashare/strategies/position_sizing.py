@@ -1,5 +1,17 @@
 ﻿import numpy as np
 import pandas as pd
+from numbers import Real
+
+
+def _validate_fraction(value, name):
+    if (
+        isinstance(value, (bool, np.bool_))
+        or not isinstance(value, Real)
+        or not np.isfinite(value)
+        or not 0 < value <= 1
+    ):
+        raise ValueError(f"{name} 必须是 (0, 1] 内的有限数值")
+    return float(value)
 
 
 def _validate_codes(codes):
@@ -28,11 +40,8 @@ def equal_weight(
     if not codes:
         return {}
 
-    if not 0 < max_position <= 1:
-        raise ValueError("max_position 必须在 (0, 1]")
-
-    if not 0 < max_single_weight <= 1:
-        raise ValueError("max_single_weight 必须在 (0, 1]")
+    max_position = _validate_fraction(max_position, "max_position")
+    max_single_weight = _validate_fraction(max_single_weight, "max_single_weight")
 
     weight = min(
         max_position / len(codes),
@@ -56,11 +65,8 @@ def inverse_volatility_weight(
     if not isinstance(volatility, dict):
         raise TypeError("volatility 必须是字典")
 
-    if not 0 < max_position <= 1:
-        raise ValueError("max_position 必须在 (0, 1]")
-
-    if not 0 < max_single_weight <= 1:
-        raise ValueError("max_single_weight 必须在 (0, 1]")
+    max_position = _validate_fraction(max_position, "max_position")
+    max_single_weight = _validate_fraction(max_single_weight, "max_single_weight")
 
     inverse = {}
 
@@ -132,8 +138,7 @@ def normalize_target_weights(weights, max_position=1.0):
     if not isinstance(weights, dict):
         raise TypeError("weights 必须是字典")
 
-    if not 0 < max_position <= 1:
-        raise ValueError("max_position 必须在 (0, 1]")
+    max_position = _validate_fraction(max_position, "max_position")
 
     cleaned = {}
 
