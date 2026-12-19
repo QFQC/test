@@ -6,7 +6,7 @@
 - During implementation, run only tests affected by the changed module, API contract, schema, or deployment configuration.
 - Run the complete V1.0.0 regression gate after in-scope feature work is integrated and frozen.
 - Reuse successful evidence for an unchanged commit and environment. Repeat a check only when its relevant code, dependency, image, schema, or target environment changes.
-- Documentation-only edits do not require a local regression run; review the rendered text, links, paths, and consistency instead. The current `project-ci.yml` has no documentation path filters, so a PR targeting `development` or a push to `development` still triggers the automated acceptance workflow. Documentation changes may be merged without waiting for that workflow to finish; continue other documentation work independently, and do not describe the workflow as skipped.
+- Documentation-only edits do not require a local regression run; review the rendered text, links, paths, and consistency instead. The current `project-ci.yml` has no documentation path filters, so a direct push to `development` still triggers the automated acceptance workflow for documentation changes. Documentation-only commits may be made directly and subsequent documentation work may continue without waiting for that workflow to finish; the workflow remains active in the background and must not be described as skipped.
 - Never describe an unexecuted test or an inspection-only check as passed.
 
 ## Supported deployment and validation environment
@@ -56,7 +56,7 @@ The CI Docker gate also validates:
 - Fresh database initialization and hardened API smoke behavior.
 - Nginx Proxy Manager Compose overlay and external-network integration configuration.
 
-A successful pull-request workflow validates the proposed change in CI; after merge, the development push workflow validates the exact integrated commit. Neither CI run replaces target-host acceptance or operator sign-off.
+The development push workflow validates the exact committed source. Pure documentation commits do not need to wait for this workflow before subsequent documentation work proceeds. CI does not replace target-host acceptance or operator sign-off.
 
 ## Target-host acceptance (operator evidence required)
 
