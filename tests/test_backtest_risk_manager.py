@@ -63,3 +63,36 @@ def test_risk_manager_rejects_boolean_price_scale():
         manager.adjust_price_scale("A", True)
 
     assert manager.high_watermarks == {"A": 12.0}
+
+
+@pytest.mark.parametrize("bad", [True, False, "10"])
+def test_risk_manager_rejects_boolean_and_string_prices_and_costs(bad):
+    manager = RiskManager(RiskPolicy(trailing_stop_pct=0.1))
+    for prices, cost in [({"A": bad}, 10.0), ({"A": 10.0}, bad)]:
+        with pytest.raises(ValueError, match="有限正数"):
+            manager.evaluate_close(
+                {"A": SimpleNamespace(average_cost=cost)}, prices,
+                date(2026, 1, 5),
+            )
+    assert manager.high_watermarks == {}
+
+
+def test_risk_manager_rejects_overflowed_return_without_mutating_watermark():
+    manager = RiskManager(RiskPolicy(take_profit_pct=0.1))
+    with pytest.raises(ValueError, match="收益率"):
+        manager.evaluate_close(
+            {"A": SimpleNamespace(average_cost=1e-308)},
+            {"A": 1e308}, date(2026, 1, 5),
+        )
+    assert manager.high_watermarks == {}
+
+
+def test_risk_manager_rejects_corrupt_existing_high_watermark():
+    manager = RiskManager(RiskPolicy(trailing_stop_pct=0.1))
+    manager.high_watermarks["A"] = float("nan")
+    with pytest.raises(ValueError, match="高水位"):
+        manager.evaluate_close(
+            {"A": SimpleNamespace(average_cost=10.0)},
+            {"A": 11.0}, date(2026, 1, 5),
+        )
+    assert manager.high_watermarks["A"] != manager.high_watermarks["A"]
