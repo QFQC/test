@@ -6,6 +6,7 @@ mutations use the application's SQLAlchemy transaction boundary.
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from hashlib import sha256
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
@@ -535,7 +536,8 @@ def apply_cash_movement(
     if value <= 0 or value > Decimal("9999999999999999.9999"):
         raise ValueError("金额必须为允许范围内的正数")
     signed_amount = value if event_type == "deposit" else -value
-    idempotency_key = f"cash:{account_id}:{client_transaction_id.strip()}"
+    digest = sha256(f"{account_id}:{client_transaction_id.strip()}".encode("utf-8")).hexdigest()
+    idempotency_key = f"cash:{digest}"
     now = now_shanghai_naive()
 
     with SessionLocal() as session:
