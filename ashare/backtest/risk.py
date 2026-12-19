@@ -81,13 +81,16 @@ def target_quantities(
         code = str(signal.code).strip()
         if sizing_mode == "risk_budget":
             volatility = volatility_by_code.get(code)
-            if volatility is None or float(volatility) == 0:
+            if volatility is None:
                 weight = equal
             else:
                 volatility = _finite_number(
                     volatility, f"{code} 年化波动率", minimum=0,
                 )
-                weight = risk_budget_per_position / volatility
+                weight = (
+                    equal if volatility == 0
+                    else risk_budget_per_position / volatility
+                )
         else:
             weight = signal.target_weight if signal.target_weight is not None else equal
         weight = _finite_number(weight, f"{code} 目标权重", minimum=0)

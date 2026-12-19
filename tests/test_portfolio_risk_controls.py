@@ -127,6 +127,11 @@ def test_position_sizing_rejects_duplicate_codes_and_invalid_market_inputs():
             [signal("A")], 100_000, {"A": 10}, 100_000,
             sizing_mode="risk_budget", volatility_by_code={"A": True},
         )
+    with pytest.raises(ValueError, match="波动率"):
+        target_quantities(
+            [signal("A")], 100_000, {"A": 10}, 100_000,
+            sizing_mode="risk_budget", volatility_by_code={"A": False},
+        )
 
 
 def test_daily_risk_snapshot_and_summary_are_consistent():
