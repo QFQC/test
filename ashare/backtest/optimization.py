@@ -583,15 +583,24 @@ def walk_forward_validation(base_config: BacktestConfig,
             base_config, start_date=test_start, end_date=test_end,
             strategy_params={**(base_config.strategy_params or {}), **fold["optimization"]["best_params"]},
         )
-        test_result = run_backtest(
-            test_config,
-            **({
-                "checkpoint_path": test_checkpoint,
-                "resume_from": test_checkpoint if test_checkpoint.exists() else None,
-                "checkpoint_every": checkpoint_every,
-                "run_id": "wf-" + fingerprint_payload({"identity": identity, "fold": index + 1})[:24],
-            } if fold_dir else {}),
-        )
+        try:
+            test_result = run_backtest(
+                test_config,
+                **({
+                    "checkpoint_path": test_checkpoint,
+                    "resume_from": test_checkpoint if test_checkpoint.exists() else None,
+                    "checkpoint_every": checkpoint_every,
+                    "run_id": "wf-" + fingerprint_payload({"identity": identity, "fold": index + 1})[:24],
+                } if fold_dir else {}),
+            )
+        except Exception as exc:
+            if root is not None:
+                raise
+            fold["status"] = "failed"
+            fold["phase"] = "complete"
+            fold["error"] = f"{type(exc).__name__}: {exc}"
+            persist(folds)
+            continue
         fold["status"] = "ok"
         fold["phase"] = "complete"
         fold["selected_params"] = fold["optimization"]["best_params"]
