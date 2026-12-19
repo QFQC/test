@@ -1,4 +1,4 @@
--- Stock1 V1.2.0 MySQL 8.0+ initialization. Run against an empty app database.
+-- Stock1 V1.2.0 MySQL 8.0.16+ initialization (CHECK constraints enforced). Run against an empty app database.
 -- Credentials and CREATE DATABASE are intentionally omitted.
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
