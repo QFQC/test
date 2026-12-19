@@ -202,10 +202,15 @@ def request_password_reset(*, email: str) -> tuple[str, str, datetime] | None:
 def reset_user_password(*, token: str, new_password: str) -> bool:
     if not isinstance(token, str) or len(token) < 32:
         return False
-    password_hash = hash_password(new_password)
     digest = hashlib.sha256(token.encode()).hexdigest()
     session = SessionLocal()
     try:
+        valid = session.execute(text("""SELECT 1 FROM password_reset_tokens
+            WHERE token_hash=:digest AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
+            LIMIT 1"""), {"digest": digest}).first()
+        if valid is None:
+            return False
+        password_hash = hash_password(new_password)
         row = session.execute(text("""SELECT user_id FROM password_reset_tokens
             WHERE token_hash=:digest AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
             LIMIT 1 FOR UPDATE"""), {"digest": digest}).mappings().first()
