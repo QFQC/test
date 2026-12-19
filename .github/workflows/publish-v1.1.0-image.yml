@@ -5,6 +5,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/publish-v1.1.0-image.yml
+      - migrate.py
+      - ashare/database_init.py
+      - tests/test_fresh_database_initialization.py
   workflow_dispatch:
 
 permissions:
