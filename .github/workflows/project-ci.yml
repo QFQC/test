@@ -5,6 +5,10 @@ on:
   push:
     branches:
       - dev-1.1.0
+    paths-ignore:
+      - '**/*.md'
+      - '*.md'
+      - 'docs/**'
 
 permissions:
   contents: read
