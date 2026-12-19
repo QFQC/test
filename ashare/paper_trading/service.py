@@ -657,6 +657,7 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
                 release = order.reserved_amount if order.side == "buy" else Decimal("0")
                 if release < 0 or account.reserved_cash < release:
                     raise ValueError("资金预留账务不一致，拒绝订单到期处理")
+                account.last_execution_date = trade_date
                 account.version += 1
                 account.updated_at = now
                 if release:
