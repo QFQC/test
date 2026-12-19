@@ -185,17 +185,39 @@ def build_daily_risk_snapshot(trade_date, valuation, positions, industry_lookup)
 def summarize_portfolio_risk(daily_snapshots):
     if not daily_snapshots:
         return {}
-    latest = daily_snapshots[-1]
-    peak_exposure = max((float(x.get("gross_exposure") or 0.0) for x in daily_snapshots), default=0.0)
-    peak_industry = max((float(x.get("max_industry_weight") or 0.0) for x in daily_snapshots), default=0.0)
+
+    if not isinstance(daily_snapshots, (list, tuple)):
+        raise ValueError("daily_snapshots 必须是列表或元组")
+
+    exposures = []
+    industry_weights = []
+    cash_weights = []
+    for index, snapshot in enumerate(daily_snapshots):
+        if not isinstance(snapshot, dict):
+            raise ValueError(f"第 {index + 1} 个组合风险快照必须是字典")
+        exposures.append(_finite_number(
+            snapshot.get("gross_exposure"), f"第 {index + 1} 个快照总敞口", minimum=0.0
+        ))
+        industry_weights.append(_finite_number(
+            snapshot.get("max_industry_weight"),
+            f"第 {index + 1} 个快照最大行业权重", minimum=0.0
+        ))
+        cash_value = snapshot.get("cash_weight")
+        if cash_value is not None:
+            cash_weights.append(_finite_number(
+                cash_value, f"第 {index + 1} 个快照现金权重", minimum=0.0
+            ))
+
+    average_cash_weight = (
+        math.fsum(cash_weights) / len(cash_weights) if cash_weights else 0.0
+    )
+    if not math.isfinite(average_cash_weight):
+        raise ValueError("平均现金权重超出有限数值范围")
     return {
-        "latest": latest,
-        "peak_gross_exposure": peak_exposure,
-        "peak_industry_weight": peak_industry,
-        "average_cash_weight": (
-            sum(float(x["cash_weight"]) for x in daily_snapshots if x.get("cash_weight") is not None)
-            / max(1, sum(1 for x in daily_snapshots if x.get("cash_weight") is not None))
-        ),
+        "latest": daily_snapshots[-1],
+        "peak_gross_exposure": max(exposures, default=0.0),
+        "peak_industry_weight": max(industry_weights, default=0.0),
+        "average_cash_weight": average_cash_weight,
         "method": "daily close market-value exposure; industry classification is point-in-time only when effective dates are supplied",
     }
 
