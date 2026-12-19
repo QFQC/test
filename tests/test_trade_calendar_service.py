@@ -42,5 +42,5 @@ def test_trade_calendar_sync_upserts_existing_market_date():
         row = session.query(TradeCalendar).filter_by(
             market="cn", trade_date=date(2026, 12, 18),
         ).one()
-        assert row.is_open is False
+        assert row.is_open == 0
         assert row.source == "manual"
