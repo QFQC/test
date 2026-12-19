@@ -122,8 +122,30 @@ def test_snapshot_upsert_and_point_in_time_asof(monkeypatch):
             "total_assets": 1.1e10,
             "total_liabilities": 8.5e9,
         },
+        {
+            # A later restatement of an older report must not displace a newer
+            # report period that was already publicly available.
+            "code": "sh600000",
+            "report_period": date(2024, 12, 31),
+            "ann_date": date(2026, 3, 27),
+            "source": SOURCE,
+            "roe": 99.0,
+            "debt_to_assets": 1.0,
+            "revenue_growth": 99.0,
+            "profit_growth": 99.0,
+            "gross_margin": 99.0,
+            "current_ratio": 99.0,
+            "quick_ratio": 99.0,
+            "operating_cashflow_to_revenue": 99.0,
+            "eps": 99.0,
+            "bps": 99.0,
+            "total_revenue": 99.0,
+            "net_profit_parent": 99.0,
+            "total_assets": 99.0,
+            "total_liabilities": 99.0,
+        },
     ]
-    assert upsert_financial_snapshots(rows) == 2
+    assert upsert_financial_snapshots(rows) == 3
     # A report announced on the query date is not assumed available before
     # that day's close; only the earlier public announcement is eligible.
     current = get_fundamental_snapshot("sh600000", date(2026, 3, 28))
