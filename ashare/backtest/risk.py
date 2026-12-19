@@ -110,49 +110,38 @@ def target_quantities(
         }
 
     result = {}
-    remaining_cash = cash
-    # Existing industry exposure is market value / current equity.
+    equity_decimal = Decimal(str(equity))
+    remaining_cash = Decimal(str(cash))
+    industry_exposure = {
+        industry: Decimal(str(exposure))
+        for industry, exposure in current_industry_exposure.items()
+    }
     for code, weight in sorted(raw_weights.items()):
-        price = prices.get(code)
-        if price is None:
+        raw_price = prices.get(code)
+        if raw_price is None:
             continue
-        price = _finite_number(price, f"{code} 价格", minimum=0,
+        price = _finite_number(raw_price, f"{code} 价格", minimum=0,
                                strict_minimum=True)
+        price_decimal = Decimal(str(price))
         industry = industry_by_code.get(code, "未分类")
-        sector_used = float(current_industry_exposure.get(industry, 0.0))
-        sector_room = max(0.0, max_industry_weight - sector_used)
-        budget = min(equity * weight, remaining_cash, equity * sector_room)
-        # A tiny tolerance prevents binary floating-point noise from
-        # turning an exact lot boundary into one lot less.
-        raw_quantity = budget / price
-        raw_lots = raw_quantity / lot_size
-        if not math.isfinite(raw_quantity) or not math.isfinite(raw_lots):
-            raise ValueError(f"{code} 可买数量超出有限计算范围")
-        tolerance = 1e-12 * max(1.0, abs(raw_lots))
-        rounded_lots = raw_lots + tolerance
-        if not math.isfinite(rounded_lots):
-            raise ValueError(f"{code} 可买数量超出有限计算范围")
-        quantity = int(math.floor(rounded_lots)) * lot_size
-        if quantity > 0:
-            try:
-                amount = quantity * price
-            except (OverflowError, TypeError, ValueError) as exc:
-                raise ValueError(f"{code} 目标买入金额超出有限计算范围") from exc
-            # Floating-point tolerance may round up at a lot boundary; never
-            # let that tolerance breach cash, portfolio, or industry budgets.
-            while quantity > 0 and (
-                not math.isfinite(amount)
-                or (
-                    Decimal(quantity) * Decimal(str(price)) > Decimal(str(budget))
-                )
-            ):
-                quantity -= lot_size
-                amount = quantity * price
-            if quantity <= 0:
-                continue
-            result[code] = quantity
-            remaining_cash -= amount
-            current_industry_exposure[industry] = (
-                sector_used + amount / equity if equity > 0 else sector_used
-            )
+        sector_used = industry_exposure.get(industry, Decimal("0"))
+        sector_room = max(
+            Decimal("0"), Decimal(str(max_industry_weight)) - sector_used
+        )
+        budget = min(
+            equity_decimal * Decimal(str(weight)),
+            remaining_cash,
+            equity_decimal * sector_room,
+        )
+        lot_cost = price_decimal * lot_size
+        lots = int((budget / lot_cost).to_integral_value(rounding="ROUND_FLOOR"))
+        quantity = lots * lot_size
+        if quantity <= 0:
+            continue
+        amount = Decimal(quantity) * price_decimal
+        if amount > budget:
+            raise ArithmeticError(f"{code} 手数舍入后超过预算")
+        result[code] = quantity
+        remaining_cash -= amount
+        industry_exposure[industry] = sector_used + amount / equity_decimal
     return result

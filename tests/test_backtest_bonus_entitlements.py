@@ -214,7 +214,7 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
             "code": "sh600000",
             "trade_date": pd.Timestamp(day),
             "open": price, "high": price + 0.05, "low": price - 0.05,
-            "close": price, "volume": 100_000,
+            "close": price, "volume": 100_000, "tradestatus": 1,
             "upper_limit": None, "lower_limit": None,
         }
         for day, price in zip(dates, prices)

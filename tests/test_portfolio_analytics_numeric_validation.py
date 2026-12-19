@@ -130,7 +130,7 @@ def test_annualized_volatility_rejects_invalid_observed_closes(bad_close):
     history = pd.DataFrame({
         "code": ["sh600000"] * 12,
         "trade_date": pd.date_range("2026-01-01", periods=12, freq="D"),
-        "close": closes,
+        "close": pd.Series(closes, dtype=object),
     })
     with pytest.raises(ValueError, match="收盘价"):
         estimate_annualized_volatility(history, lookback=10)

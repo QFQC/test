@@ -370,7 +370,7 @@ def test_market_frame_preserves_historical_st_flag_without_current_name_override
 
 def test_factor_catalog_includes_point_in_time_market_valuation_factors():
     names = {
-        item["name"] for item in web.list_factors()["items"]
+        item["name"] for item in web.list_factors(category=None)["items"]
     }
 
     assert {

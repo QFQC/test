@@ -100,8 +100,7 @@ def estimate_annualized_volatility(history, lookback=20):
         raw_closes = ordered["close"]
         non_finite_observed = raw_closes.map(
             lambda value: (
-                not pd.isna(value)
-                and isinstance(value, (float, np.floating))
+                isinstance(value, (float, np.floating))
                 and not math.isfinite(float(value))
             )
         )

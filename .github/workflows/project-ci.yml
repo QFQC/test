@@ -101,8 +101,15 @@ jobs:
             -v stock1-ci-data:/app/data \
             stock1:ci
 
-          runtime_security="$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}|{{join .HostConfig.CapDrop ","}}|{{join .HostConfig.SecurityOpt ","}}' stock1-ci-smoke)"
-          test "$runtime_security" = "true|ALL|no-new-privileges:true"
+          runtime_readonly="$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' stock1-ci-smoke)"
+          runtime_cap_drop="$(docker inspect --format '{{json .HostConfig.CapDrop}}' stock1-ci-smoke)"
+          runtime_security_opts="$(docker inspect --format '{{json .HostConfig.SecurityOpt}}' stock1-ci-smoke)"
+          echo "runtime_readonly_rootfs=$runtime_readonly"
+          echo "runtime_cap_drop=$runtime_cap_drop"
+          echo "runtime_security_options=$runtime_security_opts"
+          test "$runtime_readonly" = "true"
+          printf '%s' "$runtime_cap_drop" | grep -q '"ALL"'
+          printf '%s' "$runtime_security_opts" | grep -q '"no-new-privileges:true"'
 
           ready=false
           for attempt in $(seq 1 30); do
