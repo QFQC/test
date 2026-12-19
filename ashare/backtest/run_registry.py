@@ -702,6 +702,8 @@ class BacktestRunRegistry:
                     issue("error", "experiment_backlink_mismatch",
                           experiment_id=eid, run_id=rid)
 
+        batch_trial_membership = {}
+
         for path in sorted(self.optimization_batches_dir.glob("*.json")):
             try:
                 payload = _read_json(path)
@@ -766,6 +768,10 @@ class BacktestRunRegistry:
             if not isinstance(records, list):
                 issue("error", "invalid_batch_trial_records", batch_id=bid)
                 continue
+            batch_trial_membership[bid] = {
+                trial.get("run_id") for trial in records
+                if isinstance(trial, dict) and isinstance(trial.get("run_id"), str)
+            }
 
             expected_trial_count = None
             if batch_result is not None:
@@ -855,6 +861,25 @@ class BacktestRunRegistry:
                 elif trial_status not in {"ok", "completed", "filtered_min_trades", "invalid_objective", "failed"}:
                     issue("error", "invalid_batch_trial_status",
                           batch_id=bid, run_id=rid, trial_status=trial_status)
+
+        # Check the reverse edge too: a run may point at a valid batch file
+        # while being absent from that batch's authoritative trial manifest.
+        for rid, run in runs.items():
+            metadata = run.get("metadata")
+            batch_id = metadata.get("batch_id") if isinstance(metadata, dict) else None
+            payload = batches.get(batch_id) if isinstance(batch_id, str) else None
+            if payload is None:
+                continue
+            batch = payload.get("batch") or {}
+            if rid not in batch_trial_membership.get(batch_id, set()):
+                state = batch.get("registration_status")
+                issue(
+                    "error" if state == "completed" else "warning",
+                    "unlisted_batch_trial_run",
+                    batch_id=batch_id,
+                    run_id=rid,
+                    registration_status=state,
+                )
 
         errors = sum(x["severity"] == "error" for x in issues)
         warnings = sum(x["severity"] == "warning" for x in issues)
