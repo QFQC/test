@@ -193,8 +193,12 @@ def _allocate_backtest_checkpoint(task_store_dir: str):
     checkpoint_dir.mkdir(mode=0o700, exist_ok=True)
     if checkpoint_dir.is_symlink() or not checkpoint_dir.is_dir():
         raise ValueError("回测检查点目录必须是普通目录")
+    checkpoint_dir.chmod(0o700)
     run_id = uuid.uuid4().hex
-    return run_id, checkpoint_dir / f"{run_id}.json"
+    checkpoint_path = checkpoint_dir / f"{run_id}.json"
+    if checkpoint_path.exists() or checkpoint_path.is_symlink():
+        raise ValueError("回测检查点目标已存在，拒绝覆盖")
+    return run_id, checkpoint_path
 
 
 def require_compute_slot():

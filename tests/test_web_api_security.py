@@ -1017,3 +1017,14 @@ def test_multi_strategy_backtest_api_rejects_single_strategy(
         },
     )
     assert response.status_code == 422
+
+
+def test_backtest_checkpoint_allocator_rejects_symlink_directory(tmp_path):
+    task_store = tmp_path / "task-store"
+    task_store.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (task_store / "checkpoints").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="符号链接"):
+        web._allocate_backtest_checkpoint(str(task_store))
