@@ -70,9 +70,10 @@ def test_liveness_and_dashboard_are_available_without_business_api_key(
     assert live.status_code == 200
     assert live.json() == {"status": "ok"}
     assert dashboard.status_code == 200
-    assert "A股量化研究控制台" in dashboard.text
-    assert "不提供券商连接或实盘交易" in dashboard.text
-    assert "运行环境 / 存储" in dashboard.text
+    assert dashboard.url.endswith("/login")
+    assert "Stock1 登录" in dashboard.text
+    assert "/register" in dashboard.text
+    assert "/forgot-password" in dashboard.text
 
 
 def test_json_safe_normalizes_non_finite_values():
@@ -95,13 +96,13 @@ def test_json_safe_normalizes_non_finite_values():
 
 
 
-def test_application_startup_rejects_missing_api_key(monkeypatch):
+def test_application_startup_allows_browser_auth_without_api_key(monkeypatch):
     monkeypatch.delenv("STOCK1_API_KEY", raising=False)
     monkeypatch.setattr(web, "assert_schema_migrated", lambda _engine: {})
 
-    with pytest.raises(RuntimeError, match="STOCK1_API_KEY"):
-        with TestClient(web.app):
-            pass
+    with TestClient(web.app) as client:
+        assert client.get("/health/live").status_code == 200
+        assert client.get("/api/v1/stocks").status_code == 401
 
 
 def test_readiness_fails_closed_when_migrations_are_unavailable(monkeypatch):
@@ -430,18 +431,22 @@ def test_valuation_coverage_rejects_reversed_date_range():
 
 
 
-def test_every_business_api_route_declares_api_key_dependency():
-    """Fail closed if a future /api/v1 route is added without authentication."""
+def test_every_business_api_route_requires_user_or_api_key_authentication():
+    """Every business route is protected; only account bootstrap endpoints are public."""
     from fastapi.routing import APIRoute
 
     business_routes = [
         route
         for route in web.app.routes
-        if isinstance(route, APIRoute)
-        and route.path.startswith("/api/v1/")
+        if isinstance(route, APIRoute) and route.path.startswith("/api/v1/")
     ]
-
-    assert business_routes, "business API route inventory must not be empty"
+    public_auth_routes = {
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+        "/api/v1/auth/request-password-reset",
+        "/api/v1/auth/reset-password",
+    }
 
     def dependency_calls(dependant):
         calls = set()
@@ -453,28 +458,56 @@ def test_every_business_api_route_declares_api_key_dependency():
     unprotected = [
         route.path
         for route in business_routes
-        if web.require_api_key not in dependency_calls(route.dependant)
+        if route.path not in public_auth_routes
+        and not {
+            web.require_api_key,
+            web.require_user_or_api_key,
+            web._current_user,
+        }.intersection(dependency_calls(route.dependant))
     ]
-
     assert unprotected == []
 
 
-def test_only_explicit_health_and_dashboard_routes_are_public():
-    """Keep public unauthenticated routes intentionally small and reviewable."""
+def test_only_explicit_health_account_bootstrap_and_dashboard_routes_are_public():
+    """Keep public endpoints limited to login/bootstrap and static dashboard shells."""
     from fastapi.routing import APIRoute
+
+    expected_public = {
+        "/health/live",
+        "/health/ready",
+        "/",
+        "/login",
+        "/register",
+        "/forgot-password",
+        "/reset-password",
+        "/research",
+        "/paper",
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+        "/api/v1/auth/request-password-reset",
+        "/api/v1/auth/reset-password",
+    }
+
+    def dependency_calls(dependant):
+        calls = set()
+        for dependency in dependant.dependencies:
+            calls.add(dependency.call)
+            calls.update(dependency_calls(dependency))
+        return calls
 
     public_routes = {
         route.path
         for route in web.app.routes
         if isinstance(route, APIRoute)
         and route.path not in {"/api/docs", "/api/redoc", "/openapi.json"}
-        and web.require_api_key not in {
-            dependency.call
-            for dependency in route.dependant.dependencies
-        }
+        and not {
+            web.require_api_key,
+            web.require_user_or_api_key,
+            web._current_user,
+        }.intersection(dependency_calls(route.dependant))
     }
-
-    assert public_routes == {"/health/live", "/health/ready", "/"}
+    assert public_routes == expected_public
 
 
 
