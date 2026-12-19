@@ -227,8 +227,6 @@ def submit_limit_order(
 
     reserve = _buy_reservation(quantity, price) if side == "buy" else Decimal("0")
     now = now_shanghai_naive()
-    if expires_on is not None and expires_on <= now.date():
-        raise ValueError("expires_on 必须晚于订单提交日期")
     with SessionLocal() as session:
         with session.begin():
             existing = session.scalar(select(PaperOrder).where(
@@ -248,6 +246,9 @@ def submit_limit_order(
                 if not same:
                     raise ValueError("client_order_id 已用于不同订单参数")
                 return _order_dict(existing)
+
+            if expires_on is not None and expires_on <= now.date():
+                raise ValueError("expires_on 必须晚于订单提交日期")
 
             account = session.get(PaperAccount, account_id)
             if account is None:
