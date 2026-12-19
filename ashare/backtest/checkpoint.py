@@ -270,6 +270,17 @@ class BacktestCheckpointStore:
                     stream.flush()
                     os.fsync(stream.fileno())
                 os.replace(temporary, target)
+                # Persist the directory entry as well as the file contents.
+                # Without this fsync, a power loss after replace() can lose
+                # the rename even though the temporary file itself was synced.
+                directory_fd = os.open(
+                    str(parent),
+                    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+                )
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
             except Exception:
                 try:
                     os.unlink(temporary)
