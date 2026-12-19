@@ -1716,7 +1716,7 @@ def test_scheduler_lock_rejects_symlinked_parent_directory(
 
 
 
-def test_daily_price_limit_job_uses_latest_verified_unadjusted_bar_date(monkeypatch):
+def test_daily_price_limit_job_uses_latest_verified_qfq_bar_date(monkeypatch):
     from datetime import date
     from contextlib import contextmanager
     from sqlalchemy import func
@@ -1729,6 +1729,8 @@ def test_daily_price_limit_job_uses_latest_verified_unadjusted_bar_date(monkeypa
             return False
 
         def scalar(self, statement):
+            compiled = str(statement.compile(compile_kwargs={"literal_binds": True}))
+            assert "adjust_type = 'qfq'" in compiled
             return date(2026, 12, 18)
 
     monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
@@ -1765,7 +1767,7 @@ def test_daily_price_limit_job_uses_latest_verified_unadjusted_bar_date(monkeypa
     assert len(alerts) == 1
 
 
-def test_daily_price_limit_job_skips_when_no_verified_bars(monkeypatch):
+def test_daily_price_limit_job_skips_when_no_verified_qfq_bars(monkeypatch):
     class FakeSession:
         def __enter__(self):
             return self
@@ -1781,7 +1783,7 @@ def test_daily_price_limit_job_skips_when_no_verified_bars(monkeypatch):
     result = scheduler.run_daily_price_limit_refresh_job()
     assert result == {
         "status": "skipped",
-        "reason": "no_verified_unadjusted_bars",
+        "reason": "no_verified_qfq_bars",
     }
 
 
