@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ashare.backtest.models import BacktestConfig
+from ashare.backtest.models import BacktestConfig, BacktestError
 import ashare.backtest.engine as engine
 from ashare.backtest.optimization import (
     optimize_parameters,
@@ -163,5 +163,5 @@ def test_grid_search_aborts_when_data_fingerprint_changes_between_trials(monkeyp
 
     monkeypatch.setattr(engine, "run_backtest", fake_run)
 
-    with pytest.raises(Exception, match="数据输入版本变化"):
+    with pytest.raises(BacktestError, match="数据输入版本变化"):
         optimize_parameters(_config(), {"fast": [1, 2]})
