@@ -1176,6 +1176,12 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         order_by_id = {order.id: order for order in orders}
         for fill in fills:
             fills_by_order[fill.order_id].append(fill)
+            if fill.side not in ("buy", "sell"):
+                discrepancies.append({
+                    "code": "fill_side_invalid",
+                    "fill_id": fill.id,
+                    "side": fill.side,
+                })
             expected_gross = _money(Decimal(fill.quantity) * fill.price)
             expected_net_cash = _money(
                 -(fill.gross_amount + fill.commission + fill.transfer_fee)
@@ -1238,6 +1244,12 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 })
 
         for order in orders:
+            if order.side not in ("buy", "sell"):
+                discrepancies.append({
+                    "code": "order_side_invalid",
+                    "order_id": order.id,
+                    "side": order.side,
+                })
             order_fills = fills_by_order.get(order.id, [])
             fill_quantity = sum(item.quantity for item in order_fills)
             fill_gross = sum((item.gross_amount for item in order_fills), Decimal("0"))
