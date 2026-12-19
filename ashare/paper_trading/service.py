@@ -696,6 +696,17 @@ def execute_paper_orders_for_day(
     # same-day purchases.
     with SessionLocal() as session:
         with session.begin():
+            watermark_query = select(PaperAccount.id).where(
+                PaperAccount.id.in_(execution_account_ids),
+                PaperAccount.status == "active",
+                PaperAccount.last_execution_date == trade_date,
+            ) if execution_account_ids else None
+            if watermark_query is not None:
+                current_watermarks = set(session.scalars(watermark_query).all())
+                if current_watermarks != set(execution_account_ids):
+                    raise ValueError(
+                        "账户执行日期已被更新的任务推进，拒绝旧日期更新 T+1 持仓"
+                    )
             position_query = select(PaperPosition)
             if account_id is not None:
                 position_query = position_query.where(PaperPosition.account_id == account_id)
