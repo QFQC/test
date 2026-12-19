@@ -1,181 +1,58 @@
 # Production acceptance gate
 
-This checklist is the release gate for the first SQLite-based production candidate.
-A code commit is not a release approval. Every mandatory software gate must have recorded evidence from the target Python 3.13 production-image environment.
+This checklist applies to Docker-only deployments. Docker Compose is the only supported application runtime. Nginx Proxy Manager (NPM) exclusively manages public domains, HTTPS, certificates, renewal and reverse-proxy rules. The project does not deploy or maintain its own Nginx/TLS layer.
 
 ## Release decision
 
-- **GO for the V1.0.0 software release** when every mandatory software gate below passes, the exact release commit is identified, and the immutable image digest is recorded. This decision does not mean production deployment or target-host operational readiness has been accepted.
-- **NO-GO** when any mandatory software test is failing, skipped without an approved reason, not executed, or lacks evidence.
-- Do not mark a check as passed based on source inspection alone.
+- GO only when every mandatory software gate has recorded evidence for the exact candidate SHA and the operator has completed target-host checks.
+- NO-GO when a mandatory check fails, is skipped without an approved reason, or lacks evidence.
+- Do not mark checks passed based on source inspection alone.
+- Do not stop, restart, recreate, replace or switch existing production services during acceptance. Any potentially disruptive deployment action requires separate approval and a maintenance window.
 
-## V1.0.0 first-release mandatory gates
-
-The first release is intentionally smaller than the full V1 roadmap. The following
-must have recorded evidence before the release is exposed to users:
+## Mandatory software gates
 
 | Area | Required evidence |
 |---|---|
-| Baseline | Existing deterministic research/backtest smoke scenario passes; no advanced backtest hardening is required |
-| Core data/research | Market query and quality-report path; API research queries exclude persisted failed-quality rows; focused strategy/factor and point-in-time checks |
-| SQLite | Fresh initialization and versioned migrations; database readiness and normal read/write operation |
-| API/dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
-| Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx Proxy Manager Compose integration |
-| Regression | Full V1.0.0 in-scope suite executed inside the production Docker image with Python 3.13; deterministic baseline smoke retained; exact release commit and image digest recorded |
+| Core data/research | Market query, data-quality visibility, failed-quality row exclusion, strategy/factor and point-in-time checks |
+| API/dashboard | API-key enforcement, request limits including chunked bodies, readiness/liveness, no broker or real-order routes |
+| Docker | Production image builds; Compose configuration validates; runtime is non-root with read-only root and dropped capabilities as configured |
+| CI | Compile, dependency checks and regression tests execute inside Docker containers; no host-native Python or Windows test matrix |
+| API smoke | Container readiness succeeds; valid X-API-Key is accepted; missing/invalid key is rejected |
+| Research baseline | Deterministic baseline research/backtest smoke and shared safety checks pass |
+| Evidence | Exact candidate SHA, workflow run IDs, image digest, test summaries and unresolved risks are recorded |
 
-The V1.0.0 release does not require the scheduler profile to be enabled. Keep
-scheduled jobs disabled until the V1.0.1 operational acceptance below is complete.
-Manual market refresh remains available. Database backup, checksum verification and isolated restore are outside the V1.0.0 project scope.
+## V1.1.0 functional acceptance
 
-The V1.0.0 blocking regression suite excludes only the explicitly deferred
-advanced backtest/accounting tests and scheduler-operations tests listed in the
-CI workflow. Excluded suites are outside the V1.0 release gate; any defect found
-in shared V1 code or the deterministic baseline scenario remains release-blocking. The deterministic
-baseline backtest smoke and all shared data, API, migration, recovery, and
-deployment tests remain release-blocking. V2 exclusions do not waive a defect
-that affects V1 shared code or the baseline scenario.
+- Scheduler single-instance lock, graceful shutdown, missed-run handling and stale refresh recovery are validated in isolated tests.
+- Incremental market refresh is idempotent, uses bounded retries and leases, and exposes partial-failure state.
+- Factor/strategy APIs preserve point-in-time/no-lookahead rules, failed-quality bar exclusion, coverage visibility and deterministic ranking.
+- Historical valuation/ST snapshot coverage and backfill behavior are measured and documented.
+- Monitoring, webhook alert routing, deduplication and secret/path-safe logs are validated.
+- Deployment configuration and container API smoke checks pass.
 
-## V1.0.1 operational acceptance (post-launch)
+Database backup, checksum, restore and isolated-recovery procedures are deferred to the single final project-wide release acceptance. Existing backup Manifest, backup/restore code, maintenance jobs, configuration and tests must remain present and integrated.
 
-- Scheduler single-instance lock, graceful shutdown, startup recovery and stale-task recovery under controlled interruption.
-- Scheduled market refresh and production webhook delivery.
-- No SQLite backup, checksum, restore-drill or cloud backup feature is planned in the V1.x scope. Data durability architecture will be addressed as part of the later MySQL migration.
-- Long-running scheduler soak, log collection, disk-space alerting and rollback rehearsal.
-- Market-refresh integration tests for idempotent replay, lease fencing and partial failure.
+## Docker-only validation
 
-## V1.1.0 research/data acceptance (post-launch)
+All Python compilation, dependency and pytest work runs inside Docker containers. The CI runner may orchestrate Docker and inspect image/Compose metadata, but must not install project Python dependencies or run project tests natively.
 
-- End-to-end factor/strategy API and point-in-time/no-lookahead acceptance.
-- Historical valuation/ST snapshot coverage and backfill operational workflow.
-- Missing-data coverage, deterministic ranking and data-quality policy acceptance.
+Example Compose validation and image build:
 
-## V1.2.0 reliability (post-launch)
+    STOCK1_API_KEY=ci-only-placeholder-key-with-at-least-32-bytes docker compose -f compose.yaml -f compose.npm.yaml config --quiet
+    docker build --pull -t stock1:acceptance .
 
-- Performance, database-growth measurements and service recovery behavior.
+## Target-host acceptance (read-only)
 
-## Explicit V1/V2 scope boundary
-
-V1.0.0 prioritizes the non-backtest production capabilities: market-data ingestion and
-quality, strategy/factor research APIs, SQLite schema lifecycle, dashboard,
-manual market-refresh operations, basic service observability, and secure Docker
-deployment behind the externally managed Nginx Proxy Manager. Scheduler automation,
-scheduled recovery and automated alert routing remain V1.0.1 post-launch scope.
-
-The existing backtest remains a research-only baseline capability in V1. Only a
-small deterministic smoke scenario is a release gate. The following work is
-explicitly deferred to V2 and must not block the first release:
-
-- Deep broker/order/fill lifecycle hardening and advanced partial-fill edge cases.
-- Comprehensive multi-strategy cash, position, cost-basis and equity reconciliation.
-- Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
-- New advanced backtest execution/accounting features.
-
-This deferral does not waive regression checks for shared modules, existing
-critical safety behavior, or the prohibition on brokerage connectivity and real
-orders. Existing automated tests may still run as part of the overall project
-regression suite; the deferred work is new feature/hardening scope, not permission
-to ignore a discovered release-blocking defect.
-
-## Final software validation commands
-
-Run only after feature work is complete and all accepted changes have been
-committed directly to `development`:
-
-```bash
-python -m pip install -r requirements-dev.txt
-python -m pip check
-python -m compileall -q ashare
-python -m pytest -q tests \
-  --ignore=tests/test_backtest_bonus_entitlements.py \
-  --ignore=tests/test_backtest_broker_contracts.py \
-  --ignore=tests/test_backtest_dividend_receivables.py \
-  --ignore=tests/test_backtest_engine_account_atomicity.py \
-  --ignore=tests/test_backtest_market_events_validation.py \
-  --ignore=tests/test_multi_strategy_ledger_validation.py \
-  --ignore=tests/test_scheduler_operations.py
-```
-
-Run the compile and V1.0.0 in-scope test commands inside the candidate production Docker image. Native Windows validation is not a V1.0 release gate because the supported deployment artifact is Docker. The CI workflow runs on a Linux Docker host only to build and execute the container; application tests run inside the container. Any shared-code or baseline regression remains a release blocker regardless of test-file classification.
-
-Validate the deployment artifacts from the integrated commit:
-
-```bash
-STOCK1_API_KEY=ci-only-placeholder-key-with-at-least-32-bytes \
-docker compose config --quiet
-docker build --pull -t stock1:acceptance .
-```
-
-Validate both the base Compose file and the Nginx Proxy Manager network overlay. NPM itself,
-its certificates, proxy-host configuration, and TLS renewal are managed outside this
-repository and are verified on the target host:
-
-```bash
-STOCK1_API_KEY=ci-only-placeholder-key-with-at-least-32-bytes \
-STOCK1_PROXY_NETWORK=ci-npm-network \
-docker compose -f compose.yaml -f compose.npm.yaml config --quiet
-```
-
-## Automated V1.0 acceptance trigger
-
-The isolated V1.0 acceptance workflow runs automatically whenever a commit is pushed directly to `development`; it can also be started manually with `workflow_dispatch` on `development`. Direct commits to `development` are the standard V1.0.0 development workflow; routine feature/fix branches and pull requests are not required. The push run records evidence for the exact committed source. The four deferred operational items are not part of the V1.0.0 software release gate.
-
-## Latest automated V1.0.0 candidate evidence
-
-The current validated source is `e6ef458ba90e7a84753dad783a0509d0de21541f`.
-The manual full-validation workflow [Run #276](https://github.com/QFQC/test/actions/runs/50420190472)
-completed successfully. Its production-image regression suite reported **671 passed,
-1 warning**; Compose validation, NPM overlay validation, production image build,
-non-root runtime, conservative low-memory defaults, fresh SQLite integrity and
-foreign-key checks, API smoke, and candidate evidence upload all passed.
-
-The exact source was published by [Run #275](https://github.com/QFQC/test/actions/runs/50419622071)
-as the immutable GHCR candidate:
-
-- Tag: `ghcr.io/qfqc/test:v1.0.0-candidate-e6ef458ba90e7a84753dad783a0509d0de21541f`
-- Digest: `sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f`
-- Immutable reference: `ghcr.io/qfqc/test@sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f`
-
-A subsequent documentation-only commit updates the operator evidence runbook and
-does not change this application image. These automated results are software candidate evidence. They do not certify production-host readiness. The four operational items listed above are intentionally not V1.0.0 release blockers and are deferred to the consolidated post-version validation.
-
-## Deferred operational validation (after all planned versions)
-
-- Confirm persistent volume ownership and permissions for UID/GID 10001.
-- Confirm the candidate image uses conservative low-memory runtime defaults (MALLOC_ARENA_MAX=2 and single-threaded BLAS/OpenMP/NumExpr); measure actual resident memory on the target host rather than treating these defaults as a substitute for the required 2 GB historical-refresh soak.
-- Verify that factor-calculation and strategy-signal endpoints allow only one concurrent heavy compute request per API process; overlapping requests must fail fast with HTTP 503 and `Retry-After: 5` rather than accumulating pandas workloads in the request thread pool. This is a per-process guard, so keep the production API at one worker unless a separately measured memory budget justifies more.
-- On the 2 GB target host, record baseline available RAM and swap, then perform
-  a controlled historical-refresh soak against a disposable database copy or
-  during an explicitly approved maintenance window. Per the current project decision,
-  defer this soak until all planned project versions are complete; it is not a
-  V1.0.0 release blocker. Do not substitute production activity for isolation.
-  Observe host memory and
-  container/process peak RSS throughout; confirm the API remains responsive,
-  the database remains healthy, and neither the container nor host is OOM-killed.
-  Record peak memory, elapsed time, and disk growth. Do not start a second
-  refresh concurrently, and do not interrupt an already-running historical job.
-- Confirm `.env` is outside source control and the API key is unique, random,
-  at least 32 bytes, and not present in logs or deployment artifacts.
-- Confirm the existing Nginx Proxy Manager proxy host targets `stock1:8000` on the shared Docker network; verify its selected certificate, renewal, DNS, firewall, HTTPS redirect and external reachability. NPM owns TLS and reverse-proxy configuration; the project does not run a separate Nginx service.
-- Confirm basic service logs, availability and disk-space monitoring. Scheduler/task-failure routing remains V1.0.1 post-launch scope.
-- Verify the approved production rollback and recovery procedure before accepting traffic. 
-
-## Safety boundaries
-
-SQLite is the V1.0.0 storage engine. Database backup, checksum verification, restore rehearsal and data-isolation workflows are intentionally not part of the current project scope. The later MySQL migration must include a separately designed data-durability and recovery architecture before production adoption.
-
-The first release is a research and simulated-backtest system. It must not connect
-to a brokerage, submit real orders, or access a production trading account. Do not
-use a production database or run live market collection as part of automated CI.
-Any live data-source smoke test must use an explicitly approved non-production
-environment and must be recorded separately from the isolated software suite.
+- Confirm the API container is healthy and existing production services remain undisturbed.
+- Confirm NPM and the API container share the intended external Docker network.
+- Confirm NPM forwards to service DNS name stock1, port 8000, using HTTP internally.
+- Confirm the public endpoint succeeds over HTTPS through NPM.
+- Confirm NPM forwards X-API-Key unchanged; a valid key succeeds and missing/invalid keys receive HTTP 401.
+- Confirm the API cannot be reached directly from the public internet by bypassing NPM.
+- Confirm DNS, certificate selection/renewal, Force SSL and proxy rules are managed in NPM.
+- Confirm .env is protected and the API key is unique, random and at least 32 bytes.
+- Confirm logs and container security settings without restarting or changing services.
 
 ## Evidence record
 
-For each software acceptance run, record:
-
-- Integrated `development` commit SHA.
-- Candidate Docker image digest, Python version inside the container, and dependency install/check output.
-- Docker-container regression summary, including failures and skips.
-- Docker image build result and image digest.
-- SQLite initialization and migration results.
-- Release tag/release record and immutable candidate image digest.
+For each candidate, record the validated main candidate SHA and CI run URLs, Docker image digest, Compose validation and container smoke results, NPM network/HTTPS/API-key/public-ingress checks, test summaries, unresolved risks and any separately approved deployment sign-off.
