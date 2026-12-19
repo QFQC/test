@@ -580,7 +580,7 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         market_refresh_service,
     )
 
-    calls = {"quality": 0, "integrity": 0}
+    calls = {"quality": 0, "integrity": 0, "daily": 0}
     stage_events = []
 
     def quality_check(*args, **kwargs):
@@ -596,10 +596,12 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         "_register_default_sources_with_lease",
         lambda *args: None,
     )
+    def execute_daily_stage(*args, **kwargs):
+        calls["daily"] += 1
+        raise AssertionError("completed daily stage must not be rerun")
+
     monkeypatch.setattr(
-        market_refresh_service,
-        "_execute_daily_stage",
-        lambda *args, **kwargs: (PLAN, {"status": "completed"}, []),
+        market_refresh_service, "_execute_daily_stage", execute_daily_stage
     )
 
     def record_stage(task_id, worker_id, lease_version, stage, event, payload):
@@ -617,13 +619,20 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         "finished_stages": [
             "stock_basic",
             "trade_calendar",
+            "daily_bars",
             "valuation_snapshot",
             "data_quality",
             "market_integrity",
         ],
+        "plan": PLAN,
         "stage_results": {
             "stock_basic": {"industry_error": None},
             "trade_calendar": {"processed": 20},
+            "daily_bars": {
+                "planned_count": PLAN.get("planned_count", 1),
+                "skipped_count": 0,
+                "errors": [],
+            },
             "valuation_snapshot": {"status": "completed"},
             "data_quality": {"total": 10, "passed": 9, "failed": 1},
             "market_integrity": {
@@ -643,7 +652,7 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
         42, "parent-worker", 1, state["options"], state=state
     )
 
-    assert calls == {"quality": 0, "integrity": 0}
+    assert calls == {"quality": 0, "integrity": 0, "daily": 0}
     assert not any(
         stage in {"data_quality", "market_integrity"}
         for stage, _ in stage_events
@@ -651,3 +660,27 @@ def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch
     assert "日线数据质量检查发现异常" in result["warnings"]
     assert "行情完整性检查存在 warning 或 unverifiable" in result["warnings"]
     assert result["status"] == "partial"
+
+
+def test_safe_child_task_summary_redacts_error_payloads():
+    summary = service._safe_child_task_summary({
+        "task_id": 12,
+        "status": "partial",
+        "total_count": 100,
+        "success_count": 90,
+        "failed_count": 10,
+        "error_messages": ["sensitive SQL", "private path"],
+        "raw_provider_response": "secret",
+    })
+
+    assert summary == {
+        "task_id": 12,
+        "status": "partial",
+        "total_count": 100,
+        "success_count": 90,
+        "failed_count": 10,
+        "error_count": 2,
+    }
+    assert "sensitive SQL" not in repr(summary)
+    assert "private path" not in repr(summary)
+    assert "raw_provider_response" not in summary

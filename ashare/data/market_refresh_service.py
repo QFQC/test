@@ -441,6 +441,15 @@ def _record_stage(task_id, worker_id, lease_version, stage, event_type, payload)
 
 
 
+def _assert_parent_lease(task_id, worker_id, lease_version):
+    """Fail fast before child work when this executor no longer owns the parent."""
+    session = SessionLocal()
+    try:
+        validate_task_lease(session, task_id, worker_id, lease_version)
+    finally:
+        session.close()
+
+
 def _load_parent_state(task_id):
     session = SessionLocal()
     try:
@@ -459,6 +468,24 @@ def _quality_scopes(plan):
         )
         for group in plan["groups"] if group.get("codes")
     ]
+
+
+def _safe_child_task_summary(result):
+    """Keep durable parent events to bounded, non-sensitive child metadata."""
+    if not isinstance(result, dict):
+        return {"status": "unknown"}
+    summary = {
+        key: result[key]
+        for key in (
+            "task_id", "status", "total_count", "success_count",
+            "failed_count", "reused",
+        )
+        if key in result
+    }
+    errors = result.get("error_messages")
+    if isinstance(errors, (list, tuple)):
+        summary["error_count"] = len(errors)
+    return summary
 
 
 def _execute_daily_stage(
@@ -495,6 +522,7 @@ def _execute_daily_stage(
     child_errors = []
 
     for group_index, group in enumerate(plan["groups"], start=1):
+        _assert_parent_lease(task_id, worker_id, lease_version)
         codes = group.get("codes") or []
         if not codes:
             continue
@@ -523,12 +551,15 @@ def _execute_daily_stage(
                     end_date=group["end_date"],
                     task_created_callback=on_child_created,
                 )
-                child_results.append(result)
+                _assert_parent_lease(task_id, worker_id, lease_version)
+                child_summary = _safe_child_task_summary(result)
+                child_results.append(child_summary)
                 if result.get("status") != "completed":
                     child_errors.append({
                         "group": group_index,
                         "task_id": result.get("task_id"),
                         "status": result.get("status"),
+                        "error_count": child_summary.get("error_count", 0),
                     })
             except TaskLeaseLostError:
                 # Losing the parent lease is a hard stop, never a recoverable
@@ -537,7 +568,8 @@ def _execute_daily_stage(
                 raise
             except Exception as exc:
                 child_errors.append({
-                    "group": group_index, "error": str(exc)
+                    "group": group_index,
+                    "exception_type": type(exc).__name__,
                 })
             continue
 
@@ -593,15 +625,18 @@ def _execute_daily_stage(
                 f"子任务状态无法安全恢复：child_task_id={child_id}, status={child_status}"
             )
 
-        # Existing resume API preserves the child ID and completed item rows.
+        # Revalidate immediately before and after resuming an existing child.
+        _assert_parent_lease(task_id, worker_id, lease_version)
         result = resume_collect_task(child_id)
-        child_results.append(result)
+        _assert_parent_lease(task_id, worker_id, lease_version)
+        child_summary = _safe_child_task_summary(result)
+        child_results.append(child_summary)
         if result.get("status") != "completed":
             child_errors.append({
                 "group": group_index,
                 "task_id": child_id,
                 "status": result.get("status"),
-                "errors": result.get("error_messages", []),
+                "error_count": child_summary.get("error_count", 0),
             })
 
     daily_result = {
@@ -673,7 +708,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 industry_error = None
             except Exception as exc:
                 industry = None
-                industry_error = str(exc)
+                industry_error = type(exc).__name__
 
         session = SessionLocal()
         try:
@@ -739,12 +774,20 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # calendar confirms it is a trading day; holidays fall back to the latest
     # prior session. Manual/history jobs retain their explicit/default date rules.
     daily_options = _daily_plan_options(options)
-    start("daily_bars")
-    plan, daily_result, child_errors = _execute_daily_stage(
-        task_id, worker_id, lease_version, daily_options, state,
-        plan_daily_bar_update, collect_daily_bars,
-    )
-    stage_results["daily_bars"] = daily_result
+    if (
+        "daily_bars" in state.get("finished_stages", [])
+        and state.get("plan") is not None
+    ):
+        plan = state["plan"]
+        daily_result = state.get("stage_results", {}).get("daily_bars", {})
+        child_errors = daily_result.get("errors", [])
+    else:
+        start("daily_bars")
+        plan, daily_result, child_errors = _execute_daily_stage(
+            task_id, worker_id, lease_version, daily_options, state,
+            plan_daily_bar_update, collect_daily_bars,
+        )
+        stage_results["daily_bars"] = daily_result
     if child_errors or plan.get("skipped"):
         warnings.append("日线采集存在失败分组或跳过股票")
     if plan.get("planned_count", 0) == 0:
@@ -803,11 +846,11 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 lease_version,
                 "valuation_snapshot",
                 "stage_failed",
-                {"error": f"{type(exc).__name__}: {exc}"},
+                {"error": type(exc).__name__},
             )
             stage_results["valuation_snapshot"] = {
                 "status": "failed",
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": type(exc).__name__,
             }
             warnings.append("全市场估值与历史 ST 快照采集失败")
 
@@ -954,7 +997,7 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
                 _record_stage(
                     task_id, worker_id, lease_version,
                     state["stage"], "stage_failed",
-                    {"error": str(exc)},
+                    {"error": type(exc).__name__},
                 )
         except TaskLeaseLostError:
             pass
@@ -964,7 +1007,7 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
         try:
             _set_status(
                 task_id, worker_id, lease_version,
-                "failed", error=str(exc),
+                "failed", error=type(exc).__name__,
             )
         except TaskLeaseLostError:
             pass
