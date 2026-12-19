@@ -448,7 +448,7 @@ class BacktestRunRegistry:
                                        "batch_id": batch_id, "trial": trial,
                                        "fold": fold, "params": params,
                                        "trial_status": status, "score": score})
-            final_status = "failed" if status == "failed" else "completed"
+            final_status = "failed" if status in {"failed", "interrupted"} else "completed"
             run_path = self._run_path(rid)
             if run_path.exists():
                 existing_run = self.get_run(rid)
