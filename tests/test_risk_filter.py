@@ -78,3 +78,21 @@ def test_risk_filter_does_not_reinclude_rejected_rows_with_duplicate_indexes():
 
     assert accepted["code"].tolist() == ["sh600000"]
     assert [item["code"] for item in rejected] == ["sh600001"]
+
+
+import pytest
+
+
+@pytest.mark.parametrize("value", [True, False, -1, 1.5, float("nan"), float("inf"), "60"])
+def test_risk_filter_rejects_invalid_min_listing_days(value):
+    row = pd.Series({"is_st": False, "tradestatus": 1})
+    with pytest.raises(ValueError, match="min_listing_days"):
+        check_tradeability(row, min_listing_days=value)
+
+
+def test_batch_risk_filter_rejects_invalid_min_listing_days():
+    from ashare.strategies.risk_filter import filter_tradeable_stocks
+
+    data = pd.DataFrame([{"code": "sh600000", "is_st": False, "tradestatus": 1}])
+    with pytest.raises(ValueError, match="min_listing_days"):
+        filter_tradeable_stocks(data, min_listing_days=float("nan"))
