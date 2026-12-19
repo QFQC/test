@@ -173,9 +173,11 @@ def run_strategies(
                 min_listing_days=min_listing_days,
             )
         except Exception as exc:
+            # Strategy/provider/driver exception text may contain credentials,
+            # SQL fragments or private filesystem paths. Keep API-facing
+            # batch diagnostics to a stable exception class only.
             errors[name] = {
                 "error_type": type(exc).__name__,
-                "message": str(exc),
             }
 
     return {
