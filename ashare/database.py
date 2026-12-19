@@ -78,6 +78,7 @@ class PaperOrder(Base):
     order_type: Mapped[str] = mapped_column(String(8), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
+    expires_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     filled_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     average_fill_price: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
@@ -99,6 +100,7 @@ class PaperOrder(Base):
         CheckConstraint("(order_type = 'limit' AND limit_price > 0) OR (order_type = 'market' AND limit_price IS NULL)", name="ck_paper_order_limit_price"),
         Index("idx_paper_orders_account_created", "account_id", "created_at"),
         Index("idx_paper_orders_account_status", "account_id", "status"),
+        Index("idx_paper_orders_status_expiry", "status", "expires_on"),
     )
 
 
