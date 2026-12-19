@@ -41,7 +41,12 @@ class RiskManager:
         """Rescale a trailing high-water mark after a share-count adjustment."""
         from math import isfinite
 
-        value = float(scale)
+        if isinstance(scale, bool):
+            raise ValueError("证券代码和价格缩放比例必须有效")
+        try:
+            value = float(scale)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("证券代码和价格缩放比例必须有效") from exc
         if not str(code).strip() or not isfinite(value) or value <= 0:
             raise ValueError("证券代码和价格缩放比例必须有效")
         if code in self.high_watermarks:
