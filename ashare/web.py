@@ -672,6 +672,20 @@ def login_page():
     return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 登录</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(360px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#b42318;min-height:1.4em}</style><main class="panel"><h2>Stock1 账户登录</h2><form id="login"><input name="account" autocomplete="username" placeholder="邮箱或用户名" required><input name="password" type="password" autocomplete="current-password" placeholder="密码" required><button>登录</button></form><p id="message"></p></main><script>document.querySelector('#login').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:f.get('account'),password:f.get('password')})});const d=await r.json();if(r.ok){location.href='/'}else{document.querySelector('#message').textContent=d.detail||'登录失败'}})</script></html>""")
 
 
+
+def require_user_or_api_key(
+    stock1_session: str | None = Cookie(default=None),
+    supplied_key: str | None = Security(api_key_header),
+):
+    if stock1_session:
+        from ashare.auth.service import get_session_user
+        user = get_session_user(stock1_session)
+        if user is not None:
+            return user
+    require_api_key(supplied_key)
+    return None
+
+
 from ashare.ml.api import build_router as build_stock_analysis_router
 
 app.include_router(build_stock_analysis_router(require_api_key))
@@ -1756,7 +1770,7 @@ def list_factors(
     }
 
 
-@app.post("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/accounts", dependencies=[Depends(require_user_or_api_key)])
 def create_paper_account_api(payload: PaperAccountCreateRequest):
     """Create an isolated simulation-only cash account."""
     from ashare.paper_trading.service import create_account
@@ -1768,7 +1782,7 @@ def create_paper_account_api(payload: PaperAccountCreateRequest):
 
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/cash/deposit", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/accounts/{account_id}/cash/deposit", dependencies=[Depends(require_user_or_api_key)])
 def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
     from ashare.paper_trading.service import apply_cash_movement
 
@@ -1782,7 +1796,7 @@ def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/cash/withdrawal", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/accounts/{account_id}/cash/withdrawal", dependencies=[Depends(require_user_or_api_key)])
 def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
     from ashare.paper_trading.service import apply_cash_movement
 
@@ -1796,14 +1810,14 @@ def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.get("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_accounts_api(limit: int = Query(default=100, ge=1, le=500)):
     from ashare.paper_trading.service import list_accounts
 
     return {"items": list_accounts(limit=limit)}
 
 
-@app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_user_or_api_key)])
 def get_paper_account_api(account_id: str):
     from ashare.paper_trading.service import get_account
 
@@ -1813,7 +1827,7 @@ def get_paper_account_api(account_id: str):
     return account
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/positions", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/positions", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_positions_api(account_id: str):
     from ashare.paper_trading.service import list_positions
 
@@ -1823,7 +1837,7 @@ def list_paper_positions_api(account_id: str):
     return {"items": items}
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_user_or_api_key)])
 def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest):
     from ashare.paper_trading.service import set_account_enabled
 
@@ -1836,7 +1850,7 @@ def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusReq
     return account
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_user_or_api_key)])
 def reconcile_paper_account_api(account_id: str):
     from ashare.paper_trading.service import reconcile_paper_account
 
@@ -1846,7 +1860,7 @@ def reconcile_paper_account_api(account_id: str):
     return report
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/ledger", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/ledger", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_ledger_api(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
@@ -1859,7 +1873,7 @@ def list_paper_ledger_api(
     return {"items": items}
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_user_or_api_key)])
 def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
     from ashare.paper_trading.service import submit_limit_order
 
@@ -1880,7 +1894,7 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_orders_api(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
@@ -1893,7 +1907,7 @@ def list_paper_orders_api(
     return {"items": items}
 
 
-@app.get("/api/v1/paper/orders/{order_id}", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/orders/{order_id}", dependencies=[Depends(require_user_or_api_key)])
 def get_paper_order_api(order_id: str):
     from ashare.paper_trading.service import get_order
 
@@ -1903,7 +1917,7 @@ def get_paper_order_api(order_id: str):
     return order
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/fills", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/fills", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_fills_api(
     account_id: str,
     order_id: str | None = None,
@@ -1917,7 +1931,7 @@ def list_paper_fills_api(
     return {"items": items}
 
 
-@app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_user_or_api_key)])
 def cancel_paper_order_api(order_id: str):
     from ashare.paper_trading.service import cancel_order
 
@@ -1931,7 +1945,7 @@ def cancel_paper_order_api(order_id: str):
 
 
 
-@app.post("/api/v1/paper/orders/{order_id}/reject", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/orders/{order_id}/reject", dependencies=[Depends(require_user_or_api_key)])
 def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
     from ashare.paper_trading.service import reject_order
 
@@ -1944,7 +1958,7 @@ def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
     return order
 
 
-@app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_user_or_api_key)])
 def execute_paper_orders_api(payload: PaperExecutionRequest):
     from ashare.paper_trading.service import execute_paper_orders_for_day
 
