@@ -924,8 +924,8 @@ def test_restore_rechecks_sidecars_created_during_staging(monkeypatch, tmp_path)
         restore_database(backup, target, confirm=True)
 
     assert injected is True
-    assert read_value(target) == 11
     assert Path(str(target) + "-wal").read_bytes() == b"late-arriving WAL"
+    assert read_value(target) == 11
 
 
 @pytest.mark.parametrize("fail_on", [1, 2])
