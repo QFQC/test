@@ -93,7 +93,7 @@ def _fit_logistic(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     weights = np.zeros(x.shape[1], dtype=float)
     rate = 0.08
     penalty = 0.001
-    for _ in range(1200):
+    for _ in range(300):
         probability = _sigmoid(x @ weights)
         gradient = (x.T @ (probability - y)) / len(y)
         gradient[1:] += penalty * weights[1:]
@@ -132,7 +132,10 @@ def train_probability_model(
 ) -> dict[str, Any]:
     """Train a small logistic baseline with chronological, purged splits."""
     frame = _feature_frame(bars, horizon)
-    labeled = frame.dropna(subset=list(FEATURES) + ["target", "target_date"]).copy()
+    labeled = frame.copy()
+    optional_features = ["turnover_rate", "log_pe_ttm", "log_pb_mrq"]
+    labeled[optional_features] = labeled[optional_features].fillna(0)
+    labeled = labeled.dropna(subset=list(set(FEATURES) - set(optional_features)) + ["target", "target_date"])
     labeled = labeled.sort_values(["trade_date", "code"], kind="stable")
     dates = np.array(sorted(labeled["trade_date"].unique()))
     if len(labeled) < minimum_samples or len(dates) < 30:
@@ -206,7 +209,9 @@ def predict_candidates(
         raise ValueError("limit 必须为 1–500")
     frame = _feature_frame(bars, int(model["horizon"]))
     latest = frame.sort_values("trade_date").groupby("code", as_index=False).tail(1)
-    latest = latest.dropna(subset=list(FEATURES))
+    optional_features = ["turnover_rate", "log_pe_ttm", "log_pb_mrq"]
+    latest[optional_features] = latest[optional_features].fillna(0)
+    latest = latest.dropna(subset=list(set(FEATURES) - set(optional_features)))
     if latest.empty:
         return []
     means = pd.Series(model["means"], dtype=float)
