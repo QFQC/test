@@ -1643,9 +1643,21 @@ def list_factors(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
     from ashare.analysis.factor_registry import factor_registry
-    import ashare.analysis.fundamental_factors  # noqa: F401
-    import ashare.analysis.technical_factors  # noqa: F401
-    import ashare.analysis.valuation_factors  # noqa: F401
+    from importlib import import_module, reload
+
+    factor_modules = (
+        "ashare.analysis.fundamental_factors",
+        "ashare.analysis.technical_factors",
+        "ashare.analysis.valuation_factors",
+    )
+    for module_name in factor_modules:
+        import_module(module_name)
+    # A registry can be reset by an isolated test or administrative reload
+    # while Python keeps factor modules cached. Re-register built-ins only when
+    # the registry is completely empty; normal requests never reload modules.
+    if not factor_registry.definitions():
+        for module_name in factor_modules:
+            reload(import_module(module_name))
 
     definitions = factor_registry.definitions()
     items = []
