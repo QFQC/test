@@ -295,7 +295,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 "market": market,
                 "industry": industry,
             },
-            "note": model["probability_note"],
+            "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
         }
 
     return router
