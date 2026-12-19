@@ -6,8 +6,7 @@ apply versioned migrations; run migrate.py apply afterwards.
 from __future__ import annotations
 
 import argparse
-
-from ashare.database import engine as default_engine, init_database
+import os
 
 
 def main(argv=None) -> int:
@@ -17,6 +16,11 @@ def main(argv=None) -> int:
         help="Optional database path; relative paths are resolved from the project root.",
     )
     args = parser.parse_args(argv)
+
+    # This command is an explicit initializer: importing the database module
+    # must not create the configured default database as a side effect.
+    os.environ["STOCK1_DATABASE_AUTO_INIT"] = "false"
+    from ashare.database import engine as default_engine, init_database
 
     initialized_engine = init_database(args.database)
     try:
