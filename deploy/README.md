@@ -10,14 +10,14 @@
 ## Initial configuration
 
 1. Install Docker Engine and the Compose plugin.
-2. Copy `.env.example` to `.env`; set a unique random `STOCK1_API_KEY` of at least 32 bytes and protect the file.
+2. Copy `.env.example` to `.env`; set `STOCK1_DATABASE_URL` to the existing MySQL 8.0.16+ application database and protect the file. `STOCK1_API_KEY` is optional and is retained only for legacy/admin automation; ordinary users sign in with browser accounts.
 3. Ensure the NPM-managed external Docker network exists. The default is `nginx-pm_npm-network`; set `STOCK1_PROXY_NETWORK` if the actual network name differs.
-4. Confirm the SQLite database path is under the persistent `/app/data` volume.
+4. Keep `STOCK1_DATABASE_AUTO_INIT=false`. The application must not create or migrate the MySQL schema automatically.
 5. Validate configuration and build the image. The following commands are examples for a planned, explicitly approved deployment; they are not instructions to run against a live service without authorization:
 
 ```bash
 export STOCK1_VCS_REF="$(git rev-parse HEAD)"
-export STOCK1_VERSION=1.1.0
+export STOCK1_VERSION=1.2.0
 export STOCK1_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 docker compose -f compose.yaml -f compose.npm.yaml build
@@ -33,7 +33,7 @@ docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image
 ```
 
 
-Database initialization and migrations are explicit maintenance operations. Before running them against an existing database, review the exact target and migration plan and obtain approval for the maintenance window. Do not run them against the production database during read-only inspection.
+V1.2.0 uses the existing MySQL database; it does not create a MySQL container, database, user, or migrate old SQLite business data. Before upgrading, execute `sql/v1.2.0_init_mysql.sql` against the designated empty application database on MySQL 8.0.16 or newer. The script creates the application tables and migration bootstrap registry only. Configure the same `STOCK1_DATABASE_URL` for the app and scheduler, keep `STOCK1_DATABASE_AUTO_INIT=false`, then upgrade the application image. The SQL script and service upgrade are explicit deployment operations; never run them during read-only inspection or against a live database without the approved release window.
 
 ## NPM integration
 
@@ -47,7 +47,7 @@ Configure the NPM Proxy Host:
 - Forward port: `8000`
 - SSL: select the certificate already managed by NPM and enable Force SSL.
 
-NPM must forward the `X-API-Key` request header unchanged. Do not publish the API port on a public host interface. The base Compose binding is loopback-only; NPM reaches the service through the shared Docker network.
+NPM must preserve browser cookies (`Cookie` and `Set-Cookie`) for ordinary-user login sessions. `STOCK1_COOKIE_SECURE=true` is required behind HTTPS. `X-API-Key` is optional and should be forwarded only for legacy/admin automation clients. Do not publish the API port on a public host interface. The base Compose binding is loopback-only; NPM reaches the service through the shared Docker network.
 
 Use both Compose files, in this order, for read-only inspection:
 
@@ -72,8 +72,9 @@ Production acceptance must verify:
 
 - Public HTTPS readiness succeeds through NPM.
 - NPM forwards to the intended `stock1:8000` service over the shared Docker network.
-- A valid `X-API-Key` reaches the API unchanged and is accepted.
-- Missing or invalid API keys are rejected (normally HTTP 401).
+- Ordinary users can register, log in, access `/research` and `/paper`, and log out using secure browser sessions.
+- A valid optional `X-API-Key` reaches legacy/admin API routes and is accepted; missing keys do not block browser-account sign-in.
+- Missing or invalid credentials are rejected for protected business APIs (normally HTTP 401).
 - The API is not directly reachable from the public internet by bypassing NPM.
 - The API container remains non-root, read-only where configured, and without unnecessary Linux capabilities.
 - DNS, certificate selection/renewal and reverse-proxy behavior are managed and inspected in NPM, not by project-owned Nginx assets.
@@ -82,7 +83,7 @@ Production acceptance must verify:
 
 The scheduler is opt-in and must remain disabled by default. Production activation requires separate explicit approval after final project-wide release acceptance. Read-only status/log inspection is permitted; do not start, stop or restart the scheduler or trigger market refreshes as part of deployment verification.
 
-Market refresh commands can write the configured database and contact Baostock. Execute them only as an explicitly approved data operation after verifying the target database, requested date range and impact. Never use production collection as an automated CI test.
+Market refresh commands can write the configured MySQL database and contact Baostock. Paper daily matching requires a Tushare token and previously refreshed `tushare_stk_limit` snapshots; the browser matching action uses those historical limits. Execute them only as an explicitly approved data operation after verifying the target database, requested date range and impact. Never use production collection as an automated CI test.
 
 ## Alerts
 
