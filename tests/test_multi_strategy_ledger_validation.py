@@ -482,20 +482,20 @@ def test_position_reconciliation_failure_rolls_back_all_sleeves(monkeypatch):
 def test_share_exchange_honors_reported_target_total_and_allocates_aggregate_fraction():
     ledger = _ledger()
     ledger.register_buy_fill(
-        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+        "sh600000", 101, 1000, {"alpha": 1}, date(2025, 1, 2)
     )
     ledger.apply_share_exchange(
-        "sh600000", "sh600001", 1.5, 149, 100.0, date(2025, 1, 3)
+        "sh600000", "sh600001", 1.5, 151, 100.0, date(2025, 1, 3)
     )
     target = ledger._positions["sh600001"]["alpha"]
-    assert target.quantity == 149
-    assert target.cost_basis == pytest.approx(1000 - 1000 / 150)
+    assert target.quantity == 151
+    assert target.cost_basis == pytest.approx(1000 - 1000 * 0.5 / 151.5)
     fractional_rows = [
         row for row in ledger.realized
         if row["event_type"] == "share_exchange_fractional_cash"
     ]
     assert len(fractional_rows) == 1
-    assert fractional_rows[0]["quantity"] == pytest.approx(1.0)
+    assert fractional_rows[0]["quantity"] == pytest.approx(0.5)
     assert fractional_rows[0]["net_proceeds"] == pytest.approx(100.0)
 
 
