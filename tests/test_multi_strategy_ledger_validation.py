@@ -269,6 +269,24 @@ def test_share_exchange_failure_rolls_back_all_sleeve_state(monkeypatch):
     assert ledger.export_state() == before
 
 
+def test_share_exchange_rejects_target_quantity_that_cash_settles_whole_shares():
+    ledger = StrategySleeveLedger(3000, {"alpha": 1})
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    before = ledger.export_state()
+
+    # A 1:1 exchange of 100 shares must deliver 100 whole target shares.
+    # Reporting only 99 and compensating the missing whole share in cash is
+    # not a fractional-share settlement and must fail without mutation.
+    with pytest.raises(BacktestError, match="整数股权益不一致"):
+        ledger.apply_share_exchange(
+            "sh600000", "sh600001", 1.0, 99, 10.0, date(2025, 1, 3)
+        )
+
+    assert ledger.export_state() == before
+
+
 def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     ledger = StrategySleeveLedger(3000, {"alpha": 1, "beta": 1})
     ledger.register_buy_fill(

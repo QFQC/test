@@ -1119,8 +1119,16 @@ class StrategySleeveLedger:
         if not isfinite(exact_total) or exact_total > 2**63 - 1:
             raise BacktestError(f"{source_key} 换股后持仓数量超过 int64 上限")
         target_qty = target_total_quantity
-        if target_qty < 0 or target_qty > int(exact_total + 1e-8):
-            raise BacktestError("换股后的目标持仓数量与换股比例不一致")
+        # The provider-confirmed target must equal the whole-share entitlement
+        # from the aggregate source position. A smaller value would silently
+        # convert whole shares into fractional cash-in-lieu; a larger value
+        # would create shares that the exchange ratio does not grant.
+        expected_target_qty = int(exact_total)
+        if target_qty != expected_target_qty:
+            raise BacktestError(
+                "换股后的目标持仓数量与换股比例对应的整数股权益不一致："
+                f"{target_qty} != {expected_target_qty}"
+            )
         source_sellable = sum(pos.sellable_quantity for pos in source_book.values())
         if source_sellable > old_total_qty:
             raise BacktestError(f"{source_key} 策略可卖数量超过总持仓")
