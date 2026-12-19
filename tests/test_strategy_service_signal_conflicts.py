@@ -1,9 +1,11 @@
 from datetime import date
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from ashare.strategies import strategy_service
+from ashare.strategies.strategy_context import StrategyContext
 from ashare.strategies.strategy_models import StrategyResult, StrategySignal
 
 
@@ -33,7 +35,7 @@ def test_run_strategy_rejects_multiple_signals_for_same_security(monkeypatch, ac
         "create",
         lambda name, **params: _StaticStrategy(signals),
     )
-    context = SimpleNamespace(signal_date=day, execute_date=execute_day)
+    context = StrategyContext(signal_date=day, execute_date=execute_day, market_data=pd.DataFrame({"code": [], "trade_date": []}))
 
     with pytest.raises(ValueError, match="多个信号"):
         strategy_service.run_strategy(
