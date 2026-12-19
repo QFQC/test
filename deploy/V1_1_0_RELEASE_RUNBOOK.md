@@ -1,18 +1,20 @@
-# V1.1.0 release and rollback runbook
+# Final project-wide production release and rollback runbook
 
-This runbook supplements `deploy/PRODUCTION_ACCEPTANCE.md`. It does not authorize
-production deployment or scheduler activation by itself.
+This runbook is reserved for the single final project-wide production release after all planned versions are complete. It is not part of V1.1.0 or other intermediate-version acceptance and does not authorize production deployment or scheduler activation by itself.
+
+Intermediate versions use the lightweight gates in `docs/V1_1_0_RELEASE_PLAN.md`: blocking Docker CI, isolated deployment smoke checks, security/configuration review and a reviewed merge to `main`. Do not execute this production runbook for each intermediate version.
 
 ## 1. Freeze and identify the candidate
 
 1. Complete all feature work on `dev-1.1.0`; merge feature pull requests only
    after reviewing their diffs and confirming that their changes are isolated.
 2. Record the exact `dev-1.1.0` candidate SHA. Do not validate a moving branch:
-   run the complete Linux, Windows, Docker, API, backup and restore checks against
-   that exact commit.
+   run the consolidated final Docker, API, database, backup and restore acceptance
+   checks against that exact project-wide release candidate. No Windows-native
+   Python test matrix is required.
 3. Resolve every blocking failure and repeat the affected checks. A prior green
    run for a different SHA is not evidence for this candidate.
-4. Merge into `development` only after the release decision is GO. Record both
+4. Merge into ``main` only after the release decision is GO. Record both
    the candidate SHA and the resulting `development` merge SHA.
 
 ## 2. Production preflight
