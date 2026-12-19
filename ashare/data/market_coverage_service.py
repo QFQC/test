@@ -1,6 +1,6 @@
 """Exchange-calendar-based market-data coverage aggregation."""
 from datetime import date
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from ashare.database import DailyBar, DataQuality, Stock, TradeCalendar
 
 
@@ -76,28 +76,56 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         bars_by_day = {day: set() for day in day_batch}
         quality_by_day = {day: {} for day in day_batch}
         if any(expected_by_day.values()):
-            bar_rows = session.query(
+            bar_query = session.query(
                 DailyBar.trade_date, DailyBar.code
+            ).join(
+                Stock, Stock.code == DailyBar.code
             ).filter(
                 DailyBar.trade_date.in_(day_batch),
                 DailyBar.source == source,
                 DailyBar.adjust_type == adjust_type,
-            ).distinct().all()
+                Stock.listing_date.isnot(None),
+                Stock.listing_date <= DailyBar.trade_date,
+                or_(
+                    Stock.delisting_date.is_(None),
+                    Stock.delisting_date >= DailyBar.trade_date,
+                ),
+            )
+            if market is not None:
+                bar_query = bar_query.filter(
+                    func.lower(Stock.market).in_(exchanges)
+                )
+            bar_rows = bar_query.distinct().all()
             for trade_date, code in bar_rows:
                 if code in expected_by_day.get(trade_date, set()):
                     bars_by_day[trade_date].add(code)
 
-            quality_rows = session.query(
+            quality_query = session.query(
                 DataQuality.trade_date,
                 DataQuality.code,
                 func.max(case(
                     (DataQuality.quality_status == "failed", 1), else_=0
                 )),
+            ).join(
+                Stock, Stock.code == DataQuality.code
             ).filter(
                 DataQuality.trade_date.in_(day_batch),
                 DataQuality.source == source,
                 DataQuality.adjust_type == adjust_type,
-            ).group_by(DataQuality.trade_date, DataQuality.code).all()
+                Stock.listing_date.isnot(None),
+                Stock.listing_date <= DataQuality.trade_date,
+                or_(
+                    Stock.delisting_date.is_(None),
+                    Stock.delisting_date >= DataQuality.trade_date,
+                ),
+            )
+            if market is not None:
+                quality_query = quality_query.filter(
+                    func.lower(Stock.market).in_(exchanges)
+                )
+            quality_rows = quality_query.group_by(
+                DataQuality.trade_date, DataQuality.code
+            ).all()
             for trade_date, code, has_failure in quality_rows:
                 if code in expected_by_day.get(trade_date, set()):
                     quality_by_day[trade_date][code] = bool(has_failure)
