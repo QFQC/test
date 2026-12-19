@@ -1,5 +1,6 @@
 
 import threading
+from datetime import timedelta
 from math import isfinite
 
 from sqlalchemy import update
@@ -36,6 +37,7 @@ def validate_task_lease(
     if not worker_id:
         raise TaskLeaseLostError("缺少任务执行者标识")
 
+    heartbeat_now = now_shanghai_naive()
     result = session.execute(
         update(CollectTask)
         .where(
@@ -43,8 +45,10 @@ def validate_task_lease(
             CollectTask.worker_id == worker_id,
             CollectTask.lease_version == lease_version,
             CollectTask.status.in_(allowed_statuses),
+            CollectTask.heartbeat_at
+            >= heartbeat_now - timedelta(seconds=TASK_LEASE_STALE_SECONDS),
         )
-        .values(heartbeat_at=now_shanghai_naive())
+        .values(heartbeat_at=heartbeat_now)
     )
 
     if result.rowcount != 1:

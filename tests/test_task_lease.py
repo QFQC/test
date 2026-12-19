@@ -8,7 +8,7 @@ import threading
 
 import ashare.data.task_lease as lease_module
 
-from ashare.database import Base, CollectTask
+from ashare.database import Base, CollectTask, now_shanghai_naive
 from ashare.data.task_lease import (
     TaskLeaseLostError,
     TaskLeaseHeartbeat,
@@ -51,6 +51,7 @@ def running_task(lease_db):
             success_count=0,
             failed_count=0,
             worker_id="worker-A",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
 
@@ -448,3 +449,30 @@ def test_heartbeat_redacts_database_exception_details(monkeypatch):
         assert "db.internal" not in str(error.value)
     finally:
         heartbeat.stop()
+
+
+
+def test_expired_worker_cannot_revive_its_lease(lease_db, running_task, monkeypatch):
+    from datetime import timedelta
+
+    stale_now = now_shanghai_naive()
+    monkeypatch.setattr(lease_module, "now_shanghai_naive", lambda: stale_now)
+    session = lease_db()
+    try:
+        with session.begin():
+            session.execute(
+                update(CollectTask)
+                .where(CollectTask.id == running_task)
+                .values(heartbeat_at=stale_now - timedelta(seconds=121))
+            )
+
+        with pytest.raises(TaskLeaseLostError, match="执行权已失效"):
+            with session.begin():
+                validate_task_lease(
+                    session, running_task, "worker-A", 1
+                )
+
+        task = session.get(CollectTask, running_task)
+        assert task.heartbeat_at == stale_now - timedelta(seconds=121)
+    finally:
+        session.close()
