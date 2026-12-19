@@ -700,9 +700,8 @@ def create_session_factory(
 def init_database(database_path: str | Path | None = None):
     """Initialize the configured database, or an explicitly supplied database."""
     if database_path is None:
-        database_path = get_config_value(
-            "database", "path",
-            default="data/ashare.db"
+        database_path = os.getenv("STOCK1_DATABASE_URL", "").strip() or get_config_value(
+            "database", "path", default="data/ashare.db"
         )
 
     db_engine = create_database_engine(
@@ -728,7 +727,7 @@ def _database_auto_init_enabled() -> bool:
 if _database_auto_init_enabled():
     engine = init_database()
 else:
-    _default_database_path = get_config_value(
+    _default_database_path = os.getenv("STOCK1_DATABASE_URL", "").strip() or get_config_value(
         "database", "path", default="data/ashare.db"
     )
     engine = create_database_engine(
