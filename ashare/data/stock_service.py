@@ -170,6 +170,23 @@ def _prepare_stock_records(basic_df, industry_df=None):
             row["outDate"], "outDate"
         )
 
+        # The provider's status and lifecycle dates must agree. Persisting a
+        # delisted security without its effective date would make backtests
+        # retain post-delisting bars; an active security with an outDate is
+        # equally ambiguous. Reject the whole refresh rather than publishing
+        # a partially trustworthy security master.
+        if listing_date is None:
+            raise ValueError(f"股票上市日期 ipoDate 缺失：{code}")
+        if int(status) == 0 and delisting_date is None:
+            raise ValueError(f"已退市股票缺少 outDate：{code}")
+        if int(status) == 1 and delisting_date is not None:
+            raise ValueError(f"仍上市股票却提供 outDate，状态与退市日期冲突：{code}")
+        if delisting_date is not None and delisting_date < listing_date:
+            raise ValueError(
+                f"股票 outDate 早于 ipoDate：{code}，"
+                f"ipoDate={listing_date}，outDate={delisting_date}"
+            )
+
         industry = industry_map.get(code, {})
 
         records.append({
