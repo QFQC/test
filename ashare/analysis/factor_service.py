@@ -246,13 +246,13 @@ def _normalize_weights(weights):
     for name, weight in weights.items():
         factor_registry.get(name)
 
-        if isinstance(weight, bool):
+        if isinstance(weight, (bool, np.bool_)):
             raise ValueError(f"因子 {name} 权重无效")
 
         try:
             weight = float(weight)
-        except (TypeError, ValueError):
-            raise ValueError(f"因子 {name} 权重必须是数值")
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise ValueError(f"因子 {name} 权重必须是数值") from exc
 
         if not np.isfinite(weight) or weight < 0:
             raise ValueError(
@@ -261,13 +261,21 @@ def _normalize_weights(weights):
 
         normalized[name] = weight
 
-    total = sum(normalized.values())
-    if total <= 0:
+    max_weight = max(normalized.values())
+    if max_weight <= 0:
         raise ValueError("权重总和必须大于 0")
+
+    # Scale before summing so several individually finite, very large
+    # weights cannot overflow the denominator to infinity.
+    scaled = {
+        name: weight / max_weight
+        for name, weight in normalized.items()
+    }
+    total = sum(scaled.values())
 
     return {
         name: weight / total
-        for name, weight in normalized.items()
+        for name, weight in scaled.items()
     }
 
 
