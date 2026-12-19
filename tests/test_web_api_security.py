@@ -454,6 +454,7 @@ def test_every_business_api_route_declares_api_key_dependency():
     public_account_routes = {
         "/api/v1/auth/register",
         "/api/v1/auth/login",
+        "/api/v1/auth/logout",
         "/api/v1/auth/request-password-reset",
         "/api/v1/auth/reset-password",
     }
@@ -487,7 +488,7 @@ def test_only_explicit_health_and_dashboard_routes_are_public():
         "/", "/health/live", "/health/ready",
         "/login", "/register", "/forgot-password", "/reset-password",
         "/research", "/paper",
-        "/api/v1/auth/register", "/api/v1/auth/login",
+        "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout",
         "/api/v1/auth/request-password-reset", "/api/v1/auth/reset-password",
     }
 
