@@ -213,6 +213,11 @@ def test_research_query_requires_explicit_passed_quality_and_excludes_pending_an
             ),
             DataQuality(
                 code="sh600000", trade_date=date(2026, 12, 16),
+                source="baostock", adjust_type="qfq",
+                quality_status="passed", checks_json="{}", issues_json="[]",
+            ),
+            DataQuality(
+                code="sh600000", trade_date=date(2026, 12, 16),
                 source="baostock", adjust_type="none",
                 quality_status="pending", checks_json="{}", issues_json="[]",
             ),
