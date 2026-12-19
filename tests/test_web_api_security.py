@@ -1384,3 +1384,84 @@ def test_paper_account_status_api_requires_authentication(monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["status"] == "disabled"
+
+
+def test_factor_catalog_is_authenticated_and_deduplicates_aliases(monkeypatch):
+    from ashare.analysis import factor_service
+
+    definition = {
+        "name": "momentum_20",
+        "category": "technical",
+        "direction": 1,
+        "description": "20-session momentum",
+        "requires": ["close"],
+    }
+    monkeypatch.setattr(
+        factor_service,
+        "get_factor_definitions",
+        lambda: {
+            "momentum_20": definition,
+            "mom20": definition,
+            "roe": {
+                "name": "roe",
+                "category": "fundamental",
+                "direction": 1,
+                "description": "Return on equity",
+                "requires": ["roe"],
+            },
+        },
+    )
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+
+    assert client.get("/api/v1/analysis/factors").status_code == 401
+    response = client.get(
+        "/api/v1/analysis/factors?category=technical",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 1
+    assert payload["category"] == "technical"
+    assert payload["items"] == [definition]
+
+
+def test_strategy_catalog_is_authenticated_and_returns_sorted_metadata(monkeypatch):
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+
+    monkeypatch.setattr(
+        strategy_registry,
+        "list_strategies",
+        lambda category=None: [
+            {
+                "name": "z_strategy",
+                "description": "Z strategy",
+                "category": "short",
+                "default_params": {},
+            },
+            {
+                "name": "a_strategy",
+                "description": "A strategy",
+                "category": "short",
+                "default_params": {"window": 20},
+            },
+        ],
+    )
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+
+    assert client.get("/api/v1/strategies").status_code == 401
+    response = client.get(
+        "/api/v1/strategies?category=short",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 2
+    assert payload["category"] == "short"
+    assert [item["name"] for item in payload["items"]] == [
+        "a_strategy", "z_strategy"
+    ]
