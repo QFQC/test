@@ -105,8 +105,8 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
                 DataQuality.trade_date,
                 DataQuality.code,
                 func.max(case(
-                    (DataQuality.quality_status == "failed", 2),
-                    (DataQuality.quality_status == "passed", 1),
+                    (DataQuality.quality_status == "failed", 3),
+                    (DataQuality.quality_status != "passed", 2),
                     else_=0,
                 )),
             ).join(
@@ -141,7 +141,7 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             # keeps that observation failed; a passing row must not mask it.
             failed = {
                 code for code, status_rank in quality_by_day[day].items()
-                if status_rank == 2
+                if status_rank == 3
             }
             passed = {
                 code for code, status_rank in quality_by_day[day].items()
