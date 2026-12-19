@@ -1589,7 +1589,7 @@ def execute_multi_strategy_backtest_api(
         )
     try:
         config, multi_config = payload.to_configs()
-        run_id, checkpoint_path = _allocate_backtest_checkpoint(task_store_dir)
+        run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(task_store_dir)
         from ashare.backtest.service import run_multi_strategy_backtest_service
 
         result = run_multi_strategy_backtest_service(
@@ -1676,6 +1676,18 @@ def resume_backtest_api(
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(status_code=409, detail="Checkpoint path is outside the task store.")
 
+    output_dir = _managed_report_directory(root, run_id, record.get("output_dir"))
+    if output_dir is None:
+        raise HTTPException(status_code=409, detail="A safe report directory is unavailable.")
+    if output_dir.parent.is_symlink():
+        raise HTTPException(status_code=409, detail="Report directory must not be a symlink.")
+    output_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output_dir.parent.chmod(0o700)
+    if output_dir.is_symlink():
+        raise HTTPException(status_code=409, detail="Report directory must not be a symlink.")
+    output_dir.mkdir(mode=0o700, exist_ok=True)
+    output_dir.chmod(0o700)
+
     saved_config = record.get("config")
     if not isinstance(saved_config, dict):
         raise HTTPException(status_code=409, detail="Saved backtest configuration is invalid.")
@@ -1701,6 +1713,7 @@ def resume_backtest_api(
                 multi_strategy_config=multi_config,
                 resume_from=expected_checkpoint,
                 checkpoint_path=expected_checkpoint,
+                output_dir=output_dir,
                 checkpoint_every=5,
                 run_id=run_id,
                 task_store_dir=root,
@@ -1755,6 +1768,7 @@ def resume_backtest_api(
         "win_rate": result.win_rate,
         "trade_count": len(result.trades),
         "warnings": result.warnings,
+        "artifacts": _available_backtest_artifacts(root, run_id, str(output_dir)),
     }
     if strategy_names is not None:
         response["strategies"] = strategy_names
@@ -1862,7 +1876,42 @@ def get_backtest_run_detail(run_id: str):
         "metrics": _json_safe(metrics),
         "error": row.get("error"),
         "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
+        "artifacts": _available_backtest_artifacts(root, run_id, row.get("output_dir")),
     }
+
+
+@app.get("/api/v1/backtests/runs/{run_id}/artifacts/{artifact_name}", dependencies=[Depends(require_api_key)])
+def download_backtest_artifact(run_id: str, artifact_name: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    if artifact_name not in BACKTEST_ARTIFACT_NAMES:
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        raise HTTPException(status_code=404, detail="Backtest task storage is not configured.")
+    root = Path(configured_dir).expanduser().resolve()
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    try:
+        record = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    directory = _managed_report_directory(root, run_id, record.get("output_dir"))
+    if directory is None or directory.is_symlink():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    target = directory / artifact_name
+    if target.is_symlink() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    try:
+        target.resolve(strict=True).relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    return FileResponse(target, filename=artifact_name)
 
 
 @app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
