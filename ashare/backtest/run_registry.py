@@ -383,8 +383,14 @@ class BacktestRunRegistry:
                 existing_batch.get("batch_id") != batch_id
                 or existing_batch.get("experiment_id") != experiment_id
                 or existing_batch.get("method") != method
-                or existing_batch.get("base_config_fingerprint") != base_fingerprint
-                or existing_batch.get("result_fingerprint") != result_fingerprint
+                or (
+                    existing_batch.get("base_config_fingerprint") is not None
+                    and existing_batch.get("base_config_fingerprint") != base_fingerprint
+                )
+                or (
+                    existing_batch.get("result_fingerprint") is not None
+                    and existing_batch.get("result_fingerprint") != result_fingerprint
+                )
                 or fingerprint_payload(existing_payload.get("result")) != result_fingerprint
             ):
                 raise BacktestError(f"优化批次内容与历史记录不一致，拒绝恢复：{batch_id}")
