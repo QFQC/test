@@ -298,4 +298,4 @@ def test_interrupted_optimization_trial_is_not_registered_as_completed(tmp_path)
     assert run["metadata"]["trial_status"] == "interrupted"
     audit = registry.audit_registry(strict=True)
     assert audit["ok"] is True
-    assert audit["errors"] == 0
+    assert audit["summary"]["errors"] == 0
