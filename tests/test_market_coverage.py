@@ -427,3 +427,19 @@ def test_market_coverage_rejects_unsupported_market(market):
             )
     finally:
         session.close()
+
+
+
+def test_market_coverage_api_rejects_unsupported_market():
+    from fastapi import HTTPException
+    from ashare import web
+
+    with pytest.raises(HTTPException) as error:
+        web.market_data_coverage(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 2),
+            market="us",
+        )
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "market must be cn or hk"
