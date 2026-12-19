@@ -42,10 +42,12 @@ def _to_is_open(value):
 
 
 def _normalize_market(market):
-    value = str(market).strip().lower()
+    if not isinstance(market, str):
+        raise ValueError("市场标识必须是字符串")
+    value = market.strip().lower()
 
-    if not value:
-        raise ValueError("市场标识不能为空")
+    if not value or len(value) > 10:
+        raise ValueError("市场标识长度必须为 1 到 10 个字符")
 
     return value
 
