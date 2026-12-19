@@ -28,7 +28,7 @@ button.secondary{background:#e9eef7;color:#26364f}table{width:100%;border-collap
 <section class="card"><h2>限价模拟委托</h2><form id="trade"><label>股票代码</label><input name="code" required maxlength="20" placeholder="例如 600000"><label>方向</label><select name="side"><option value="buy">买入</option><option value="sell">卖出</option></select><label>数量（股）</label><input name="quantity" type="number" min="100" step="100" value="100" required><label>限价（元）</label><input name="price" type="number" min="0.01" step="0.01" required><button>提交模拟委托</button></form></section>
 <section class="card"><h2>账户持仓</h2><div id="positions" class="muted">选择账户查看持仓</div></section>
 </div>
-<section class="card"><h2>模拟撮合</h2><p class="muted">选择已有交易日行情，对当前模拟账户执行一次撮合。成交受涨跌停、成交量参与率、费用及 T+1 规则约束；同一日期重复执行不会重复记账。</p><label>撮合交易日</label><input id="executionDate" type="date"><button id="executeMatching" type="button">执行当日模拟撮合</button></section>
+<section class="card"><h2>模拟撮合</h2><p class="muted">选择已有交易日行情，对当前模拟账户执行一次撮合。需要先配置 Tushare 并刷新该日涨跌停快照；成交受涨跌停、成交量参与率、费用及 T+1 规则约束。</p><label>撮合交易日</label><input id="executionDate" type="date"><button id="executeMatching" type="button">执行当日模拟撮合</button></section>
 <section class="card"><h2>当前委托</h2><div id="orders" class="muted">选择账户查看委托</div></section>
 <section class="card"><h2>最近成交</h2><div id="fills" class="muted">选择账户查看成交</div></section>
 </main>
