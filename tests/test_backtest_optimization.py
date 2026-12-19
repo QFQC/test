@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from ashare.backtest.models import BacktestConfig, BacktestError
+import ashare.backtest.optimization as optimization
 import ashare.backtest.engine as engine
 from ashare.backtest.optimization import (
     optimize_parameters,
@@ -314,3 +315,17 @@ def test_walk_forward_resumes_interrupted_fold_without_repeating_training(tmp_pa
     assert first_fold_oos[0][1] is None
     assert first_fold_oos[1][1] == checkpoint_dir / "fold-001" / "test.checkpoint.json"
     assert result["successful_folds"] == result["fold_count"]
+
+
+
+def test_grid_search_preserves_trial_error_when_config_replacement_fails(monkeypatch):
+    def fail_replace(*args, **kwargs):
+        raise ValueError("invalid strategy parameter configuration")
+
+    monkeypatch.setattr(optimization, "replace", fail_replace)
+
+    result = optimize_parameters(_config(), {"fast": [1]})
+
+    assert result["successful_runs"] == 0
+    assert result["results"][0]["status"] == "failed"
+    assert "invalid strategy parameter configuration" in result["results"][0]["error"]
