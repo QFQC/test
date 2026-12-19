@@ -236,3 +236,38 @@ def test_grid_search_retries_trial_with_engine_checkpoint_after_runtime_interrup
     assert calls == [1, 1, 2]
     assert resumed["successful_runs"] == 2
     assert [row["trial"] for row in resumed["results"]] == [1, 2]
+
+
+def test_holdout_resumes_oos_test_without_repeating_training(tmp_path, monkeypatch):
+    calls = []
+    interrupted = False
+
+    def fake_run(config, **kwargs):
+        nonlocal interrupted
+        calls.append((config.start_date, kwargs.get("resume_from")))
+        checkpoint_path = kwargs.get("checkpoint_path")
+        if config.start_date == date(2025, 4, 1):
+            if checkpoint_path is not None:
+                checkpoint_path.write_text("oos checkpoint", encoding="utf-8")
+            if not interrupted:
+                interrupted = True
+                raise RuntimeError("simulated OOS interruption")
+        return _result(score=float(config.strategy_params.get("fast", 1)))
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    checkpoint_dir = tmp_path / "holdout"
+    with pytest.raises(RuntimeError, match="simulated OOS interruption"):
+        optimize_with_holdout(
+            _config(), {"fast": [1, 2]}, train_end=date(2025, 3, 31),
+            checkpoint_dir=checkpoint_dir,
+        )
+
+    result = optimize_with_holdout(
+        _config(), {"fast": [1, 2]}, train_end=date(2025, 3, 31),
+        checkpoint_dir=checkpoint_dir, resume=True,
+    )
+    assert len(calls) == 4
+    assert calls[-1][0] == date(2025, 4, 1)
+    assert calls[-1][1] == checkpoint_dir / "holdout-test.checkpoint.json"
+    assert result["selected_params"] == {"fast": 2}
+    assert result["test_metrics"]["data_fingerprint"] == "a" * 64
