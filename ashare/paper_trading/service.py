@@ -621,6 +621,27 @@ def execute_paper_orders_for_day(
         orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
         order_ids = [row.id for row in orders]
 
+    # Promote shares bought on earlier dates before evaluating today's sells.
+    # Subtract today's already-recorded buys so replaying a date never unlocks
+    # same-day purchases.
+    with SessionLocal() as session:
+        with session.begin():
+            positions = session.scalars(select(PaperPosition)).all()
+            for position in positions:
+                bought_today = session.scalar(select(func.coalesce(
+                    func.sum(PaperFill.quantity), 0
+                )).where(
+                    PaperFill.account_id == position.account_id,
+                    PaperFill.code == position.code,
+                    PaperFill.side == "buy",
+                    PaperFill.trade_date == trade_date,
+                )) or 0
+                target_sellable = max(0, position.quantity - int(bought_today))
+                if target_sellable != position.sellable_quantity:
+                    position.sellable_quantity = target_sellable
+                    position.version += 1
+                    position.updated_at = now_shanghai_naive()
+
     results = []
     for order_id in order_ids:
         now = now_shanghai_naive()
@@ -713,6 +734,22 @@ def execute_paper_orders_for_day(
                     remaining_commission = max(Decimal("0"), remaining_total_commission - total_commission)
                     new_reserved = _money(remaining_notional + remaining_commission + remaining_notional * transfer_fee_rate)
 
+                # Compare-and-swap both account and order versions before
+                # touching balances or positions. A concurrent executor must
+                # retry rather than double-book a fill.
+                account_cas = session.execute(update(PaperAccount).where(
+                    PaperAccount.id == account.id,
+                    PaperAccount.version == account.version,
+                    PaperAccount.status == "active",
+                ).values(version=PaperAccount.version + 1, updated_at=now).execution_options(synchronize_session=False))
+                order_cas = session.execute(update(PaperOrder).where(
+                    PaperOrder.id == order.id,
+                    PaperOrder.version == order.version,
+                    PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+                ).values(version=PaperOrder.version + 1, updated_at=now).execution_options(synchronize_session=False))
+                if account_cas.rowcount != 1 or order_cas.rowcount != 1:
+                    raise ValueError("订单或账户状态已变化，成交事务需要重试")
+
                 if order.side == "buy":
                     cash_change = -(gross + commission + transfer)
                     if account.cash_balance + cash_change < account.reserved_cash - order.reserved_amount + new_reserved:
@@ -798,25 +835,6 @@ def execute_paper_orders_for_day(
                     "cash_change": str(cash_change),
                 })
 
-    # Roll forward T+1 availability from persisted fills. Recompute rather
-    # than increment so repeating this date is safe.
-    with SessionLocal() as session:
-        with session.begin():
-            positions = session.scalars(select(PaperPosition)).all()
-            for position in positions:
-                bought_today = session.scalar(select(func.coalesce(
-                    func.sum(PaperFill.quantity), 0
-                )).where(
-                    PaperFill.account_id == position.account_id,
-                    PaperFill.code == position.code,
-                    PaperFill.side == "buy",
-                    PaperFill.trade_date == trade_date,
-                )) or 0
-                target_sellable = max(0, position.quantity - int(bought_today))
-                if target_sellable != position.sellable_quantity:
-                    position.sellable_quantity = target_sellable
-                    position.version += 1
-                    position.updated_at = now_shanghai_naive()
     return {"trade_date": trade_date.isoformat(), "processed": len(results), "orders": results}
 
 
