@@ -1334,3 +1334,31 @@ def test_paper_execution_api_rejects_out_of_range_fee_policy(monkeypatch):
         },
     )
     assert response.status_code == 422
+
+
+
+def test_paper_account_reconciliation_api_requires_authentication(monkeypatch):
+    from fastapi.testclient import TestClient
+    import ashare.web as web
+
+    monkeypatch.setenv("STOCK1_API_KEY", "x" * 40)
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.reconcile_paper_account",
+        lambda account_id: {
+            "account_id": account_id,
+            "status": "consistent",
+            "discrepancy_count": 0,
+            "discrepancies": [],
+            "read_only": True,
+        },
+    )
+    client = TestClient(web.app)
+    assert client.get(
+        "/api/v1/paper/accounts/account-123/reconciliation"
+    ).status_code == 401
+    response = client.get(
+        "/api/v1/paper/accounts/account-123/reconciliation",
+        headers={"X-API-Key": "x" * 40},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "consistent"
