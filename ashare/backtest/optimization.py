@@ -336,6 +336,7 @@ def _persist_json_state(path, payload):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        _fsync_parent_directory(path)
     except Exception:
         try:
             os.unlink(temporary)
