@@ -1,6 +1,5 @@
 from datetime import date
 import json
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -240,3 +239,32 @@ def test_batch_ids_with_shared_prefix_generate_distinct_trial_run_ids(tmp_path):
     assert registry.get_run(first_run_id)["metadata"]["batch_id"] == prefix + "-first"
     assert registry.get_run(second_run_id)["metadata"]["batch_id"] == prefix + "-second"
 
+
+
+def test_registry_audit_detects_run_missing_from_completed_batch_manifest(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1)],
+    }
+    registry.register_optimization_result(
+        result=result,
+        base_config=_config(),
+        experiment_id="exp-reverse-link",
+        batch_id="batch-reverse-link",
+    )
+    registry.create_run(
+        run_id="unlisted-batch-run",
+        config=_config(),
+        experiment_id="exp-reverse-link",
+        metadata={"batch_id": "batch-reverse-link"},
+    )
+
+    audit = registry.audit_registry()
+    assert audit["ok"] is False
+    assert any(
+        item["code"] == "unlisted_batch_trial_run"
+        and item["run_id"] == "unlisted-batch-run"
+        for item in audit["issues"]
+    )
