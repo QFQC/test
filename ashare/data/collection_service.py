@@ -175,7 +175,7 @@ def _safe_write_log(task_id, level, code, message):
     try:
         _write_log(task_id, level, code, message)
     except Exception as exc:
-        print(f"日志写入失败：{exc}")
+        print(f"日志写入失败：{type(exc).__name__}")
 
 
 
