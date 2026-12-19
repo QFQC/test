@@ -363,10 +363,6 @@ class BacktestRunRegistry:
         batch_id = _safe_id(batch_id or uuid.uuid4().hex, "batch_id")
         _safe_id(experiment_id, "experiment_id")
         batch_path = self.optimization_batches_dir / f"{batch_id}.json"
-        if batch_path.exists():
-            raise BacktestError(f"优化批次已存在，拒绝覆盖：{batch_id}")
-        self.ensure_experiment(experiment_id, tags=tags)
-
         from dataclasses import asdict, is_dataclass
         if is_dataclass(base_config):
             base = asdict(base_config)
@@ -374,9 +370,39 @@ class BacktestRunRegistry:
             base = dict(base_config)
         else:
             raise TypeError("base_config 必须是 BacktestConfig 或 mapping")
+        base_fingerprint = config_snapshot(base_config)["sha256"]
+        result_fingerprint = fingerprint_payload(result)
 
-        records = []
-        batch_created_at = _utc_now()
+        existing_batch = None
+        if batch_path.exists():
+            existing_payload = _read_json(batch_path)
+            existing_batch = existing_payload.get("batch")
+            if not isinstance(existing_batch, dict):
+                raise BacktestError(f"优化批次记录格式无效：{batch_id}")
+            if (
+                existing_batch.get("batch_id") != batch_id
+                or existing_batch.get("experiment_id") != experiment_id
+                or existing_batch.get("method") != method
+                or (
+                    existing_batch.get("base_config_fingerprint") is not None
+                    and existing_batch.get("base_config_fingerprint") != base_fingerprint
+                )
+                or (
+                    existing_batch.get("result_fingerprint") is not None
+                    and existing_batch.get("result_fingerprint") != result_fingerprint
+                )
+                or fingerprint_payload(existing_payload.get("result")) != result_fingerprint
+            ):
+                raise BacktestError(f"优化批次内容与历史记录不一致，拒绝恢复：{batch_id}")
+            if existing_batch.get("registration_status") == "completed":
+                return existing_batch
+            if existing_batch.get("registration_status") != "registering":
+                raise BacktestError(f"优化批次状态不可恢复：{batch_id}")
+        else:
+            self.ensure_experiment(experiment_id, tags=tags)
+
+        records = list((existing_batch or {}).get("trial_records") or [])
+        batch_created_at = (existing_batch or {}).get("created_at") or _utc_now()
         def persist_batch_progress(state="registering"):
             progress = {
                 "schema_version": self.SCHEMA_VERSION,
@@ -385,6 +411,8 @@ class BacktestRunRegistry:
                 "method": method,
                 "created_at": batch_created_at,
                 "registration_status": state,
+                "base_config_fingerprint": base_fingerprint,
+                "result_fingerprint": result_fingerprint,
                 "trial_records": list(records),
             }
             _atomic_json(batch_path, {"batch": progress, "result": dict(result)})
@@ -411,10 +439,6 @@ class BacktestRunRegistry:
             }
             rid = f"{batch_id[:32]}-{fold or 0}-{trial}-{kind[:8]}"
             rid = _safe_id(rid[:80], "run_id")
-            record = self.create_run(
-                run_id=rid, config=config, experiment_id=experiment_id,
-                tags=tags, notes=notes, metadata=run_meta,
-            )
             normalized_metrics = dict(metrics or {})
             normalized_metrics.update({"input_fingerprint": input_fingerprint,
                                        "optimization_method": method,
@@ -422,10 +446,36 @@ class BacktestRunRegistry:
                                        "fold": fold, "params": params,
                                        "trial_status": status, "score": score})
             final_status = "failed" if status == "failed" else "completed"
-            self.update_run(rid, status=final_status, result=normalized_metrics,
-                            error=error if error else None)
-            records.append({"run_id": rid, "trial": trial, "fold": fold,
-                            "kind": kind, "status": status})
+            run_path = self._run_path(rid)
+            if run_path.exists():
+                existing_run = self.get_run(rid)
+                existing_metadata = existing_run.get("metadata") or {}
+                if (
+                    existing_run.get("config_fingerprint") != config_snapshot(config)["sha256"]
+                    or existing_run.get("experiment_id") != experiment_id
+                    or any(existing_metadata.get(key) != value for key, value in run_meta.items())
+                ):
+                    raise BacktestError(f"优化试验记录与批次不匹配，拒绝覆盖：{rid}")
+                if existing_run.get("status") == "running":
+                    self.update_run(rid, status=final_status, result=normalized_metrics,
+                                    error=error if error else None)
+                elif (
+                    existing_run.get("status") != final_status
+                    or existing_run.get("result") != normalized_metrics
+                    or existing_run.get("error") != (str(error)[:4000] if error else None)
+                ):
+                    raise BacktestError(f"优化试验终态记录不一致，拒绝覆盖：{rid}")
+            else:
+                self.create_run(
+                    run_id=rid, config=config, experiment_id=experiment_id,
+                    tags=tags, notes=notes, metadata=run_meta,
+                )
+                self.update_run(rid, status=final_status, result=normalized_metrics,
+                                error=error if error else None)
+            trial_record = {"run_id": rid, "trial": trial, "fold": fold,
+                            "kind": kind, "status": status}
+            if not any(item.get("run_id") == rid for item in records):
+                records.append(trial_record)
             persist_batch_progress()
 
         def add_search(search, period, fold=None):
@@ -466,8 +516,8 @@ class BacktestRunRegistry:
             "experiment_id": experiment_id, "method": method,
             "objective": result.get("objective"), "created_at": batch_created_at,
             "registration_status": "completed",
-            "base_config_fingerprint": config_snapshot(base_config)["sha256"],
-            "result_fingerprint": fingerprint_payload(result),
+            "base_config_fingerprint": base_fingerprint,
+            "result_fingerprint": result_fingerprint,
             "summary": {key: result.get(key) for key in (
                 "total_combinations", "successful_runs", "failed_or_filtered_runs",
                 "best_params", "best_metrics", "best_score", "fold_count",
