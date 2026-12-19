@@ -859,8 +859,8 @@ def request_account_password_reset(payload: PasswordResetRequest):
     message["From"] = sender
     message["To"] = email_address
     message.set_content(
-        "你正在申请重置 Stock1 账户密码。请在 30 分钟内打开以下链接完成重置：\\n"
-        + link + "\\n\\n如非本人操作，请忽略此邮件。"
+        "你正在申请重置 Stock1 账户密码。请在 30 分钟内打开以下链接完成重置：\n"
+        + link + "\n\n如非本人操作，请忽略此邮件。"
     )
     try:
         port = int(os.getenv("STOCK1_SMTP_PORT", "587"))
