@@ -140,7 +140,13 @@ def target_quantities(
             # Floating-point tolerance may round up at a lot boundary; never
             # let that tolerance breach cash, portfolio, or industry budgets.
             while quantity > 0 and (
-                not math.isfinite(amount) or amount > budget
+                not math.isfinite(amount)
+                or (
+                    amount > budget
+                    and not math.isclose(
+                        amount, budget, rel_tol=1e-12, abs_tol=1e-8
+                    )
+                )
             ):
                 quantity -= lot_size
                 amount = quantity * price
