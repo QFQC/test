@@ -133,6 +133,47 @@ class BacktestExecutionRequest(BaseModel):
         )
 
 
+class StrategySpecRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(min_length=1, max_length=80)
+    weight: float = Field(default=1.0, gt=0, le=1_000_000)
+    params: dict[str, Any] = Field(default_factory=dict)
+    stock_pool: list[str] | None = Field(default=None, min_length=1, max_length=100)
+
+
+class MultiStrategyExecutionRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    backtest: BacktestExecutionRequest
+    strategies: list[StrategySpecRequest] = Field(min_length=2, max_length=20)
+    conflict_policy: Literal["sell_wins", "buy_wins", "weighted_vote"] = "sell_wins"
+    allocation_mode: Literal["fixed_weight", "equal_weight"] = "fixed_weight"
+    experiment_id: str | None = Field(default=None, max_length=80)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    notes: str = Field(default="", max_length=2000)
+
+    def to_configs(self):
+        from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+
+        first_name = self.strategies[0].name
+        base = self.backtest.model_copy(update={"strategy_name": first_name})
+        config = base.to_backtest_config()
+        specs = [
+            StrategySpec(
+                name=item.name,
+                weight=item.weight,
+                params=item.params,
+                stock_pool=tuple(item.stock_pool) if item.stock_pool else None,
+            )
+            for item in self.strategies
+        ]
+        return config, MultiStrategyConfig(
+            specs,
+            conflict_policy=self.conflict_policy,
+            allocation_mode=self.allocation_mode,
+        )
+
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
@@ -1457,6 +1498,60 @@ def execute_backtest_api(
     })
 
 
+@app.post("/api/v1/backtests/multi-strategy-runs", dependencies=[Depends(require_api_key)])
+def execute_multi_strategy_backtest_api(
+    payload: MultiStrategyExecutionRequest,
+    _compute_slot: None = Depends(require_compute_slot),
+):
+    """Execute a shared-account, multi-strategy historical simulation."""
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(
+            status_code=503,
+            detail="Backtest task storage is not configured.",
+        )
+    try:
+        config, multi_config = payload.to_configs()
+        from ashare.backtest.service import run_multi_strategy_backtest_service
+
+        result = run_multi_strategy_backtest_service(
+            config=config,
+            multi_strategy_config=multi_config,
+            task_store_dir=task_store_dir,
+            experiment_id=payload.experiment_id,
+            tags=payload.tags,
+            notes=payload.notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "multi_strategy_backtest_api_execution_failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Multi-strategy backtest failed; inspect protected task diagnostics.",
+        ) from exc
+
+    return _json_safe({
+        "run_id": result.metadata.get("run_id"),
+        "status": "completed",
+        "strategies": [item.name for item in multi_config.strategies],
+        "start_date": result.start_date,
+        "end_date": result.end_date,
+        "initial_cash": result.initial_cash,
+        "final_equity": result.final_equity,
+        "total_return": result.total_return,
+        "annualized_return": result.annualized_return,
+        "max_drawdown": result.max_drawdown,
+        "sharpe_ratio": result.sharpe_ratio,
+        "win_rate": result.win_rate,
+        "trade_count": len(result.trades),
+        "warnings": result.warnings,
+    })
+
+
 @app.get("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
 def list_backtest_runs(
     status: str | None = Query(default=None, max_length=20),
@@ -1481,13 +1576,21 @@ def list_backtest_runs(
     for row in rows:
         result = row.get("result") if isinstance(row.get("result"), dict) else {}
         config = row.get("config") if isinstance(row.get("config"), dict) else {}
+        strategy_name = config.get("strategy_name")
+        if not strategy_name and isinstance(config.get("multi_strategy"), dict):
+            names = [
+                item.get("name")
+                for item in config["multi_strategy"].get("strategies", [])
+                if isinstance(item, dict) and isinstance(item.get("name"), str)
+            ]
+            strategy_name = ", ".join(names) if names else None
         items.append({
             "run_id": row.get("run_id"),
             "status": row.get("status"),
             "created_at": row.get("created_at"),
             "started_at": row.get("started_at"),
             "finished_at": row.get("finished_at"),
-            "strategy_name": config.get("strategy_name"),
+            "strategy_name": strategy_name,
             "total_return": result.get("total_return"),
             "annualized_return": result.get("annualized_return"),
             "max_drawdown": result.get("max_drawdown"),
