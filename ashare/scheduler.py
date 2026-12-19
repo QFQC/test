@@ -179,64 +179,99 @@ def run_market_refresh_job() -> dict:
     return result
 
 
-def recover_stale_market_refreshes() -> dict:
-    """Resume parent refresh tasks whose worker heartbeat expired during a crash."""
+def _load_stale_refresh_task_ids(after_task_id, stale_before, limit):
+    """Load one bounded keyset page of stale refresh IDs."""
     from ashare.database import CollectTask, SessionLocal
+
+    session = SessionLocal()
+    try:
+        rows = (
+            session.query(CollectTask.id)
+            .filter(
+                CollectTask.id > after_task_id,
+                CollectTask.task_type == "market_refresh",
+                CollectTask.status.in_(("running", "resuming")),
+                (
+                    (CollectTask.heartbeat_at.is_(None))
+                    | (CollectTask.heartbeat_at <= stale_before)
+                ),
+            )
+            .order_by(CollectTask.id.asc())
+            .limit(limit)
+            .all()
+        )
+        return [row[0] for row in rows]
+    finally:
+        session.close()
+
+
+def recover_stale_market_refreshes() -> dict:
+    """Resume all stale refresh parents in bounded keyset pages.
+
+    Advancing the keyset cursor even when a resume fails prevents the same
+    oldest failures from starving later stale tasks on subsequent intervals.
+    """
     from ashare.data.market_refresh_service import (
         STALE_SECONDS,
         resume_market_refresh,
     )
 
+    batch_limit = _bounded_int("STOCK1_RECOVERY_BATCH_SIZE", 20, 1, 500)
     stale_before = now_shanghai_naive() - timedelta(seconds=STALE_SECONDS)
-    session = SessionLocal()
-    try:
-        candidates = session.query(CollectTask.id).filter(
-            CollectTask.task_type == "market_refresh",
-            CollectTask.status.in_(("running", "resuming")),
-            (
-                (CollectTask.heartbeat_at.is_(None))
-                | (CollectTask.heartbeat_at <= stale_before)
-            ),
-        ).order_by(CollectTask.id.asc()).all()
-        task_ids = [row[0] for row in candidates]
-    finally:
-        session.close()
-
+    after_task_id = 0
+    candidate_count = 0
+    batch_count = 0
     resumed = []
     failed = []
-    for task_id in task_ids:
-        try:
-            result = resume_market_refresh(task_id)
-            resumed.append({
-                "task_id": task_id,
-                "status": result.get("status"),
-            })
-        except Exception as exc:
-            failed.append({
-                "task_id": task_id,
-                "error": f"{type(exc).__name__}: {exc}",
-            })
-            logger.error(
-                "market_refresh_recovery_failed",
-                extra={
+
+    while True:
+        task_ids = _load_stale_refresh_task_ids(
+            after_task_id, stale_before, batch_limit
+        )
+        if not task_ids:
+            break
+        batch_count += 1
+        candidate_count += len(task_ids)
+        after_task_id = task_ids[-1]
+
+        for task_id in task_ids:
+            try:
+                result = resume_market_refresh(task_id)
+                resumed.append({
                     "task_id": task_id,
-                    "exception": f"{type(exc).__name__}: {exc}",
-                },
-            )
-            _send_alert(
-                "market_refresh_recovery_failed",
-                "市场刷新任务恢复失败",
-                {"task_id": task_id, "exception_type": type(exc).__name__},
-            )
+                    "status": result.get("status"),
+                })
+            except Exception as exc:
+                exception_type = type(exc).__name__
+                failed.append({
+                    "task_id": task_id,
+                    "exception_type": exception_type,
+                })
+                logger.error(
+                    "market_refresh_recovery_failed",
+                    extra={
+                        "task_id": task_id,
+                        "exception_type": exception_type,
+                    },
+                )
+                _send_alert(
+                    "market_refresh_recovery_failed",
+                    "市场刷新任务恢复失败",
+                    {"task_id": task_id, "exception_type": exception_type},
+                )
 
     summary = {
-        "candidate_count": len(task_ids),
+        "candidate_count": candidate_count,
+        "batch_count": batch_count,
+        "batch_limit": batch_limit,
         "resumed": resumed,
         "failed": failed,
     }
     logger.info(
         "market_refresh_recovery_finished",
         extra={
+            "candidate_count": candidate_count,
+            "batch_count": batch_count,
             "success_count": len(resumed),
             "failed_count": len(failed),
         },
@@ -439,9 +474,10 @@ def main(argv=None) -> int:
                 scheduler.start()
             except (KeyboardInterrupt, SystemExit):
                 logger.info("scheduler_stopped")
+            finally:
                 if scheduler.running:
-                    # Wait for in-flight jobs to finish their lease-aware work
-                    # before releasing the shared scheduler process lock.
+                    # Drain in-flight jobs before releasing the process lock,
+                    # including when start() exits with an unexpected exception.
                     scheduler.shutdown(wait=True)
         finally:
             signal.signal(signal.SIGTERM, previous_sigterm_handler)
