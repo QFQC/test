@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import logging
@@ -717,6 +718,72 @@ def _reject_symlinked_lock_parent(lock_path: Path) -> None:
             )
 
 
+def _open_scheduler_lock_parent(lock_path: Path):
+    """Open/create every lock parent through pinned directory descriptors.
+
+    On POSIX, dir_fd traversal prevents a parent path from being swapped for a
+    symlink between a pathname check and opening the lock file.
+    """
+    absolute = Path(os.path.abspath(str(lock_path.expanduser())))
+    directory_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    parent_fd = os.open(os.path.sep, directory_flags)
+    try:
+        for component in absolute.parent.parts[1:]:
+            try:
+                next_fd = os.open(
+                    component, directory_flags, dir_fd=parent_fd
+                )
+            except FileNotFoundError:
+                try:
+                    os.mkdir(component, mode=0o700, dir_fd=parent_fd)
+                except FileExistsError:
+                    pass
+                try:
+                    next_fd = os.open(
+                        component, directory_flags, dir_fd=parent_fd
+                    )
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise RuntimeError(
+                            "Scheduler lock parent directories must not be symbolic links"
+                        ) from exc
+                    raise
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise RuntimeError(
+                        "Scheduler lock parent directories must not be symbolic links"
+                    ) from exc
+                raise
+            try:
+                opened = os.fstat(next_fd)
+                entry = os.stat(
+                    component, dir_fd=parent_fd, follow_symlinks=False
+                )
+                if (
+                    not stat.S_ISDIR(opened.st_mode)
+                    or not stat.S_ISDIR(entry.st_mode)
+                    or opened.st_dev != entry.st_dev
+                    or opened.st_ino != entry.st_ino
+                ):
+                    raise RuntimeError(
+                        "Scheduler lock parent path changed or is not a directory"
+                    )
+            except Exception:
+                os.close(next_fd)
+                raise
+            os.close(parent_fd)
+            parent_fd = next_fd
+        return parent_fd, absolute.name
+    except Exception:
+        os.close(parent_fd)
+        raise
+
+
 def _acquire_scheduler_lock():
     """Hold an OS-level lock in the shared data volume to prevent duplicate schedulers."""
     lock_path = Path(
@@ -725,53 +792,70 @@ def _acquire_scheduler_lock():
             str(PROJECT_ROOT / "data" / ".scheduler.lock"),
         )
     ).expanduser()
-    # Check both before and after mkdir: do not create files through an
-    # already-present symlinked parent, and detect a parent swapped mid-setup.
-    _reject_symlinked_lock_parent(lock_path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    _reject_symlinked_lock_parent(lock_path)
-    if lock_path.is_symlink():
-        raise RuntimeError("Scheduler lock path must not be a symbolic link")
     descriptor = None
     stream = None
+    parent_fd = None
     if os.name == "nt":
+        _reject_symlinked_lock_parent(lock_path)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        _reject_symlinked_lock_parent(lock_path)
+        if lock_path.is_symlink():
+            raise RuntimeError("Scheduler lock path must not be a symbolic link")
         stream = lock_path.open("a+b")
     else:
-        # O_NOFOLLOW closes the check/open race for a symlinked lock file.
-        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NONBLOCK", 0)
-        flags |= getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(str(lock_path), flags, 0o600)
-    try:
-        lock_fd = stream.fileno() if stream is not None else descriptor
-        lock_info = os.fstat(lock_fd)
-        if not stat.S_ISREG(lock_info.st_mode):
-            raise RuntimeError("Scheduler lock path must be a regular file")
-        # Compare the pathname with the pinned descriptor before checking link
-        # count. A raced unlink/replace should be reported as a path race, not
-        # misclassified merely as a hard-link violation.
-        path_info = os.lstat(lock_path)
-        if (
-            not stat.S_ISREG(path_info.st_mode)
-            or path_info.st_dev != lock_info.st_dev
-            or path_info.st_ino != lock_info.st_ino
-        ):
-            raise RuntimeError(
-                "Scheduler lock path changed during open or is not a regular file"
+        try:
+            parent_fd, lock_name = _open_scheduler_lock_parent(lock_path)
+            flags = (
+                os.O_RDWR | os.O_CREAT | os.O_APPEND
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0)
             )
-        if lock_info.st_nlink != 1:
-            raise RuntimeError(
-                "Scheduler lock path must have exactly one hard link"
+            descriptor = os.open(
+                lock_name, flags, 0o600, dir_fd=parent_fd
             )
-        if stream is None:
-            # Wrap only after fstat/lstat have rejected FIFOs and other special
-            # files; fdopen("a+b") requires a seekable regular file.
+            lock_info = os.fstat(descriptor)
+            path_info = os.stat(
+                lock_name, dir_fd=parent_fd, follow_symlinks=False
+            )
+            if (
+                not stat.S_ISREG(lock_info.st_mode)
+                or not stat.S_ISREG(path_info.st_mode)
+                or path_info.st_dev != lock_info.st_dev
+                or path_info.st_ino != lock_info.st_ino
+            ):
+                raise RuntimeError(
+                    "Scheduler lock path changed during open or is not a regular file"
+                )
+            if lock_info.st_nlink != 1:
+                raise RuntimeError(
+                    "Scheduler lock path must have exactly one hard link"
+                )
+            os.fchmod(descriptor, 0o600)
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             stream = os.fdopen(descriptor, "a+b")
             descriptor = None
-        if os.name != "nt":
-            # Lock files can live beside private task/database state; keep
-            # their metadata owner-readable/writable only.
-            os.fchmod(stream.fileno(), 0o600)
-        if os.name == "nt":
+        except RuntimeError:
+            if descriptor is not None:
+                os.close(descriptor)
+            raise
+        except OSError as exc:
+            if descriptor is not None:
+                os.close(descriptor)
+            if exc.errno == errno.ELOOP:
+                raise RuntimeError(
+                    "Scheduler lock path must not be a symbolic link"
+                ) from exc
+            raise RuntimeError(
+                "Scheduler lock could not be safely opened or is already held"
+            ) from exc
+        finally:
+            if parent_fd is not None:
+                os.close(parent_fd)
+    if os.name == "nt":
+        try:
             import msvcrt
 
             stream.seek(0, os.SEEK_END)
@@ -780,24 +864,11 @@ def _acquire_scheduler_lock():
                 stream.flush()
             stream.seek(0)
             msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except RuntimeError:
-        if stream is not None:
+        except OSError as exc:
             stream.close()
-        elif descriptor is not None:
-            os.close(descriptor)
-        raise
-    except (OSError, BlockingIOError) as exc:
-        if stream is not None:
-            stream.close()
-        elif descriptor is not None:
-            os.close(descriptor)
-        raise RuntimeError(
-            f"Another Stock1 scheduler already holds the lock: {lock_path}"
-        ) from exc
+            raise RuntimeError(
+                "Another Stock1 scheduler already holds the lock"
+            ) from exc
     return stream
 
 
