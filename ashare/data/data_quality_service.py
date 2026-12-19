@@ -7,6 +7,7 @@ from sqlalchemy import select, tuple_
 
 from ashare.database import (
     DataQuality,
+    DailyBar,
     get_session,
     now_shanghai_naive,
 )
@@ -309,15 +310,73 @@ def check_daily_bars(
                     )
                     persistable.append((result, key_tuple))
 
-                # Fetch existing identities in bounded tuple-IN chunks instead
-                # of issuing one SELECT for every bar. Keep pending duplicate
-                # input rows separate, matching the previous persistence
-                # behavior when no stored record exists for that identity.
+                # Re-read current bars inside the audit write transaction.
+                # Otherwise a delayed quality worker could mark an older batch
+                # as passed after a concurrent refresh has replaced its bars.
                 unique_keys = list(dict.fromkeys(
                     key for _, key in persistable
                 ))
-                existing_by_key = {}
+                current_bars = {}
                 lookup_chunk_size = 200
+                for offset in range(0, len(unique_keys), lookup_chunk_size):
+                    key_chunk = unique_keys[offset:offset + lookup_chunk_size]
+                    current_rows = session.scalars(
+                        select(DailyBar).where(
+                            tuple_(
+                                DailyBar.code,
+                                DailyBar.trade_date,
+                                DailyBar.source,
+                                DailyBar.adjust_type,
+                            ).in_(key_chunk)
+                        )
+                    ).all()
+                    for bar in current_rows:
+                        identity = (
+                            bar.code, bar.trade_date, bar.source, bar.adjust_type
+                        )
+                        current_bars[identity] = bar
+
+                snapshot_by_key = {}
+                comparable_columns = [
+                    column for column in (
+                        *NUMERIC_COLUMNS, "preclose", "turn", "pct_chg",
+                        "tradestatus",
+                    ) if column in frame.columns
+                ]
+                for position, (_, row) in enumerate(frame.iterrows()):
+                    trade_day = date_keys[position]
+                    if trade_day is None:
+                        continue
+                    identity = (
+                        _text_value(row.get("code", "")),
+                        trade_day,
+                        _text_value(row.get("source", "")),
+                        _text_value(row.get("adjust_type", "")),
+                    )
+                    snapshot_by_key.setdefault(identity, {
+                        column: _finite_number(row.get(column))
+                        for column in comparable_columns
+                    })
+
+                stale_keys = set()
+                for identity, bar in current_bars.items():
+                    snapshot = snapshot_by_key.get(identity)
+                    if snapshot is None:
+                        continue
+                    for column, expected in snapshot.items():
+                        actual = _finite_number(getattr(bar, column, None))
+                        if expected is None or actual is None:
+                            if expected is not None or actual is not None:
+                                stale_keys.add(identity)
+                                break
+                        elif not math.isclose(
+                            expected, actual, rel_tol=1e-12, abs_tol=1e-12
+                        ):
+                            stale_keys.add(identity)
+                            break
+
+                # Resolve existing audit identities in bounded tuple-IN chunks.
+                existing_by_key = {}
                 for offset in range(0, len(unique_keys), lookup_chunk_size):
                     key_chunk = unique_keys[offset:offset + lookup_chunk_size]
                     existing_rows = session.scalars(
@@ -341,6 +400,12 @@ def check_daily_bars(
                         existing_by_key.setdefault(identity, record)
 
                 for result, key_tuple in persistable:
+                    if key_tuple in stale_keys:
+                        result["quality_status"] = "pending"
+                        result["issues"] = [
+                            "行情在质量检查期间发生变化，请重新审计"
+                        ]
+                        continue
                     key = {
                         "code": key_tuple[0],
                         "trade_date": key_tuple[1],
