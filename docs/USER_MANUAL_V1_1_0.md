@@ -214,7 +214,7 @@ API 文档以当前部署版本的 OpenAPI schema 为准。应用提供 `/api/do
 | GET | `/api/v1/paper/accounts/{account_id}/orders` | 账户订单 |
 | GET | `/api/v1/paper/orders/{order_id}` | 订单详情 |
 | GET | `/api/v1/paper/accounts/{account_id}/fills` | 账户成交 |
-| GET | `/api/v1/paper/orders/{order_id}/fills` | 订单成交 |
+| GET | `/api/v1/paper/accounts/{account_id}/fills?order_id={order_id}` | 按订单筛选账户成交 |
 | POST | `/api/v1/paper/orders/{order_id}/cancel` | 撤销剩余模拟订单 |
 | POST | `/api/v1/paper/orders/{order_id}/reject` | 拒绝模拟订单 |
 | POST | `/api/v1/paper/executions/daily` | 执行指定模拟交易日任务 |
