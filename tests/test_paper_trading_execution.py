@@ -296,6 +296,27 @@ def test_paper_account_reconciliation_detects_position_quantity_drift():
     )
 
 
+def test_paper_account_cannot_resume_when_reconciliation_is_inconsistent():
+    from ashare.database import PaperAccount, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, set_account_enabled,
+    )
+
+    account_id = create_account("paper-freeze-mismatch", "100000")["account_id"]
+    set_account_enabled(account_id, False)
+    with SessionLocal() as session:
+        with session.begin():
+            account = session.get(PaperAccount, account_id)
+            account.reserved_cash = Decimal("1.00")
+
+    with pytest.raises(ValueError, match="账务存在差异"):
+        set_account_enabled(account_id, True)
+
+    with SessionLocal() as session:
+        account = session.get(PaperAccount, account_id)
+        assert account.status == "disabled"
+
+
 def test_paper_execution_watermark_rejects_older_date_with_active_orders():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_order,
