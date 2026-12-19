@@ -11,7 +11,7 @@ from typing import Callable
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
 from ashare.database import DailyBar, SessionLocal, Stock, engine
@@ -56,7 +56,7 @@ def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) 
                 DailyBar.trade_date <= end_date,
                 DailyBar.source == source,
                 DailyBar.adjust_type == adjust_type,
-                DailyBar.tradestatus != 0,
+                or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
             )
             .order_by(DailyBar.trade_date, DailyBar.code)
         ).mappings().all()
@@ -131,6 +131,9 @@ def build_router(require_api_key: Callable):
             raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
         try:
             model = train_probability_model(bars, horizon=payload.horizon)
+            model["data_source"] = payload.source
+            model["adjust_type"] = payload.adjust_type
+            model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         path = _model_path()
@@ -162,7 +165,7 @@ def build_router(require_api_key: Callable):
         return {
             key: model[key]
             for key in (
-                "model_version", "algorithm", "target", "horizon", "features",
+                "model_version", "algorithm", "target", "horizon", "features", "data_source", "adjust_type", "requested_period",
                 "trained_at", "train_period", "validation_period", "test_period",
                 "sample_counts", "validation_metrics", "test_metrics", "probability_note",
             )
@@ -172,7 +175,7 @@ def build_router(require_api_key: Callable):
     def stock_predictions(limit: int = Query(default=50, ge=1, le=500)):
         model = _read_model()
         latest_date = date.today()
-        bars = _load_bars(latest_date - timedelta(days=240), latest_date, "baostock", "qfq")
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, model.get("data_source", "baostock"), model.get("adjust_type", "qfq"))
         if bars.empty:
             raise HTTPException(status_code=422, detail="近期行情数据不足，无法生成预测")
         try:
