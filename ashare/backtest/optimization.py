@@ -89,6 +89,7 @@ def _metric_snapshot(result) -> dict[str, Any]:
         "closed_trade_count": _closed_trade_count(result),
         "fill_count": (result.metadata or {}).get("fill_count"),
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
+        "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
     }
 
 
@@ -120,6 +121,8 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
     from .engine import run_backtest
 
     rows = []
+    expected_data_fingerprint = None
+    inconsistent_data_inputs = False
     for index, values in enumerate(product(*(space[name] for name in names)), start=1):
         params = dict(base_config.strategy_params or {})
         params.update(dict(zip(names, values)))
@@ -132,6 +135,18 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
             trial_config = replace(base_config, strategy_params=params)
             result = run_backtest(trial_config)
             metrics = _metric_snapshot(result)
+            trial_data_fingerprint = metrics.get("data_fingerprint")
+            if not isinstance(trial_data_fingerprint, str) or len(trial_data_fingerprint) != 64:
+                raise BacktestError("优化试验缺少有效 data_fingerprint，无法确认各试验使用相同数据")
+            if expected_data_fingerprint is None:
+                expected_data_fingerprint = trial_data_fingerprint
+            elif trial_data_fingerprint != expected_data_fingerprint:
+                inconsistent_data_inputs = True
+                row.update(metrics)
+                row["status"] = "input_changed"
+                row["error"] = "优化过程中行情或外部数据输入发生变化；拒绝比较不同数据版本的试验结果"
+                rows.append(row)
+                break
             score = _finite_metric(metrics, objective)
             row.update(metrics)
             row["score"] = score
@@ -149,6 +164,12 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"
         rows.append(row)
+
+    if inconsistent_data_inputs:
+        raise BacktestError(
+            "参数优化期间检测到数据输入版本变化，已停止搜索；"
+            "请固定行情数据库及外部 CSV 后重新运行"
+        )
 
     successful = [row for row in rows if row["status"] == "ok"]
     successful.sort(
@@ -168,6 +189,7 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
     return {
         "method": "grid_search",
         "objective": objective,
+        "data_fingerprint": expected_data_fingerprint,
         "parameter_space": space,
         "total_combinations": count,
         "successful_runs": len(successful),
