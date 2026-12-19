@@ -72,6 +72,10 @@ class PaperExecutionRequest(BaseModel):
     limit_source: str = Field(min_length=1, max_length=30)
     account_id: str | None = Field(default=None, min_length=1, max_length=36)
     max_participation_rate: Decimal = Field(default=Decimal("0.05"), gt=0, le=1)
+    commission_rate: Decimal = Field(default=Decimal("0.0003"), ge=0, le=Decimal("0.1"))
+    min_commission: Decimal = Field(default=Decimal("5"), ge=0, le=Decimal("100000"))
+    stamp_duty_rate: Decimal = Field(default=Decimal("0.0005"), ge=0, le=Decimal("0.1"))
+    transfer_fee_rate: Decimal = Field(default=Decimal("0.00001"), ge=0, le=Decimal("0.1"))
 
 
 class PaperLimitOrderRequest(BaseModel):
@@ -1782,6 +1786,10 @@ def execute_paper_orders_api(payload: PaperExecutionRequest):
             limit_source=payload.limit_source,
             account_id=payload.account_id,
             max_participation_rate=payload.max_participation_rate,
+            commission_rate=payload.commission_rate,
+            min_commission=payload.min_commission,
+            stamp_duty_rate=payload.stamp_duty_rate,
+            transfer_fee_rate=payload.transfer_fee_rate,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
