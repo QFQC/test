@@ -115,12 +115,20 @@ def _send_alert(event_name: str, message: str, details: dict | None = None) -> b
         ]
         for key in expired:
             _ALERT_LAST_SENT.pop(key, None)
-        if alert_key in _ALERT_LAST_SENT or alert_key in _ALERT_IN_FLIGHT:
+        if alert_key in _ALERT_LAST_SENT:
             logger.info(
                 "alert_suppressed_duplicate",
-                extra={"alert_event": event_name},
+                extra={"alert_event": event_name, "reason": "already_delivered"},
             )
             return True
+        if alert_key in _ALERT_IN_FLIGHT:
+            # Another thread is still attempting delivery. Do not report this
+            # call as delivered: the in-flight request may still fail.
+            logger.info(
+                "alert_suppressed_duplicate",
+                extra={"alert_event": event_name, "reason": "delivery_in_flight"},
+            )
+            return False
         _ALERT_IN_FLIGHT.add(alert_key)
 
     class _NoRedirect(HTTPRedirectHandler):
