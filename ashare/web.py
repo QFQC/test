@@ -436,8 +436,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Stock1 A股量化研究系统 API",
-    version="1.1.0",
-    description="Authenticated research and operations API with historical simulation; no broker connectivity or live orders.",
+    version="1.2.0",
+    description="Browser account sessions, A-share research and indicators, ML probability screening, watchlists and simulation-only paper trading; no broker connectivity or live orders.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     lifespan=lifespan,
