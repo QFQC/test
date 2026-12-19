@@ -812,3 +812,9 @@ def test_compute_slot_rejects_concurrent_heavy_request_and_releases():
     third = web.require_compute_slot()
     next(third)
     third.close()
+
+
+def test_dashboard_runtime_panel_includes_backup_freshness_and_capacity():
+    assert "system.backup.latest_export" in web.DASHBOARD_HTML
+    assert "local_backup_capacity_status" in web.DASHBOARD_HTML
+    assert "export_capacity_status" in web.DASHBOARD_HTML
