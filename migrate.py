@@ -136,7 +136,6 @@ def _apply_market_coverage_indexes(database: Path) -> Path | None:
 
 def _apply_daily_price_limits(database: Path) -> Path | None:
     import upgrade_daily_price_limits as migration
-
     return migration.upgrade(database)
 
 
@@ -196,16 +195,16 @@ MIGRATIONS = (
         _apply_market_coverage_indexes,
     ),
     Migration(
-        "0010_daily_price_limits",
-        "点时历史涨跌停价格与证券状态快照",
-        ("upgrade_daily_price_limits.py",),
-        _apply_daily_price_limits,
-    ),
-    Migration(
         "0009_paper_trading",
         "独立模拟账户、订单、成交、资金流水与持仓表",
         ("upgrade_paper_trading.py",),
         _apply_paper_trading,
+    ),
+    Migration(
+        "0010_daily_price_limits",
+        "点时历史涨跌停价格与证券状态快照",
+        ("upgrade_daily_price_limits.py",),
+        _apply_daily_price_limits,
     ),
 )
 
