@@ -348,6 +348,7 @@ class BacktestRunRegistry:
         return sorted(records, key=lambda item: item.get("created_at", ""), reverse=True)
 
     @_registry_locked("batch", "batch_id")
+    @_registry_locked("optimization_batch", "batch_id")
     def register_optimization_result(self, *, result: Mapping[str, Any], base_config,
                                      experiment_id: str, batch_id: str | None = None,
                                      tags=None, notes: str = "") -> dict:
