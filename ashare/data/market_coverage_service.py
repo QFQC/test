@@ -53,9 +53,10 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     )
     unknown_listing_date_symbols = len(stock_rows) - known_listing_date_symbols
 
-    daily, missing_samples, failed_samples, unverified_samples = [], [], [], []
+    daily, missing_samples, failed_samples, other_samples, unverified_samples = [], [], [], [], []
     totals = dict(expected_observations=0, bar_observations=0,
-                  failed_quality_observations=0, unverified_quality_observations=0,
+                  passed_quality_observations=0, failed_quality_observations=0,
+                  other_quality_observations=0, unverified_quality_observations=0,
                   researchable_observations=0, missing_observations=0)
 
     # Batch a bounded number of sessions at a time. The prior per-session
@@ -104,7 +105,9 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
                 DataQuality.trade_date,
                 DataQuality.code,
                 func.max(case(
-                    (DataQuality.quality_status == "failed", 1), else_=0
+                    (DataQuality.quality_status == "failed", 3),
+                    (DataQuality.quality_status != "passed", 2),
+                    else_=0,
                 )),
             ).join(
                 Stock, Stock.code == DataQuality.code
@@ -128,7 +131,7 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             ).all()
             for trade_date, code, has_failure in quality_rows:
                 if code in expected_by_day.get(trade_date, set()):
-                    quality_by_day[trade_date][code] = bool(has_failure)
+                    quality_by_day[trade_date][code] = int(has_failure)
 
         for day in day_batch:
             expected = expected_by_day[day]
@@ -137,14 +140,23 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             # Multiple audit rows can exist for one symbol-day. Any failed row
             # keeps that observation failed; a passing row must not mask it.
             failed = {
-                code for code, has_failure in quality_by_day[day].items()
-                if has_failure
+                code for code, status_rank in quality_by_day[day].items()
+                if status_rank == 3
             }
+            passed = {
+                code for code, status_rank in quality_by_day[day].items()
+                if status_rank == 1
+            }
+            other_quality = quality_observed - failed - passed
             missing, failed = expected - present, expected & failed
             unverified = present - quality_observed
-            researchable = present - failed
+            other_quality = present & other_quality
+            passed = present & passed
+            researchable = passed
             row = dict(trade_date=day.isoformat(), expected_symbols=len(expected),
-                       bar_symbols=len(present), failed_quality_symbols=len(failed),
+                       bar_symbols=len(present), passed_quality_symbols=len(passed),
+                       failed_quality_symbols=len(failed),
+                       other_quality_symbols=len(other_quality),
                        unverified_quality_symbols=len(unverified),
                        researchable_symbols=len(researchable), missing_symbols=len(missing),
                        bar_coverage_rate=len(present)/len(expected) if expected else None,
@@ -152,7 +164,9 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             daily.append(row)
             totals["expected_observations"] += len(expected)
             totals["bar_observations"] += len(present)
+            totals["passed_quality_observations"] += len(passed)
             totals["failed_quality_observations"] += len(failed)
+            totals["other_quality_observations"] += len(other_quality)
             totals["unverified_quality_observations"] += len(unverified)
             totals["researchable_observations"] += len(researchable)
             totals["missing_observations"] += len(missing)
@@ -160,6 +174,8 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
                                    for c in sorted(missing)[:max(0, sample_limit-len(missing_samples))])
             failed_samples.extend({"trade_date": day.isoformat(), "code": c}
                                   for c in sorted(failed)[:max(0, sample_limit-len(failed_samples))])
+            other_samples.extend({"trade_date": day.isoformat(), "code": c}
+                                 for c in sorted(other_quality)[:max(0, sample_limit-len(other_samples))])
             unverified_samples.extend({"trade_date": day.isoformat(), "code": c}
                                       for c in sorted(unverified)[:max(0, sample_limit-len(unverified_samples))])
     denom = totals["expected_observations"]
@@ -180,6 +196,8 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
                     "missing_truncated": totals["missing_observations"] > len(missing_samples),
                     "failed_quality": failed_samples,
                     "failed_quality_truncated": totals["failed_quality_observations"] > len(failed_samples),
+                    "other_quality": other_samples,
+                    "other_quality_truncated": totals["other_quality_observations"] > len(other_samples),
                     "unverified_quality": unverified_samples,
                     "unverified_quality_truncated": totals["unverified_quality_observations"] > len(unverified_samples)},
         "daily": daily,
