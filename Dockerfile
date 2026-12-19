@@ -30,8 +30,10 @@ RUN groupadd --gid 10001 stock1 && \
     mkdir -p /app/data && chown -R 10001:10001 /app
 
 COPY requirements.txt ./
+# Include the separately maintained market-data extra in the deployable image;
+# the Tushare scheduler job remains disabled unless explicitly opted in.
 RUN python -m pip install --upgrade pip && \
-    python -m pip install -r requirements.txt
+    python -m pip install -r requirements.txt -r requirements-market-data.txt
 
 COPY --chown=stock1:stock1 . .
 
