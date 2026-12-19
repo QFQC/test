@@ -154,7 +154,35 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 20
+ENGINE_SEMANTICS_VERSION = 21
+
+
+def _filter_listing_lifecycle(frame, metadata):
+    """Exclude bars outside each security's factual listing interval."""
+    if frame.empty:
+        return frame.copy()
+    filtered = frame.copy()
+    trade_days = pd.to_datetime(filtered["trade_date"], errors="coerce").dt.date
+    if trade_days.isna().any():
+        raise BacktestError("行情存在无效交易日期，无法核验证券上市生命周期")
+    keep = pd.Series(True, index=filtered.index)
+    for code, meta in metadata.items():
+        mask = filtered["code"] == code
+        if not mask.any():
+            continue
+        for field, comparison in (("listing_date", "lower"), ("delisting_date", "upper")):
+            raw = meta.get(field)
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                continue
+            try:
+                boundary = pd.to_datetime(raw, errors="raise").date()
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise BacktestError(f"证券 {code} 的 {field} 无效，拒绝使用未核验生命周期行情") from exc
+            if comparison == "lower":
+                keep.loc[mask] &= trade_days.loc[mask] >= boundary
+            else:
+                keep.loc[mask] &= trade_days.loc[mask] <= boundary
+    return filtered.loc[keep].copy()
 
 
 def _infer_board(code, metadata):
@@ -576,6 +604,15 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
 
     calendar = load_calendar(config.start_date, config.end_date)
     metadata = load_stock_metadata(codes)
+    # Master listing/delisting dates bound signal and execution observations.
+    signal_data = _filter_listing_lifecycle(signal_data, metadata)
+    execution_data = _filter_listing_lifecycle(execution_data, metadata)
+    codes = sorted(set(signal_data["code"]) & set(execution_data["code"]))
+    if not codes:
+        raise BacktestError("上市生命周期过滤后没有可用的信号与执行行情")
+    signal_data = signal_data[signal_data.code.isin(codes)].copy()
+    execution_data = execution_data[execution_data.code.isin(codes)].copy()
+    metadata = {code: metadata[code] for code in codes if code in metadata}
     status_data = load_security_status(
         config.security_status_path, codes, history_start, config.end_date
     )
