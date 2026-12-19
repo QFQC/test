@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ashare.backtest.models import BacktestConfig
+from ashare.backtest.models import BacktestConfig, BacktestError
 import ashare.backtest.engine as engine
 from ashare.backtest.optimization import (
     optimize_parameters,
@@ -31,7 +31,7 @@ def _result(score=1.0, total_return=0.1):
         profit_loss_ratio=1.5,
         final_equity=11_000.0,
         trades=[{"pnl": 100.0}],
-        metadata={"fill_count": 1, "input_fingerprint": "test"},
+        metadata={"fill_count": 1, "input_fingerprint": "test", "data_fingerprint": "a" * 64},
     )
 
 
@@ -148,3 +148,20 @@ def test_walk_forward_does_not_compound_across_gapped_test_windows(monkeypatch):
     assert result["successful_folds"] >= 2
     assert result["oos_compounded_return_complete"] is False
     assert result["oos_compounded_return"] is None
+
+
+def test_grid_search_aborts_when_data_fingerprint_changes_between_trials(monkeypatch):
+    calls = 0
+
+    def fake_run(config):
+        nonlocal calls
+        calls += 1
+        fingerprint = "a" * 64 if calls == 1 else "b" * 64
+        result = _result(score=float(config.strategy_params["fast"]))
+        result.metadata["data_fingerprint"] = fingerprint
+        return result
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+
+    with pytest.raises(BacktestError, match="数据输入版本变化"):
+        optimize_parameters(_config(), {"fast": [1, 2]})
