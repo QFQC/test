@@ -139,6 +139,7 @@ def test_rebuild_state_rejects_child_group_plan_mismatch():
             source="baostock",
             status="running",
             worker_id="parent-worker",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
         session.add(parent)
