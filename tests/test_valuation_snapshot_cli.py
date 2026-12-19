@@ -90,3 +90,51 @@ def test_backfill_rejects_invalid_delay():
         cli.run_valuation_snapshot_backfill(
             "2026-12-14", "2026-12-16", delay_seconds=0
         )
+
+def test_backfill_continues_after_one_trade_date_fails(monkeypatch):
+    dates = [date(2026, 12, 14), date(2026, 12, 16)]
+    monkeypatch.setattr(
+        cli, "plan_valuation_snapshot_backfill", lambda start, end: dates
+    )
+    monkeypatch.setattr(cli.time, "sleep", lambda _delay: None)
+
+    class FakeProvider:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get_daily_market_snapshot(self, trade_date):
+            if trade_date == dates[0]:
+                raise RuntimeError("provider temporarily unavailable")
+            return _frame(trade_date)
+
+    monkeypatch.setattr(cli, "BaostockProvider", FakeProvider)
+    progress = []
+
+    result = cli.run_valuation_snapshot_backfill(
+        dates[0], dates[-1], delay_seconds=0.1,
+        progress_callback=progress.append,
+    )
+
+    assert result["planned_days"] == 2
+    assert result["completed_days"] == 1
+    assert result["failed_days"] == 1
+    assert result["failed"] == [{
+        "trade_date": dates[0].isoformat(),
+        "error": "RuntimeError: provider temporarily unavailable",
+    }]
+    assert [item["status"] for item in progress] == ["failed", "completed"]
+
+    session = SessionLocal()
+    try:
+        rows = session.query(DailyBar).filter(
+            DailyBar.code == "sh600000",
+            DailyBar.trade_date == dates[1],
+            DailyBar.source == "baostock",
+            DailyBar.adjust_type == "none",
+        ).all()
+        assert len(rows) == 1
+    finally:
+        session.close()

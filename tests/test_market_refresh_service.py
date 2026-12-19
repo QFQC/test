@@ -738,3 +738,129 @@ def test_market_refresh_stale_threshold_uses_shared_task_lease_constant():
     from ashare.data.task_lease import TASK_LEASE_STALE_SECONDS
 
     assert service.STALE_SECONDS == TASK_LEASE_STALE_SECONDS
+
+
+def test_market_quality_audit_stops_when_parent_lease_is_lost(monkeypatch):
+    class FakeSession:
+        class Transaction:
+            def __enter__(self):
+                return None
+            def __exit__(self, exc_type, exc, tb):
+                return False
+        def begin(self):
+            return self.Transaction()
+        def close(self):
+            return None
+
+    monkeypatch.setattr(service, "SessionLocal", FakeSession)
+    monkeypatch.setattr(
+        service,
+        "_iter_market_quality_audit_batches",
+        lambda scopes: iter([[{"code": "sh600000"}]]),
+    )
+
+    def lose_lease(*args):
+        raise service.TaskLeaseLostError("lease lost")
+
+    monkeypatch.setattr(service, "validate_task_lease", lose_lease)
+    persisted = []
+
+    def fake_check(frame, *, persist, session, before_persist):
+        before_persist()
+        persisted.append(True)
+
+    with pytest.raises(service.TaskLeaseLostError, match="lease lost"):
+        service._persist_market_quality_audit(
+            13, "stale-worker", 2, [], fake_check
+        )
+
+    assert persisted == []
+
+def test_daily_plan_options_fails_closed_when_trade_calendar_has_no_open_day(
+    monkeypatch,
+):
+    from ashare.data import trade_calendar_service
+
+    monkeypatch.setattr(service, "_today", lambda: date(2026, 12, 18))
+    monkeypatch.setattr(
+        trade_calendar_service, "previous_trade_day",
+        lambda value, market, include_current: None,
+    )
+
+    with pytest.raises(RuntimeError, match="没有可用的最新交易日"):
+        service._daily_plan_options({
+            "mode": "incremental",
+            "include_current_trade_day": True,
+        })
+
+def test_find_circular_reference_allows_shared_non_cyclic_values():
+    shared = {"status": "completed"}
+    value = {"first": shared, "second": shared}
+
+    assert service._find_circular_reference(value) is None
+
+def test_find_circular_reference_handles_nested_list_and_tuple_cycles():
+    values = []
+    nested = (values,)
+    values.append(nested)
+
+    assert service._find_circular_reference(values) is not None
+
+def test_finalize_rejects_non_json_stage_payloads(monkeypatch):
+    monkeypatch.setattr(service, "_register_default_sources_with_lease", lambda *args: None)
+    monkeypatch.setattr(service, "_record_stage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_execute_daily_stage",
+        lambda *args, **kwargs: (
+            {"groups": [], "planned_count": 1},
+            {"unexpected": object()},
+            [],
+        ),
+    )
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": {"groups": [], "planned_count": 1},
+        "finished_stages": [
+            "stock_basic",
+            "trade_calendar",
+            "valuation_snapshot",
+            "data_quality",
+            "market_integrity",
+        ],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 1},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 1, "passed": 1, "failed": 0},
+            "market_integrity": {"groups_checked": 0, "results": [], "errors": []},
+        },
+    }
+
+    with pytest.raises(ValueError, match="not JSON serializable"):
+        service._run_stages(
+            99, "worker-99", 1, state["options"], state=state
+        )
+
+def test_event_append_uses_latest_sequence_without_replaying_full_journal(monkeypatch):
+    from ashare.data import market_refresh_events
+
+    created = _create_parent()
+    session = SessionLocal()
+    try:
+        monkeypatch.setattr(
+            market_refresh_events,
+            "read_events",
+            lambda *_args: pytest.fail("append must not replay the full journal"),
+        )
+        with session.begin():
+            event = market_refresh_events.append_event(
+                session,
+                created["task_id"],
+                "parent_status",
+                {"status": "running"},
+            )
+        assert event["sequence"] == 2
+    finally:
+        session.close()
+        _cleanup(created["task_id"])

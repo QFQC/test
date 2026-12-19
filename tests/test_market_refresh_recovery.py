@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from ashare.database import (
+    CollectLog,
     CollectTask,
     CollectTaskItem,
     SessionLocal,
@@ -257,6 +258,102 @@ def test_daily_stage_reuses_completed_child_without_creating_duplicate():
         "status": "completed",
         "reused": True,
     }
+
+
+def test_daily_stage_stops_before_child_work_after_parent_lease_loss(monkeypatch):
+    from ashare.data.task_lease import TaskLeaseLostError
+    from ashare.data import market_refresh_service
+
+    parent_id, child_id = _create_parent_and_state(child_status="failed")
+    session = SessionLocal()
+    try:
+        state = rebuild_state(read_events(session, parent_id))
+    finally:
+        session.close()
+
+    resumed = []
+
+    def lost_lease(*args, **kwargs):
+        raise TaskLeaseLostError("parent lease was taken over")
+
+    def unexpected_resume(task_id):
+        resumed.append(task_id)
+        raise AssertionError("child must not resume after parent lease loss")
+
+    monkeypatch.setattr(market_refresh_service, "validate_task_lease", lost_lease)
+    monkeypatch.setattr(
+        "ashare.data.collection_service.resume_collect_task",
+        unexpected_resume,
+    )
+
+    with pytest.raises(TaskLeaseLostError, match="taken over"):
+        _execute_daily_stage(
+            parent_id,
+            "parent-worker",
+            1,
+            OPTIONS,
+            state,
+            lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("persisted plan must be reused")
+            ),
+            lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("existing child must not be recreated")
+            ),
+        )
+
+    assert resumed == []
+
+
+def test_daily_stage_stops_after_resumed_child_if_parent_lease_was_lost(monkeypatch):
+    from ashare.data.task_lease import TaskLeaseLostError
+    from ashare.data import market_refresh_service
+
+    parent_id, child_id = _create_parent_and_state(child_status="failed")
+    session = SessionLocal()
+    try:
+        state = rebuild_state(read_events(session, parent_id))
+    finally:
+        session.close()
+
+    validation_calls = []
+    resumed = []
+
+    def lose_lease_after_child_resume(*args, **kwargs):
+        validation_calls.append(True)
+        if len(validation_calls) == 3:
+            raise TaskLeaseLostError("parent lease was taken over")
+
+    def fake_resume(task_id):
+        resumed.append(task_id)
+        return {"task_id": task_id, "status": "completed"}
+
+    monkeypatch.setattr(
+        market_refresh_service,
+        "validate_task_lease",
+        lose_lease_after_child_resume,
+    )
+    monkeypatch.setattr(
+        "ashare.data.collection_service.resume_collect_task",
+        fake_resume,
+    )
+
+    with pytest.raises(TaskLeaseLostError, match="taken over"):
+        _execute_daily_stage(
+            parent_id,
+            "parent-worker",
+            1,
+            OPTIONS,
+            state,
+            lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("persisted plan must be reused")
+            ),
+            lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("existing child must not be recreated")
+            ),
+        )
+
+    assert resumed == [child_id]
+    assert len(validation_calls) == 3
 
 
 def test_daily_stage_resumes_failed_child_using_original_id(monkeypatch):
@@ -678,3 +775,220 @@ def test_event_rebuild_rejects_child_links_not_matching_plan_group(link):
             {"event_type": "plan_created", "payload": {"plan": PLAN}},
             {"event_type": "child_task_created", "payload": link},
         ])
+
+
+def test_safe_child_task_summary_redacts_provider_error_messages():
+    from ashare.data.market_refresh_service import _safe_child_task_summary
+
+    result = _safe_child_task_summary({
+        "task_id": 123,
+        "status": "partial",
+        "total_count": 10,
+        "success_count": 8,
+        "failed_count": 2,
+        "error_messages": [
+            "provider response included private endpoint details",
+            "database path /private/data/ashare.db",
+        ],
+    })
+
+    assert result == {
+        "task_id": 123,
+        "status": "partial",
+        "total_count": 10,
+        "success_count": 8,
+        "failed_count": 2,
+        "error_count": 2,
+    }
+    assert "private" not in repr(result)
+
+
+def test_market_refresh_detail_redacts_raw_error_messages():
+    from ashare.data.market_refresh_service import get_market_refresh_detail
+
+    secret = "provider token=private /srv/stock/ashare.db SQL payload"
+    session = SessionLocal()
+    try:
+        parent = CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="partial",
+            error_message=secret,
+            lease_version=1,
+        )
+        session.add(parent)
+        session.flush()
+        append_event(session, parent.id, "created", {"options": OPTIONS})
+        append_event(session, parent.id, "stage_started", {"stage": "daily_bars"})
+        append_event(session, parent.id, "stage_failed", {
+            "stage": "daily_bars",
+            "error": secret,
+        })
+        append_event(session, parent.id, "parent_status", {"status": "partial"})
+        task_id = parent.id
+        session.commit()
+    finally:
+        session.close()
+
+    detail = get_market_refresh_detail(task_id)
+    assert detail["has_error"] is True
+    assert detail["state"]["last_error"] is None
+    assert all("error_message" not in event for event in detail["events"])
+    assert detail["events"][-2]["payload"]["has_error"] is True
+    assert secret not in repr(detail)
+
+
+def test_child_task_detail_redacts_raw_error_message():
+    from ashare.data.collection_service import get_task_detail
+
+    secret = "provider token=private /srv/stock/ashare.db SQL payload"
+    session = SessionLocal()
+    try:
+        task = CollectTask(
+            task_type="daily_bars",
+            source="baostock",
+            status="failed",
+            error_message=secret,
+        )
+        session.add(task)
+        session.flush()
+        session.add(CollectLog(
+            task_id=task.id,
+            level="ERROR",
+            source="baostock",
+            code="sh.600000",
+            message=secret,
+        ))
+        session.commit()
+        task_id = task.id
+    finally:
+        session.close()
+
+    detail = get_task_detail(task_id)
+    assert detail["task"]["has_error"] is True
+    assert detail["task"]["error_message"] == "error details redacted"
+    assert detail["logs"][0]["message"] == "log details redacted"
+    assert detail["logs"][0]["has_error_details"] is True
+    assert secret not in repr(detail)
+
+def test_refresh_replay_skips_completed_quality_and_integrity_stages(monkeypatch):
+    from ashare import source_manager
+    from ashare.data import (
+        data_quality_service,
+        market_integrity_service,
+        market_refresh_service,
+    )
+
+    calls = {"quality": 0, "integrity": 0}
+    stage_events = []
+
+    def quality_check(*args, **kwargs):
+        calls["quality"] += 1
+        raise AssertionError("completed quality stage must not be rescanned")
+
+    def integrity_check(*args, **kwargs):
+        calls["integrity"] += 1
+        raise AssertionError("completed integrity stage must not be rerun")
+
+    monkeypatch.setattr(
+        market_refresh_service, "_register_default_sources_with_lease",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(
+        market_refresh_service, "_assert_parent_lease", lambda *args: None
+    )
+    monkeypatch.setattr(
+        market_refresh_service,
+        "_execute_daily_stage",
+        lambda *args, **kwargs: (PLAN, {"status": "completed"}, []),
+    )
+    def record_stage(task_id, worker_id, lease_version, stage, event, payload):
+        stage_events.append((stage, event))
+
+    monkeypatch.setattr(
+        market_refresh_service, "_record_stage", record_stage
+    )
+    monkeypatch.setattr(data_quality_service, "check_daily_bars", quality_check)
+    monkeypatch.setattr(
+        market_integrity_service, "check_daily_bar_integrity", integrity_check
+    )
+
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": PLAN,
+        "finished_stages": [
+            "stock_basic",
+            "trade_calendar",
+            "valuation_snapshot",
+            "data_quality",
+            "market_integrity",
+        ],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 20},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 10, "passed": 9, "failed": 1},
+            "market_integrity": {
+                "groups_checked": 1,
+                "results": [{
+                    "total_count": 10,
+                    "passed_count": 9,
+                    "warning_count": 1,
+                    "unverifiable_count": 0,
+                }],
+                "errors": [],
+            },
+        },
+    }
+
+    result = market_refresh_service._run_stages(
+        42, "parent-worker", 1, state["options"], state=state
+    )
+
+    assert calls == {"quality": 0, "integrity": 0}
+    assert not any(stage in {"data_quality", "market_integrity"} for stage, _ in stage_events)
+    assert "日线数据质量检查发现异常" in result["warnings"]
+    assert "行情完整性检查存在 warning 或 unverifiable" in result["warnings"]
+    assert result["status"] == "partial"
+
+
+
+def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
+    from ashare import source_manager
+    from ashare.data import data_quality_service, market_integrity_service, market_refresh_service
+
+    calls = {"quality": 0, "integrity": 0}
+    monkeypatch.setattr(
+        market_refresh_service, "_register_default_sources_with_lease",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(market_refresh_service, "_assert_parent_lease", lambda *args: None)
+    monkeypatch.setattr(market_refresh_service, "_execute_daily_stage", lambda *args, **kwargs: (PLAN, {"status": "completed"}, []))
+    monkeypatch.setattr(market_refresh_service, "_record_stage", lambda *args, **kwargs: None)
+
+    def quality_check(*args, **kwargs):
+        calls["quality"] += 1
+        raise AssertionError("completed quality stage must remain skipped")
+
+    def integrity_check(*args, **kwargs):
+        calls["integrity"] += 1
+        return {"total_count": 10, "passed_count": 10, "warning_count": 0, "unverifiable_count": 0, "groups_checked": 1, "results": [{"total_count": 10, "passed_count": 10, "warning_count": 0, "unverifiable_count": 0}], "errors": []}
+
+    monkeypatch.setattr(data_quality_service, "check_daily_bars", quality_check)
+    monkeypatch.setattr(market_integrity_service, "check_daily_bar_integrity", integrity_check)
+    state = {
+        "options": {"include_current_trade_day": False},
+        "plan": PLAN,
+        "finished_stages": ["stock_basic", "trade_calendar", "daily_bars", "valuation_snapshot", "data_quality"],
+        "stage_results": {
+            "stock_basic": {"industry_error": None},
+            "trade_calendar": {"processed": 20},
+            "daily_bars": {"status": "completed", "errors": []},
+            "valuation_snapshot": {"status": "completed"},
+            "data_quality": {"total": 10, "passed": 10, "failed": 0},
+        },
+    }
+    result = market_refresh_service._run_stages(43, "parent-worker", 1, state["options"], state=state)
+    assert calls == {"quality": 0, "integrity": 1}
+    assert result["warnings"] == [], result["warnings"]
+    assert result["status"] == "completed", result["warnings"]
