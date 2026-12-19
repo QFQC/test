@@ -98,10 +98,7 @@ class TushareFinancialIndicatorProvider:
         rows: list[dict] = []
         seen: set[tuple[date, date]] = set()
         for raw in frame.to_dict(orient="records"):
-            returned_code = _tushare_code(normalize_stock_code(
-                str(raw["ts_code"]).replace(".", "").lower()[:2]
-                + str(raw["ts_code"]).replace(".", "").lower()[2:]
-            )) if False else str(raw["ts_code"]).strip().upper()
+            returned_code = str(raw["ts_code"]).strip().upper()
             if returned_code != _tushare_code(normalized):
                 raise ValueError("Tushare 返回了非请求证券代码")
             ann_date = _parse_yyyymmdd(raw["ann_date"], "ann_date")
