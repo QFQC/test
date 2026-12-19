@@ -243,6 +243,31 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
     assert list_positions(account_id)[0]["sellable_quantity"] == 500
 
 
+def test_paper_account_reconciliation_reports_clean_account_and_detects_reserve_mismatch():
+    from ashare.database import PaperAccount, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, reconcile_paper_account,
+    )
+
+    account_id = create_account("paper-reconcile", "100000")["account_id"]
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "consistent"
+    assert report["read_only"] is True
+    assert report["discrepancy_count"] == 0
+
+    with SessionLocal() as session:
+        with session.begin():
+            account = session.get(PaperAccount, account_id)
+            account.reserved_cash = Decimal("1.00")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "reserved_cash_mismatch"
+        for item in report["discrepancies"]
+    )
+
+
 def test_paper_execution_watermark_rejects_older_date_with_active_orders():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_order,
