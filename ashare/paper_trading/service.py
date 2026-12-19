@@ -985,8 +985,26 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperFill.account_id == account_id
         ).order_by(PaperFill.order_id, PaperFill.trade_date, PaperFill.id)).all()
         fills_by_order = defaultdict(list)
+        order_by_id = {order.id: order for order in orders}
         for fill in fills:
             fills_by_order[fill.order_id].append(fill)
+            linked_order = order_by_id.get(fill.order_id)
+            if linked_order is None:
+                discrepancies.append({
+                    "code": "fill_order_account_mismatch",
+                    "fill_id": fill.id,
+                    "order_id": fill.order_id,
+                })
+            elif fill.code != linked_order.code or fill.side != linked_order.side:
+                discrepancies.append({
+                    "code": "fill_order_identity_mismatch",
+                    "fill_id": fill.id,
+                    "order_id": fill.order_id,
+                    "fill_code": fill.code,
+                    "order_code": linked_order.code,
+                    "fill_side": fill.side,
+                    "order_side": linked_order.side,
+                })
 
         # Rebuild total position quantity independently from immutable fills.
         # Paper trading has no manual position-adjustment path; corporate-action
