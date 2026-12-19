@@ -1095,3 +1095,49 @@ def test_paper_reconciliation_detects_terminal_order_reservation_drift(monkeypat
         and item["order_id"] == submitted["order_id"]
         for item in report["discrepancies"]
     )
+
+
+def test_paper_reconciliation_detects_compensating_duplicate_fill_ledger_entries():
+    from ashare.database import PaperLedgerEntry, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, reconcile_paper_account,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-compensating-ledger-drift", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "compensating-ledger-001", "sh600000", "buy", 500, "10.00"
+    )
+    trade_day = date(2026, 12, 20)
+    _seed_paper_execution_market(trade_day)
+    execute_paper_orders_for_day(
+        trade_day,
+        bar_source="paper_test_bars",
+        limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+
+    canonical_key = f"paper-ledger:{submitted['order_id']}:{trade_day.isoformat()}"
+    with SessionLocal() as session, session.begin():
+        canonical = session.query(PaperLedgerEntry).filter_by(
+            idempotency_key=canonical_key
+        ).one()
+        # Keep the order-level sum unchanged while corrupting the one-to-one
+        # posting: the original row is offset by an unexpected extra row.
+        canonical.amount += Decimal("10.0000")
+        session.add(PaperLedgerEntry(
+            id="compensating-duplicate-ledger-entry",
+            account_id=account_id,
+            idempotency_key="paper-ledger:unexpected-compensating-entry",
+            event_type="buy_fill",
+            reference_id=canonical.reference_id,
+            amount=Decimal("-10.0000"),
+            balance_after=canonical.balance_after,
+            created_at=canonical.created_at,
+        ))
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    codes = {item["code"] for item in report["discrepancies"]}
+    assert "fill_ledger_entry_mismatch" in codes
+    assert "unexpected_fill_ledger_entry" in codes
