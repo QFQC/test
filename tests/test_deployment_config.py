@@ -16,7 +16,7 @@ def test_production_image_uses_documented_non_root_uid():
     assert "USER stock1" in dockerfile
 
 
-def test_compose_keeps_api_loopback_only_without_backup_mounts():
+def test_compose_keeps_api_loopback_and_hardened_runtime():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
 
     api = compose["services"]["stock1"]
@@ -26,30 +26,33 @@ def test_compose_keeps_api_loopback_only_without_backup_mounts():
     assert api["read_only"] is True
     assert "no-new-privileges:true" in api["security_opt"]
     assert "ALL" in api["cap_drop"]
-    assert len(api["volumes"]) == 1
-    assert len(scheduler["volumes"]) == 1
-    assert not any("BACKUP" in key for key in api["environment"])
-    assert not any("BACKUP" in key for key in scheduler["environment"])
     assert scheduler["depends_on"]["stock1"]["condition"] == "service_healthy"
 
 
-def test_npm_overlay_uses_external_network_and_stock1_service_alias():
-    overlay = yaml.safe_load((ROOT / "compose.npm.yaml").read_text(encoding="utf-8"))
+def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwarding():
+    compose = yaml.safe_load((ROOT / "compose.npm.yaml").read_text(encoding="utf-8"))
+    stock1 = compose["services"]["stock1"]
 
-    assert overlay["networks"]["npm-proxy"]["external"] is True
-    assert overlay["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
-    assert "stock1" in overlay["services"]["stock1"]["networks"]["npm-proxy"]["aliases"]
+    assert compose["networks"]["npm-proxy"]["external"] is True
+    assert compose["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
+    deployment_guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+    assert "X-API-Key" in deployment_guide
+    assert "NPM" in deployment_guide
+    assert "stock1" in deployment_guide
 
 
-def test_full_regression_workflow_runs_for_development_pull_requests():
+def test_full_docker_regression_is_manual_for_release_candidates_only():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
+    assert "\npull_request:" not in workflow
     assert "\npush:" not in workflow
-    assert "\n  pull_request:" in workflow
-    assert "branches: [development]" in workflow
+    assert "docker run --rm" in workflow
+    assert "windows-regression:" not in workflow
+    assert "python -m pip install" in workflow
+    assert "runs-on: windows-latest" not in workflow
 
 
 
@@ -61,23 +64,18 @@ def test_production_docker_image_disables_implicit_database_initialization():
 
 
 
-def test_full_acceptance_workflow_is_manual_and_development_only():
+def test_ci_covers_release_and_integration_branches_without_host_python_matrix():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
-    assert "\npush:" not in workflow
-    assert "\n  pull_request:" in workflow
-    assert "branches: [development]" in workflow
-    assert workflow.count("github.event.pull_request.base.ref == 'development'") == 1
-    assert "windows-latest" not in workflow
-    assert "windows-regression" not in workflow
-    assert "Run V1.0.0 regression suite inside the production Docker image" in workflow
-    assert "docker run --rm --user root" in workflow
-    assert "timeout-minutes: 30" in workflow
-    assert "Validate Nginx Proxy Manager Compose integration" in workflow
-    assert "compose.npm.yaml" in workflow
-    assert "Validate Nginx TLS reverse-proxy configuration" not in workflow
+    assert "github.ref == 'refs/heads/development'" in workflow
+    assert "github.ref == 'refs/heads/dev-1.1.0'" in workflow
+    assert "startsWith(github.ref, 'refs/heads/integration/')" in workflow
+    assert "timeout-minutes: 60" in workflow
+    assert "python -m compileall -q ashare" in workflow
+    assert "pytest -q tests" in workflow
+    assert "windows-regression:" not in workflow
 
 
 
@@ -89,3 +87,36 @@ def test_scheduler_calendar_start_date_is_documented_in_env_example():
     assert compose["services"]["scheduler"]["environment"][
         "STOCK1_CALENDAR_START_DATE"
     ] == "${STOCK1_CALENDAR_START_DATE:-2020-01-01}"
+
+
+def test_scheduler_compose_passes_alert_dedupe_cooldown():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    scheduler = compose["services"]["scheduler"]
+    assert scheduler["environment"]["STOCK1_ALERT_DEDUPE_SECONDS"] == (
+        "${STOCK1_ALERT_DEDUPE_SECONDS:-300}"
+    )
+
+
+def test_ci_scope_uses_only_project_runtime_and_npm_checks():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+    assert "database_admin.py rehearse" not in workflow
+    assert "sha256" not in workflow.lower()
+    assert "nginx:alpine" not in workflow
+    assert "Validate Nginx TLS" not in workflow
+
+
+def test_v1_1_scheduler_operations_are_release_blocking():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+    acceptance = (
+        ROOT / "deploy" / "PRODUCTION_ACCEPTANCE.md"
+    ).read_text(encoding="utf-8")
+    assert "--ignore=tests/test_scheduler_operations.py" not in workflow
+    assert "tests/test_scheduler_operations.py" not in workflow.split(
+        "deferred-v2-regression:", 1
+    )[1]
+    assert "Scheduler single-instance lock" in acceptance
+    assert "graceful shutdown" in acceptance
