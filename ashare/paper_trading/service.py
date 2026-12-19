@@ -1059,10 +1059,10 @@ def execute_paper_orders_for_day(
                 account.version += 1
                 account.updated_at = now
                 total_fees = commission + stamp + transfer
-                old_filled = order.filled_quantity
-                order.average_fill_price = _money(
-                    (order.average_fill_price * old_filled + price * quantity) / now_filled
-                )
+                # Rebuild from immutable fill gross amounts instead of
+                # recursively weighting the already-rounded stored average.
+                # Repeated partial fills can otherwise accumulate 0.0001 drift.
+                order.average_fill_price = _money(cumulative_gross / now_filled)
                 order.filled_quantity = now_filled
                 order.cumulative_fees = _money(order.cumulative_fees + total_fees)
                 order.reserved_amount = new_reserved
