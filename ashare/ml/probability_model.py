@@ -1,0 +1,231 @@
+"""Simple, time-ordered A-share upside-probability baseline.
+
+The target is explicitly defined as a positive close-to-close return over the
+next N trading sessions. Probabilities are research estimates, not guarantees.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+MODEL_VERSION = "logistic-baseline-1"
+FEATURES = (
+    "return_1d",
+    "return_5d",
+    "return_20d",
+    "ma5_gap",
+    "ma20_gap",
+    "ma60_gap",
+    "volatility_20d",
+    "volume_ratio_20d",
+    "intraday_range",
+    "turnover_rate",
+    "log_pe_ttm",
+    "log_pb_mrq",
+)
+
+
+def _feature_frame(bars: pd.DataFrame, horizon: int) -> pd.DataFrame:
+    required = {"code", "trade_date", "open", "high", "low", "close", "volume"}
+    missing = sorted(required - set(bars.columns))
+    if missing:
+        raise ValueError(f"行情数据缺少字段：{missing}")
+    if horizon < 1 or horizon > 60:
+        raise ValueError("预测周期必须为 1–60 个交易日")
+    frame = bars.copy()
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+    frame = frame.dropna(subset=["code", "trade_date", "close", "volume"])
+    frame = frame[(frame["close"] > 0) & (frame["volume"] >= 0)]
+    frame = frame.sort_values(["code", "trade_date"], kind="stable")
+    groups = []
+    for code, group in frame.groupby("code", sort=False):
+        item = group.copy()
+        close = pd.to_numeric(item["close"], errors="coerce")
+        volume = pd.to_numeric(item["volume"], errors="coerce")
+        daily_return = close.pct_change(fill_method=None)
+        ma5 = close.rolling(5, min_periods=5).mean()
+        ma20 = close.rolling(20, min_periods=20).mean()
+        ma60 = close.rolling(60, min_periods=40).mean()
+        volume20 = volume.rolling(20, min_periods=10).mean()
+        item["return_1d"] = daily_return
+        item["return_5d"] = close.pct_change(5, fill_method=None)
+        item["return_20d"] = close.pct_change(20, fill_method=None)
+        item["ma5_gap"] = close / ma5 - 1
+        item["ma20_gap"] = close / ma20 - 1
+        item["ma60_gap"] = close / ma60 - 1
+        item["volatility_20d"] = daily_return.rolling(20, min_periods=10).std()
+        item["volume_ratio_20d"] = volume / volume20.replace(0, np.nan)
+        high = pd.to_numeric(item["high"], errors="coerce")
+        low = pd.to_numeric(item["low"], errors="coerce")
+        item["intraday_range"] = (high - low) / close
+        item["turnover_rate"] = pd.to_numeric(
+            item.get("turn", pd.Series(np.nan, index=item.index)), errors="coerce"
+        )
+        pe = pd.to_numeric(
+            item.get("pe_ttm", pd.Series(np.nan, index=item.index)), errors="coerce"
+        )
+        pb = pd.to_numeric(
+            item.get("pb_mrq", pd.Series(np.nan, index=item.index)), errors="coerce"
+        )
+        item["log_pe_ttm"] = np.log1p(pe.clip(lower=0))
+        item["log_pb_mrq"] = np.log1p(pb.clip(lower=0))
+        item["target_date"] = item["trade_date"].shift(-horizon)
+        item["target"] = (close.shift(-horizon) > close).astype(float)
+        item.loc[item["target_date"].isna(), "target"] = np.nan
+        item["code"] = str(code)
+        groups.append(item)
+    if not groups:
+        raise ValueError("没有可用于训练的行情数据")
+    result = pd.concat(groups, ignore_index=True)
+    result = result.replace([np.inf, -np.inf], np.nan)
+    return result
+
+
+def _sigmoid(values: np.ndarray) -> np.ndarray:
+    clipped = np.clip(values, -35, 35)
+    return 1.0 / (1.0 + np.exp(-clipped))
+
+
+def _fit_logistic(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    weights = np.zeros(x.shape[1], dtype=float)
+    rate = 0.08
+    penalty = 0.001
+    for _ in range(1200):
+        probability = _sigmoid(x @ weights)
+        gradient = (x.T @ (probability - y)) / len(y)
+        gradient[1:] += penalty * weights[1:]
+        weights -= rate * gradient
+    return weights
+
+
+def _metrics(y: np.ndarray, probability: np.ndarray) -> dict[str, float | None]:
+    probability = np.clip(probability, 1e-7, 1 - 1e-7)
+    prediction = probability >= 0.5
+    brier = float(np.mean((probability - y) ** 2))
+    logloss = float(-np.mean(y * np.log(probability) + (1 - y) * np.log(1 - probability)))
+    positives = int(np.sum(y == 1))
+    negatives = int(np.sum(y == 0))
+    auc = None
+    if positives and negatives:
+        order = np.argsort(probability, kind="stable")
+        ranks = np.empty(len(order), dtype=float)
+        ranks[order] = np.arange(1, len(order) + 1)
+        auc = float((ranks[y == 1].sum() - positives * (positives + 1) / 2) / (positives * negatives))
+    return {
+        "samples": int(len(y)),
+        "positive_rate": float(np.mean(y)),
+        "accuracy": float(np.mean(prediction == y)),
+        "brier_score": brier,
+        "log_loss": logloss,
+        "roc_auc": auc,
+    }
+
+
+def train_probability_model(
+    bars: pd.DataFrame,
+    *,
+    horizon: int = 5,
+    minimum_samples: int = 1000,
+) -> dict[str, Any]:
+    """Train a small logistic baseline with chronological, purged splits."""
+    frame = _feature_frame(bars, horizon)
+    labeled = frame.dropna(subset=list(FEATURES) + ["target", "target_date"]).copy()
+    labeled = labeled.sort_values(["trade_date", "code"], kind="stable")
+    dates = np.array(sorted(labeled["trade_date"].unique()))
+    if len(labeled) < minimum_samples or len(dates) < 30:
+        raise ValueError(
+            f"有效训练样本不足：{len(labeled)} 条、{len(dates)} 个交易日；"
+            f"至少需要 {minimum_samples} 条和 30 个交易日"
+        )
+    validation_index = max(1, int(len(dates) * 0.70))
+    test_index = max(validation_index + 1, int(len(dates) * 0.85))
+    if test_index >= len(dates):
+        raise ValueError("历史交易日不足以划分训练、验证和测试集")
+    validation_start = pd.Timestamp(dates[validation_index])
+    test_start = pd.Timestamp(dates[test_index])
+    train = labeled[(labeled.trade_date < validation_start) & (labeled.target_date < validation_start)]
+    validation = labeled[
+        (labeled.trade_date >= validation_start)
+        & (labeled.trade_date < test_start)
+        & (labeled.target_date < test_start)
+    ]
+    test = labeled[(labeled.trade_date >= test_start)]
+    if min(len(train), len(validation), len(test)) < 50:
+        raise ValueError("时间切分后某个数据集少于 50 条样本，无法可靠评估")
+    mean = train[list(FEATURES)].mean()
+    scale = train[list(FEATURES)].std().replace(0, 1).fillna(1)
+    def matrix(part: pd.DataFrame) -> np.ndarray:
+        normalized = ((part[list(FEATURES)] - mean) / scale).clip(-8, 8)
+        return np.column_stack([np.ones(len(part)), normalized.to_numpy(dtype=float)])
+    x_train = matrix(train)
+    y_train = train["target"].to_numpy(dtype=float)
+    if len(np.unique(y_train)) != 2:
+        raise ValueError("训练集只有一个类别，无法训练上涨概率模型")
+    weights = _fit_logistic(x_train, y_train)
+    validation_metrics = _metrics(
+        validation["target"].to_numpy(dtype=float),
+        _sigmoid(matrix(validation) @ weights),
+    )
+    test_metrics = _metrics(
+        test["target"].to_numpy(dtype=float),
+        _sigmoid(matrix(test) @ weights),
+    )
+    return {
+        "model_version": MODEL_VERSION,
+        "algorithm": "L2-regularized logistic regression",
+        "target": f"未来 {horizon} 个交易日收盘价高于当前收盘价",
+        "horizon": horizon,
+        "features": list(FEATURES),
+        "weights": weights.tolist(),
+        "means": mean.to_dict(),
+        "scales": scale.to_dict(),
+        "trained_at": datetime.now(timezone.utc).isoformat(),
+        "train_period": [train.trade_date.min().date().isoformat(), train.trade_date.max().date().isoformat()],
+        "validation_period": [validation.trade_date.min().date().isoformat(), validation.trade_date.max().date().isoformat()],
+        "test_period": [test.trade_date.min().date().isoformat(), test.trade_date.max().date().isoformat()],
+        "validation_metrics": validation_metrics,
+        "test_metrics": test_metrics,
+        "sample_counts": {"train": len(train), "validation": len(validation), "test": len(test)},
+        "probability_note": "未经独立校准的研究估计；不代表收益保证，未扣除交易成本。",
+    }
+
+
+def predict_candidates(
+    bars: pd.DataFrame,
+    model: dict[str, Any],
+    *,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Rank the latest available row per stock using a trained model."""
+    if model.get("model_version") != MODEL_VERSION:
+        raise ValueError("不支持的模型版本")
+    if not 1 <= limit <= 500:
+        raise ValueError("limit 必须为 1–500")
+    frame = _feature_frame(bars, int(model["horizon"]))
+    latest = frame.sort_values("trade_date").groupby("code", as_index=False).tail(1)
+    latest = latest.dropna(subset=list(FEATURES))
+    if latest.empty:
+        return []
+    means = pd.Series(model["means"], dtype=float)
+    scales = pd.Series(model["scales"], dtype=float).replace(0, 1)
+    normalized = ((latest[list(FEATURES)] - means) / scales).clip(-8, 8)
+    matrix = np.column_stack([np.ones(len(latest)), normalized.to_numpy(dtype=float)])
+    probability = _sigmoid(matrix @ np.asarray(model["weights"], dtype=float))
+    latest = latest.copy()
+    latest["up_probability"] = probability
+    latest["risk_volatility_20d"] = latest["volatility_20d"]
+    latest = latest.sort_values(["up_probability", "code"], ascending=[False, True])
+    results = []
+    for row in latest.head(limit).itertuples(index=False):
+        results.append({
+            "code": str(row.code),
+            "trade_date": pd.Timestamp(row.trade_date).date().isoformat(),
+            "up_probability": round(float(row.up_probability), 4),
+            "risk_volatility_20d": round(float(row.risk_volatility_20d), 6),
+            "risk_level": "高" if row.risk_volatility_20d >= 0.04 else "中" if row.risk_volatility_20d >= 0.025 else "相对较低",
+            "horizon": int(model["horizon"]),
+        })
+    return results
