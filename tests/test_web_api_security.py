@@ -1028,3 +1028,146 @@ def test_backtest_checkpoint_allocator_rejects_symlink_directory(tmp_path):
 
     with pytest.raises(ValueError, match="符号链接"):
         web._allocate_backtest_checkpoint(str(task_store))
+
+
+
+def test_backtest_resume_api_requires_failed_run_and_safe_checkpoint(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+
+    class FakeRegistry:
+        def __init__(self, root):
+            assert root == tmp_path.resolve()
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "completed",
+                "checkpoint_path": None,
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/runs/run-123/resume",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 409
+
+
+def test_backtest_resume_api_rejects_checkpoint_symlink(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"run_id":"run-123"}', encoding="utf-8")
+    checkpoint = checkpoint_dir / "run-123.json"
+    checkpoint.symlink_to(outside)
+
+    class FakeRegistry:
+        def __init__(self, root):
+            pass
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "failed",
+                "checkpoint_path": str(checkpoint),
+                "config": {},
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/runs/run-123/resume",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 409
+
+
+
+def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
+    monkeypatch, tmp_path,
+):
+    from datetime import date
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    checkpoint = checkpoint_dir / "resume-123.json"
+    checkpoint.write_text('{"run_id":"resume-123"}', encoding="utf-8")
+    captured = {}
+
+    class FakeRegistry:
+        def __init__(self, root):
+            assert root == tmp_path.resolve()
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "failed",
+                "checkpoint_path": str(checkpoint),
+                "config": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "strategy_name": "momentum",
+                    "codes": ["sh600000"],
+                },
+                "experiment_id": "exp-resume",
+                "tags": ["retry"],
+                "notes": "resume test",
+            }
+
+    def fake_run_backtest_service(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            metadata={"run_id": "resume-123"},
+            strategy_name=kwargs["config"].strategy_name,
+            start_date=kwargs["config"].start_date,
+            end_date=kwargs["config"].end_date,
+            initial_cash=kwargs["config"].initial_cash,
+            final_equity=1_010_000.0,
+            total_return=0.01,
+            annualized_return=0.01,
+            max_drawdown=-0.01,
+            sharpe_ratio=0.8,
+            win_rate=0.5,
+            trades=[{}],
+            warnings=[],
+        )
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_backtest_service",
+        fake_run_backtest_service,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/runs/resume-123/resume",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == "resume-123"
+    assert captured["config"].start_date == date(2024, 1, 1)
+    assert captured["config"].codes == ["sh600000"]
+    assert captured["resume_from"] == checkpoint
+    assert captured["experiment_id"] == "exp-resume"
+    assert captured["tags"] == ["retry"]
