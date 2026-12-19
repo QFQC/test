@@ -1284,3 +1284,53 @@ def test_backtest_optimization_batch_detail_is_authenticated(
     assert denied.status_code == 401
     assert allowed.status_code == 200
     assert allowed.json()["batch"]["batch_id"] == "batch-123"
+
+
+def test_paper_execution_api_passes_explicit_fee_policy(monkeypatch):
+    from ashare.paper_trading import service
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    captured = {}
+
+    def fake_execute(trade_date, **kwargs):
+        captured["trade_date"] = trade_date
+        captured.update(kwargs)
+        return {"processed": 0, "orders": []}
+
+    monkeypatch.setattr(service, "execute_paper_orders_for_day", fake_execute)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/paper/executions/daily",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "trade_date": "2026-12-18",
+            "bar_source": "baostock",
+            "limit_source": "tushare_stk_limit",
+            "commission_rate": "0.00025",
+            "min_commission": "4",
+            "stamp_duty_rate": "0.0005",
+            "transfer_fee_rate": "0.00001",
+        },
+    )
+    assert response.status_code == 200
+    assert captured["trade_date"].isoformat() == "2026-12-18"
+    assert str(captured["commission_rate"]) == "0.00025"
+    assert str(captured["min_commission"]) == "4"
+    assert str(captured["stamp_duty_rate"]) == "0.0005"
+    assert str(captured["transfer_fee_rate"]) == "0.00001"
+
+
+def test_paper_execution_api_rejects_out_of_range_fee_policy(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/paper/executions/daily",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "trade_date": "2026-12-18",
+            "bar_source": "baostock",
+            "limit_source": "tushare_stk_limit",
+            "commission_rate": "1",
+        },
+    )
+    assert response.status_code == 422
