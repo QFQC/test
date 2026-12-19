@@ -2,6 +2,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from math import isfinite
 from pathlib import Path
+from io import BytesIO
 
 import pandas as pd
 
@@ -45,7 +46,7 @@ class FeeSchedule:
 
 
 
-def load_historical_fee_schedules(path, start_date: date, end_date: date):
+def load_historical_fee_schedules(path, start_date: date, end_date: date, *, source_bytes=None):
     """Load effective-dated fee schedules; configured gaps are not inferred."""
     if not path:
         return None
@@ -53,7 +54,7 @@ def load_historical_fee_schedules(path, start_date: date, end_date: date):
     if not source.is_file():
         raise BacktestError(f"找不到历史费率文件：{source}")
     try:
-        frame = pd.read_csv(source)
+        frame = pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else source)
     except Exception as exc:
         raise BacktestError(f"读取历史费率 CSV 失败：{exc}") from exc
     if frame.empty:
