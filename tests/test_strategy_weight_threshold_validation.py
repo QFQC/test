@@ -1,4 +1,3 @@
-import numpy as np
 import pytest
 
 from ashare.strategies.position_sizing import (
@@ -50,3 +49,8 @@ def test_multi_factor_strategy_rejects_invalid_coverage_threshold(bad_value):
 def test_multi_factor_strategy_rejects_invalid_minimum_score(bad_value):
     with pytest.raises(ValueError, match="min_score"):
         MultiFactorStrategy(min_score=bad_value)
+
+
+def test_equal_weight_validates_limits_even_when_candidate_list_is_empty():
+    with pytest.raises(ValueError, match="max_position"):
+        equal_weight([], max_position=float("nan"))
