@@ -2,7 +2,6 @@
 import argparse
 import json
 import sys
-import traceback
 
 from ashare.data.market_refresh_service import (
     create_market_refresh,
@@ -87,8 +86,13 @@ def main(argv=None):
             return 0
 
     except Exception as exc:
-        print(f"执行失败：{exc}", file=sys.stderr)
-        traceback.print_exc(file=sys.stderr)
+        # Provider/driver exceptions may contain SQL, credentials, response
+        # bodies or absolute storage paths. CLI output is often redirected to
+        # persistent nohup logs, so expose only the exception class here.
+        print(
+            f"执行失败（{type(exc).__name__}）；详细错误信息已隐藏。",
+            file=sys.stderr,
+        )
         return 1
 
     return 2
