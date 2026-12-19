@@ -40,11 +40,11 @@ def run_registered_optimization(base_config: BacktestConfig, parameter_space, *,
         raise ValueError(f"不支持的优化方法：{method}")
     if not isinstance(resume_execution, bool):
         raise TypeError("resume_execution 必须是 bool")
-    if resume_execution and (method not in {"grid_search", "holdout"} or not batch_id):
-        raise ValueError("当前仅支持使用原 batch_id 恢复 grid_search 或 holdout 执行")
+    if resume_execution and (method not in {"grid_search", "holdout", "walk_forward"} or not batch_id):
+        raise ValueError("当前仅支持使用原 batch_id 恢复 grid_search、holdout 或 walk_forward 执行")
     batch_id = batch_id or uuid.uuid4().hex
     registry = BacktestRunRegistry(task_store_dir)
-    if method in {"grid_search", "holdout"}:
+    if method in {"grid_search", "holdout", "walk_forward"}:
         checkpoint_parent = registry.root / "optimization_checkpoints"
         if checkpoint_parent.is_symlink():
             raise ValueError("优化检查点目录不得是符号链接")
