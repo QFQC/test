@@ -175,7 +175,9 @@ def _snapshot_options(options):
     return value
 
 
-def _persist_market_quality_audit(quality_scopes, check_daily_bars):
+def _persist_market_quality_audit(
+    task_id, worker_id, lease_version, quality_scopes, check_daily_bars
+):
     """Audit and persist historical bars one security at a time.
 
     A full-market history refresh can cover millions of DailyBar rows. Building
@@ -216,7 +218,12 @@ def _persist_market_quality_audit(quality_scopes, check_daily_bars):
                         "adjust_type": row.adjust_type,
                     } for row in rows])
                     report = check_daily_bars(
-                        frame, persist=True, session=session
+                        frame,
+                        persist=True,
+                        session=session,
+                        before_persist=lambda: validate_task_lease(
+                            session, task_id, worker_id, lease_version
+                        ),
                     )
                     for key in totals:
                         totals[key] += report[key]
@@ -587,6 +594,19 @@ def _execute_daily_stage(
     return plan, daily_result, child_errors
 
 
+def _register_default_sources_with_lease(task_id, worker_id, lease_version):
+    """Commit default source registration only under the current parent lease."""
+    from ashare.source_manager import register_default_sources
+
+    session = SessionLocal()
+    try:
+        with session.begin():
+            validate_task_lease(session, task_id, worker_id, lease_version)
+            register_default_sources(session=session)
+    finally:
+        session.close()
+
+
 def _run_stages(task_id, worker_id, lease_version, options, state=None):
     """Execute stages sequentially. Child tasks remain independently leased."""
     from ashare.data.baostock_provider import BaostockProvider
@@ -601,11 +621,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     stage_results = dict(state.get("stage_results", {}))
     warnings = []
 
-    # Ensure the default source registry exists before any collection stage.
-    # This is idempotent and does not overwrite an operator's existing
-    # enabled/disabled state or cooldown configuration.
-    from ashare.source_manager import register_default_sources
-    register_default_sources()
+    _register_default_sources_with_lease(task_id, worker_id, lease_version)
 
     def start(stage):
         _record_stage(task_id, worker_id, lease_version, stage, "stage_started", {})
@@ -772,7 +788,9 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     # Stage 5: non-destructive quality audit; persist its report for the API.
     start("data_quality")
     quality_scopes = _quality_scopes(plan)
-    quality = _persist_market_quality_audit(quality_scopes, check_daily_bars)
+    quality = _persist_market_quality_audit(
+        task_id, worker_id, lease_version, quality_scopes, check_daily_bars
+    )
     quality_result = {
         "total": quality["total"],
         "passed": quality["passed"],

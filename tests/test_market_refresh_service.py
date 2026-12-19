@@ -446,9 +446,18 @@ def test_market_quality_audit_processes_one_security_per_bounded_batch(monkeypat
     fake_session = FakeSession()
     monkeypatch.setattr(service, "SessionLocal", lambda: fake_session)
     calls = []
+    lease_checks = []
+    monkeypatch.setattr(
+        service,
+        "validate_task_lease",
+        lambda session, task_id, worker_id, lease_version: lease_checks.append(
+            (session, task_id, worker_id, lease_version)
+        ),
+    )
 
-    def fake_check(frame, *, persist, session):
+    def fake_check(frame, *, persist, session, before_persist):
         calls.append((frame.copy(), persist, session))
+        before_persist()
         return {"total": len(frame), "passed": len(frame), "failed": 0}
 
     scopes = [(
@@ -456,7 +465,9 @@ def test_market_quality_audit_processes_one_security_per_bounded_batch(monkeypat
         date(2020, 1, 1),
         date(2026, 12, 17),
     )]
-    result = service._persist_market_quality_audit(scopes, fake_check)
+    result = service._persist_market_quality_audit(
+        77, "worker-77", 4, scopes, fake_check
+    )
 
     assert result == {"total": 2, "passed": 2, "failed": 0}
     assert len(calls) == 2
@@ -465,6 +476,10 @@ def test_market_quality_audit_processes_one_security_per_bounded_batch(monkeypat
     ]
     assert all(call[1] is True and call[2] is fake_session for call in calls)
     assert fake_session.expunge_calls == 2
+    assert lease_checks == [
+        (fake_session, 77, "worker-77", 4),
+        (fake_session, 77, "worker-77", 4),
+    ]
     assert fake_session.closed
 
 
@@ -505,3 +520,44 @@ def test_event_append_rejects_non_json_payload_values():
     finally:
         session.close()
         _cleanup(created["task_id"])
+
+
+def test_default_source_registration_is_fenced_by_parent_lease(monkeypatch):
+    from ashare import source_manager
+
+    calls = []
+
+    class FakeSession:
+        class Transaction:
+            def __enter__(self):
+                calls.append("begin")
+            def __exit__(self, exc_type, exc, tb):
+                calls.append(("end", exc_type))
+                return False
+
+        def begin(self):
+            return self.Transaction()
+        def close(self):
+            calls.append("close")
+
+    fake_session = FakeSession()
+    monkeypatch.setattr(service, "SessionLocal", lambda: fake_session)
+    monkeypatch.setattr(
+        service,
+        "validate_task_lease",
+        lambda session, task_id, worker_id, lease_version: calls.append(
+            ("lease", session, task_id, worker_id, lease_version)
+        ),
+    )
+    monkeypatch.setattr(
+        source_manager,
+        "register_default_sources",
+        lambda *, session: calls.append(("register", session)),
+    )
+
+    service._register_default_sources_with_lease(12, "worker-12", 3)
+
+    assert calls[0] == "begin"
+    assert calls[1] == ("lease", fake_session, 12, "worker-12", 3)
+    assert calls[2] == ("register", fake_session)
+    assert calls[-2:] == [("end", None), "close"]
