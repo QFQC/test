@@ -195,9 +195,14 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
             trial_config = replace(base_config, strategy_params=params)
             trial_checkpoint = checkpoint_root / f"trial-{index:05d}.checkpoint.json" if checkpoint_root else None
             trial_run_id = ("opt-" + hashlib.sha256(f"{identity}:{index}".encode("utf-8")).hexdigest()[:24]) if checkpoint_root else None
-            result = run_backtest(trial_config, checkpoint_path=trial_checkpoint,
-                resume_from=trial_checkpoint if trial_checkpoint and trial_checkpoint.exists() else None,
-                checkpoint_every=checkpoint_every, run_id=trial_run_id)
+            if checkpoint_root:
+                result = run_backtest(
+                    trial_config, checkpoint_path=trial_checkpoint,
+                    resume_from=trial_checkpoint if trial_checkpoint.exists() else None,
+                    checkpoint_every=checkpoint_every, run_id=trial_run_id,
+                )
+            else:
+                result = run_backtest(trial_config)
             metrics = _metric_snapshot(result)
             trial_data_fingerprint = metrics.get("data_fingerprint")
             if not isinstance(trial_data_fingerprint, str) or len(trial_data_fingerprint) != 64:
