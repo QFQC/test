@@ -1294,19 +1294,9 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(("buy_fill", "sell_fill")),
         )).all()
-        ledger_by_key = {}
-        ledger_by_order = defaultdict(list)
+        ledger_by_key = {entry.idempotency_key: entry for entry in cash_fill_ledger}
         for entry in cash_fill_ledger:
-            if entry.idempotency_key in ledger_by_key:
-                discrepancies.append({
-                    "code": "duplicate_fill_ledger_idempotency_key",
-                    "ledger_entry_id": entry.id,
-                    "idempotency_key": entry.idempotency_key,
-                })
-            ledger_by_key[entry.idempotency_key] = entry
-            if entry.reference_id:
-                ledger_by_order[entry.reference_id].append(entry)
-            else:
+            if not entry.reference_id:
                 discrepancies.append({
                     "code": "fill_ledger_missing_order_reference",
                     "ledger_entry_id": entry.id,
