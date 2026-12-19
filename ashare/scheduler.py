@@ -759,20 +759,23 @@ def _open_scheduler_lock_parent(lock_path: Path):
                         "Scheduler lock parent directories must not be symbolic links"
                     ) from exc
                 raise
-            opened = os.fstat(next_fd)
-            entry = os.stat(
-                component, dir_fd=parent_fd, follow_symlinks=False
-            )
-            if (
-                not stat.S_ISDIR(opened.st_mode)
-                or not stat.S_ISDIR(entry.st_mode)
-                or opened.st_dev != entry.st_dev
-                or opened.st_ino != entry.st_ino
-            ):
-                os.close(next_fd)
-                raise RuntimeError(
-                    "Scheduler lock parent path changed or is not a directory"
+            try:
+                opened = os.fstat(next_fd)
+                entry = os.stat(
+                    component, dir_fd=parent_fd, follow_symlinks=False
                 )
+                if (
+                    not stat.S_ISDIR(opened.st_mode)
+                    or not stat.S_ISDIR(entry.st_mode)
+                    or opened.st_dev != entry.st_dev
+                    or opened.st_ino != entry.st_ino
+                ):
+                    raise RuntimeError(
+                        "Scheduler lock parent path changed or is not a directory"
+                    )
+            except Exception:
+                os.close(next_fd)
+                raise
             os.close(parent_fd)
             parent_fd = next_fd
         return parent_fd, absolute.name
