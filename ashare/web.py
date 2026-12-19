@@ -622,6 +622,17 @@ class UserLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class PasswordResetRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    token: str = Field(min_length=32, max_length=256)
+    new_password: str = Field(min_length=10, max_length=256)
+
+
 class UserPasswordChangeRequest(BaseModel):
     model_config = {"extra": "forbid"}
     current_password: str = Field(min_length=1, max_length=256)
@@ -820,6 +831,71 @@ def change_account_password(
     if not changed:
         raise HTTPException(status_code=401, detail="当前密码不正确")
     return {"status": "password_changed", "other_sessions_revoked": True}
+
+
+@app.post("/api/v1/auth/request-password-reset", tags=["account"])
+def request_account_password_reset(payload: PasswordResetRequest):
+    import smtplib
+    from email.message import EmailMessage
+    from ashare.auth.service import request_password_reset, revoke_password_reset_token
+
+    result = request_password_reset(email=payload.email)
+    # Do not disclose whether an account exists or whether a recent request was throttled.
+    if result is None:
+        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
+    email_address, token, expires = result
+    public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
+    smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
+    sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
+    if not public_url or not smtp_host or not sender:
+        revoke_password_reset_token(token=token)
+        raise HTTPException(status_code=503, detail="密码重置邮件服务尚未配置")
+    link = public_url + "/reset-password?token=" + token
+    message = EmailMessage()
+    message["Subject"] = "Stock1 账户密码重置"
+    message["From"] = sender
+    message["To"] = email_address
+    message.set_content(
+        "你正在申请重置 Stock1 账户密码。请在 30 分钟内打开以下链接完成重置：\\n"
+        + link + "\\n\\n如非本人操作，请忽略此邮件。"
+    )
+    try:
+        port = int(os.getenv("STOCK1_SMTP_PORT", "587"))
+        timeout = float(os.getenv("STOCK1_SMTP_TIMEOUT_SECONDS", "10"))
+        username = os.getenv("STOCK1_SMTP_USER", "").strip()
+        password = os.getenv("STOCK1_SMTP_PASSWORD", "")
+        use_ssl = os.getenv("STOCK1_SMTP_SSL", "false").strip().lower() in {"1", "true", "yes"}
+        if use_ssl:
+            with smtplib.SMTP_SSL(smtp_host, port, timeout=timeout) as smtp:
+                if username:
+                    smtp.login(username, password)
+                smtp.send_message(message)
+        else:
+            with smtplib.SMTP(smtp_host, port, timeout=timeout) as smtp:
+                smtp.ehlo()
+                if os.getenv("STOCK1_SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}:
+                    smtp.starttls()
+                    smtp.ehlo()
+                if username:
+                    smtp.login(username, password)
+                smtp.send_message(message)
+    except Exception as exc:
+        revoke_password_reset_token(token=token)
+        logger.error("password_reset_email_delivery_failed", extra={"error_type": type(exc).__name__})
+        raise HTTPException(status_code=503, detail="重置邮件发送失败，请稍后重试") from exc
+    return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。", "expires_at": expires.isoformat()}
+
+
+@app.post("/api/v1/auth/reset-password", tags=["account"])
+def confirm_account_password_reset(payload: PasswordResetConfirmRequest):
+    from ashare.auth.service import reset_user_password
+    try:
+        changed = reset_user_password(token=payload.token, new_password=payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(status_code=400, detail="重置链接无效或已过期")
+    return {"status": "password_reset", "message": "密码已重置，请重新登录"}
 
 
 @app.get("/login", response_class=HTMLResponse, include_in_schema=False)
