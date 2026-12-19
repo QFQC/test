@@ -318,6 +318,7 @@ class StrategySleeveLedger:
         self.cash_by_strategy: dict[str, float] = {}
         self.dividend_receivables_by_event: dict[str, dict[str, float]] = {}
         self.dividend_receivable_pay_dates: dict[str, date] = {}
+        self.settled_dividend_events: dict[str, date] = {}
         initial = _require_ledger_real(initial_cash, "initial_cash")
         if strategy_weights is not None:
             if not isinstance(strategy_weights, Mapping):
@@ -820,8 +821,11 @@ class StrategySleeveLedger:
             raise ValueError("策略股利应收事件编号必须是非空字符串")
         key = event_id.strip()
         value = _require_ledger_real(amount, "策略股利应收金额")
-        if not key or key in self.dividend_receivables_by_event:
-            raise BacktestError("策略股利应收事件编号不能为空且不得重复")
+        if (
+            not key or key in self.dividend_receivables_by_event
+            or key in self.settled_dividend_events
+        ):
+            raise BacktestError("策略股利应收事件编号不能为空且不得重复（包括已结算事件）")
         _require_ledger_date(pay_date, "pay_date")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
         self._require_known_strategies(quantities, "股利应收")
@@ -878,6 +882,7 @@ class StrategySleeveLedger:
             total = new_total
         self.dividend_receivables_by_event.pop(key)
         self.dividend_receivable_pay_dates.pop(key)
+        self.settled_dividend_events[key] = trade_date
         for name, amount in sorted(allocations.items()):
             value = float(amount)
             self.cash_by_strategy[name] = new_balances[name]
@@ -1366,6 +1371,10 @@ class StrategySleeveLedger:
                 event_id: pay_date.isoformat()
                 for event_id, pay_date in sorted(self.dividend_receivable_pay_dates.items())
             },
+            "settled_dividend_events": {
+                event_id: settled_date.isoformat()
+                for event_id, settled_date in sorted(self.settled_dividend_events.items())
+            },
         }
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
@@ -1535,11 +1544,27 @@ class StrategySleeveLedger:
             pay_dates[key] = parsed
         if set(pay_dates) != set(receivables):
             raise BacktestError("策略股利应收与派息日期账本不一致")
+        raw_settled = state.get("settled_dividend_events", {})
+        if not isinstance(raw_settled, Mapping):
+            raise BacktestError("策略已结算股利事件快照格式无效")
+        settled_events = {}
+        for event_id, raw_date in raw_settled.items():
+            key = snapshot_name(event_id, "settled_dividend_event_id")
+            if key in settled_events or key in receivables or not isinstance(raw_date, str):
+                raise BacktestError("策略已结算股利事件编号/日期无效或与未结算事件重复")
+            try:
+                parsed = date.fromisoformat(raw_date)
+            except ValueError as exc:
+                raise BacktestError("策略已结算股利事件日期无效") from exc
+            if parsed.isoformat() != raw_date:
+                raise BacktestError("策略已结算股利事件日期格式无效")
+            settled_events[key] = parsed
         self.cash_by_strategy = cash
         self._positions = positions
         self.realized = realized
         self.dividend_receivables_by_event = receivables
         self.dividend_receivable_pay_dates = pay_dates
+        self.settled_dividend_events = settled_events
 
     def cash_snapshot(self) -> dict[str, float]:
         return dict(sorted(self.cash_by_strategy.items()))
