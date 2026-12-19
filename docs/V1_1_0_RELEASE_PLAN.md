@@ -7,14 +7,7 @@ recoverable daily research platform. It improves repeatability of data
 maintenance and research without introducing brokerage connectivity, real
 orders, or production-account access.
 
-Development and integration use `main` as the sole integration branch. V1.1.0 parallel work uses a fixed, reusable branch pool; do not create a new branch for every task:
-
-- `work/v1.1.0-market-data`: market refresh, provider integration and data maintenance.
-- `work/v1.1.0-scheduler`: scheduler, leases, recovery, operations and alerting.
-- `work/v1.1.0-research-api`: data quality, market coverage, factors, strategies and read-only APIs.
-- `work/v1.1.0-ops-release`: deployment configuration, Docker/CI definitions, documentation and release evidence.
-
-Keep these four work branches reusable across the V1.1.0 effort. Before each work batch, synchronize its base with the latest `main` using a normal fast-forward or a reviewed merge; never force-push or rewrite shared history. Keep changes within the module ownership above, avoid concurrent edits to the same files, and submit focused pull requests into `main`. After a pull request is merged, continue from the updated `main` on the same reusable branch. `main` remains the only integration/release source. Keep legacy `dev-1.1.0` as an audit reference only; do not merge its divergent history wholesale. Do not create a standalone formal GitHub Release or final production image tag for this intermediate version.
+Development and integration use `main` as the sole long-lived branch. Implement V1.1.0 through short-lived feature/fix/docs/CI branches and merge each reviewed change back to `main`. Do not create permanent `dev-1.1.0` or other `dev-<version>` branches. Do not create a standalone formal GitHub Release or final production image tag for this intermediate version.
 
 ## Scope
 
