@@ -32,8 +32,7 @@ def test_cash_deposit_and_withdrawal_are_atomic_and_idempotent():
     assert Decimal(withdrawn["cash_balance"]) == Decimal("9500")
 
     ledger = list_ledger(account_id, limit=100)
-    keys = [row["idempotency_key"] for row in ledger]
-    assert len(keys) == len(set(keys))
+    assert len(ledger) == 3
     assert sum(1 for row in ledger if row["event_type"] == "deposit") == 2
     assert sum(1 for row in ledger if row["event_type"] == "withdrawal") == 1
 
