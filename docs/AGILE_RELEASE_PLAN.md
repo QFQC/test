@@ -57,8 +57,8 @@ SQLite is the current V1.0.0 storage engine. SQLite backup/export, checksum-base
 - Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
 
 ## Release operating rules
-- Keep all feature integration on `development`; tag only an exact, validated commit.
-- Each iteration has a narrow scope, focused tests and a mergeable increment.
+- Commit all V1.0.0 work directly to `development`; do not create routine feature/fix branches or require pull requests. Tag only an exact, validated commit.
+- Keep each iteration narrow and verifiable. Code changes receive focused tests; documentation-only changes may be committed directly and subsequent work may continue without waiting for the full regression workflow.
 - Do not run the scheduler or live data collection against a production database as part of CI.
 - A feature marked deferred is not advertised as available; a manual procedure is not described as automated.
 - Security, data-integrity, migration, API-boundary or broker-boundary defects remain release-blocking. SQLite backup/restore is not a V1.0.x deliverable; future MySQL data protection is a separate architecture gate.
