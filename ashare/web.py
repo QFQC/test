@@ -62,7 +62,9 @@ class PaperCashMovementRequest(BaseModel):
 
     client_transaction_id: str = Field(min_length=1, max_length=128)
     amount: Decimal = Field(gt=0, le=9999999999999999)
-\n\nclass PaperLimitOrderRequest(BaseModel):
+
+
+class PaperLimitOrderRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     client_order_id: str = Field(min_length=1, max_length=128)
