@@ -23,6 +23,7 @@ V1.0.0 is a single-node, self-hosted A-share research service. It is read-only a
 - API-key enforcement, readiness, no-broker/no-order boundary and non-root runtime verified.
 - Target host confirms persistent-volume permissions, secret handling, NPM/TLS/firewall, resource profile, monitoring and rollback.
 - Exact release commit and deployment image digest are recorded.
+- The 2 GB isolated historical-refresh soak is deliberately deferred until all planned project versions are complete. It remains a release-acceptance blocker; do not substitute production activity or CI evidence for this isolated test.
 
 ### Explicitly not required to launch V1.0.0
 - Scheduler automation, scheduled market refresh and automated task recovery.
