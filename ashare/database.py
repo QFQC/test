@@ -324,6 +324,23 @@ class DailyBar(Base):
     )
 
 
+class DailyPriceLimit(Base):
+    """Point-in-time exchange price limits from an explicitly identified provider."""
+    __tablename__ = "daily_price_limits"
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)
+    trade_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    source: Mapped[str] = mapped_column(String(30), primary_key=True)
+    upper_limit: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    lower_limit: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    security_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    __table_args__ = (
+        CheckConstraint("upper_limit > 0 AND lower_limit > 0 AND upper_limit >= lower_limit", name="ck_daily_price_limits_range"),
+        CheckConstraint("security_status IN ('active', 'suspended', 'delisted', 'unknown')", name="ck_daily_price_limits_security_status"),
+        Index("idx_daily_price_limits_date_source", "trade_date", "source", "code"),
+    )
+
+
 # 3. 数据源登记
 class DataSource(Base):
     __tablename__ = "data_sources"
@@ -747,6 +764,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0007_daily_valuation_fields",
             "0008_market_coverage_indexes",
             "0009_paper_trading",
+            "0010_daily_price_limits",
         }
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
