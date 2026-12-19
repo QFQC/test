@@ -96,13 +96,29 @@ def load_backtest_data(start_date, end_date, codes=None,
             "LEFT JOIN daily_bars v "
             "ON v.code = b.code AND v.trade_date = b.trade_date "
             "AND v.source = b.source AND v.adjust_type = 'none' "
+            "AND EXISTS (SELECT 1 FROM data_quality vq "
+            "WHERE vq.code = v.code AND vq.trade_date = v.trade_date "
+            "AND vq.source = v.source AND vq.adjust_type = v.adjust_type "
+            "AND vq.quality_status = 'passed') "
+            "AND NOT EXISTS (SELECT 1 FROM data_quality vq_bad "
+            "WHERE vq_bad.code = v.code AND vq_bad.trade_date = v.trade_date "
+            "AND vq_bad.source = v.source AND vq_bad.adjust_type = v.adjust_type "
+            "AND vq_bad.quality_status != 'passed') "
             if join_valuation else ""
         )
         sql = (
             f"SELECT {','.join(selected)} FROM daily_bars b "
             f"{valuation_join}"
             "WHERE b.trade_date >= ? AND b.trade_date <= ? "
-            "AND b.source = ? AND b.adjust_type = ?"
+            "AND b.source = ? AND b.adjust_type = ? "
+            "AND EXISTS (SELECT 1 FROM data_quality q "
+            "WHERE q.code = b.code AND q.trade_date = b.trade_date "
+            "AND q.source = b.source AND q.adjust_type = b.adjust_type "
+            "AND q.quality_status = 'passed') "
+            "AND NOT EXISTS (SELECT 1 FROM data_quality q_bad "
+            "WHERE q_bad.code = b.code AND q_bad.trade_date = b.trade_date "
+            "AND q_bad.source = b.source AND q_bad.adjust_type = b.adjust_type "
+            "AND q_bad.quality_status != 'passed')"
         )
         params = [start_date.isoformat(), end_date.isoformat(), source, adjust_type]
         if codes:
