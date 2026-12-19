@@ -218,3 +218,48 @@ def test_mad_winsorization_rejects_invalid_threshold(bad_n):
 
     with pytest.raises(ValueError, match="有限正数"):
         winsorize_mad(pd.Series([1.0, 2.0, 3.0]), n=bad_n)
+
+
+@pytest.mark.parametrize("bad_weight", [True, np.bool_(True), np.bool_(False)])
+def test_composite_score_rejects_boolean_weights(bad_weight):
+    from ashare.analysis.factor_service import calculate_composite_score
+
+    frame = pd.DataFrame({
+        "code": ["A", "B"],
+        "trade_date": [date(2026, 12, 16)] * 2,
+        "report_publish_date": [date(2026, 12, 15)] * 2,
+        "roe": [10.0, 20.0],
+    })
+    with pytest.raises(ValueError, match="权重"):
+        calculate_composite_score(frame, weights={"roe": bad_weight})
+
+
+def test_composite_score_normalizes_large_finite_weights_without_overflow():
+    from ashare.analysis.factor_service import calculate_composite_score
+
+    frame = pd.DataFrame({
+        "code": ["A", "B"],
+        "trade_date": [date(2026, 12, 16)] * 2,
+        "report_publish_date": [date(2026, 12, 15)] * 2,
+        "roe": [10.0, 20.0],
+        "profit_growth": [5.0, 15.0],
+    })
+    result = calculate_composite_score(
+        frame,
+        weights={"roe": 1e308, "profit_growth": 1e308},
+    )
+    assert result["factor_coverage"].tolist() == pytest.approx([1.0, 1.0])
+    assert result["composite_score"].notna().all()
+
+
+def test_composite_score_rejects_integer_weights_outside_float_range():
+    from ashare.analysis.factor_service import calculate_composite_score
+
+    frame = pd.DataFrame({
+        "code": ["A"],
+        "trade_date": [date(2026, 12, 16)],
+        "report_publish_date": [date(2026, 12, 15)],
+        "roe": [10.0],
+    })
+    with pytest.raises(ValueError, match="权重"):
+        calculate_composite_score(frame, weights={"roe": 10 ** 10000})
