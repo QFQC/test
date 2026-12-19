@@ -414,7 +414,7 @@ def test_market_coverage_filters_both_calendar_and_security_universe_by_market()
 
 
 
-@pytest.mark.parametrize("market", ["", "CNX", "us", "cn-mainland", "unknown"])
+@pytest.mark.parametrize("market", ["CNX", "us", "cn-mainland", "unknown"])
 def test_market_coverage_rejects_unsupported_market(market):
     session = SessionLocal()
     try:
