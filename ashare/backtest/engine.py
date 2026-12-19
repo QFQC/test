@@ -800,9 +800,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 for spec in multi_strategy_config.strategies
             ],
         }
-    input_fingerprint = fingerprint_payload({
-        "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
-        "config": asdict(config), "multi_strategy": multi_manifest,
+    data_manifest = {
         "signal_data": _frame_fingerprint(signal_data),
         "execution_data": _frame_fingerprint(execution_data),
         "calendar": [d.isoformat() for d in calendar],
@@ -819,6 +817,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         if factor_data_by_strategy is not None else _frame_fingerprint(factor_data)),
         "industry_data": _frame_fingerprint(industry_data),
         "benchmark_data": _frame_fingerprint(benchmark_data),
+    }
+    data_fingerprint = fingerprint_payload(data_manifest)
+    input_fingerprint = fingerprint_payload({
+        "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
+        "config": asdict(config), "multi_strategy": multi_manifest,
+        "data_manifest": data_manifest,
     })
 
     import ashare.strategies  # noqa: F401 - ensure built-in strategies are registered
@@ -1901,6 +1905,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "run_id": resolved_run_id,
             "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
+            "data_fingerprint": data_fingerprint,
             "ending_cash": float(portfolio.cash),
             "ending_dividend_receivables": float(portfolio.total_dividend_receivables),
             "source": config.source,
