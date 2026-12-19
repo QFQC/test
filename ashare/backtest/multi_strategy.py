@@ -862,7 +862,6 @@ class StrategySleeveLedger:
                 "cost_basis": 0.0, "net_proceeds": value,
                 "realized_pnl": value, "event_type": "cash_dividend",
             })
-            total += value
         return total
 
     def total_dividend_receivables(self) -> float:
