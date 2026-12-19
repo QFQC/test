@@ -1,5 +1,6 @@
 ﻿import math
 
+import numpy as np
 import pandas as pd
 
 
@@ -33,7 +34,7 @@ def _truthy(value):
 
 
 def _number(value):
-    if isinstance(value, bool):
+    if isinstance(value, (bool, np.bool_)):
         return None
     try:
         result = float(value)
