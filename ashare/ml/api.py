@@ -127,7 +127,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                     DailyBar.code == code,
                     DailyBar.source == source,
                     DailyBar.adjust_type == adjust_type,
-                    DailyBar.tradestatus != 0,
+                    or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
                 )
                 .order_by(DailyBar.trade_date.desc())
                 .limit(limit)
