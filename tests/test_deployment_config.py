@@ -64,15 +64,17 @@ def test_production_docker_image_disables_implicit_database_initialization():
 
 
 
-def test_ci_covers_release_and_integration_branches_without_host_python_matrix():
+def test_ci_is_manual_main_only_and_uses_docker_without_host_python_matrix():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
-    assert "github.ref == 'refs/heads/development'" in workflow
-    assert "github.ref == 'refs/heads/dev-1.1.0'" in workflow
-    assert "startsWith(github.ref, 'refs/heads/integration/')" in workflow
+    assert "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" in workflow
+    assert "github.ref == 'refs/heads/development'" not in workflow
+    assert "github.ref == 'refs/heads/dev-1.1.0'" not in workflow
+    assert "startsWith(github.ref, 'refs/heads/integration/')" not in workflow
     assert "timeout-minutes: 60" in workflow
+    assert "docker run --rm" in workflow
     assert "python -m compileall -q ashare" in workflow
     assert "pytest -q tests" in workflow
     assert "windows-regression:" not in workflow
