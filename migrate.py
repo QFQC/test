@@ -134,6 +134,12 @@ def _apply_market_coverage_indexes(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_paper_trading(database: Path) -> Path | None:
+    import upgrade_paper_trading as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -182,6 +188,12 @@ MIGRATIONS = (
         "行情覆盖率与数据质量查询复合索引",
         ("upgrade_market_coverage_indexes.py",),
         _apply_market_coverage_indexes,
+    ),
+    Migration(
+        "0009_paper_trading",
+        "独立模拟账户、订单、成交、资金流水与持仓表",
+        ("upgrade_paper_trading.py",),
+        _apply_paper_trading,
     ),
 )
 
