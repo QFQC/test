@@ -77,11 +77,7 @@ def _registry_locked(kind: str, argument: str):
             from inspect import signature
             bound = signature(function).bind_partial(self, *args, **kwargs)
             value = bound.arguments.get(argument)
-            if value is None and kind == "optimization_batch":
-                value = uuid.uuid4().hex
-                kwargs = dict(kwargs)
-                kwargs[argument] = value
-            elif value is None:
+            if value is None:
                 return function(self, *args, **kwargs)
             safe = _safe_id(value, f"{kind}_id")
             with _registry_file_lock(self.root, f"{kind}-{safe}"):
@@ -352,7 +348,6 @@ class BacktestRunRegistry:
         return sorted(records, key=lambda item: item.get("created_at", ""), reverse=True)
 
     @_registry_locked("batch", "batch_id")
-    @_registry_locked("optimization_batch", "batch_id")
     def register_optimization_result(self, *, result: Mapping[str, Any], base_config,
                                      experiment_id: str, batch_id: str | None = None,
                                      tags=None, notes: str = "") -> dict:
