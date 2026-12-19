@@ -995,6 +995,7 @@ def test_multi_strategy_backtest_api_executes_shared_account_run(
     assert captured["task_store_dir"] == str(tmp_path)
     assert captured["config"].strategy_name == "momentum"
     assert len(captured["multi_strategy_config"].strategies) == 2
+    assert str(captured["output_dir"]).startswith(str(tmp_path / "reports"))
     assert captured["checkpoint_every"] == 5
     assert captured["run_id"]
     assert str(captured["checkpoint_path"]).startswith(str(tmp_path / "checkpoints"))
@@ -1172,6 +1173,7 @@ def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
     assert captured["resume_from"] == checkpoint
     assert captured["experiment_id"] == "exp-resume"
     assert captured["tags"] == ["retry"]
+    assert str(captured["output_dir"]).startswith(str(tmp_path / "reports"))
 
 
 
