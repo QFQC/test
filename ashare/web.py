@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 import pandas as pd
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import Request
-from sqlalchemy import func, or_, text
+from sqlalchemy import and_, func, or_, text
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from ashare.database import (
@@ -36,6 +36,7 @@ from ashare.database import (
     DataSource,
     DataQuality,
     DailyBar,
+    FinancialStatementSnapshot,
     SessionLocal,
     Stock,
     engine,
@@ -1784,6 +1785,10 @@ def screen_stocks(
     max_pe: float | None = Query(default=None, ge=0),
     min_pb: float | None = Query(default=None, ge=0),
     max_pb: float | None = Query(default=None, ge=0),
+    min_roe: float | None = Query(default=None, ge=-1000, le=1000),
+    min_revenue_growth: float | None = Query(default=None, ge=-10000, le=100000),
+    min_profit_growth: float | None = Query(default=None, ge=-10000, le=100000),
+    max_debt_ratio: float | None = Query(default=None, gt=0, le=1000),
     exclude_st: bool = Query(default=True),
     limit: int = Query(default=100, ge=1, le=500),
 ):
@@ -1805,7 +1810,27 @@ def screen_stocks(
         ).scalar()
         if latest is None:
             return {"trade_date": None, "items": []}
-        query = session.query(DailyBar, Stock.name).outerjoin(Stock, Stock.code == DailyBar.code).filter(
+        financial = session.query(
+            FinancialStatementSnapshot.code.label("code"),
+            FinancialStatementSnapshot.roe.label("roe"),
+            FinancialStatementSnapshot.revenue_growth.label("revenue_growth"),
+            FinancialStatementSnapshot.profit_growth.label("profit_growth"),
+            FinancialStatementSnapshot.debt_to_assets.label("debt_to_assets"),
+            func.row_number().over(
+                partition_by=FinancialStatementSnapshot.code,
+                order_by=(FinancialStatementSnapshot.ann_date.desc(), FinancialStatementSnapshot.report_period.desc()),
+            ).label("row_number"),
+        ).filter(
+            FinancialStatementSnapshot.source == "tushare_fina_indicator",
+            FinancialStatementSnapshot.ann_date < latest,
+        ).subquery()
+        query = session.query(
+            DailyBar, Stock.name,
+            financial.c.roe, financial.c.revenue_growth,
+            financial.c.profit_growth, financial.c.debt_to_assets,
+        ).outerjoin(Stock, Stock.code == DailyBar.code).outerjoin(
+            financial, and_(financial.c.code == DailyBar.code, financial.c.row_number == 1)
+        ).filter(
             DailyBar.source == source, DailyBar.adjust_type == adjust_type, DailyBar.trade_date == latest,
             or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
         )
@@ -1821,12 +1846,19 @@ def screen_stocks(
         if max_pe is not None: query = query.filter(DailyBar.pe_ttm <= max_pe)
         if min_pb is not None: query = query.filter(DailyBar.pb_mrq >= min_pb)
         if max_pb is not None: query = query.filter(DailyBar.pb_mrq <= max_pb)
+        if min_roe is not None: query = query.filter(financial.c.roe >= min_roe)
+        if min_revenue_growth is not None: query = query.filter(financial.c.revenue_growth >= min_revenue_growth)
+        if min_profit_growth is not None: query = query.filter(financial.c.profit_growth >= min_profit_growth)
+        if max_debt_ratio is not None: query = query.filter(financial.c.debt_to_assets <= max_debt_ratio)
         if exclude_st: query = query.filter((DailyBar.is_st.is_(None)) | (DailyBar.is_st == 0))
         rows = query.order_by(DailyBar.pct_chg.desc().nullslast(), DailyBar.code.asc()).limit(limit).all()
         return {"trade_date": latest.isoformat(), "source": source, "adjust_type": adjust_type,
                 "items": [{"code": bar.code, "name": name, "close": bar.close, "pct_chg": bar.pct_chg,
                            "turnover": bar.turn, "pe_ttm": bar.pe_ttm, "pb_mrq": bar.pb_mrq,
-                           "volume": bar.volume, "amount": bar.amount, "is_st": bar.is_st} for bar, name in rows]}
+                           "roe": roe, "revenue_growth": revenue_growth, "profit_growth": profit_growth,
+                           "debt_to_assets": debt_to_assets,
+                           "volume": bar.volume, "amount": bar.amount, "is_st": bar.is_st}
+                          for bar, name, roe, revenue_growth, profit_growth, debt_to_assets in rows]}
     finally:
         session.close()
 
