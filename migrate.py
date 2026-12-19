@@ -453,6 +453,122 @@ def _migration_lock(database: Path):
                 os.close(descriptor)
 
 
+
+FRESH_DATABASE_NO_BACKUP = "fresh-database://no-prior-data"
+
+
+def register_fresh_database(database: Path) -> list[str]:
+    """Register a brand-new ORM-created database without fabricating a backup.
+
+    This is only valid for a schema freshly created from the current ORM
+    metadata. Existing databases must use the regular migration workflow.
+    The bootstrap marker explicitly records that no prior data existed to
+    recover; it is not represented as a backup file.
+    """
+    database = Path(database)
+    if database.is_symlink() or not database.is_file():
+        raise RuntimeError("全新数据库登记要求已创建的普通数据库文件")
+
+    from ashare.database import Base
+
+    connection = _connect(database)
+    try:
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        expected_tables = set(Base.metadata.tables)
+        missing_tables = sorted(expected_tables - tables)
+        if missing_tables:
+            raise RuntimeError(f"全新数据库缺少 ORM 表：{missing_tables}")
+
+        missing_columns = []
+        for table_name, table in Base.metadata.tables.items():
+            actual_columns = {
+                row[1] for row in connection.execute(
+                    f"PRAGMA table_info('{table_name}')"
+                )
+            }
+            for column in table.columns:
+                if column.name not in actual_columns:
+                    missing_columns.append(f"{table_name}.{column.name}")
+        if missing_columns:
+            raise RuntimeError(f"全新数据库缺少 ORM 字段：{missing_columns}")
+
+        actual_indexes = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        expected_indexes = {
+            index.name
+            for table in Base.metadata.tables.values()
+            for index in table.indexes
+        }
+        missing_indexes = sorted(expected_indexes - actual_indexes)
+        if missing_indexes:
+            raise RuntimeError(f"全新数据库缺少 ORM 索引：{missing_indexes}")
+
+        if REGISTRY_TABLE in tables or "schema_migration_bootstrap" in tables:
+            raise RuntimeError("数据库已存在迁移登记，拒绝覆盖")
+
+        now = datetime.now(timezone.utc).isoformat()
+        connection.execute(
+            f"""
+            CREATE TABLE {REGISTRY_TABLE} (
+                version TEXT PRIMARY KEY,
+                description TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                applied_at TEXT NOT NULL,
+                backup_path TEXT
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE schema_migration_bootstrap (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                backup_path TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO schema_migration_bootstrap(id, backup_path, created_at)
+            VALUES (1, ?, ?)
+            """,
+            (FRESH_DATABASE_NO_BACKUP, now),
+        )
+        for migration in MIGRATIONS:
+            connection.execute(
+                f"""
+                INSERT INTO {REGISTRY_TABLE}
+                    (version, description, checksum, applied_at, backup_path)
+                VALUES (?, ?, ?, ?, NULL)
+                """,
+                (
+                    migration.version,
+                    migration.description,
+                    _checksum(migration.checksum_files),
+                    now,
+                ),
+            )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    states = migration_status(database)
+    invalid = [row for row in states if row["status"] != "applied"]
+    if invalid:
+        raise RuntimeError(f"全新数据库迁移登记校验失败：{invalid}")
+    return [migration.version for migration in MIGRATIONS]
+
 def apply_migrations(database: Path) -> list[str]:
     if database.is_symlink():
         raise RuntimeError("数据库迁移目标不能是符号链接")
