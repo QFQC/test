@@ -9,12 +9,12 @@ import pandas as pd
 from .models import BacktestError
 
 
-def _read_csv(path, label, expected_sha256=None):
+def _read_csv(path, label, expected_sha256=None, source_bytes=None):
     p = Path(path).expanduser()
     if not p.is_file():
         raise BacktestError(f"找不到{label}文件：{p}")
     try:
-        raw = p.read_bytes()
+        raw = p.read_bytes() if source_bytes is None else source_bytes
         if expected_sha256 is not None:
             actual_sha256 = hashlib.sha256(raw).hexdigest()
             if actual_sha256 != expected_sha256:
@@ -34,10 +34,10 @@ def _normalize_codes(frame, field="code"):
         raise BacktestError(f"{field} 存在空值")
 
 
-def load_security_status(path, codes, start_date, end_date):
+def load_security_status(path, codes, start_date, end_date, *, source_bytes=None):
     if not path:
         return None
-    frame = _read_csv(path, "历史证券状态")
+    frame = _read_csv(path, "历史证券状态", source_bytes=source_bytes)
     required = {"code", "effective_from", "effective_to", "status", "is_st"}
     missing = required - set(frame.columns)
     if missing:
@@ -69,10 +69,10 @@ def load_security_status(path, codes, start_date, end_date):
     return frame
 
 
-def load_corporate_actions(path, codes, start_date, end_date, *, expected_sha256=None):
+def load_corporate_actions(path, codes, start_date, end_date, *, expected_sha256=None, source_bytes=None):
     if not path:
         return None
-    frame = _read_csv(path, "公司行为", expected_sha256=expected_sha256)
+    frame = _read_csv(path, "公司行为", expected_sha256=expected_sha256, source_bytes=source_bytes)
     required = {"code", "record_date", "cash_pay_date", "share_credit_date", "cash_per_share", "share_ratio"}
     missing = required - set(frame.columns)
     if missing:
@@ -281,10 +281,10 @@ def resolve_share_ex_date(event, calendar):
     return next((day for day in calendar if day > record_date), None)
 
 
-def load_delisting_settlements(path, codes, start_date, end_date):
+def load_delisting_settlements(path, codes, start_date, end_date, *, source_bytes=None):
     if not path:
         return None
-    frame = _read_csv(path, "退市现金结算")
+    frame = _read_csv(path, "退市现金结算", source_bytes=source_bytes)
     required = {"code", "settlement_date", "cash_per_share"}
     missing = required - set(frame.columns)
     if missing:
