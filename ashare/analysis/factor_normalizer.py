@@ -21,8 +21,13 @@ def winsorize_mad(series, n=3.0):
     """
     values = _validate_series(series)
 
-    if n <= 0:
-        raise ValueError("n 必须大于 0")
+    if (
+        isinstance(n, (bool, np.bool_))
+        or not isinstance(n, (int, float, np.integer, np.floating))
+        or not np.isfinite(n)
+        or n <= 0
+    ):
+        raise ValueError("n 必须是有限正数")
 
     median = values.median()
     mad = (values - median).abs().median()
