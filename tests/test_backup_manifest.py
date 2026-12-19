@@ -111,6 +111,10 @@ def test_manifest_verification_rejects_symlinked_backup(tmp_path):
         link.symlink_to(target)
     except OSError as exc:
         pytest.skip(f"symlinks unavailable: {exc}")
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    link.with_name(link.name + ".sha256").write_text(
+        f"{digest}  {link.name}\\n", encoding="ascii"
+    )
 
     result = verify_backup_manifest(link)
     assert result == {
