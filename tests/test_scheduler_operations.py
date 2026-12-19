@@ -1641,7 +1641,7 @@ def test_backup_retention_preserves_expired_sqlite_corrupt_recovery_point(
     )
 
     def verify(path):
-        if Path(path).name == corrupt.name:
+        if Path(path).read_bytes() == b"not a valid sqlite database":
             raise RuntimeError("integrity_check failed")
         return {"integrity": "ok", "foreign_key_violations": 0}
 
