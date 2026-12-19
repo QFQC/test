@@ -226,7 +226,7 @@ def train_probability_model(
         "validation_metrics": validation_metrics,
         "test_metrics": test_metrics,
         "sample_counts": {"train": len(train), "validation": len(validation), "test": len(test)},
-        "probability_note": "未经独立校准的研究估计；不代表收益保证，未扣除交易成本。",
+        "probability_note": "使用较早验证子窗口进行 Platt 校准的研究概率估计；仍存在样本外误差，不代表收益保证，且未扣除交易成本。",
     }
 
 
