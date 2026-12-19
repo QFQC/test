@@ -2045,6 +2045,82 @@ def list_paper_positions_api(account_id: str, user: dict | None = Depends(requir
     return {"items": items}
 
 
+
+@app.get("/api/v1/paper/accounts/{account_id}/valuation", tags=["paper-trading"])
+def paper_account_valuation_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
+    from decimal import Decimal
+    from sqlalchemy import and_
+    from ashare.paper_trading.service import get_account, list_positions
+
+    account = get_account(account_id)
+    positions = list_positions(account_id)
+    if account is None or positions is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    codes = [item["code"] for item in positions]
+    latest_prices = {}
+    if codes:
+        session = SessionLocal()
+        try:
+            latest = session.query(
+                DailyBar.code.label("code"),
+                func.max(DailyBar.trade_date).label("trade_date"),
+            ).filter(
+                DailyBar.code.in_(codes),
+                DailyBar.source == "baostock",
+                DailyBar.adjust_type == "qfq",
+            ).group_by(DailyBar.code).subquery()
+            rows = session.query(
+                DailyBar.code, DailyBar.close, DailyBar.trade_date
+            ).join(
+                latest,
+                and_(
+                    DailyBar.code == latest.c.code,
+                    DailyBar.trade_date == latest.c.trade_date,
+                    DailyBar.source == "baostock",
+                    DailyBar.adjust_type == "qfq",
+                ),
+            ).all()
+            latest_prices = {
+                row.code: {"price": Decimal(str(row.close)), "trade_date": row.trade_date.isoformat()}
+                for row in rows
+            }
+        finally:
+            session.close()
+    valued = []
+    total_market_value = Decimal("0")
+    complete = True
+    for item in positions:
+        quote = latest_prices.get(item["code"])
+        if quote is None:
+            complete = False
+            valued.append({**item, "last_price": None, "price_date": None, "market_value": None, "unrealized_pnl": None})
+            continue
+        market_value = quote["price"] * item["quantity"]
+        unrealized = (quote["price"] - Decimal(item["average_cost"])) * item["quantity"]
+        total_market_value += market_value
+        valued.append({
+            **item,
+            "last_price": str(quote["price"]),
+            "price_date": quote["trade_date"],
+            "market_value": str(market_value),
+            "unrealized_pnl": str(unrealized),
+        })
+    cash = Decimal(account["cash_balance"])
+    reserved = Decimal(account["reserved_cash"])
+    return {
+        "account_id": account_id,
+        "cash_balance": str(cash),
+        "reserved_cash": str(reserved),
+        "available_cash": str(cash - reserved),
+        "market_value": str(total_market_value) if complete else None,
+        "total_equity": str(cash + total_market_value) if complete else None,
+        "valuation_complete": complete,
+        "price_source": "baostock/qfq",
+        "positions": valued,
+    }
+
+
 @app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_user_or_api_key)])
 def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest, user: dict | None = Depends(require_user_or_api_key)):
     _ensure_paper_account_access(account_id, user)
