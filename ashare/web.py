@@ -2224,7 +2224,10 @@ def get_backtest_run_detail(run_id: str):
         "metrics": _json_safe(metrics),
         "error": row.get("error"),
         "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
-        "artifacts": _available_backtest_artifacts(root, run_id, row.get("output_dir")),
+        "artifacts": (
+            _available_backtest_artifacts(root, run_id, row.get("output_dir"))
+            if row.get("status") == "completed" else []
+        ),
     }
 
 
@@ -2249,6 +2252,8 @@ def download_backtest_artifact(run_id: str, artifact_name: str):
         record = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    if record.get("status") != "completed":
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
     directory = _managed_report_directory(root, run_id, record.get("output_dir"))
     if directory is None or directory.is_symlink():
         raise HTTPException(status_code=404, detail="Backtest artifact not found.")
