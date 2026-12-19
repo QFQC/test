@@ -1265,7 +1265,7 @@ def test_multiple_partial_fills_recompute_average_from_all_fill_gross_amounts():
 
 
 def test_paper_reconciliation_flags_invalid_order_and_fill_sides():
-    from ashare.database import PaperFill, PaperOrder, SessionLocal, engine
+    from ashare.database import PaperFill, PaperOrder, engine
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, reconcile_paper_account,
         submit_limit_order,
