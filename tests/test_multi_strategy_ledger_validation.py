@@ -1196,3 +1196,37 @@ def test_dividend_receivable_settlement_returns_amount_credited_once():
     assert sum(ledger.cash_by_strategy.values()) - before_cash == pytest.approx(100.0)
     assert sum(row["net_proceeds"] for row in ledger.realized) == pytest.approx(100.0)
     assert ledger.total_dividend_receivables() == 0.0
+
+
+def test_settled_dividend_event_id_cannot_be_re_registered_after_checkpoint_restore():
+    ledger = StrategySleeveLedger(1000.0, {"alpha": 1.0})
+    ledger.register_cash_receivable(
+        "dividend-once", 25.0, {"alpha": 10}, date(2025, 1, 5),
+    )
+    ledger.settle_cash_receivable("dividend-once", date(2025, 1, 5))
+
+    checkpoint = ledger.export_state()
+    restored = StrategySleeveLedger()
+    restored.restore_state(checkpoint)
+
+    assert restored.settled_dividend_events == {
+        "dividend-once": date(2025, 1, 5),
+    }
+    with pytest.raises(BacktestError, match="已结算事件"):
+        restored.register_cash_receivable(
+            "dividend-once", 25.0, {"alpha": 10}, date(2025, 1, 5),
+        )
+    assert restored.cash_by_strategy["alpha"] == pytest.approx(1025.0)
+    assert restored.export_state() == checkpoint
+
+
+def test_restore_accepts_legacy_ledger_checkpoint_without_settled_dividend_events():
+    ledger = StrategySleeveLedger(1000.0, {"alpha": 1.0})
+    legacy = ledger.export_state()
+    legacy.pop("settled_dividend_events")
+
+    restored = StrategySleeveLedger()
+    restored.restore_state(legacy)
+
+    assert restored.settled_dividend_events == {}
+    assert restored.export_state()["cash_by_strategy"] == legacy["cash_by_strategy"]
