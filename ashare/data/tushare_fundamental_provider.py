@@ -47,7 +47,7 @@ def _tushare_code(code: str) -> str:
 
 
 def _parse_yyyymmdd(value: Any, field: str) -> date:
-    raw = str(value or "").strip()
+    raw = "" if value is None or pd.isna(value) else str(value).strip()
     if len(raw) != 8 or not raw.isdigit():
         raise ValueError(f"Tushare {field} 必须是 YYYYMMDD 格式")
     try:
@@ -223,8 +223,8 @@ def get_fundamental_snapshot(code: str, as_of_date: date, *, source: str = SOURC
                 FinancialStatementSnapshot.ann_date < as_of_date,
             )
             .order_by(
-                FinancialStatementSnapshot.ann_date.desc(),
                 FinancialStatementSnapshot.report_period.desc(),
+                FinancialStatementSnapshot.ann_date.desc(),
             )
             .limit(1)
         )

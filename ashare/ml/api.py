@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
-from ashare.database import DailyBar, SessionLocal, Stock, engine
+from ashare.database import DailyBar, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
 
@@ -308,7 +308,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             normalized = _normalize_stock_code(code)
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
-        cutoff = as_of or date.today()
+        cutoff = as_of or now_shanghai_naive().date()
         snapshot = get_fundamental_snapshot(normalized, cutoff)
         return {
             "code": normalized,

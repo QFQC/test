@@ -53,6 +53,8 @@ def test_screener_joins_latest_public_financials_as_of_market_date(monkeypatch):
     assert response.status_code == 200
     items = response.json()["items"]
     assert [item["code"] for item in items] == ["sh600000"]
+    assert items[0]["fundamental_report_period"] == "2098-09-30"
+    assert items[0]["fundamental_ann_date"] == "2098-10-30"
     assert items[0]["roe"] == 15.5
     assert items[0]["revenue_growth"] == 12.0
     assert items[0]["profit_growth"] == 18.0
