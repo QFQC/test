@@ -8,6 +8,7 @@ from ashare.backtest.engine import (
     _publish_staged_account_state,
     _assert_multi_strategy_cash_reconciliation,
     _cancel_pending_orders_for_share_ratio_change,
+    _unresolved_rights_before_share_ratio_change,
 )
 
 
@@ -371,3 +372,39 @@ def test_split_cancels_pending_orders_for_affected_security_only():
     assert "拆并股" in partial.reject_reason
     assert pending_buy.status == "cancelled"
     assert unrelated.status == "pending"
+
+
+def test_split_rejects_uncredited_rights_entitlement_with_pre_split_quantity_basis():
+    import pandas as pd
+
+    actions = pd.DataFrame([{
+        "code": "sh600000", "rights_ratio": 0.3,
+        "rights_subscribe": True,
+        "rights_credit_date": pd.Timestamp("2026-01-20"),
+        "event_id": "rights-2026-01",
+    }])
+    entitlements = {0: {"rights_paid": True, "rights_credited": False}}
+
+    unresolved = _unresolved_rights_before_share_ratio_change(
+        actions, entitlements, "sh600000", pd.Timestamp("2026-01-15").date()
+    )
+
+    assert unresolved == ["rights-2026-01"]
+
+
+def test_split_allows_rights_entitlement_already_credited():
+    import pandas as pd
+
+    actions = pd.DataFrame([{
+        "code": "sh600000", "rights_ratio": 0.3,
+        "rights_subscribe": True,
+        "rights_credit_date": pd.Timestamp("2026-01-10"),
+        "event_id": "rights-2026-01",
+    }])
+    entitlements = {0: {"rights_credited": True}}
+
+    unresolved = _unresolved_rights_before_share_ratio_change(
+        actions, entitlements, "sh600000", pd.Timestamp("2026-01-15").date()
+    )
+
+    assert unresolved == []
