@@ -629,7 +629,7 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name):
     return frame
 
 
-def _run_backtest_with_snapshot(config, multi_strategy_config=None, *, checkpoint_path=None,
+def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                  resume_from=None, checkpoint_every=1, run_id=None):
     """
     T日收盘生成信号，下一交易日开盘执行。
@@ -651,22 +651,36 @@ def _run_backtest_with_snapshot(config, multi_strategy_config=None, *, checkpoin
         )
 
     history_start = config.start_date - timedelta(days=400)
-    signal_data = load_backtest_data(
-        history_start, config.end_date, config.codes,
-        config.source, config.signal_adjust_type,
-    )
-    execution_data = load_backtest_data(
-        history_start, config.end_date, config.codes,
-        config.source, config.execution_adjust_type,
-    )
-    codes = sorted(set(signal_data["code"]) & set(execution_data["code"]))
-    if not codes:
-        raise BacktestError("信号行情与执行行情没有共同股票")
-    signal_data = signal_data[signal_data.code.isin(codes)].copy()
-    execution_data = execution_data[execution_data.code.isin(codes)].copy()
+    from .data_loader import backtest_read_snapshot
 
-    calendar = load_calendar(config.start_date, config.end_date)
-    metadata = load_stock_metadata(codes)
+    # All SQLite-backed inputs are read before releasing the transaction; the
+    # CPU-heavy simulation and artifact persistence do not pin the WAL snapshot.
+    with backtest_read_snapshot():
+        signal_data = load_backtest_data(
+            history_start, config.end_date, config.codes,
+            config.source, config.signal_adjust_type,
+        )
+        execution_data = load_backtest_data(
+            history_start, config.end_date, config.codes,
+            config.source, config.execution_adjust_type,
+        )
+        codes = sorted(set(signal_data["code"]) & set(execution_data["code"]))
+        if not codes:
+            raise BacktestError("信号行情与执行行情没有共同股票")
+        signal_data = signal_data[signal_data.code.isin(codes)].copy()
+        execution_data = execution_data[execution_data.code.isin(codes)].copy()
+
+        calendar = load_calendar(config.start_date, config.end_date)
+        metadata = load_stock_metadata(codes)
+        benchmark_data = None
+        if config.benchmark_code:
+            try:
+                benchmark_data = load_backtest_data(
+                    config.start_date, config.end_date, [config.benchmark_code],
+                    config.source, config.signal_adjust_type,
+                )
+            except (ValueError, FileNotFoundError):
+                benchmark_data = None
     # Master listing/delisting dates bound signal and execution observations.
     signal_data = _filter_listing_lifecycle(signal_data, metadata)
     execution_data = _filter_listing_lifecycle(execution_data, metadata)
@@ -741,18 +755,6 @@ def _run_backtest_with_snapshot(config, multi_strategy_config=None, *, checkpoin
         config.industry_data_path, codes, history_start, config.end_date
     )
     industry_lookup = lambda code, day: industry_on_day(industry_data, code, day)
-
-    benchmark_data = None
-    if config.benchmark_code:
-        try:
-            benchmark_data = load_backtest_data(
-                config.start_date, config.end_date, [config.benchmark_code],
-                config.source, config.signal_adjust_type,
-            )
-            if benchmark_data.empty:
-                benchmark_data = None
-        except (ValueError, FileNotFoundError):
-            benchmark_data = None
 
     # Fingerprint the actual in-memory input snapshot, not merely file paths or DB location.
     def _frame_fingerprint(frame):
@@ -1967,19 +1969,6 @@ def _run_backtest_with_snapshot(config, multi_strategy_config=None, *, checkpoin
             ),
         },
     )
-
-
-def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
-                 resume_from=None, checkpoint_every=1, run_id=None):
-    """Run against one pinned read-only SQLite snapshot for all DB-backed inputs."""
-    from .data_loader import backtest_read_snapshot
-
-    with backtest_read_snapshot():
-        return _run_backtest_with_snapshot(
-            config, multi_strategy_config=multi_strategy_config,
-            checkpoint_path=checkpoint_path, resume_from=resume_from,
-            checkpoint_every=checkpoint_every, run_id=run_id,
-        )
 
 
 def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_path=None,
