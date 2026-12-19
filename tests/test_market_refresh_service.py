@@ -732,14 +732,14 @@ def test_market_refresh_detail_redacts_error_messages(monkeypatch):
 
     monkeypatch.setattr(service, "SessionLocal", lambda: FakeSession())
     monkeypatch.setattr(service, "iter_events", lambda session, task_id: iter(events))
-    monkeypatch.setattr(
-        service,
-        "rebuild_state",
-        lambda values: {
+    def rebuild_and_consume(values):
+        list(values)
+        return {
             "last_error": secret,
             "stage_status": {"daily_bars": "failed"},
-        },
-    )
+        }
+
+    monkeypatch.setattr(service, "rebuild_state", rebuild_and_consume)
 
     result = service.get_market_refresh_detail(9, event_limit=10)
 
