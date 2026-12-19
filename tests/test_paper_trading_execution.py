@@ -851,3 +851,31 @@ def test_new_paper_order_rejects_expiry_on_or_before_submission_date(monkeypatch
             account_id, "expiry-invalid-001", "sh600000", "buy", 100, "10.00",
             expires_on=date(2026, 12, 18),
         )
+
+
+def test_expiring_multiple_orders_for_one_account_is_atomic_and_releases_all_reserves(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_account,
+        get_order, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-multiple", "100000")["account_id"]
+    orders = [
+        submit_limit_order(
+            account_id, f"expiry-multiple-{index}", "sh600000",
+            "buy", 100, "10.00", expires_on=date(2026, 12, 19),
+        )
+        for index in range(2)
+    ]
+
+    result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+
+    assert result["expired_count"] == 2
+    assert all(get_order(item["order_id"])["status"] == "expired" for item in orders)
+    assert Decimal(get_account(account_id)["reserved_cash"]) == 0
