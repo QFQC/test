@@ -1262,3 +1262,49 @@ def test_multiple_partial_fills_recompute_average_from_all_fill_gross_amounts():
     assert order["average_fill_price"] == "10.0000"
     report = reconcile_paper_account(account_id)
     assert report["status"] == "consistent"
+
+
+def test_paper_reconciliation_flags_invalid_order_and_fill_sides():
+    from ashare.database import PaperFill, PaperOrder, SessionLocal, engine
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, reconcile_paper_account,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-invalid-side-reconcile", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "invalid-side-reconcile-001", "sh600000", "buy", 500, "10.00"
+    )
+    trade_day = date(2026, 12, 20)
+    _seed_paper_execution_market(trade_day)
+    execute_paper_orders_for_day(
+        trade_day,
+        bar_source="paper_test_bars",
+        limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+        connection.commit()
+        try:
+            with connection.begin():
+                connection.execute(
+                    PaperOrder.__table__.update()
+                    .where(PaperOrder.id == submitted["order_id"])
+                    .values(side="hold")
+                )
+                connection.execute(
+                    PaperFill.__table__.update()
+                    .where(PaperFill.order_id == submitted["order_id"])
+                    .values(side="hold")
+                )
+        finally:
+            connection.exec_driver_sql("PRAGMA ignore_check_constraints=OFF")
+            connection.commit()
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    codes = {item["code"] for item in report["discrepancies"]}
+    assert "order_side_invalid" in codes
+    assert "fill_side_invalid" in codes
