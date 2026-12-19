@@ -92,7 +92,7 @@ def get_daily_bars(
     start_date/end_date: 可选，支持 YYYY-MM-DD / YYYYMMDD。
     source/adjust_type: 默认 baostock/qfq。
     as_dataframe: True 返回 DataFrame，否则返回字典列表。
-    exclude_failed_quality: 排除已持久化为 failed 的质量审计记录。
+    exclude_failed_quality: 研究查询仅保留明确通过质量审计的行情及估值快照。
     """
     normalized_codes = _normalize_codes(codes)
 
@@ -115,14 +115,21 @@ def get_daily_bars(
         if end:
             query = query.filter(DailyBar.trade_date <= end)
         if exclude_failed_quality:
-            failed_quality = session.query(DataQuality.id).filter(
+            passed_quality = session.query(DataQuality.id).filter(
                 DataQuality.code == DailyBar.code,
                 DataQuality.trade_date == DailyBar.trade_date,
                 DataQuality.source == DailyBar.source,
                 DataQuality.adjust_type == DailyBar.adjust_type,
-                DataQuality.quality_status == "failed",
+                DataQuality.quality_status == "passed",
             ).exists()
-            query = query.filter(~failed_quality)
+            non_passing_quality = session.query(DataQuality.id).filter(
+                DataQuality.code == DailyBar.code,
+                DataQuality.trade_date == DailyBar.trade_date,
+                DataQuality.source == DailyBar.source,
+                DataQuality.adjust_type == DailyBar.adjust_type,
+                DataQuality.quality_status != "passed",
+            ).exists()
+            query = query.filter(passed_quality, ~non_passing_quality)
 
         rows = query.order_by(
             DailyBar.code.asc(),
@@ -141,14 +148,23 @@ def get_daily_bars(
             if end:
                 valuation_query = valuation_query.filter(DailyBar.trade_date <= end)
             if exclude_failed_quality:
-                failed_valuation = session.query(DataQuality.id).filter(
+                passed_valuation = session.query(DataQuality.id).filter(
                     DataQuality.code == DailyBar.code,
                     DataQuality.trade_date == DailyBar.trade_date,
                     DataQuality.source == DailyBar.source,
                     DataQuality.adjust_type == DailyBar.adjust_type,
-                    DataQuality.quality_status == "failed",
+                    DataQuality.quality_status == "passed",
                 ).exists()
-                valuation_query = valuation_query.filter(~failed_valuation)
+                non_passing_valuation = session.query(DataQuality.id).filter(
+                    DataQuality.code == DailyBar.code,
+                    DataQuality.trade_date == DailyBar.trade_date,
+                    DataQuality.source == DailyBar.source,
+                    DataQuality.adjust_type == DailyBar.adjust_type,
+                    DataQuality.quality_status != "passed",
+                ).exists()
+                valuation_query = valuation_query.filter(
+                    passed_valuation, ~non_passing_valuation
+                )
             valuation_rows = valuation_query.all()
             valuation_map = {
                 (row.code, row.trade_date): row
