@@ -42,7 +42,10 @@ INSTALLER = r'''from __future__ import annotations
 
 import argparse
 import ast
+import os
 import shutil
+import stat
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -70,17 +73,62 @@ FILES = [
     Path("ashare/data/market_refresh_cli.py"),
 ]
 
-# 先完整校验补丁内容和目标项目结构，再开始备份/覆盖。
+
+def checked_target(relative):
+    """Reject traversal, symlinked components, and non-directory parents."""
+    if relative.is_absolute() or ".." in relative.parts:
+        raise RuntimeError(f"不安全的补丁目标路径：{relative}")
+    current = PROJECT_ROOT
+    for index, part in enumerate(relative.parts):
+        current = current / part
+        if current.is_symlink():
+            raise RuntimeError(f"补丁目标路径包含符号链接：{current}")
+        if index < len(relative.parts) - 1 and current.exists() and not current.is_dir():
+            raise RuntimeError(f"补丁目标父路径不是目录：{current}")
+    try:
+        current.resolve(strict=False).relative_to(PROJECT_ROOT)
+    except ValueError as exc:
+        raise RuntimeError(f"补丁目标路径超出项目目录：{relative}") from exc
+    if current.exists():
+        info = current.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError(f"补丁目标不是普通文件：{current}")
+        if info.st_nlink != 1:
+            raise RuntimeError(f"补丁目标存在硬链接别名：{current}")
+    return current
+
+
+def atomic_copy(source, destination):
+    """Publish a file by replacing its directory entry, never truncating a link."""
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.",
+        suffix=".stock1-tmp",
+        dir=str(destination.parent),
+    )
+    os.close(descriptor)
+    try:
+        shutil.copy2(source, temporary_name)
+        os.replace(temporary_name, destination)
+    finally:
+        try:
+            os.unlink(temporary_name)
+        except FileNotFoundError:
+            pass
+
+
+# Validate every patch file and every existing target before creating backups
+# or modifying the project. A symlink in any parent component is rejected.
 for relative in FILES:
     patch_file = PATCH_ROOT / relative
-    if not patch_file.is_file():
-        raise FileNotFoundError(f"补丁文件缺失：{patch_file}")
+    if patch_file.is_symlink() or not patch_file.is_file():
+        raise FileNotFoundError(f"补丁文件缺失或不是普通文件：{patch_file}")
     ast.parse(
         patch_file.read_text(encoding="utf-8"),
         filename=str(relative),
     )
+    checked_target(relative)
 
-collection_target = PROJECT_ROOT / "ashare/data/collection_service.py"
+collection_target = checked_target(Path("ashare/data/collection_service.py"))
 if not collection_target.is_file():
     raise FileNotFoundError(
         f"目标项目缺少现有采集服务：{collection_target}"
@@ -96,40 +144,37 @@ existing_files = []
 new_files = []
 
 for relative in FILES:
-    target = PROJECT_ROOT / relative
+    target = checked_target(relative)
     if target.exists():
-        if not target.is_file():
-            raise RuntimeError(f"目标路径不是普通文件：{target}")
         saved = backup_root / relative
         saved.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(target, saved)
+        atomic_copy(target, saved)
         existing_files.append(relative)
     else:
         new_files.append(relative)
 
 try:
     for relative in FILES:
-        target = PROJECT_ROOT / relative
-        patch_file = PATCH_ROOT / relative
+        target = checked_target(relative)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(patch_file, target)
+        # Re-check after directory creation before publishing the file.
+        target = checked_target(relative)
+        atomic_copy(PATCH_ROOT / relative, target)
 
-    # 安装后再次检查语法，失败则自动回滚全部文件。
+    # Installed files are parsed again before the installation is accepted.
     for relative in FILES:
-        target = PROJECT_ROOT / relative
+        target = checked_target(relative)
         ast.parse(
-            target.read_text(encoding="utf-8-sig"),
+            target.read_text(encoding="utf-8"),
             filename=str(relative),
         )
 
 except Exception:
     for relative in existing_files:
-        shutil.copy2(
-            backup_root / relative,
-            PROJECT_ROOT / relative,
-        )
+        target = checked_target(relative)
+        atomic_copy(backup_root / relative, target)
     for relative in new_files:
-        target = PROJECT_ROOT / relative
+        target = checked_target(relative)
         if target.exists():
             target.unlink()
     raise
@@ -140,6 +185,8 @@ for relative in FILES:
     print(f"  {relative}")
 print(f"原文件备份：{backup_root}")
 print("安装后 AST 语法检查通过。")
+print("目标文件及父目录符号链接、目标文件硬链接均会被拒绝。")
+print("文件通过同目录临时文件原子替换，不会跟随目标文件符号链接。")
 print("安装器未导入项目模块、未连接数据库、未执行数据库迁移。")
 print("安装器未登录 Baostock、未发送行情请求、未运行回测。")
 '''
@@ -185,7 +232,7 @@ README = r'''# Stock1 V19.1 市场数据刷新补丁
 
     python .\_patch_market_refresh_v19_1\apply_market_refresh_v19_1.py --project-root D:\workspace\code\python\stock1
 
-安装器会先检查全部补丁文件，再备份将被覆盖的原文件；安装中出现异常会回滚。
+安装器会先检查全部补丁文件和目标路径，再备份将被覆盖的原文件；目标文件或父目录存在符号链接、目标文件存在硬链接别名时会拒绝安装。文件通过同目录临时文件原子替换，安装中出现异常会回滚。
 新增加的两个模块会直接安装，不会覆盖其他文件。
 
 ## 查看父任务
