@@ -124,6 +124,29 @@ docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
 The isolated V1.0 acceptance workflow runs automatically whenever a commit is pushed directly to `development`; it can also be started manually with `workflow_dispatch` on `development`. Direct commits to `development` are the standard V1.0.0 development workflow; routine feature/fix branches and pull requests are not required. The push run records evidence for the exact committed source; a successful CI run does not replace the separate 2 GB target-host soak or operator sign-off below.
 
+## Latest automated V1.0.0 candidate evidence
+
+The current validated source is `e6ef458ba90e7a84753dad783a0509d0de21541f`.
+The manual full-validation workflow [Run #276](https://github.com/QFQC/test/actions/runs/50420190472)
+completed successfully. Its production-image regression suite reported **671 passed,
+1 warning**; Compose validation, NPM overlay validation, production image build,
+non-root runtime, conservative low-memory defaults, fresh SQLite integrity and
+foreign-key checks, API smoke, and candidate evidence upload all passed.
+
+The exact source was published by [Run #275](https://github.com/QFQC/test/actions/runs/50419622071)
+as the immutable GHCR candidate:
+
+- Tag: `ghcr.io/qfqc/test:v1.0.0-candidate-e6ef458ba90e7a84753dad783a0509d0de21541f`
+- Digest: `sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f`
+- Immutable reference: `ghcr.io/qfqc/test@sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f`
+
+A subsequent documentation-only commit updates the operator evidence runbook and
+does not change this application image. These automated results are software
+candidate evidence only. They do not establish target-host volume permissions,
+external TCP/81 isolation, cloud security-group correctness, monitoring, rollback
+approval, or the deferred 2 GB isolated soak. Production GO remains blocked until
+all mandatory operator evidence and the deferred soak are completed and reviewed.
+
 ## Target-host checks (must be completed by the deployment operator)
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
