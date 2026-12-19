@@ -104,7 +104,10 @@ def estimate_annualized_volatility(history, lookback=20):
 def _finite_number(value, name, *, minimum=None):
     if isinstance(value, bool) or not isinstance(value, Real):
         raise ValueError(f"{name} 必须是有限数值")
-    number = float(value)
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(f"{name} 必须是有限数值") from exc
     if not math.isfinite(number) or (minimum is not None and number < minimum):
         raise ValueError(f"{name} 必须是有限数值且不小于 {minimum}")
     return number
