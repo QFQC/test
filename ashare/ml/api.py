@@ -75,10 +75,12 @@ def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) 
         session.close()
 
 
-def build_router(require_api_key: Callable):
+def build_router(require_api_key: Callable, require_user_or_api_key: Callable | None = None):
+    # Browser sessions and legacy API-key clients share the same protected analysis API.
+    auth_dependency = require_user_or_api_key or require_api_key
     router = APIRouter(
         prefix="/api/v1",
-        dependencies=[Depends(require_api_key)],
+        dependencies=[Depends(auth_dependency)],
         tags=["stock-analysis"],
     )
 
