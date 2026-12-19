@@ -26,7 +26,7 @@ from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 import pandas as pd
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import Request
 from sqlalchemy import func, or_, text
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -1396,9 +1396,12 @@ def metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def dashboard():
-    return HTMLResponse(DASHBOARD_HTML)
+@app.get("/", include_in_schema=False)
+def dashboard(stock1_session: str | None = Cookie(default=None)):
+    from ashare.auth.service import get_session_user
+    if get_session_user(stock1_session or "") is not None:
+        return RedirectResponse("/research", status_code=303)
+    return RedirectResponse("/login", status_code=303)
 
 
 @app.get("/api/v1/stocks", dependencies=[Depends(require_user_or_api_key)])
