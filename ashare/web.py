@@ -45,6 +45,16 @@ from ashare.data.market_query_service import get_daily_bars, get_daily_bar_cover
 from ashare.observability import configure_logging, request_id_context
 
 
+from decimal import Decimal
+
+
+class PaperAccountCreateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(min_length=1, max_length=100)
+    initial_cash: Decimal = Field(gt=0, le=9999999999999999)
+
+
 class FactorCalculationRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -1577,6 +1587,57 @@ def list_factors():
             "description": definition.description,
             "requires": list(definition.requires),
         })
+    return {"items": items}
+
+
+@app.post("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
+def create_paper_account_api(payload: PaperAccountCreateRequest):
+    """Create an isolated simulation-only cash account."""
+    from ashare.paper_trading.service import create_account
+
+    try:
+        return create_account(payload.name, payload.initial_cash)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
+def list_paper_accounts_api(limit: int = Query(default=100, ge=1, le=500)):
+    from ashare.paper_trading.service import list_accounts
+
+    return {"items": list_accounts(limit=limit)}
+
+
+@app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_api_key)])
+def get_paper_account_api(account_id: str):
+    from ashare.paper_trading.service import get_account
+
+    account = get_account(account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    return account
+
+
+@app.get("/api/v1/paper/accounts/{account_id}/positions", dependencies=[Depends(require_api_key)])
+def list_paper_positions_api(account_id: str):
+    from ashare.paper_trading.service import list_positions
+
+    items = list_positions(account_id)
+    if items is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    return {"items": items}
+
+
+@app.get("/api/v1/paper/accounts/{account_id}/ledger", dependencies=[Depends(require_api_key)])
+def list_paper_ledger_api(
+    account_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    from ashare.paper_trading.service import list_ledger
+
+    items = list_ledger(account_id, limit=limit)
+    if items is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
     return {"items": items}
 
 
