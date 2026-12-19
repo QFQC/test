@@ -45,6 +45,8 @@ either commit the entire fill/state transition or none of it.
 - A partial fill increments cumulative filled quantity and fees exactly once;
   cancellation releases only the unfilled reservation and preserves all fills.
 - Reject/expiry releases reservation and cannot erase prior partial fills.
+  A rejection is a terminal, explicit service/API transition; temporary missing
+  or unverified market data must not silently reject an otherwise active order.
 - An optional `expires_on` date is inclusive: the order remains eligible through
   that date and expires before execution on the next later trade date. `null`
   means good-till-cancelled. Expiry releases only the remaining buy-cash
@@ -84,6 +86,8 @@ All business endpoints require the existing API-key authentication:
 - GET /api/v1/paper/accounts/{account_id}/orders and
   GET /api/v1/paper/orders/{order_id} — query orders.
 - POST /api/v1/paper/orders/{order_id}/cancel — cancel remaining quantity.
+- POST /api/v1/paper/orders/{order_id}/reject — reject an active simulated
+  order with a required reason, releasing only its remaining reservation.
 - GET /api/v1/paper/orders/{order_id}/fills — query immutable fills.
 
 No endpoint may accept a broker account, broker token, live flag or broker
