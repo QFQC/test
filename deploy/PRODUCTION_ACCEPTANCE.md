@@ -22,6 +22,13 @@ This checklist applies to Docker-only deployments. Docker Compose is the applica
 | API safety | Protected APIs reject missing/invalid credentials; request-size limits, security headers, readiness/liveness and no-live-broker boundaries are tested |
 | Evidence | Exact candidate SHA, workflow run URL, image labels, test summaries and unresolved limitations are recorded |
 
+## Retained V1.1.0 functional gates
+
+- Scheduler single-instance lock, graceful shutdown, missed-run handling and stale refresh recovery remain release-blocking.
+- Incremental market refresh remains idempotent, uses bounded retries and leases, and exposes partial-failure state.
+- Factor/strategy APIs preserve point-in-time/no-lookahead rules, failed-quality bar exclusion, coverage visibility and deterministic ranking.
+- Historical valuation/ST snapshot coverage, monitoring, webhook alert routing, deduplication and secret/path-safe logs remain integrated and tested.
+
 ## V1.2.0 functional acceptance
 
 - Ordinary users can register, log in, recover/change passwords and use browser sessions without supplying an API key.
