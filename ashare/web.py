@@ -2553,6 +2553,25 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;bord
 <button id="calculateFactors">计算因子</button>
 <pre id="factorResult">填写日期、股票代码和因子名称</pre>
 </section>
+<section class="panel">
+<h2>历史模型训练与智能选股</h2>
+<div class="grid">
+<div><label>训练开始日期</label><br><input id="modelStart" type="date" value="2020-01-01"></div>
+<div><label>训练结束日期</label><br><input id="modelEnd" type="date"></div>
+<div><label>预测周期（交易日）</label><br><select id="modelHorizon"><option value="5">5 日</option><option value="10">10 日</option><option value="20">20 日</option></select></div>
+</div>
+<button id="trainModel">训练/更新模型</button>
+<button id="loadPredictions">刷新上涨概率排名</button>
+<pre id="modelSummary">尚未读取模型</pre>
+<div class="scroll"><table><thead><tr><th>排名</th><th>代码</th><th>名称</th><th>上涨概率</th><th>预测周期</th><th>风险波动</th><th>风险等级</th></tr></thead><tbody id="predictionRows"><tr><td colspan="7">训练模型后加载</td></tr></tbody></table></div>
+<div class="muted">概率目标：未来指定交易日收盘价高于当前收盘价。模型结果为研究估计，不构成收益保证，未扣除交易成本。</div>
+</section>
+<section class="panel">
+<h2>个股技术指标</h2>
+<input id="indicatorCode" placeholder="股票代码，例如 600000">
+<button id="loadIndicators">分析个股指标</button>
+<pre id="indicatorResult">输入股票代码后查看指标</pre>
+</section>
 </main>
 <script>
 const el=id=>document.getElementById(id);
@@ -2629,11 +2648,39 @@ async function calculateFactors(){
   el("factorResult").textContent=JSON.stringify(result,null,2);
  }catch(e){el("factorResult").textContent=e.message}
 }
+async function trainModel(){
+ try{
+  if(!el("modelEnd").value)throw new Error("请选择训练结束日期");
+  el("modelSummary").textContent="正在训练，请稍候…";
+  const result=await post("/api/v1/models/train",{start_date:el("modelStart").value,end_date:el("modelEnd").value,horizon:Number(el("modelHorizon").value),source:"baostock",adjust_type:"qfq"});
+  el("modelSummary").textContent=JSON.stringify(result,null,2);
+  await loadPredictions();
+ }catch(e){el("modelSummary").textContent=e.message}
+}
+async function loadPredictions(){
+ try{
+  const result=await request("/api/v1/predictions?limit=50");
+  const body=el("predictionRows");body.replaceChildren();
+  result.items.forEach((item,index)=>{
+   const row=document.createElement("tr");
+   [index+1,item.code,item.name,(item.up_probability*100).toFixed(1)+"%",item.horizon+" 日",(item.risk_volatility_20d*100).toFixed(2)+"%",item.risk_level].forEach(v=>cell(row,v));
+   body.appendChild(row);
+  });
+  el("modelSummary").textContent=JSON.stringify({model_version:result.model_version,target:result.target,note:result.note,count:result.items.length},null,2);
+ }catch(e){el("modelSummary").textContent=e.message}
+}
+async function loadIndicators(){
+ try{
+  const code=el("indicatorCode").value.trim();if(!code)throw new Error("请填写股票代码");
+  const result=await request("/api/v1/stocks/"+encodeURIComponent(code)+"/indicators");
+  el("indicatorResult").textContent=JSON.stringify({code:result.code,trade_date:result.trade_date,indicators:result.indicators},null,2);
+ }catch(e){el("indicatorResult").textContent=e.message}
+}
 async function health(){
  try{await fetch("/health/live").then(r=>{if(!r.ok)throw Error();});el("live").textContent="正常"}catch{el("live").textContent="异常"}
  try{await fetch("/health/ready").then(r=>{if(!r.ok)throw Error();});el("ready").textContent="正常"}catch{el("ready").textContent="不可用"}
 }
-el("connect").addEventListener("click",refresh);el("searchStocks").addEventListener("click",refresh);el("runStrategy").addEventListener("click",runStrategy);el("calculateFactors").addEventListener("click",calculateFactors);health();
+el("connect").addEventListener("click",refresh);el("searchStocks").addEventListener("click",refresh);el("runStrategy").addEventListener("click",runStrategy);el("calculateFactors").addEventListener("click",calculateFactors);el("trainModel").addEventListener("click",trainModel);el("loadPredictions").addEventListener("click",loadPredictions);el("loadIndicators").addEventListener("click",loadIndicators);health();
 </script></body></html>"""
 
 
