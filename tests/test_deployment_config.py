@@ -172,3 +172,22 @@ def test_v1_1_functional_backtest_and_ledger_suites_are_release_blocking():
     assert "continue-on-error: true" not in workflow
     assert "Scheduler single-instance lock" in acceptance
     assert "graceful shutdown" in acceptance
+
+
+def test_v1_1_app_and_docker_image_report_candidate_version_and_revision():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    web = (ROOT / "ashare" / "web.py").read_text(encoding="utf-8")
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    workflow = (ROOT / ".github" / "workflows" / "project-ci.yml").read_text(encoding="utf-8")
+
+    assert "ARG VERSION=1.1.0" in dockerfile
+    assert 'version="1.1.0"' in web
+    for service_name in ("stock1", "scheduler"):
+        build_args = compose["services"][service_name]["build"]["args"]
+        assert build_args["VCS_REF"] == "${STOCK1_VCS_REF:-unknown}"
+        assert build_args["VERSION"] == "${STOCK1_VERSION:-1.1.0}"
+        assert build_args["CREATED"] == "${STOCK1_CREATED:-unknown}"
+    assert '--build-arg VCS_REF="$GITHUB_SHA"' in workflow
+    assert '--build-arg VERSION=1.1.0' in workflow
+    assert 'test "$image_revision" = "$GITHUB_SHA"' in workflow
+    assert 'test "$image_version" = "1.1.0"' in workflow
