@@ -204,3 +204,38 @@ def test_volatility_estimation_uses_only_valid_recent_returns():
     result = estimate_annualized_volatility(history, lookback=10)
     assert "A" in result
     assert result["A"] > 0
+
+
+@pytest.mark.parametrize(
+    "field,bad",
+    [
+        ("gross_exposure", True), ("gross_exposure", float("nan")),
+        ("gross_exposure", float("inf")), ("gross_exposure", -0.1),
+        ("max_industry_weight", False), ("max_industry_weight", float("nan")),
+        ("max_industry_weight", float("inf")), ("max_industry_weight", -0.1),
+        ("cash_weight", True), ("cash_weight", float("nan")),
+        ("cash_weight", float("inf")), ("cash_weight", -0.1),
+    ],
+)
+def test_portfolio_risk_summary_rejects_corrupt_snapshot_values(field, bad):
+    snapshot = {
+        "gross_exposure": 0.5,
+        "max_industry_weight": 0.3,
+        "cash_weight": 0.2,
+    }
+    snapshot[field] = bad
+    with pytest.raises(ValueError):
+        summarize_portfolio_risk([snapshot])
+
+
+def test_portfolio_risk_summary_rejects_non_mapping_snapshot():
+    with pytest.raises(ValueError, match="字典"):
+        summarize_portfolio_risk([None])
+
+
+def test_portfolio_risk_summary_accepts_missing_cash_weight_as_unavailable():
+    summary = summarize_portfolio_risk([{
+        "gross_exposure": 0.5, "max_industry_weight": 0.3,
+        "cash_weight": None,
+    }])
+    assert summary["average_cash_weight"] == 0.0
