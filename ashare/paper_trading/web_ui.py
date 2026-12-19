@@ -1,0 +1,52 @@
+"""Browser-first paper trading dashboard served by the FastAPI application."""
+from fastapi import APIRouter
+from fastapi.responses import HTMLResponse
+
+PAPER_DASHBOARD_HTML = r"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock1 模拟交易</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#172033;background:#f4f6fa}
+*{box-sizing:border-box}body{margin:0}header{background:#14233b;color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}
+main{max-width:1120px;margin:28px auto;padding:0 18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card{background:white;border:1px solid #e4e8ef;border-radius:12px;padding:18px;margin-bottom:16px}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 14px}label{display:block;font-size:13px;color:#596579;margin:8px 0 4px}
+input,select,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #cbd3df}input,select{width:100%}button{background:#175cd3;color:white;border:0;cursor:pointer;margin-top:10px}
+button.secondary{background:#e9eef7;color:#26364f}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px;border-bottom:1px solid #edf0f4}
+.muted{color:#697586;font-size:13px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row select{max-width:360px}.error{color:#b42318;min-height:20px}
+@media(max-width:600px){header{padding:16px}main{margin:16px auto}table{font-size:12px}}
+</style></head>
+<body>
+<header><h1>Stock1 · 模拟交易</h1><button id="logout" class="secondary">退出登录</button></header>
+<main>
+<section class="card"><div class="row"><h2>我的模拟账户</h2><select id="accounts" aria-label="选择模拟账户"></select></div><p class="muted">仅模拟撮合，不连接券商，不会产生真实交易。</p><div id="summary" class="row"></div><p id="message" class="error"></p></section>
+<div class="grid">
+<section class="card"><h2>创建模拟账户</h2><form id="create"><label>账户名称</label><input name="name" maxlength="100" required placeholder="例如：趋势策略账户"><label>初始虚拟资金（元）</label><input name="cash" type="number" min="1" step="0.01" value="100000" required><button>创建账户</button></form></section>
+<section class="card"><h2>账户持仓</h2><div id="positions" class="muted">选择账户查看持仓</div></section>
+</div>
+<section class="card"><h2>当前委托</h2><div id="orders" class="muted">选择账户查看委托</div></section>
+<section class="card"><h2>最近成交</h2><div id="fills" class="muted">选择账户查看成交</div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id), state={accounts:[],selected:""};
+async function api(path,options={}){const response=await fetch(path,{credentials:"same-origin",...options,headers:{"Content-Type":"application/json",...(options.headers||{})}});let data={};try{data=await response.json()}catch{}if(response.status===401){location.href="/login";throw new Error("请先登录")}if(!response.ok)throw new Error(data.detail||"请求失败");return data}
+function table(items,columns){if(!items||!items.length)return '<p class="muted">暂无记录</p>';const head=columns.map(c=>'<th>'+c[1]+'</th>').join("");const rows=items.map(item=>"<tr>"+columns.map(c=>"<td>"+String(item[c[0]]??"-")+"</td>").join("")+"</tr>").join("");return "<table><thead><tr>"+head+"</tr></thead><tbody>"+rows+"</tbody></table>"}
+async function loadAccounts(){const data=await api("/api/v1/paper/accounts");state.accounts=data.items||[];$("accounts").replaceChildren();state.accounts.forEach(a=>{const o=document.createElement("option");o.value=a.id;o.textContent=a.name+" · "+a.id.slice(0,8);$("accounts").append(o)});if(!state.accounts.length){state.selected="";$("summary").textContent="尚无模拟账户，请先创建。";return}state.selected=state.accounts[0].id;await loadAccount()}
+async function loadAccount(){const id=state.selected;if(!id)return;const [a,p,o,f]=await Promise.all([api("/api/v1/paper/accounts/"+id),api("/api/v1/paper/accounts/"+id+"/positions"),api("/api/v1/paper/accounts/"+id+"/orders"),api("/api/v1/paper/accounts/"+id+"/fills")]);$("summary").textContent="账户："+a.name+"　现金："+a.cash_balance+"　预留："+a.reserved_cash+"　状态："+a.status;$("positions").innerHTML=table(p.items,[["code","股票代码"],["quantity","持仓数量"],["sellable_quantity","可卖数量"],["average_cost","平均成本"]]);$("orders").innerHTML=table(o.items,[["code","股票代码"],["side","方向"],["quantity","委托数量"],["limit_price","委托价"],["status","状态"]]);$("fills").innerHTML=table(f.items,[["code","股票代码"],["side","方向"],["quantity","成交数量"],["price","成交价"],["trade_date","成交日期"]])}
+$("accounts").addEventListener("change",async e=>{state.selected=e.target.value;try{await loadAccount()}catch(err){$("message").textContent=err.message}});
+$("create").addEventListener("submit",async e=>{e.preventDefault();const form=new FormData(e.target);try{await api("/api/v1/paper/accounts",{method:"POST",body:JSON.stringify({name:form.get("name"),initial_cash:form.get("cash")})});await loadAccounts();$("message").textContent="账户创建成功"}catch(err){$("message").textContent=err.message}});
+$("logout").addEventListener("click",async()=>{try{await api("/api/v1/auth/logout",{method:"POST",body:"{}"})}finally{location.href="/login"}});
+(async()=>{try{await api("/api/v1/auth/me");await loadAccounts()}catch(err){$("message").textContent=err.message}})();
+</script></body></html>"""
+
+
+def build_router() -> APIRouter:
+    router = APIRouter(tags=["paper-dashboard"])
+
+    @router.get("/paper", response_class=HTMLResponse, include_in_schema=False)
+    def paper_dashboard():
+        return HTMLResponse(PAPER_DASHBOARD_HTML)
+
+    return router
