@@ -695,6 +695,22 @@ def _ensure_paper_account_access(account_id: str, user: dict | None) -> None:
         raise HTTPException(status_code=404, detail="Paper account not found.")
 
 
+def _ensure_paper_order_access(order_id: str, user: dict | None) -> None:
+    if user is None:
+        return
+    session = SessionLocal()
+    try:
+        account_id = session.execute(
+            text("SELECT account_id FROM paper_orders WHERE id=:order_id"),
+            {"order_id": order_id},
+        ).scalar_one_or_none()
+    finally:
+        session.close()
+    if account_id is None:
+        raise HTTPException(status_code=404, detail="Paper order not found.")
+    _ensure_paper_account_access(account_id, user)
+
+
 from ashare.ml.api import build_router as build_stock_analysis_router
 
 app.include_router(build_stock_analysis_router(require_api_key))
@@ -1889,7 +1905,9 @@ def reconcile_paper_account_api(account_id: str, user: dict | None = Depends(req
 def list_paper_ledger_api(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_ledger
 
     items = list_ledger(account_id, limit=limit)
@@ -1924,7 +1942,9 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest, use
 def list_paper_orders_api(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_orders
 
     items = list_orders(account_id, limit=limit)
@@ -1934,7 +1954,8 @@ def list_paper_orders_api(
 
 
 @app.get("/api/v1/paper/orders/{order_id}", dependencies=[Depends(require_user_or_api_key)])
-def get_paper_order_api(order_id: str):
+def get_paper_order_api(order_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_order_access(order_id, user)
     from ashare.paper_trading.service import get_order
 
     order = get_order(order_id)
@@ -1948,7 +1969,9 @@ def list_paper_fills_api(
     account_id: str,
     order_id: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_fills
 
     items = list_fills(account_id, order_id=order_id, limit=limit)
@@ -1958,7 +1981,8 @@ def list_paper_fills_api(
 
 
 @app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_user_or_api_key)])
-def cancel_paper_order_api(order_id: str):
+def cancel_paper_order_api(order_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_order_access(order_id, user)
     from ashare.paper_trading.service import cancel_order
 
     try:
@@ -1972,7 +1996,8 @@ def cancel_paper_order_api(order_id: str):
 
 
 @app.post("/api/v1/paper/orders/{order_id}/reject", dependencies=[Depends(require_user_or_api_key)])
-def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
+def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_order_access(order_id, user)
     from ashare.paper_trading.service import reject_order
 
     try:
@@ -1985,7 +2010,11 @@ def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
 
 
 @app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_user_or_api_key)])
-def execute_paper_orders_api(payload: PaperExecutionRequest):
+def execute_paper_orders_api(payload: PaperExecutionRequest, user: dict | None = Depends(require_user_or_api_key)):
+    if payload.account_id is not None:
+        _ensure_paper_account_access(payload.account_id, user)
+    elif user is not None:
+        raise HTTPException(status_code=422, detail='登录用户必须指定自己的模拟账户进行撮合。')
     from ashare.paper_trading.service import execute_paper_orders_for_day
 
     try:
