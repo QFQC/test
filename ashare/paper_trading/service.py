@@ -1047,6 +1047,52 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "status": order.status,
                 })
 
+        # Each order's immutable fills must agree with its cash ledger postings.
+        # This catches missing or altered postings even when unrelated movements
+        # happen to leave the account-wide cash total unchanged.
+        cash_fill_ledger = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.event_type.in_(("buy_fill", "sell_fill")),
+        )).all()
+        ledger_cash_by_order = defaultdict(lambda: {"amount": Decimal("0"), "event_types": set()})
+        for entry in cash_fill_ledger:
+            if entry.reference_id:
+                ledger_cash_by_order[entry.reference_id]["amount"] += entry.amount
+                ledger_cash_by_order[entry.reference_id]["event_types"].add(entry.event_type)
+            else:
+                discrepancies.append({
+                    "code": "fill_ledger_missing_order_reference",
+                    "ledger_entry_id": entry.id,
+                })
+        known_order_ids = {order.id for order in orders}
+        for order in orders:
+            order_fills = fills_by_order.get(order.id, [])
+            expected_cash_change = _money(sum(
+                (item.net_cash_change for item in order_fills), Decimal("0")
+            ))
+            ledger_posting = ledger_cash_by_order.get(order.id, {
+                "amount": Decimal("0"), "event_types": set(),
+            })
+            expected_event_type = "buy_fill" if order.side == "buy" else "sell_fill"
+            if (
+                _money(ledger_posting["amount"]) != expected_cash_change
+                or (order_fills and ledger_posting["event_types"] != {expected_event_type})
+                or (not order_fills and ledger_posting["event_types"])
+            ):
+                discrepancies.append({
+                    "code": "order_fill_ledger_mismatch",
+                    "order_id": order.id,
+                    "fill_cash_change": str(expected_cash_change),
+                    "ledger_cash_change": str(_money(ledger_posting["amount"])),
+                    "ledger_event_types": sorted(ledger_posting["event_types"]),
+                })
+        for orphan_order_id in sorted(set(ledger_cash_by_order) - known_order_ids):
+            discrepancies.append({
+                "code": "orphan_fill_ledger_entry",
+                "order_id": orphan_order_id,
+                "ledger_cash_change": str(_money(ledger_cash_by_order[orphan_order_id]["amount"])),
+            })
+
         # Rebuild cash from immutable cash-affecting ledger entries. Reservation
         # events deliberately do not change cash_balance and are excluded.
         cash_ledger_total = session.scalar(select(func.coalesce(
