@@ -151,9 +151,12 @@ def _execute_order_transactionally(
     staged_ledger = None
     if sleeve_ledger is not None:
         staged_ledger = copy(sleeve_ledger)
-        staged_ledger._positions = deepcopy(sleeve_ledger._positions)
-        staged_ledger.realized = list(sleeve_ledger.realized)
-        staged_ledger.cash_by_strategy = dict(sleeve_ledger.cash_by_strategy)
+        if hasattr(sleeve_ledger, "_positions"):
+            staged_ledger._positions = deepcopy(sleeve_ledger._positions)
+        if hasattr(sleeve_ledger, "realized"):
+            staged_ledger.realized = list(sleeve_ledger.realized)
+        if hasattr(sleeve_ledger, "cash_by_strategy"):
+            staged_ledger.cash_by_strategy = dict(sleeve_ledger.cash_by_strategy)
     if fill is not None and staged_ledger is not None:
         if fill.side == "buy":
             allocations = getattr(staged_order, "strategy_allocations", None)
