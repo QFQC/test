@@ -222,7 +222,8 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
     actions = pd.DataFrame([
         {
             "code": "sh600000", "record_date": pd.Timestamp("2025-01-02"),
-            "cash_pay_date": pd.NaT, "share_credit_date": pd.Timestamp("2025-01-10"),
+            "cash_ex_date": pd.NaT, "cash_pay_date": pd.NaT,
+            "share_credit_date": pd.Timestamp("2025-01-10"),
             "share_ex_date": pd.Timestamp("2025-01-03"),
             "cash_per_share": 0.0, "cash_tax_rate": 0.0, "share_ratio": 0.5,
             "rights_ratio": 0.0, "rights_price": 0.0, "rights_pay_date": pd.NaT,
@@ -231,7 +232,8 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
         },
         {
             "code": "sh600000", "record_date": pd.Timestamp("2025-01-06"),
-            "cash_pay_date": pd.NaT, "share_credit_date": pd.Timestamp("2025-01-15"),
+            "cash_ex_date": pd.NaT, "cash_pay_date": pd.NaT,
+            "share_credit_date": pd.Timestamp("2025-01-15"),
             "share_ex_date": pd.Timestamp("2025-01-07"),
             "cash_per_share": 0.0, "cash_tax_rate": 0.0, "share_ratio": 0.1,
             "rights_ratio": 0.0, "rights_price": 0.0, "rights_pay_date": pd.NaT,
