@@ -46,7 +46,7 @@ class FeeSchedule:
 
 
 
-def load_historical_fee_schedules(path, start_date: date, end_date: date):
+def load_historical_fee_schedules(path, start_date: date, end_date: date, *, source_bytes=None):
     """Load effective-dated fee schedules; configured gaps are not inferred."""
     if not path:
         return None
