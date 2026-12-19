@@ -2057,6 +2057,7 @@ def resume_backtest_api(
                 config=config,
                 multi_strategy_config=multi_config,
                 resume_from=expected_checkpoint,
+                resume_expected_status="failed",
                 checkpoint_path=expected_checkpoint,
                 output_dir=output_dir,
                 checkpoint_every=5,
@@ -2075,6 +2076,7 @@ def resume_backtest_api(
             result = run_backtest_service(
                 config=config,
                 resume_from=expected_checkpoint,
+                resume_expected_status="failed",
                 checkpoint_path=expected_checkpoint,
                 output_dir=output_dir,
                 checkpoint_every=5,
