@@ -55,6 +55,7 @@ class PaperAccount(Base):
     cash_balance: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     reserved_cash: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    last_execution_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
