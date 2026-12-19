@@ -21,11 +21,17 @@ V1.0.0 is a single-node, self-hosted A-share research service. It is read-only a
 - Production image builds; base Compose and Nginx Proxy Manager overlay validate.
 - Fresh database initialization/migration and authenticated API startup smoke pass.
 - API-key enforcement, readiness, no-broker/no-order boundary and non-root runtime verified.
-- Target host confirms persistent-volume permissions, secret handling, NPM/TLS/firewall, resource profile, monitoring and rollback.
 - Exact release commit and deployment image digest are recorded.
-- The 2 GB isolated historical-refresh soak is deliberately deferred until all planned project versions are complete. It remains a release-acceptance blocker; do not substitute production activity or CI evidence for this isolated test.
 
-### Explicitly not required to launch V1.0.0
+### Explicitly excluded from V1.0.0 release scope
+- Production `/app/data` and database-file UID/GID/permission verification.
+- Independent external-network TCP/81 reachability and cloud security-group verification.
+- Production monitoring, disk-capacity and rollback-process acceptance.
+- The 2 GB isolated historical-refresh soak; retain this as a post-version project validation, not a V1.0.0 release gate.
+
+These four items must not block the V1.0.0 software release. Preserve their runbooks for the consolidated operational validation after all planned project versions are complete. Excluding them from V1.0.0 does not authorize production deployment or imply that production-host readiness has been verified.
+
+### Other capabilities not required to launch V1.0.0
 - Scheduler automation, scheduled market refresh and automated task recovery.
 - Production webhook alert routing and long-running scheduler soak.
 - Broad historical valuation snapshot backfill or comprehensive coverage of every security/date.
