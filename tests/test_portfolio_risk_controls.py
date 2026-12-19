@@ -239,3 +239,25 @@ def test_portfolio_risk_summary_accepts_missing_cash_weight_as_unavailable():
         "cash_weight": None,
     }])
     assert summary["average_cash_weight"] == 0.0
+
+
+
+def test_position_sizing_rejects_unrepresentable_share_quantity():
+    with pytest.raises(ValueError, match="可买数量"):
+        target_quantities(
+            [signal("A")], equity=1e308, prices={"A": 1e-308},
+            cash=1e308, max_position=1.0, max_single_weight=1.0,
+            lot_size=1,
+        )
+
+
+def test_position_sizing_never_rounds_up_beyond_cash_budget():
+    # The target is microscopically below one lot; floating tolerance must not
+    # turn it into an unaffordable lot.
+    result = target_quantities(
+        [signal("A", 0.1)], equity=1000.0,
+        prices={"A": 10.0}, cash=999.999999999999,
+        max_position=0.1, max_single_weight=0.1,
+        lot_size=10,
+    )
+    assert result == {}
