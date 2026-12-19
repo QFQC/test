@@ -1616,7 +1616,7 @@ def resume_backtest_api(
         if Path(stored_checkpoint).expanduser().resolve(strict=True) != expected_checkpoint.resolve(strict=True):
             raise HTTPException(status_code=409, detail="Checkpoint path does not match the managed run.")
         expected_checkpoint.resolve(strict=True).relative_to(root)
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         raise HTTPException(status_code=409, detail="Checkpoint path is outside the task store.")
 
     saved_config = record.get("config")
