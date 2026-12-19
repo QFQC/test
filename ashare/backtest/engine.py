@@ -1826,7 +1826,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             if not order.reject_reason:
                 order.reject_reason = "回测区间结束，订单仍有未成交余量"
 
-    _assert_no_unresolved_delisted_positions(\n        portfolio, metadata=metadata, end_date=config.end_date\n    )
+    _assert_no_unresolved_delisted_positions(
+        portfolio, metadata=metadata, end_date=config.end_date
+    )
 
     if not equity_curve:
         raise BacktestError("回测区间没有可用净值记录")
