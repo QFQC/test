@@ -1,0 +1,25 @@
+import pandas as pd
+import pytest
+
+from ashare.ml.probability_model import _feature_frame, train_probability_model
+
+
+def test_feature_frame_defines_forward_positive_return():
+    rows = []
+    for code in ("000001", "000002"):
+        for day in range(90):
+            close = 10.0 + day * 0.02
+            rows.append({
+                "code": code, "trade_date": pd.Timestamp("2024-01-01") + pd.Timedelta(days=day),
+                "open": close, "high": close * 1.01, "low": close * 0.99,
+                "close": close, "volume": 100000 + day * 100,
+                "turn": 1.2, "pe_ttm": 15.0, "pb_mrq": 1.5,
+            })
+    frame = _feature_frame(pd.DataFrame(rows), horizon=5)
+    assert frame.loc[frame["target_date"].notna(), "target"].eq(1).all()
+    assert frame["target_date"].isna().sum() == 10
+
+
+def test_training_rejects_insufficient_history():
+    with pytest.raises(ValueError, match="有效训练样本不足"):
+        train_probability_model(pd.DataFrame(), horizon=5)
