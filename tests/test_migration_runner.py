@@ -623,6 +623,11 @@ def test_daily_valuation_migration_accepts_verified_deployed_checksum(tmp_path, 
     connection = sqlite3.connect(database)
     try:
         connection.execute(
+            "INSERT INTO schema_migration_bootstrap(id, backup_path, created_at) "
+            "VALUES (1, ?, ?)",
+            ("existing-backup.db", "2026-12-18T02:36:46.817639+00:00"),
+        )
+        connection.execute(
             "INSERT INTO schema_migrations "
             "(version, description, checksum, applied_at, backup_path) "
             "VALUES (?, ?, ?, ?, ?)",
