@@ -182,12 +182,21 @@ def train_probability_model(
     if len(np.unique(y_train)) != 2:
         raise ValueError("训练集只有一个类别，无法训练上涨概率模型")
     weights = _fit_logistic(x_train, y_train)
-    # Split the chronological validation window again: fit calibration on its
-    # earlier portion and report validation metrics only on its later portion.
-    # This avoids reporting in-sample calibration performance as validation quality.
-    calibration_cut = max(1, int(len(validation) * 0.60))
-    calibration_fit = validation.iloc[:calibration_cut]
-    validation_eval = validation.iloc[calibration_cut:]
+    # Split by distinct trading dates (never by individual stock rows), and
+    # purge calibration labels whose forward target reaches the evaluation
+    # window. This prevents cross-sectional rows from the same date or
+    # overlapping N-day targets leaking across the calibration boundary.
+    validation_dates = np.array(sorted(validation["trade_date"].unique()))
+    calibration_cut = max(1, int(len(validation_dates) * 0.60))
+    calibration_eval_start = pd.Timestamp(validation_dates[calibration_cut])
+    calibration_fit = validation[
+        (validation["trade_date"] < calibration_eval_start)
+        & (validation["target_date"] < calibration_eval_start)
+    ]
+    validation_eval = validation[
+        (validation["trade_date"] >= calibration_eval_start)
+        & (validation["target_date"] < test_start)
+    ]
     if len(calibration_fit) >= 50 and len(validation_eval) >= 50:
         calibration_logits = matrix(calibration_fit) @ weights
         calibration_intercept, calibration_slope = _fit_platt_calibration(
@@ -222,10 +231,12 @@ def train_probability_model(
         "train_period": [train.trade_date.min().date().isoformat(), train.trade_date.max().date().isoformat()],
         "validation_period": [validation_eval.trade_date.min().date().isoformat(), validation_eval.trade_date.max().date().isoformat()],
         "calibration_period": [calibration_fit.trade_date.min().date().isoformat(), calibration_fit.trade_date.max().date().isoformat()] if len(calibration_fit) >= 50 and len(validation_eval) >= 50 else None,
+        "calibration_target_end": calibration_fit["target_date"].max().date().isoformat() if len(calibration_fit) >= 50 and len(validation_eval) >= 50 else None,
+        "validation_evaluation_start": validation_eval.trade_date.min().date().isoformat(),
         "test_period": [test.trade_date.min().date().isoformat(), test.trade_date.max().date().isoformat()],
         "validation_metrics": validation_metrics,
         "test_metrics": test_metrics,
-        "sample_counts": {"train": len(train), "validation": len(validation), "test": len(test)},
+        "sample_counts": {"train": len(train), "validation": len(validation), "calibration": len(calibration_fit) if len(calibration_fit) >= 50 and len(validation_eval) >= 50 else 0, "validation_evaluation": len(validation_eval), "test": len(test)},
         "probability_note": "使用较早验证子窗口进行 Platt 校准的研究概率估计；仍存在样本外误差，不代表收益保证，且未扣除交易成本。",
     }
 
