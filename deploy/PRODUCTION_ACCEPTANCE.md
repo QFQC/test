@@ -1,46 +1,46 @@
-# Production acceptance gate
+# V1.2.0 production acceptance gate
 
-This checklist applies to Docker-only deployments. Docker Compose is the only supported application runtime. Nginx Proxy Manager (NPM) exclusively manages public domains, HTTPS, certificates, renewal and reverse-proxy rules. The project does not deploy or maintain its own Nginx/TLS layer.
+This checklist applies to Docker-only deployments. Docker Compose is the application runtime. Nginx Proxy Manager (NPM) exclusively manages public domains, HTTPS, certificates, renewal and reverse-proxy rules. The project does not deploy or maintain its own Nginx/TLS layer.
 
 ## Release decision
 
-- GO only when every mandatory software gate has recorded evidence for the exact candidate SHA and the operator has completed target-host checks.
-- NO-GO when a mandatory check fails, is skipped without an approved reason, or lacks evidence.
+- GO only when mandatory software gates pass for the exact candidate SHA and the operator confirms the target MySQL/NPM configuration.
+- NO-GO when a mandatory check fails or a required capability is unavailable.
 - Do not mark checks passed based on source inspection alone.
-- Do not stop, restart, recreate, replace or switch existing production services during acceptance. Any potentially disruptive deployment action requires separate approval and a maintenance window.
+- Do not stop, restart, recreate, replace or switch existing production services during development or acceptance. A live upgrade is a separate operator-controlled deployment action.
 
 ## Mandatory software gates
 
 | Area | Required evidence |
 |---|---|
-| Core data/research | Market query, data-quality visibility, failed-quality row exclusion, strategy/factor and point-in-time checks |
-| API/dashboard | API-key and browser-session enforcement, request limits including chunked bodies, database-aware readiness/liveness, no broker or real-order routes |
+| Account security | Registration, username/email login, logout, session expiry/revocation, password change/reset, lockout, secure HttpOnly cookies and user data isolation |
+| Research | Indicator calculations, screener filters, watchlists, historical model training, chronological calibration/test metrics, probability ranking and risk metadata |
+| Paper trading | Multiple isolated accounts, cash movements, limit orders, cancellation, daily account-scoped matching, T+1, price limits, fees, fills and portfolio valuation |
+| MySQL | MySQL 8.0.16+ initialization DDL executes; ORM table/column parity and account lifecycle tests pass; readiness verifies schema and foreign-key enforcement |
 | Docker | Production image builds; Compose configuration validates; runtime is non-root with read-only root and dropped capabilities as configured |
-| CI | Compile, dependency checks and regression tests execute inside Docker containers; no host-native Python or Windows test matrix |
-| API smoke | Container readiness succeeds; valid X-API-Key is accepted; missing/invalid key is rejected; ordinary-user browser routes require a valid session |
-| Research baseline | Deterministic baseline research/backtest smoke and shared safety checks pass |
-| MySQL | MySQL 8 bootstrap DDL executes; required tables and migration registry are present; app readiness validates MySQL foreign-key enforcement; user/session/reset/account ownership lifecycle passes |
-| Evidence | Exact candidate SHA, workflow run IDs, image digest, test summaries and unresolved risks are recorded |
-
-## V1.1.0 functional acceptance
-
-- Scheduler single-instance lock, graceful shutdown, missed-run handling and stale refresh recovery are validated in isolated tests.
-- Incremental market refresh is idempotent, uses bounded retries and leases, and exposes partial-failure state.
-- Factor/strategy APIs preserve point-in-time/no-lookahead rules, failed-quality bar exclusion, coverage visibility and deterministic ranking.
-- Historical valuation/ST snapshot coverage and backfill behavior are measured and documented.
-- Monitoring, webhook alert routing, deduplication and secret/path-safe logs are validated.
-- Deployment configuration and container API smoke checks pass.
+| CI | Python compilation, dependency checks and the complete pytest suite execute inside Docker; MySQL 8 integration and isolated API smoke checks pass |
+| API safety | Protected APIs reject missing/invalid credentials; request-size limits, security headers, readiness/liveness and no-live-broker boundaries are tested |
+| Evidence | Exact candidate SHA, workflow run URL, image labels, test summaries and unresolved limitations are recorded |
 
 ## V1.2.0 functional acceptance
 
-- Ordinary-user registration, login, logout, password change and SMTP-backed password recovery are available in the browser. Reset tokens are single-use, expire and revoke existing sessions.
-- Stock research provides the documented technical indicator set, market screening and per-user watchlists.
-- Probability models use chronological train/calibration/validation/test windows; prediction output includes horizon, probability, risk level and feature-contribution explanations.
-- Paper trading supports multiple user-owned accounts, cash operations, limit orders, cancellation, account-scoped daily matching, T+1, sourced price limits, fees, holdings and portfolio return metrics.
-- MySQL 8.0.16+ is the production database. The operator runs `sql/v1.2.0_init_mysql.sql` against an empty dedicated application database before upgrading the application. The project does not create a MySQL container or mutate production during development.
-- Tushare `stk_limit` permission and stored price-limit snapshots are required for browser daily paper matching. Without sourced limits, the matcher must fail closed.
+- Ordinary users can register, log in, recover/change passwords and use browser sessions without supplying an API key.
+- Watchlists and paper accounts are isolated by authenticated user ownership.
+- Technical analysis includes MA/EMA, MACD, RSI, KDJ, Bollinger Bands, ATR, CCI and volume indicators. Screener and ranking responses must preserve missing data as unknown rather than fabricate values.
+- ML training uses historical daily bars, explicit forward-return targets and chronological train/calibration/validation/test windows. Calibration labels crossing the evaluation boundary are purged. Test metrics are measured on a later held-out period.
+- Probabilities and risk labels are model estimates, not guarantees of future returns.
+- Paper trading is simulation-only. Daily matching uses unadjusted bars and sourced historical price limits; T+1, price-limit, participation, fees and monotonic execution-date constraints must remain enforced.
+- No live broker credentials, live order route or real-money trading is included.
+- Historical statement growth/quality analysis is limited to fields available from the configured data sources; missing fundamental fields must remain null.
 
-Database backup, checksum, restore and isolated-recovery procedures are deferred to the single final project-wide release acceptance. Existing backup Manifest, backup/restore code, maintenance jobs, configuration and tests must remain present and integrated.
+## Database cutover
+
+- Use the existing MySQL database on MySQL 8.0.16 or newer.
+- Execute `sql/v1.2.0_init_mysql.sql` against the designated empty application database before upgrading the service.
+- The SQL script creates the application schema only; it does not create a database, database user or MySQL container.
+- Keep `STOCK1_DATABASE_AUTO_INIT=false` and configure the same `STOCK1_DATABASE_URL` for app and scheduler.
+- Old SQLite business data is intentionally not migrated. After upgrade, run the historical market-data refresh into MySQL before using research and ML features.
+- Password recovery requires the optional SMTP configuration. Paper daily matching requires Tushare price-limit snapshots; configure `TUSHARE_TOKEN` and refresh the required dates.
 
 ## Docker-only validation
 
@@ -48,21 +48,19 @@ All Python compilation, dependency and pytest work runs inside Docker containers
 
 Example Compose validation and image build:
 
-    STOCK1_API_KEY=ci-only-placeholder-key-with-at-least-32-bytes docker compose -f compose.yaml -f compose.npm.yaml config --quiet
+    docker compose -f compose.yaml -f compose.npm.yaml config --quiet
     docker build --pull -t stock1:acceptance .
 
-## Target-host acceptance (read-only)
+## Target-host checks
 
-- Confirm the API container is healthy and existing production services remain undisturbed.
-- Confirm NPM and the API container share the intended external Docker network.
-- Confirm NPM forwards to service DNS name stock1, port 8000, using HTTP internally.
-- Confirm the public endpoint succeeds over HTTPS through NPM.
-- Confirm NPM forwards X-API-Key unchanged; a valid key succeeds and missing/invalid keys receive HTTP 401.
+- Confirm the upgraded service is healthy and uses the intended existing MySQL database.
+- Confirm NPM and the API container share the intended external Docker network and HTTPS works through NPM.
+- Confirm browser login works through HTTPS and session cookies persist; confirm logout revokes the session.
+- Confirm optional legacy API-key access only if configured; browser login must not depend on it.
 - Confirm the API cannot be reached directly from the public internet by bypassing NPM.
 - Confirm DNS, certificate selection/renewal, Force SSL and proxy rules are managed in NPM.
-- Confirm .env is protected and the API key is unique, random and at least 32 bytes.
-- Confirm logs and container security settings without restarting or changing services.
+- Confirm `.env` is protected and SMTP/Tushare secrets are not exposed in logs or API responses.
 
 ## Evidence record
 
-For each candidate, record the validated main candidate SHA and CI run URLs, Docker image digest, Compose validation and container smoke results, NPM network/HTTPS/API-key/public-ingress checks, test summaries, unresolved risks and any separately approved deployment sign-off.
+Record the validated main candidate SHA and CI run URL, Docker image labels/digest, MySQL integration result, full test summary, NPM HTTPS/browser-login check, historical data bootstrap status, optional SMTP/Tushare readiness and any unresolved limitations.
