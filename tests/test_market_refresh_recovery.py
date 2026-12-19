@@ -201,6 +201,7 @@ def test_daily_stage_propagates_parent_lease_loss_from_child_creation():
             source="baostock",
             status="running",
             worker_id="parent-worker",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
         session.add(parent)
