@@ -29,6 +29,7 @@ def build_parser():
     parser.add_argument("--objective", default="sharpe_ratio")
     parser.add_argument("--max-combinations", type=int, default=100)
     parser.add_argument("--min-closed-trades", type=int, default=0)
+    parser.add_argument("--checkpoint-every", type=int, default=5, help="每个 trial 每隔 N 个交易日保存一次引擎检查点")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--train-end", help="样本内结束日期；其后至 end-date 为样本外")
     mode.add_argument("--walk-forward", action="store_true")
@@ -76,6 +77,7 @@ def main(argv=None):
             "objective": args.objective,
             "max_combinations": args.max_combinations,
             "min_closed_trades": args.min_closed_trades,
+            "checkpoint_every": args.checkpoint_every,
         }
         if method == "walk_forward":
             options.update({
