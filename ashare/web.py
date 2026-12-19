@@ -295,6 +295,17 @@ class BacktestOptimizationRequest(BaseModel):
         return config, normalized_space, options
 
 
+class BacktestOptimizationRegistrationResumeRequest(BaseModel):
+    """Resume registration of a previously computed optimization batch."""
+
+    model_config = {"extra": "forbid"}
+
+    backtest: BacktestExecutionRequest
+    experiment_id: str = Field(min_length=1, max_length=80)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    notes: str = Field(default="", max_length=2000)
+
+
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
@@ -2322,6 +2333,57 @@ def get_backtest_optimization_batch(batch_id: str):
         return _json_safe(registry.get_optimization_batch(batch_id))
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
+
+
+@app.post(
+    "/api/v1/backtests/optimization-batches/{batch_id}/resume-registration",
+    dependencies=[Depends(require_api_key)],
+)
+def resume_backtest_optimization_registration_api(
+    batch_id: str,
+    payload: BacktestOptimizationRegistrationResumeRequest,
+):
+    """Resume only the durable registration phase; never rerun optimization trials."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", batch_id):
+        raise HTTPException(status_code=422, detail="Invalid optimization batch ID.")
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry(task_store_dir)
+    try:
+        payload_record = registry.get_optimization_batch(batch_id)
+        batch = payload_record.get("batch") or {}
+        result = payload_record.get("result")
+        if batch.get("registration_status") == "completed":
+            return _json_safe({"batch": batch, "resumed": False})
+        if batch.get("registration_status") != "registering" or not isinstance(result, dict):
+            raise HTTPException(status_code=409, detail="Optimization batch is not resumable.")
+        completed = registry.register_optimization_result(
+            result=result,
+            base_config=payload.backtest.to_backtest_config(),
+            experiment_id=payload.experiment_id.strip(),
+            batch_id=batch_id,
+            tags=payload.tags,
+            notes=payload.notes,
+        )
+        return _json_safe({"batch": completed, "resumed": True})
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Optimization batch not found.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "backtest_optimization_registration_resume_failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="Optimization batch registration could not be resumed; inspect protected diagnostics.",
+        ) from exc
 
 
 @app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
