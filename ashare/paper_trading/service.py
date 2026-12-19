@@ -1294,44 +1294,71 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(("buy_fill", "sell_fill")),
         )).all()
-        ledger_cash_by_order = defaultdict(lambda: {"amount": Decimal("0"), "event_types": set()})
+        ledger_by_key = {}
+        ledger_by_order = defaultdict(list)
         for entry in cash_fill_ledger:
+            if entry.idempotency_key in ledger_by_key:
+                discrepancies.append({
+                    "code": "duplicate_fill_ledger_idempotency_key",
+                    "ledger_entry_id": entry.id,
+                    "idempotency_key": entry.idempotency_key,
+                })
+            ledger_by_key[entry.idempotency_key] = entry
             if entry.reference_id:
-                ledger_cash_by_order[entry.reference_id]["amount"] += entry.amount
-                ledger_cash_by_order[entry.reference_id]["event_types"].add(entry.event_type)
+                ledger_by_order[entry.reference_id].append(entry)
             else:
                 discrepancies.append({
                     "code": "fill_ledger_missing_order_reference",
                     "ledger_entry_id": entry.id,
                 })
+
         known_order_ids = {order.id for order in orders}
+        expected_ledger_keys = set()
         for order in orders:
             order_fills = fills_by_order.get(order.id, [])
-            expected_cash_change = _money(sum(
-                (item.net_cash_change for item in order_fills), Decimal("0")
-            ))
-            ledger_posting = ledger_cash_by_order.get(order.id, {
-                "amount": Decimal("0"), "event_types": set(),
-            })
             expected_event_type = "buy_fill" if order.side == "buy" else "sell_fill"
-            if (
-                _money(ledger_posting["amount"]) != expected_cash_change
-                or (order_fills and ledger_posting["event_types"] != {expected_event_type})
-                or (not order_fills and ledger_posting["event_types"])
-            ):
+            for fill in order_fills:
+                expected_key = f"paper-ledger:{order.id}:{fill.trade_date.isoformat()}"
+                expected_ledger_keys.add(expected_key)
+                entry = ledger_by_key.get(expected_key)
+                if entry is None:
+                    discrepancies.append({
+                        "code": "fill_ledger_entry_missing",
+                        "order_id": order.id,
+                        "fill_id": fill.id,
+                        "expected_idempotency_key": expected_key,
+                    })
+                    continue
+                if (
+                    entry.reference_id != order.id
+                    or entry.event_type != expected_event_type
+                    or _money(entry.amount) != _money(fill.net_cash_change)
+                ):
+                    discrepancies.append({
+                        "code": "fill_ledger_entry_mismatch",
+                        "order_id": order.id,
+                        "fill_id": fill.id,
+                        "ledger_entry_id": entry.id,
+                        "expected_event_type": expected_event_type,
+                        "ledger_event_type": entry.event_type,
+                        "expected_amount": str(_money(fill.net_cash_change)),
+                        "ledger_amount": str(_money(entry.amount)),
+                    })
+
+        for entry in cash_fill_ledger:
+            if entry.idempotency_key not in expected_ledger_keys:
                 discrepancies.append({
-                    "code": "order_fill_ledger_mismatch",
-                    "order_id": order.id,
-                    "fill_cash_change": str(expected_cash_change),
-                    "ledger_cash_change": str(_money(ledger_posting["amount"])),
-                    "ledger_event_types": sorted(ledger_posting["event_types"]),
+                    "code": "unexpected_fill_ledger_entry",
+                    "order_id": entry.reference_id,
+                    "ledger_entry_id": entry.id,
+                    "idempotency_key": entry.idempotency_key,
                 })
-        for orphan_order_id in sorted(set(ledger_cash_by_order) - known_order_ids):
-            discrepancies.append({
-                "code": "orphan_fill_ledger_entry",
-                "order_id": orphan_order_id,
-                "ledger_cash_change": str(_money(ledger_cash_by_order[orphan_order_id]["amount"])),
-            })
+            if entry.reference_id not in known_order_ids:
+                discrepancies.append({
+                    "code": "orphan_fill_ledger_entry",
+                    "order_id": entry.reference_id,
+                    "ledger_cash_change": str(_money(entry.amount)),
+                })
 
         # Rebuild cash from immutable cash-affecting ledger entries. Reservation
         # events deliberately do not change cash_balance and are excluded.
