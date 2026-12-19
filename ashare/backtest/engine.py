@@ -695,23 +695,27 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     status_data = load_security_status(
         config.security_status_path, codes, history_start, config.end_date
     )
-    corporate_actions = load_corporate_actions(
-        config.corporate_actions_path, codes, history_start, config.end_date
-    )
     corporate_action_coverage = None
     if config.corporate_action_strict:
         corporate_action_coverage = validate_corporate_action_coverage(
             config.corporate_actions_path, codes,
             config.start_date, config.end_date,
         )
-        if corporate_actions is not None and (
-            (corporate_actions.cash_per_share > 0)
-            & corporate_actions.cash_ex_date.isna()
-        ).any():
-            raise BacktestError(
-                "公司行为严格模式要求所有现金分红事件提供明确 cash_ex_date；"
-                "请勿依赖下一交易日推定"
-            )
+    corporate_actions = load_corporate_actions(
+        config.corporate_actions_path, codes, history_start, config.end_date,
+        expected_sha256=(
+            corporate_action_coverage["csv_sha256"]
+            if corporate_action_coverage is not None else None
+        ),
+    )
+    if config.corporate_action_strict and corporate_actions is not None and (
+        (corporate_actions.cash_per_share > 0)
+        & corporate_actions.cash_ex_date.isna()
+    ).any():
+        raise BacktestError(
+            "公司行为严格模式要求所有现金分红事件提供明确 cash_ex_date；"
+            "请勿依赖下一交易日推定"
+        )
     delisting_settlements = load_delisting_settlements(
         config.delisting_settlements_path, codes, config.start_date, config.end_date
     )
