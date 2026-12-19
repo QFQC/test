@@ -68,18 +68,24 @@ def heartbeat_task(task_id, worker_id, lease_version):
     session = SessionLocal()
 
     try:
+        # Heartbeats may renew an overdue lease only while the same worker and
+        # lease version still own an active task. The CAS prevents an old
+        # worker from reviving a task after another worker has claimed it.
+        heartbeat_now = now_shanghai_naive()
         with session.begin():
-            validate_task_lease(
-                session=session,
-                task_id=task_id,
-                worker_id=worker_id,
-                lease_version=lease_version,
+            result = session.execute(
+                update(CollectTask)
+                .where(
+                    CollectTask.id == task_id,
+                    CollectTask.worker_id == worker_id,
+                    CollectTask.lease_version == lease_version,
+                    CollectTask.status.in_(("running", "resuming")),
+                )
+                .values(heartbeat_at=heartbeat_now)
             )
-
+            if result.rowcount != 1:
+                return False
         return True
-
-    except TaskLeaseLostError:
-        return False
 
     finally:
         session.close()
