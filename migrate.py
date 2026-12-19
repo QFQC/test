@@ -27,6 +27,10 @@ class Migration:
     description: str
     checksum_files: tuple[str, ...]
     apply: Callable[[Path], Path | None]
+    # Exact checksums recorded by deployed legacy releases before hardening-only
+    # changes to backup/path handling. These are accepted only for already-
+    # applied rows; new applications always record the current checksum.
+    legacy_checksums: tuple[str, ...] = ()
 
 
 def resolve_database_path(raw_path: str) -> Path:
@@ -163,12 +167,14 @@ MIGRATIONS = (
         "股票主数据扩展与股票池",
         ("upgrade_stock_schema.py",),
         _apply_stock_schema,
+        legacy_checksums=("32f3a497838905f4b21d512d0c18104fd15d1b43a8f1292b5730de53f0e2af32",),
     ),
     Migration(
         "0002_market_data_base",
         "日线数据字段与数据采集基础表",
         ("upgrade_db.py",),
         _apply_base_schema,
+        legacy_checksums=("f4a87f49363166c6c1eb49782ac0dae9024ff1f2ee284eaed3105c9024045421",),
     ),
     Migration(
         "0003_collect_task_items",
@@ -187,12 +193,14 @@ MIGRATIONS = (
         "采集日志任务查询索引",
         ("upgrade_collect_log_index.py",),
         _apply_collect_log_index,
+        legacy_checksums=("2c31063e7f4ffb5af46ee56b9760d7cd696323191768873e3b90bdd9ca3f6336",),
     ),
     Migration(
         "0006_daily_bar_market_fields",
         "日线交易状态、前收盘价、换手率与涨跌幅字段",
         ("upgrade_daily_bar_market_fields.py",),
         _apply_daily_bar_market_fields,
+        legacy_checksums=("264519e0159bedf29717de0262811b289cc678ea0773f73cc1018117a9ecc798",),
     ),
     Migration(
         "0007_daily_valuation_fields",
@@ -331,10 +339,12 @@ def migration_status(database: Path) -> list[dict]:
         record = applied.get(migration.version)
         if record is None:
             status = "pending"
-        elif record["checksum"] != current_checksum:
-            status = "checksum_mismatch"
-        else:
+        elif record["checksum"] == current_checksum:
             status = "applied"
+        elif record["checksum"] in migration.legacy_checksums:
+            status = "applied_legacy_checksum"
+        else:
+            status = "checksum_mismatch"
         results.append({
             "version": migration.version,
             "description": migration.description,
@@ -472,7 +482,7 @@ def _apply_migrations_locked(database: Path) -> list[str]:
 
     applied_now = []
     for migration, state in zip(MIGRATIONS, results):
-        if state["status"] == "applied":
+        if state["status"] in ("applied", "applied_legacy_checksum"):
             continue
 
         # Every migration is deliberately invoked only after the user passes
