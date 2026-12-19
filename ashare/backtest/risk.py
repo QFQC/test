@@ -125,11 +125,28 @@ def target_quantities(
         # turning an exact lot boundary into one lot less.
         raw_quantity = budget / price
         raw_lots = raw_quantity / lot_size
+        if not math.isfinite(raw_quantity) or not math.isfinite(raw_lots):
+            raise ValueError(f"{code} 可买数量超出有限计算范围")
         tolerance = 1e-12 * max(1.0, abs(raw_lots))
-        quantity = int(math.floor(raw_lots + tolerance)) * lot_size
+        rounded_lots = raw_lots + tolerance
+        if not math.isfinite(rounded_lots):
+            raise ValueError(f"{code} 可买数量超出有限计算范围")
+        quantity = int(math.floor(rounded_lots)) * lot_size
         if quantity > 0:
+            try:
+                amount = quantity * price
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise ValueError(f"{code} 目标买入金额超出有限计算范围") from exc
+            # Floating-point tolerance may round up at a lot boundary; never
+            # let that tolerance breach cash, portfolio, or industry budgets.
+            while quantity > 0 and (
+                not math.isfinite(amount) or amount > budget
+            ):
+                quantity -= lot_size
+                amount = quantity * price
+            if quantity <= 0:
+                continue
             result[code] = quantity
-            amount = quantity * price
             remaining_cash -= amount
             current_industry_exposure[industry] = (
                 sector_used + amount / equity if equity > 0 else sector_used
