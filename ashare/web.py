@@ -99,6 +99,7 @@ class BacktestExecutionRequest(BaseModel):
     experiment_id: str | None = Field(default=None, max_length=80)
     tags: list[str] = Field(default_factory=list, max_length=20)
     notes: str = Field(default="", max_length=2000)
+    checkpoint_every: int = Field(default=5, ge=1, le=250)
 
     def to_backtest_config(self):
         from ashare.backtest.models import BacktestConfig
@@ -180,6 +181,20 @@ MAX_API_CONTENT_LENGTH = 256 * 1024
 # Factor and strategy calculations materialize multiple pandas frames per request.
 # Keep only one such request active in the default low-memory single-process API.
 _COMPUTE_REQUEST_SLOTS = threading.BoundedSemaphore(value=1)
+
+
+def _allocate_backtest_checkpoint(task_store_dir: str):
+    """Allocate a private, run-scoped checkpoint path under the task store."""
+    root = Path(task_store_dir).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    checkpoint_dir = root / "checkpoints"
+    if checkpoint_dir.is_symlink():
+        raise ValueError("回测检查点目录不得是符号链接")
+    checkpoint_dir.mkdir(mode=0o700, exist_ok=True)
+    if checkpoint_dir.is_symlink() or not checkpoint_dir.is_dir():
+        raise ValueError("回测检查点目录必须是普通目录")
+    run_id = uuid.uuid4().hex
+    return run_id, checkpoint_dir / f"{run_id}.json"
 
 
 def require_compute_slot():
@@ -1458,11 +1473,15 @@ def execute_backtest_api(
         )
     try:
         config = payload.to_backtest_config()
+        run_id, checkpoint_path = _allocate_backtest_checkpoint(task_store_dir)
         from ashare.backtest.service import run_backtest_service
 
         result = run_backtest_service(
             config=config,
             task_store_dir=task_store_dir,
+            run_id=run_id,
+            checkpoint_path=checkpoint_path,
+            checkpoint_every=payload.checkpoint_every,
             experiment_id=payload.experiment_id,
             tags=payload.tags,
             notes=payload.notes,
@@ -1511,12 +1530,16 @@ def execute_multi_strategy_backtest_api(
         )
     try:
         config, multi_config = payload.to_configs()
+        run_id, checkpoint_path = _allocate_backtest_checkpoint(task_store_dir)
         from ashare.backtest.service import run_multi_strategy_backtest_service
 
         result = run_multi_strategy_backtest_service(
             config=config,
             multi_strategy_config=multi_config,
             task_store_dir=task_store_dir,
+            run_id=run_id,
+            checkpoint_path=checkpoint_path,
+            checkpoint_every=payload.backtest.checkpoint_every,
             experiment_id=payload.experiment_id,
             tags=payload.tags,
             notes=payload.notes,
