@@ -3,7 +3,7 @@ import math
 from datetime import date, datetime
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from ashare.database import (
     DataQuality,
@@ -175,6 +175,7 @@ def check_daily_bars(
     data,
     persist=True,
     session=None,
+    before_persist=None,
 ):
     """
     检查日线行情数据。
@@ -289,8 +290,10 @@ def check_daily_bars(
 
         try:
             def save_results():
+                if before_persist is not None:
+                    before_persist()
                 checked_at = now_shanghai_naive()
-
+                persistable = []
                 for result in results:
                     if result["trade_date"] is None:
                         continue
@@ -298,23 +301,52 @@ def check_daily_bars(
                         continue
                     if not result["adjust_type"]:
                         continue
-
-                    key = {
-                        "code": result["code"],
-                        "trade_date": result["trade_date"],
-                        "source": result["source"],
-                        "adjust_type": result["adjust_type"],
-                    }
-
-                    existing = session.scalar(
-                        select(DataQuality).where(
-                            DataQuality.code == key["code"],
-                            DataQuality.trade_date == key["trade_date"],
-                            DataQuality.source == key["source"],
-                            DataQuality.adjust_type == key["adjust_type"],
-                        ).limit(1)
+                    key_tuple = (
+                        result["code"],
+                        result["trade_date"],
+                        result["source"],
+                        result["adjust_type"],
                     )
+                    persistable.append((result, key_tuple))
 
+                # Fetch existing identities in bounded tuple-IN chunks instead
+                # of issuing one SELECT for every bar. Keep pending duplicate
+                # input rows separate, matching the previous persistence
+                # behavior when no stored record exists for that identity.
+                unique_keys = list(dict.fromkeys(
+                    key for _, key in persistable
+                ))
+                existing_by_key = {}
+                lookup_chunk_size = 200
+                for offset in range(0, len(unique_keys), lookup_chunk_size):
+                    key_chunk = unique_keys[offset:offset + lookup_chunk_size]
+                    existing_rows = session.scalars(
+                        select(DataQuality).where(
+                            tuple_(
+                                DataQuality.code,
+                                DataQuality.trade_date,
+                                DataQuality.source,
+                                DataQuality.adjust_type,
+                            ).in_(key_chunk)
+                        )
+                        .order_by(DataQuality.id.asc())
+                    ).all()
+                    for record in existing_rows:
+                        identity = (
+                            record.code,
+                            record.trade_date,
+                            record.source,
+                            record.adjust_type,
+                        )
+                        existing_by_key.setdefault(identity, record)
+
+                for result, key_tuple in persistable:
+                    key = {
+                        "code": key_tuple[0],
+                        "trade_date": key_tuple[1],
+                        "source": key_tuple[2],
+                        "adjust_type": key_tuple[3],
+                    }
                     checks = {
                         "required_fields": True,
                         "numeric_fields": True,
@@ -348,6 +380,7 @@ def check_daily_bars(
                         "checked_at": checked_at,
                     }
 
+                    existing = existing_by_key.get(key_tuple)
                     if existing is None:
                         session.add(DataQuality(**values))
                     else:
@@ -375,4 +408,125 @@ def check_daily_bars(
         "passed": passed,
         "failed": len(results) - passed,
         "results": results,
+    }
+
+def summarize_data_quality(
+    session,
+    *,
+    start_date,
+    end_date,
+    source=None,
+    adjust_type=None,
+    issue_limit=5000,
+):
+    """Summarize persisted quality results with bounded issue-detail scanning.
+
+    Aggregate status counts cover the full filtered date range. Issue rankings
+    are derived from at most issue_limit most recently checked records and
+    report truncation explicitly, avoiding unbounded memory use.
+    """
+    from sqlalchemy import func
+
+    if start_date > end_date:
+        raise ValueError("start_date must not be later than end_date")
+    if (
+        isinstance(issue_limit, bool)
+        or not isinstance(issue_limit, int)
+        or not 1 <= issue_limit <= 10000
+    ):
+        raise ValueError("issue_limit must be between 1 and 10000")
+
+    if source is not None:
+        if not isinstance(source, str):
+            raise ValueError("source must be a string")
+        source = source.strip()
+        if not source or len(source) > 30:
+            raise ValueError("source must contain 1 to 30 characters")
+    if adjust_type is not None:
+        if not isinstance(adjust_type, str):
+            raise ValueError("adjust_type must be a string")
+        adjust_type = adjust_type.strip()
+        if adjust_type not in ("qfq", "hfq", "none"):
+            raise ValueError("adjust_type must be qfq, hfq or none")
+
+    query = session.query(DataQuality).filter(
+        DataQuality.trade_date >= start_date,
+        DataQuality.trade_date <= end_date,
+    )
+    if source:
+        query = query.filter(DataQuality.source == source)
+    if adjust_type:
+        query = query.filter(DataQuality.adjust_type == adjust_type)
+
+    status_rows = query.with_entities(
+        DataQuality.quality_status,
+        func.count(DataQuality.id),
+    ).group_by(DataQuality.quality_status).all()
+    status_counts = {str(status): int(count) for status, count in status_rows}
+    total_records = sum(status_counts.values())
+    passed_records = status_counts.get("passed", 0)
+    failed_records = status_counts.get("failed", 0)
+
+    sampled_rows = (
+        query.order_by(
+            DataQuality.checked_at.desc(),
+            DataQuality.id.desc(),
+        )
+        .limit(issue_limit + 1)
+        .all()
+    )
+    issue_scan_truncated = len(sampled_rows) > issue_limit
+    sampled_rows = sampled_rows[:issue_limit]
+
+    issue_counts = {}
+    records_with_issues = 0
+    malformed_issue_records = 0
+    for record in sampled_rows:
+        try:
+            parsed = json.loads(record.issues_json) if record.issues_json else []
+        except (TypeError, json.JSONDecodeError):
+            malformed_issue_records += 1
+            continue
+        if not isinstance(parsed, list):
+            malformed_issue_records += 1
+            continue
+        normalized_issues = {
+            item.strip()
+            for item in parsed
+            if isinstance(item, str) and item.strip()
+        }
+        if normalized_issues:
+            records_with_issues += 1
+        for issue in normalized_issues:
+            issue_counts[issue] = issue_counts.get(issue, 0) + 1
+
+    ranked_issues = [
+        {"issue": issue, "records": count}
+        for issue, count in sorted(
+            issue_counts.items(),
+            key=lambda item: (-item[1], item[0]),
+        )[:20]
+    ]
+
+    return {
+        "period": {
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+        },
+        "filters": {"source": source, "adjust_type": adjust_type},
+        "total_records": total_records,
+        "status_counts": dict(sorted(status_counts.items())),
+        "passed_records": passed_records,
+        "failed_records": failed_records,
+        "other_status_records": total_records - passed_records - failed_records,
+        "pass_rate": passed_records / total_records if total_records else None,
+        "failure_rate": failed_records / total_records if total_records else None,
+        "issue_scan": {
+            "limit": issue_limit,
+            "scanned_records": len(sampled_rows),
+            "truncated": issue_scan_truncated,
+            "records_with_issues": records_with_issues,
+            "malformed_issue_records": malformed_issue_records,
+        },
+        "top_issues": ranked_issues,
     }
