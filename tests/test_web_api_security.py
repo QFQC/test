@@ -197,6 +197,13 @@ def test_factor_api_excludes_stale_symbols(monkeypatch):
     assert [item["code"] for item in response["items"]] == ["sh600000"]
     assert response["excluded_stale_codes"] == ["sz000001"]
     assert response["data_coverage"] == {"sh600000": "2026-12-16"}
+    assert response["data_coverage_summary"] == {
+        "requested_symbols": 2,
+        "included_symbols": 1,
+        "excluded_symbols": 1,
+        "coverage_rate": 0.5,
+        "excluded_codes": ["sz000001"],
+    }
 
 
 def test_factor_api_rejects_when_all_symbols_are_stale(monkeypatch):
@@ -222,6 +229,65 @@ def test_factor_api_rejects_when_all_symbols_are_stale(monkeypatch):
 
 
 
+def test_system_status_reports_export_capacity_warning(monkeypatch, tmp_path):
+    database = tmp_path / "status-capacity.db"
+    engine = create_database_engine(database)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
+
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    monkeypatch.setattr(web, "engine", engine)
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
+    monkeypatch.setenv("STOCK1_BACKUP_MIN_FREE_BYTES", "100")
+    monkeypatch.setattr(
+        web.shutil, "disk_usage",
+        lambda path: type("Usage", (), {"free": 1})(),
+    )
+    try:
+        result = web.system_status()
+    finally:
+        engine.dispose()
+
+    assert result["backup"]["export_free_disk_bytes"] == 1
+    assert result["backup"]["minimum_free_disk_bytes"] == 100
+    assert result["backup"]["required_free_disk_bytes"] >= 100 + 16777216
+    assert result["backup"]["export_capacity_status"] == "insufficient"
+    assert result["backup"]["local_backup_free_disk_bytes"] == 1
+    assert result["backup"]["local_backup_required_free_bytes"] >= 100 + 16777216
+    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
+    assert str(export_dir) not in str(result)
+    assert str(database) not in str(result)
+
+
+def test_system_status_reports_local_backup_capacity_without_export(
+    monkeypatch, tmp_path
+):
+    database = tmp_path / "local-capacity.db"
+    engine = create_database_engine(database)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
+
+    monkeypatch.setattr(web, "engine", engine)
+    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
+    monkeypatch.setenv("STOCK1_BACKUP_MIN_FREE_BYTES", "100")
+    monkeypatch.setattr(
+        web.shutil, "disk_usage",
+        lambda path: type("Usage", (), {"free": 1})(),
+    )
+    try:
+        result = web.system_status()
+    finally:
+        engine.dispose()
+
+    assert result["backup"]["export_capacity_status"] == "unconfigured"
+    assert result["backup"]["local_backup_free_disk_bytes"] == 1
+    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
+    assert str(database) not in str(result)
+
+
 def test_system_status_reports_storage_without_exposing_database_path(
     monkeypatch, tmp_path
 ):
@@ -231,8 +297,11 @@ def test_system_status_reports_storage_without_exposing_database_path(
         connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
         connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
 
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
     monkeypatch.setattr(web, "engine", engine)
     monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
 
     try:
         result = web.system_status()
@@ -244,8 +313,8 @@ def test_system_status_reports_storage_without_exposing_database_path(
     assert result["database"]["size_bytes"] > 0
     assert result["database"]["free_disk_bytes"] > 0
     assert result["scheduler"]["configured"] is True
-    assert "backup" not in result
-    assert "backup_export_configured" not in result["scheduler"]
+    assert result["scheduler"]["backup_export_configured"] is True
+    assert result["backup"]["storage_filesystem_differs_from_database"] is False
     assert str(database) not in str(result)
 
 
@@ -270,17 +339,19 @@ def test_market_frame_preserves_historical_st_flag_without_current_name_override
     finally:
         session.close()
 
-    monkeypatch.setattr(
-        web,
-        "get_daily_bars",
-        lambda *args, **kwargs: pd.DataFrame([{
+    captured = {}
+
+    def fake_get_daily_bars(*args, **kwargs):
+        captured.update(kwargs)
+        return pd.DataFrame([{
             "code": "sh600000",
             "trade_date": date(2026, 12, 16),
             "close": 10.0,
             "pe_ttm": 8.0,
             "is_st": 0,
-        }]),
-    )
+        }])
+
+    monkeypatch.setattr(web, "get_daily_bars", fake_get_daily_bars)
 
     codes, market = web._load_market_frame(
         ["sh600000"],
@@ -291,6 +362,7 @@ def test_market_frame_preserves_historical_st_flag_without_current_name_override
     )
 
     assert codes == ["sh600000"]
+    assert captured["exclude_failed_quality"] is True
     assert market.loc[0, "is_st"] == 0
     assert "is_st_x" not in market.columns
     assert "is_st_y" not in market.columns
@@ -511,10 +583,199 @@ def test_system_status_endpoint_requires_api_key_and_hides_storage_path(
 
 
 
+def test_system_status_reports_latest_exported_backup_without_exposing_path(
+    monkeypatch, tmp_path
+):
+    database = tmp_path / "private-status.db"
+    engine = create_database_engine(database)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
+
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
+    backup.write_bytes(b"not a real database; status only reads metadata")
+    manifest = backup.with_name(backup.name + ".sha256")
+    manifest.write_text("placeholder checksum", encoding="ascii")
+
+    monkeypatch.setattr(web, "engine", engine)
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
+    client = TestClient(web.app)
+    try:
+        response = client.get(
+            "/api/v1/system/status",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        engine.dispose()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["backup"]["export_configured"] is True
+    assert payload["backup"]["latest_export"]["available"] is True
+    assert payload["backup"]["latest_export"]["filename"] == backup.name
+    assert payload["backup"]["latest_export"]["manifest_present"] is True
+    assert payload["backup"]["latest_export"]["freshness_status"] == "fresh"
+    assert payload["backup"]["latest_export"]["max_age_hours"] == 36
+    assert payload["backup"]["latest_export"]["age_seconds"] >= 0
+    assert str(export_dir) not in response.text
+
+
+def test_latest_backup_status_ignores_symlinked_backup_files(tmp_path):
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    outside = tmp_path / "outside.db"
+    outside.write_bytes(b"private")
+    link = export_dir / "private-status_backup_20261218_010000_000001.db"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlink creation is unavailable on this platform")
+
+    result = web._latest_backup_export_status(export_dir, "private-status")
+
+    assert result == {
+        "available": False,
+        "filename": None,
+        "age_seconds": None,
+        "manifest_present": False,
+        "freshness_status": "missing",
+        "max_age_hours": 36,
+    }
+
+
+@pytest.mark.parametrize(
+    ("age_hours", "manifest_present", "expected"),
+    [
+        (1, True, "fresh"),
+        (37, True, "stale"),
+        (1, False, "manifest_missing"),
+        (37, False, "manifest_missing"),
+    ],
+)
+def test_latest_backup_status_classifies_freshness(
+    tmp_path, age_hours, manifest_present, expected
+):
+    import os
+    import time
+
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
+    backup.write_bytes(b"metadata-only fixture")
+    if manifest_present:
+        backup.with_name(backup.name + ".sha256").write_text(
+            "placeholder", encoding="ascii"
+        )
+    timestamp = time.time() - age_hours * 3600
+    os.utime(backup, (timestamp, timestamp))
+
+    result = web._latest_backup_export_status(
+        export_dir, "private-status", max_age_hours=36
+    )
+
+    assert result["freshness_status"] == expected
+    assert result["max_age_hours"] == 36
+
+
+def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
+    export_dir = tmp_path / "external-backups"
+    export_dir.mkdir()
+    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
+    backup.write_bytes(b"metadata-only fixture")
+    backup.with_name(backup.name + ".sha256").write_text(
+        "placeholder", encoding="ascii"
+    )
+
+    result = web._latest_backup_export_status(
+        export_dir, "private-status", max_age_hours=None
+    )
+
+    assert result["freshness_status"] == "invalid_threshold"
+
+
+def test_strategy_api_coverage_summary_counts_excluded_stale_symbols(monkeypatch):
+    from ashare.strategies.strategy_models import StrategyResult
+    from ashare.strategies import strategy_service
+
+    signal_date = pd.Timestamp("2026-12-16").date()
+    market = pd.DataFrame([
+        {"code": "sh600000", "trade_date": signal_date, "close": 10.0},
+        {"code": "sz000001", "trade_date": pd.Timestamp("2026-12-15").date(), "close": 20.0},
+    ])
+    monkeypatch.setattr(
+        web,
+        "_load_market_frame",
+        lambda *args: (["sh600000", "sz000001"], market.copy()),
+    )
+    from importlib import import_module
+    strategy_registry_module = import_module("ashare.strategies.strategy_registry")
+    monkeypatch.setattr(
+        strategy_registry_module.strategy_registry, "contains", lambda name: True
+    )
+    monkeypatch.setattr(
+        strategy_service,
+        "run_strategy",
+        lambda **kwargs: StrategyResult(
+            strategy_name="coverage-test",
+            signal_date=signal_date,
+        ),
+    )
+
+    response = web.run_strategy_api(web.StrategyRunRequest(
+        strategy_name="coverage-test",
+        codes=["sh600000", "sz000001"],
+        signal_date=signal_date,
+        apply_risk_filter=False,
+    ))
+
+    assert response["data_coverage_summary"] == {
+        "requested_symbols": 2,
+        "included_symbols": 1,
+        "excluded_symbols": 1,
+        "coverage_rate": 0.5,
+        "excluded_codes": ["sz000001"],
+    }
 
 
 
+def test_request_middleware_logs_exception_type_without_traceback(monkeypatch):
+    secret_detail = "postgresql://operator:super-secret@db.internal/private"
+    logged = []
 
+    async def fail_request():
+        raise RuntimeError(secret_detail)
+
+    test_path = "/_test/request-log-redaction"
+    web.app.add_api_route(test_path, fail_request, methods=["GET"])
+    test_route = next(
+        route for route in web.app.router.routes
+        if getattr(route, "path", None) == test_path
+    )
+    monkeypatch.setattr(
+        web.logger, "error",
+        lambda message, extra=None: logged.append((message, extra or {})),
+    )
+    monkeypatch.setattr(
+        web.logger, "exception",
+        lambda *args, **kwargs: pytest.fail("request middleware must not log tracebacks"),
+    )
+
+    try:
+        client = TestClient(web.app, raise_server_exceptions=False)
+        response = client.get(test_path)
+    finally:
+        web.app.router.routes.remove(test_route)
+
+    assert response.status_code == 500
+    request_failures = [extra for message, extra in logged if message == "request_failed"]
+    assert len(request_failures) == 1
+    assert request_failures[0]["exception_type"] == "RuntimeError"
+    assert secret_detail not in repr(logged)
+    assert "super-secret" not in repr(logged)
+    assert "db.internal" not in repr(logged)
 
 
 def test_heavy_research_routes_require_bounded_compute_slot():

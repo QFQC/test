@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -245,10 +245,17 @@ async def request_logging_middleware(request: Request, call_next):
         if request.url.path in {"/", "/metrics"} or request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
-    except Exception:
-        logger.exception(
+    except Exception as exc:
+        # Tracebacks can embed database URLs, SQL parameters, provider payloads
+        # or local paths. Keep request logs useful without serializing them.
+        logger.error(
             "request_failed",
-            extra={"request_id": request_id, "method": request.method, "path": request.url.path},
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "exception_type": type(exc).__name__,
+            },
         )
         raise
     finally:
@@ -449,7 +456,1039 @@ def readiness():
     }
 
 
-@app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
+def _latest_backup_export_status(
+    export_dir: Path | None,
+    database_stem: str | None,
+    max_age_hours: int | None = 36,
+) -> dict:
+    """Expose safe backup freshness metadata without reading database contents."""
+    if export_dir is None or not database_stem or not export_dir.is_dir():
+        return {
+            "available": False,
+            "filename": None,
+            "age_seconds": None,
+            "manifest_present": False,
+            "freshness_status": "missing",
+            "max_age_hours": max_age_hours,
+        }
+
+    candidates = []
+    for candidate in export_dir.glob(f"{database_stem}_backup_*.db"):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            stat = candidate.stat()
+        except OSError:
+            continue
+        candidates.append((stat.st_mtime, candidate))
+    if not candidates:
+        return {
+            "available": False,
+            "filename": None,
+            "age_seconds": None,
+            "manifest_present": False,
+            "freshness_status": "missing",
+            "max_age_hours": max_age_hours,
+        }
+
+    modified_at, latest = max(candidates, key=lambda item: item[0])
+    age_seconds = max(
+        0, int(datetime.now(timezone.utc).timestamp() - modified_at)
+    )
+    manifest = latest.with_name(latest.name + ".sha256")
+    manifest_present = (
+        manifest.is_file() and not manifest.is_symlink()
+    )
+    if max_age_hours is None:
+        freshness_status = "invalid_threshold"
+        manifest_valid = False
+    elif not manifest_present:
+        freshness_status = "manifest_missing"
+        manifest_valid = False
+    else:
+        from ashare.data.backup_manifest import verify_backup_manifest
+        manifest_check = verify_backup_manifest(latest, manifest)
+        manifest_valid = manifest_check["valid"]
+        if not manifest_valid:
+            freshness_status = "corrupt"
+        elif age_seconds > max_age_hours * 3600:
+            freshness_status = "stale"
+        else:
+            freshness_status = "fresh"
+    return {
+        "available": True,
+        "filename": latest.name,
+        "age_seconds": age_seconds,
+        "manifest_present": manifest_present,
+        "manifest_valid": manifest_valid,
+        "freshness_status": freshness_status,
+        "max_age_hours": max_age_hours,
+    }
+
+
+@app.get("/metrics", dependencies=[Depends(require_api_key)], include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def dashboard():
+    return HTMLResponse(DASHBOARD_HTML)
+
+
+@app.get("/api/v1/stocks", dependencies=[Depends(require_api_key)])
+def list_stocks(
+    q: str | None = Query(default=None, max_length=80),
+    market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
+    listing_status: str | None = Query(default=None, pattern="^(listed|delisted|unknown)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+):
+    session = SessionLocal()
+    try:
+        query = session.query(Stock)
+        if q:
+            pattern = f"%{q.strip()}%"
+            query = query.filter((Stock.code.like(pattern)) | (Stock.name.like(pattern)))
+        if market:
+            query = query.filter(Stock.market == market)
+        if listing_status:
+            query = query.filter(Stock.listing_status == listing_status)
+        total = query.count()
+        rows = (
+            query.order_by(Stock.code.asc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .all()
+        )
+        return {
+            "items": [
+                {
+                    "code": row.code,
+                    "name": row.name,
+                    "market": row.market,
+                    "industry": row.industry,
+                    "board": row.board,
+                    "listing_date": row.listing_date,
+                    "delisting_date": row.delisting_date,
+                    "listing_status": row.listing_status,
+                    "source": row.source,
+                }
+                for row in rows
+            ],
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/market/valuation-coverage", dependencies=[Depends(require_api_key)])
+def valuation_snapshot_coverage(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: int = Query(default=120, ge=1, le=1000),
+):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(
+            status_code=422,
+            detail="start_date must not be later than end_date.",
+        )
+    session = SessionLocal()
+    try:
+        query = session.query(
+            DailyBar.trade_date.label("trade_date"),
+            func.count(DailyBar.id).label("row_count"),
+        ).filter(
+            DailyBar.source == "baostock",
+            DailyBar.adjust_type == "none",
+            or_(
+                DailyBar.pe_ttm.is_not(None),
+                DailyBar.pb_mrq.is_not(None),
+                DailyBar.ps_ttm.is_not(None),
+                DailyBar.pcf_ncf_ttm.is_not(None),
+            ),
+        )
+        if start_date:
+            query = query.filter(DailyBar.trade_date >= start_date)
+        if end_date:
+            query = query.filter(DailyBar.trade_date <= end_date)
+        total_days = query.with_entities(
+            func.count(func.distinct(DailyBar.trade_date))
+        ).scalar() or 0
+        rows = query.group_by(DailyBar.trade_date).order_by(
+            DailyBar.trade_date.desc()
+        ).limit(limit).all()
+        items = [
+            {
+                "trade_date": row.trade_date.isoformat(),
+                "row_count": int(row.row_count),
+            }
+            for row in reversed(rows)
+        ]
+        return {
+            "days_returned": len(items),
+            "days_available": int(total_days),
+            "truncated": total_days > limit,
+            "earliest_returned_date": items[0]["trade_date"] if items else None,
+            "latest_returned_date": items[-1]["trade_date"] if items else None,
+            "items": items,
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/market/latest-date", dependencies=[Depends(require_api_key)])
+def latest_market_date(
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+):
+    session = SessionLocal()
+    try:
+        latest_date, row_count = session.query(
+            func.max(DailyBar.trade_date),
+            func.count(DailyBar.id),
+        ).filter(
+            DailyBar.source == source,
+            DailyBar.adjust_type == adjust_type,
+        ).one()
+        return {
+            "latest_trade_date": latest_date,
+            "row_count": int(row_count or 0),
+            "source": source,
+            "adjust_type": adjust_type,
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_api_key)])
+def daily_bars(
+    code: str = Query(min_length=8, max_length=9),
+    start_date: date = Query(),
+    end_date: date = Query(),
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+):
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must not exceed end_date")
+    if (end_date - start_date).days > 370:
+        raise HTTPException(status_code=422, detail="Date range is limited to 370 days per request.")
+    try:
+        rows = get_daily_bars(
+            code,
+            start_date=start_date,
+            end_date=end_date,
+            source=source,
+            adjust_type=adjust_type,
+            as_dataframe=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"code": code, "count": len(rows), "items": rows}
+
+
+@app.post(
+    "/api/v1/analysis/factors/calculate",
+    dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
+)
+def calculate_factor_api(request: FactorCalculationRequest):
+    normalized, market_data = _load_market_frame(
+        request.codes,
+        request.signal_date,
+        request.lookback_days,
+        request.source,
+        request.adjust_type,
+    )
+    latest_by_code = market_data.groupby("code")["trade_date"].max().to_dict()
+    stale_codes = [
+        code for code in normalized
+        if latest_by_code.get(code) != request.signal_date
+    ]
+    eligible_codes = [
+        code for code in normalized
+        if latest_by_code.get(code) == request.signal_date
+    ]
+    if not eligible_codes:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "No requested stock has a daily bar on the requested factor signal date.",
+                "signal_date": request.signal_date.isoformat(),
+                "stale_or_missing_codes": stale_codes,
+            },
+        )
+    market_data = market_data[market_data["code"].isin(eligible_codes)].copy()
+    result = _calculate_factor_frame(market_data, request.factors)
+    latest = (
+        result.sort_values(["code", "trade_date"], kind="stable")
+        .groupby("code", sort=False)
+        .tail(1)
+        .copy()
+    )
+    items = json.loads(
+        latest.to_json(orient="records", date_format="iso")
+    )
+    return {
+        "signal_date": request.signal_date.isoformat(),
+        "factors": request.factors,
+        "normalized": False,
+        "data_coverage": _market_coverage(market_data, eligible_codes),
+        "data_coverage_summary": {
+            "requested_symbols": len(normalized),
+            "included_symbols": len(eligible_codes),
+            "excluded_symbols": len(stale_codes),
+            "coverage_rate": (
+                len(eligible_codes) / len(normalized) if normalized else None
+            ),
+            "excluded_codes": stale_codes,
+        },
+        "excluded_stale_codes": stale_codes,
+        "items": items,
+    }
+
+@app.post(
+    "/api/v1/strategies/run",
+    dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
+)
+def run_strategy_api(request: StrategyRunRequest):
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+    from ashare.strategies.strategy_context import StrategyContext
+    from ashare.strategies.strategy_service import run_strategy
+
+    if not strategy_registry.contains(request.strategy_name):
+        raise HTTPException(status_code=404, detail=f"Unknown strategy: {request.strategy_name}")
+
+    normalized, market_data = _load_market_frame(
+        request.codes,
+        request.signal_date,
+        request.lookback_days,
+        request.source,
+        request.adjust_type,
+    )
+    latest_available_date = market_data["trade_date"].max()
+    if latest_available_date != request.signal_date:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Strategy signal API only accepts the latest available market date to avoid look-ahead from current stock-master fields.",
+                "latest_available_date": str(latest_available_date),
+            },
+        )
+    latest_by_code = market_data.groupby("code")["trade_date"].max().to_dict()
+    excluded_stale_codes = [
+        code for code in normalized
+        if latest_by_code.get(code) != request.signal_date
+    ]
+    normalized = [
+        code for code in normalized
+        if latest_by_code.get(code) == request.signal_date
+    ]
+    if not normalized:
+        raise HTTPException(
+            status_code=422,
+            detail="No requested stock has a daily bar on the signal date.",
+        )
+    market_data = market_data[market_data["code"].isin(normalized)].copy()
+    if request.apply_risk_filter:
+        latest_rows = (
+            market_data.sort_values(["code", "trade_date"], kind="stable")
+            .groupby("code", sort=False)
+            .tail(1)
+        )
+        missing_trading_status = latest_rows.loc[
+            latest_rows["tradestatus"].isna(), "code"
+        ].tolist()
+        missing_st_status = latest_rows.loc[
+            latest_rows["is_st"].isna(), "code"
+        ].tolist()
+        if missing_trading_status:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Risk-filtered strategy signals require a stored point-in-time trading-status value. Refresh the affected symbols after applying migration 0006.",
+                    "missing_codes": missing_trading_status,
+                },
+            )
+        if missing_st_status:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "Risk-filtered strategy signals require a point-in-time ST flag. Refresh the all-market valuation snapshot for the signal date.",
+                    "missing_codes": missing_st_status,
+                },
+            )
+        known_master_codes = set(
+            market_data.loc[market_data["listing_status"].notna(), "code"]
+        )
+        missing_master = [
+            code for code in normalized if code not in known_master_codes
+        ]
+        if missing_master:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": "Stock master data is required for risk filtering.", "missing_codes": missing_master},
+            )
+
+    factor_data = _calculate_factor_frame(market_data, request.factors) if request.factors else None
+    try:
+        context = StrategyContext(
+            signal_date=request.signal_date,
+            execute_date=request.execute_date,
+            market_data=market_data,
+            factor_data=factor_data,
+            stock_pool=normalized,
+            metadata={
+                "source": request.source,
+                "adjust_type": request.adjust_type,
+                "lookback_days": request.lookback_days,
+            },
+        )
+        result = run_strategy(
+            name=request.strategy_name,
+            context=context,
+            params=request.params,
+            apply_risk_filter=request.apply_risk_filter,
+            min_listing_days=request.min_listing_days,
+            max_position=request.max_position,
+            max_single_weight=request.max_single_weight,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "result": _json_safe(result.to_dict()),
+        "data_coverage": _market_coverage(market_data, normalized),
+        "data_coverage_summary": {
+            "requested_symbols": len(normalized) + len(excluded_stale_codes),
+            "included_symbols": len(normalized),
+            "excluded_symbols": len(excluded_stale_codes),
+            "coverage_rate": (
+                len(normalized) / (len(normalized) + len(excluded_stale_codes))
+                if (normalized or excluded_stale_codes) else None
+            ),
+            "excluded_codes": excluded_stale_codes,
+        },
+        "excluded_stale_codes": excluded_stale_codes,
+        "execution_notice": "Research signal output only. No orders are submitted.",
+        "risk_filter_limitations": [
+            "Risk-filtered strategy requests require a point-in-time Baostock ST flag from the daily valuation snapshot.",
+            "Risk-filtered strategy requests require a point-in-time Baostock trading-status value; legacy rows must be refreshed after migration 0006.",
+            "Upper/lower price-limit values are not stored, so those checks remain unavailable.",
+            "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
+        ],
+    }
+
+
+@app.get("/api/v1/data-quality", dependencies=[Depends(require_api_key)])
+def list_data_quality(
+    status: str | None = Query(default=None, pattern="^(passed|failed)$"),
+    code: str | None = Query(default=None, min_length=8, max_length=9),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must not exceed end_date")
+    session = SessionLocal()
+    try:
+        query = session.query(DataQuality)
+        if status:
+            query = query.filter(DataQuality.quality_status == status)
+        if code:
+            from ashare.data.stock_service import normalize_stock_code
+            try:
+                normalized_code = normalize_stock_code(code)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            query = query.filter(DataQuality.code == normalized_code)
+        if start_date:
+            query = query.filter(DataQuality.trade_date >= start_date)
+        if end_date:
+            query = query.filter(DataQuality.trade_date <= end_date)
+        total = query.count()
+        rows = (
+            query.order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
+            .limit(limit)
+            .all()
+        )
+        items = []
+        for row in rows:
+            try:
+                checks = json.loads(row.checks_json) if row.checks_json else {}
+            except json.JSONDecodeError:
+                checks = {"invalid_json": True}
+            try:
+                issues = json.loads(row.issues_json) if row.issues_json else []
+            except json.JSONDecodeError:
+                issues = ["Stored issue details are invalid JSON."]
+            items.append({
+                "id": row.id,
+                "code": row.code,
+                "trade_date": row.trade_date,
+                "source": row.source,
+                "adjust_type": row.adjust_type,
+                "quality_status": row.quality_status,
+                "checks": checks,
+                "issues": issues,
+                "checked_at": row.checked_at,
+            })
+        return {"items": items, "limit": limit, "total": total}
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/data-quality/summary", dependencies=[Depends(require_api_key)])
+def data_quality_summary(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    source: str | None = Query(default=None, min_length=1, max_length=30),
+    adjust_type: str | None = Query(default=None, pattern="^(qfq|hfq|none)$"),
+    issue_limit: int = Query(default=5000, ge=1, le=10000),
+):
+    """Return bounded quality coverage and deterministic issue rankings."""
+    from ashare.database import now_shanghai_naive
+    from ashare.data.data_quality_service import summarize_data_quality
+
+    today = now_shanghai_naive().date()
+    resolved_end = end_date or today
+    resolved_start = start_date or (resolved_end - timedelta(days=29))
+    if resolved_start > resolved_end:
+        raise HTTPException(
+            status_code=422,
+            detail="start_date must not be later than end_date.",
+        )
+    if resolved_end > today:
+        raise HTTPException(
+            status_code=422,
+            detail="end_date cannot be in the future.",
+        )
+    if (resolved_end - resolved_start).days > 365:
+        raise HTTPException(
+            status_code=422,
+            detail="Date range is limited to 366 calendar days.",
+        )
+
+    session = SessionLocal()
+    try:
+        try:
+            return summarize_data_quality(
+                session,
+                start_date=resolved_start,
+                end_date=resolved_end,
+                source=source,
+                adjust_type=adjust_type,
+                issue_limit=issue_limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        session.close()
+
+
+
+@app.get("/api/v1/market-data/coverage", dependencies=[Depends(require_api_key)])
+def market_data_coverage(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+    sample_limit: int = Query(default=100, ge=1, le=500),
+    market: str = Query(default="cn", min_length=1, max_length=10),
+):
+    """Return exchange-calendar-based market data coverage."""
+    from ashare.database import now_shanghai_naive
+    from ashare.data.market_coverage_service import summarize_market_coverage
+    today = now_shanghai_naive().date()
+    resolved_end = end_date or today
+    resolved_start = start_date or (resolved_end - timedelta(days=29))
+    if resolved_start > resolved_end or resolved_end > today or (resolved_end - resolved_start).days > 365:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid date range; maximum range is 366 days and future dates are not allowed.",
+        )
+    session = SessionLocal()
+    try:
+        try:
+            return summarize_market_coverage(
+                session,
+                start_date=resolved_start,
+                end_date=resolved_end,
+                source=source,
+                adjust_type=adjust_type,
+                sample_limit=sample_limit,
+                market=market,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/data-sources", dependencies=[Depends(require_api_key)])
+def list_data_sources():
+    session = SessionLocal()
+    try:
+        rows = session.query(DataSource).order_by(DataSource.source.asc()).all()
+        return {
+            "items": [
+                {
+                    "source": row.source,
+                    "provider": row.provider,
+                    "enabled": bool(row.enabled),
+                    "status": row.status,
+                    "last_success_at": row.last_success_at,
+                    "cooldown_until": row.cooldown_until,
+                    "updated_at": row.updated_at,
+                }
+                for row in rows
+            ]
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/market/coverage", dependencies=[Depends(require_api_key)])
+def market_coverage(
+    codes: str = Query(min_length=8, max_length=9 * 50 + 49),
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+):
+    code_list = [item.strip() for item in codes.split(",") if item.strip()]
+    if not code_list or len(code_list) > 50:
+        raise HTTPException(status_code=422, detail="Provide between 1 and 50 comma-separated stock codes.")
+    try:
+        coverage = get_daily_bar_coverage(
+            code_list,
+            source=source,
+            adjust_type=adjust_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"items": coverage}
+
+
+@app.get("/api/v1/collect/tasks", dependencies=[Depends(require_api_key)])
+def list_collect_tasks(
+    status: str | None = Query(default=None, max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    session = SessionLocal()
+    try:
+        query = session.query(CollectTask)
+        if status:
+            query = query.filter(CollectTask.status == status)
+        rows = (
+            query.order_by(CollectTask.id.desc())
+            .limit(limit)
+            .all()
+        )
+        return {
+            "items": [
+                {
+                    "id": row.id,
+                    "task_type": row.task_type,
+                    "source": row.source,
+                    "status": row.status,
+                    "total_count": row.total_count,
+                    "success_count": row.success_count,
+                    "failed_count": row.failed_count,
+                    "last_code": row.last_code,
+                    "started_at": row.started_at,
+                    "finished_at": row.finished_at,
+                    "has_error": bool(row.error_message),
+                    "error_message": (
+                        "error details redacted" if row.error_message else None
+                    ),
+                }
+                for row in rows
+            ]
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/collect/tasks/{task_id}", dependencies=[Depends(require_api_key)])
+def collect_task_detail(
+    task_id: int,
+    log_limit: int = Query(default=500, ge=1, le=2000),
+    event_limit: int = Query(default=500, ge=1, le=2000),
+):
+    from ashare.data.collection_service import get_task_detail
+    from ashare.data.market_refresh_service import get_market_refresh_detail
+
+    parent_detail = get_market_refresh_detail(task_id, event_limit=event_limit)
+    if parent_detail is not None:
+        return parent_detail
+    detail = get_task_detail(task_id, log_limit=log_limit)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Collect task not found.")
+    return detail
+
+
+@app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
+def list_strategies():
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_service import list_strategies as service_list
+
+    return {"items": service_list()}
+
+
+@app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
+def list_factors():
+    from ashare.analysis.factor_registry import factor_registry
+    import ashare.analysis.fundamental_factors  # noqa: F401
+    import ashare.analysis.technical_factors  # noqa: F401
+    import ashare.analysis.valuation_factors  # noqa: F401
+
+    definitions = factor_registry.definitions()
+    items = []
+    seen = set()
+    for name, definition in sorted(definitions.items()):
+        canonical = definition.name
+        if canonical in seen:
+            continue
+        seen.add(canonical)
+        items.append({
+            "name": canonical,
+            "category": definition.category,
+            "direction": definition.direction,
+            "description": definition.description,
+            "requires": list(definition.requires),
+        })
+    return {"items": items}
+
+
+@app.get("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
+def list_backtest_runs(
+    status: str | None = Query(default=None, max_length=20),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        return {"items": [], "configured": False}
+    root = Path(configured_dir).expanduser()
+    runs_dir = root / "runs"
+    if not runs_dir.is_dir():
+        return {"items": [], "configured": True}
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root.resolve()
+    registry.runs_dir = runs_dir
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    rows = registry.list_runs(status=status)[:limit]
+    items = []
+    for row in rows:
+        result = row.get("result") if isinstance(row.get("result"), dict) else {}
+        config = row.get("config") if isinstance(row.get("config"), dict) else {}
+        items.append({
+            "run_id": row.get("run_id"),
+            "status": row.get("status"),
+            "created_at": row.get("created_at"),
+            "started_at": row.get("started_at"),
+            "finished_at": row.get("finished_at"),
+            "strategy_name": config.get("strategy_name"),
+            "total_return": result.get("total_return"),
+            "annualized_return": result.get("annualized_return"),
+            "max_drawdown": result.get("max_drawdown"),
+            "sharpe_ratio": result.get("sharpe_ratio"),
+            "trade_count": result.get("trade_count"),
+        })
+    return {"items": items, "configured": True}
+
+
+@app.get("/api/v1/backtests/runs/{run_id}", dependencies=[Depends(require_api_key)])
+def get_backtest_run_detail(run_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        raise HTTPException(status_code=404, detail="Backtest run registry is not configured.")
+    root = Path(configured_dir).expanduser().resolve()
+    runs_dir = root / "runs"
+    if not runs_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = runs_dir
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    try:
+        row = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    config = row.get("config") if isinstance(row.get("config"), dict) else {}
+    result = row.get("result") if isinstance(row.get("result"), dict) else {}
+    metrics = {
+        key: result.get(key)
+        for key in (
+            "total_return", "annualized_return", "max_drawdown",
+            "sharpe_ratio", "sortino_ratio", "calmar_ratio",
+            "win_rate", "profit_factor", "trade_count",
+            "benchmark_return", "excess_return",
+        )
+        if key in result
+    }
+    checkpoint_path = row.get("checkpoint_path")
+    return {
+        "run_id": row.get("run_id"),
+        "status": row.get("status"),
+        "experiment_id": row.get("experiment_id"),
+        "tags": row.get("tags", []),
+        "notes": row.get("notes", ""),
+        "created_at": row.get("created_at"),
+        "started_at": row.get("started_at"),
+        "updated_at": row.get("updated_at"),
+        "finished_at": row.get("finished_at"),
+        "revision": row.get("revision"),
+        "config": _json_safe({
+            key: value for key, value in config.items()
+            if key not in {"output_dir", "checkpoint_path", "task_store_dir", "data_path"}
+        }),
+        "metrics": _json_safe(metrics),
+        "error": row.get("error"),
+        "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
+    }
+
+
+@app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
+def list_optimization_batches(
+    experiment_id: str | None = Query(default=None, max_length=80),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        return {"items": [], "configured": False}
+    root = Path(configured_dir).expanduser().resolve()
+    batches_dir = root / "optimization_batches"
+    if not batches_dir.is_dir():
+        return {"items": [], "configured": True}
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = batches_dir
+    rows = registry.list_optimization_batches(experiment_id=experiment_id)[:limit]
+    return {
+        "items": [
+            {
+                "batch_id": row.get("batch_id"),
+                "experiment_id": row.get("experiment_id"),
+                "method": row.get("method"),
+                "created_at": row.get("created_at"),
+                "registration_status": row.get("registration_status"),
+                "summary": row.get("summary", {}),
+            }
+            for row in rows
+        ],
+        "configured": True,
+    }
+
+
+@app.get("/api/v1/backtests/experiments", dependencies=[Depends(require_api_key)])
+def list_backtest_experiments(
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        return {"items": [], "configured": False}
+    root = Path(configured_dir).expanduser().resolve()
+    experiments_dir = root / "experiments"
+    if not experiments_dir.is_dir():
+        return {"items": [], "configured": True}
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = experiments_dir
+    registry.optimization_batches_dir = root / "optimization_batches"
+    rows = registry.list_experiments()[:limit]
+    return {
+        "items": [
+            {
+                "experiment_id": row.get("experiment_id"),
+                "description": row.get("description"),
+                "tags": row.get("tags", []),
+                "run_count": len(row.get("run_ids", [])),
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+            }
+            for row in rows
+        ],
+        "configured": True,
+    }
+
+
+DASHBOARD_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock1 · A股量化研究控制台</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#192230;--line:#2b394b;--muted:#9aabc0;--text:#edf3fa;--accent:#63b3ed}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1100px;margin:36px auto;padding:0 20px}h1{font-size:25px;margin:0 0 6px}.muted{color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin:16px 0}
+input,button{font:inherit;border-radius:8px;border:1px solid var(--line);padding:10px 12px;background:#101923;color:var(--text)}
+input,select{min-width:220px;max-width:100%}button{background:#1e4f75;border-color:#2b6b9b;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101923;padding:12px;border-radius:8px;max-height:420px;overflow:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.metric{font-size:26px;font-weight:650}.label{color:var(--muted);font-size:13px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px;border-bottom:1px solid var(--line)}th{color:var(--muted)}
+.scroll{overflow:auto}.error{color:#ff9b9b}code{color:#a9d7ff}
+</style>
+</head>
+<body><main>
+<h1>Stock1 · A股量化研究控制台</h1>
+<div class="muted">只读监控界面 · 不提供券商连接或实盘交易</div>
+<section class="panel">
+<label for="key">API Key（仅保存在当前页面内存中）</label><br>
+<input id="key" type="password" autocomplete="off" placeholder="输入 STOCK1_API_KEY">
+<button id="connect">连接并刷新</button>
+<span id="message" class="muted"></span>
+</section>
+<section class="grid">
+<div class="panel"><div class="label">服务存活</div><div class="metric" id="live">检查中</div></div>
+<div class="panel"><div class="label">数据库就绪</div><div class="metric" id="ready">检查中</div></div>
+<div class="panel"><div class="label">股票主数据（当前页）</div><div class="metric" id="stocks">—</div></div>
+<div class="panel"><div class="label">采集任务（最近）</div><div class="metric" id="tasks">—</div></div>
+<div class="panel"><div class="label">数据源登记</div><div class="metric" id="sources">—</div></div>
+<div class="panel"><div class="label">回测任务（最近）</div><div class="metric" id="runs">—</div></div>
+<div class="panel"><div class="label">质量异常（最近）</div><div class="metric" id="qualityFailures">—</div></div>
+<div class="panel"><div class="label">最新行情日期</div><div class="metric" id="latestDate">—</div></div>
+<div class="panel"><div class="label">运行环境 / 存储</div><div class="metric" id="runtimeStatus">—</div><div class="muted" id="runtimeDetail">连接 API 后加载</div></div>
+<div class="panel"><div class="label">点时估值快照覆盖</div><div class="metric" id="valuationCoverage">—</div><div class="muted" id="valuationDetail">连接 API 后加载</div></div>
+</section>
+<section class="panel"><h2>股票主数据</h2><input id="stockQuery" type="search" placeholder="按股票代码或名称搜索"><button id="searchStocks">搜索</button><div class="scroll"><table><thead><tr><th>代码</th><th>名称</th><th>市场</th><th>板块</th><th>状态</th></tr></thead><tbody id="stockRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>最近采集任务</h2><div class="scroll"><table><thead><tr><th>ID</th><th>类型</th><th>来源</th><th>状态</th><th>成功</th><th>失败</th><th>错误</th></tr></thead><tbody id="taskRows"><tr><td colspan="7">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>参数优化批次</h2><div class="scroll"><table><thead><tr><th>批次 ID</th><th>实验</th><th>方法</th><th>状态</th><th>摘要</th></tr></thead><tbody id="batchRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>行情数据质量异常</h2><div class="scroll"><table><thead><tr><th>代码</th><th>交易日</th><th>来源</th><th>状态</th><th>问题</th></tr></thead><tbody id="qualityRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>数据源状态</h2><div class="scroll"><table><thead><tr><th>来源</th><th>提供方</th><th>启用</th><th>状态</th><th>最近成功</th></tr></thead><tbody id="sourceRows"><tr><td colspan="5">连接 API 后加载</td></tr></tbody></table></div></section>
+<section class="panel"><h2>最近回测</h2><div class="scroll"><table><thead><tr><th>任务 ID</th><th>策略</th><th>状态</th><th>总收益</th><th>最大回撤</th><th>夏普</th><th>交易数</th><th>详情</th></tr></thead><tbody id="runRows"><tr><td colspan="8">连接 API 后加载</td></tr></tbody></table></div><pre id="runDetail">选择一条回测记录查看安全摘要</pre></section>
+<section class="panel"><h2>策略与因子目录</h2><div id="catalog" class="muted">连接 API 后加载</div></section>
+<section class="panel">
+<h2>策略信号研究（仅生成信号，不下单）</h2>
+<select id="strategySelect"><option value="">连接 API 后加载策略</option></select>
+<input id="signalDate" type="date" aria-label="信号日期">
+<input id="executeDate" type="date" aria-label="执行日期（可选）">
+<input id="signalCodes" type="text" placeholder="股票代码，逗号分隔，最多 50 只">
+<input id="signalFactors" type="text" placeholder="可选因子名称，逗号分隔">
+<button id="runStrategy">生成策略信号</button>
+<pre id="signalResult">填写日期和股票代码后运行</pre>
+</section>
+<section class="panel">
+<h2>因子计算（原始值/方向调整值）</h2>
+<input id="factorDate" type="date" aria-label="因子日期">
+<input id="factorCodes" type="text" placeholder="股票代码，逗号分隔">
+<input id="factorNames" type="text" placeholder="因子名称，逗号分隔">
+<button id="calculateFactors">计算因子</button>
+<pre id="factorResult">填写日期、股票代码和因子名称</pre>
+</section>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+async function request(path){const key=el("key").value;const r=await fetch(path,{headers:{"X-API-Key":key}});if(!r.ok)throw new Error((await r.text()).slice(0,240));return r.json()}
+async function post(path,payload){const r=await fetch(path,{method:"POST",headers:{"X-API-Key":el("key").value,"Content-Type":"application/json"},body:JSON.stringify(payload)});if(!r.ok)throw new Error((await r.text()).slice(0,400));return r.json()}
+function csv(id){return el(id).value.split(",").map(x=>x.trim()).filter(Boolean)}
+function cell(row,value){const td=document.createElement("td");td.textContent=value??"";row.appendChild(td)}
+function formatBytes(value){if(value===null||value===undefined)return "未知";const units=["B","KB","MB","GB","TB"];let size=value,index=0;while(size>=1024&&index<units.length-1){size/=1024;index++}return size.toFixed(index?1:0)+" "+units[index]}
+async function refresh(){
+ el("message").textContent="正在连接…";el("message").className="muted";
+ try{
+  const [stocks,tasks,strategies,factors,sources,runs,experiments,batches,quality,latest,system,valuation]=await Promise.all([
+   request("/api/v1/stocks?page=1&page_size=20"+(el("stockQuery").value.trim()?"&q="+encodeURIComponent(el("stockQuery").value.trim()):"")),
+   request("/api/v1/collect/tasks?limit=20"),
+   request("/api/v1/strategies"),request("/api/v1/factors"),
+   request("/api/v1/data-sources"),request("/api/v1/backtests/runs?limit=20"),
+   request("/api/v1/backtests/experiments?limit=20"),
+   request("/api/v1/backtests/optimization-batches?limit=20"),
+   request("/api/v1/data-quality?status=failed&limit=50"),
+   request("/api/v1/market/latest-date"),
+   request("/api/v1/system/status"),
+   request("/api/v1/market/valuation-coverage?limit=120")]);
+  el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
+  el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
+  el("latestDate").textContent=latest.latest_trade_date||"无数据";
+  el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
+  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
+  el("valuationCoverage").textContent=valuation.days_available.toLocaleString()+" 个交易日";
+  el("valuationDetail").textContent="最新 "+(valuation.latest_returned_date||"尚未回填")+" · 展示 "+valuation.days_returned+" 日"+(valuation.truncated?"（结果已截断）":"");
+  if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}
+  const sr=el("stockRows");sr.replaceChildren();
+  for(const item of stocks.items){const tr=document.createElement("tr");[item.code,item.name,item.market,item.board,item.listing_status].forEach(v=>cell(tr,v));sr.appendChild(tr)}
+  const tr=el("taskRows");tr.replaceChildren();
+  for(const item of tasks.items){const row=document.createElement("tr");[item.id,item.task_type,item.source,item.status,item.success_count,item.failed_count,item.error_message].forEach(v=>cell(row,v));tr.appendChild(row)}
+  const br=el("batchRows");br.replaceChildren();
+  for(const item of batches.items){const row=document.createElement("tr");[item.batch_id,item.experiment_id,item.method,item.registration_status,JSON.stringify(item.summary||{})].forEach(v=>cell(row,v));br.appendChild(row)}
+  const qr=el("qualityRows");qr.replaceChildren();
+  for(const item of quality.items){const row=document.createElement("tr");[item.code,item.trade_date,item.source,item.quality_status,(item.issues||[]).join("; ")].forEach(v=>cell(row,v));qr.appendChild(row)}
+  const dr=el("sourceRows");dr.replaceChildren();
+  for(const item of sources.items){const row=document.createElement("tr");[item.source,item.provider,item.enabled?"是":"否",item.status,item.last_success_at].forEach(v=>cell(row,v));dr.appendChild(row)}
+  const rr=el("runRows");rr.replaceChildren();
+  for(const item of runs.items){
+   const row=document.createElement("tr");
+   [item.run_id,item.strategy_name,item.status,item.total_return,item.max_drawdown,item.sharpe_ratio,item.trade_count].forEach(v=>cell(row,v));
+   const action=document.createElement("td");const button=document.createElement("button");button.type="button";button.textContent="查看";
+   button.addEventListener("click",async()=>{try{const detail=await request("/api/v1/backtests/runs/"+encodeURIComponent(item.run_id));el("runDetail").textContent=JSON.stringify(detail,null,2)}catch(e){el("runDetail").textContent=e.message}});
+   action.appendChild(button);row.appendChild(action);rr.appendChild(row)
+  }
+  el("catalog").textContent="已登记策略 "+strategies.items.length+" 个；因子 "+factors.items.length+" 个；实验 "+experiments.items.length+" 个；优化批次 "+batches.items.length+" 个。";
+  const selector=el("strategySelect");const selected=selector.value;selector.replaceChildren();
+  for(const strategy of strategies.items){const option=document.createElement("option");option.value=strategy.name;option.textContent=strategy.name+" · "+strategy.category;selector.appendChild(option)}
+  if(strategies.items.some(item=>item.name===selected))selector.value=selected;
+  el("message").textContent="数据已刷新";el("message").className="muted";
+ }catch(e){el("message").textContent=e.message;el("message").className="error"}
+}
+async function runStrategy(){
+ try{
+  const codes=csv("signalCodes");const factors=csv("signalFactors");
+  if(!el("strategySelect").value||!el("signalDate").value||!codes.length)throw new Error("请先选择策略、信号日期并填写股票代码");
+  const payload={strategy_name:el("strategySelect").value,signal_date:el("signalDate").value,execute_date:el("executeDate").value||null,codes,factors,lookback_days:365,apply_risk_filter:true};
+  const result=await post("/api/v1/strategies/run",payload);
+  el("signalResult").textContent=JSON.stringify(result,null,2);
+ }catch(e){el("signalResult").textContent=e.message}
+}
+async function calculateFactors(){
+ try{
+  const codes=csv("factorCodes");const factors=csv("factorNames");
+  if(!el("factorDate").value||!codes.length||!factors.length)throw new Error("请填写因子日期、股票代码和因子名称");
+  const result=await post("/api/v1/analysis/factors/calculate",{codes,factors,signal_date:el("factorDate").value,lookback_days:365});
+  el("factorResult").textContent=JSON.stringify(result,null,2);
+ }catch(e){el("factorResult").textContent=e.message}
+}
+async function health(){
+ try{await fetch("/health/live").then(r=>{if(!r.ok)throw Error();});el("live").textContent="正常"}catch{el("live").textContent="异常"}
+ try{await fetch("/health/ready").then(r=>{if(!r.ok)throw Error();});el("ready").textContent="正常"}catch{el("ready").textContent="不可用"}
+}
+el("connect").addEventListener("click",refresh);el("searchStocks").addEventListener("click",refresh);el("runStrategy").addEventListener("click",runStrategy);el("calculateFactors").addEventListener("click",calculateFactors);health();
+</script></body></html>"""
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    # Pass the already-imported ASGI app object. Importing the module again
+    # by string would execute its module-level Prometheus metric declarations
+    # twice when launched with python -m ashare.web.
+    uvicorn.run(
+        app,
+        host=os.getenv("STOCK1_API_HOST", "127.0.0.1"),
+        port=int(os.getenv("STOCK1_API_PORT", "8000")),
+        reload=False,
+        access_log=False,
+        log_level=os.getenv("STOCK1_LOG_LEVEL", "info").lower(),
+        timeout_keep_alive=5,
+        timeout_graceful_shutdown=30,
+    )@app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
 def system_status():
     database_value = engine.url.database
     database_path = (
@@ -467,9 +1506,132 @@ def system_status():
     except OSError:
         free_disk = None
 
+    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+    export_dir = (
+        Path(export_dir_value).expanduser().resolve()
+        if export_dir_value else None
+    )
+    raw_backup_age = os.getenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36").strip()
+    try:
+        backup_max_age_hours = int(raw_backup_age)
+        if not 1 <= backup_max_age_hours <= 168:
+            backup_max_age_hours = None
+    except ValueError:
+        backup_max_age_hours = None
+    latest_backup = _latest_backup_export_status(
+        export_dir,
+        database_path.stem if database_path else None,
+        max_age_hours=backup_max_age_hours,
+    )
+    export_free_disk = None
+    export_capacity_status = "unconfigured" if not export_dir_value else "unknown"
+    backup_min_free_bytes = None
+    backup_required_free_bytes = None
+    try:
+        raw_min_free = int(os.getenv(
+            "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
+        ).strip())
+        if 0 <= raw_min_free <= 1099511627776:
+            backup_min_free_bytes = raw_min_free
+    except (TypeError, ValueError):
+        backup_min_free_bytes = None
+    if export_dir_value:
+        export_probe = export_dir
+        while not export_probe.exists() and export_probe != export_probe.parent:
+            export_probe = export_probe.parent
+        try:
+            if export_probe.is_dir():
+                export_free_disk = shutil.disk_usage(export_probe).free
+        except OSError:
+            export_free_disk = None
+        if database_size is not None and backup_min_free_bytes is not None:
+            backup_required_free_bytes = (
+                database_size + max(database_size // 4, 16777216)
+                + backup_min_free_bytes
+            )
+        if export_free_disk is not None and backup_required_free_bytes is not None:
+            export_capacity_status = (
+                "sufficient" if export_free_disk >= backup_required_free_bytes
+                else "insufficient"
+            )
+        elif backup_min_free_bytes is None:
+            export_capacity_status = "invalid_threshold"
+
+    # Report local backup capacity independently from the optional export
+    # destination. Both destinations are preflighted by the scheduler; exposing
+    # both here prevents a healthy export disk from masking a full local disk.
+    local_backup_value = os.getenv(
+        "STOCK1_BACKUP_DIR",
+        str(database_path.parent / "backups") if database_path else "backups",
+    ).strip()
+    local_backup_dir = Path(local_backup_value).expanduser().resolve()
+    local_probe = local_backup_dir
+    while not local_probe.exists() and local_probe != local_probe.parent:
+        local_probe = local_probe.parent
+    local_backup_free_disk = None
+    local_backup_capacity_status = "unknown"
+    local_backup_required_free_bytes = None
+    if backup_min_free_bytes is None:
+        local_backup_capacity_status = "invalid_threshold"
+    elif database_size is not None:
+        local_backup_required_free_bytes = (
+            database_size + max(database_size // 4, 16777216)
+            + backup_min_free_bytes
+        )
+        try:
+            if local_probe.is_dir():
+                local_backup_free_disk = shutil.disk_usage(local_probe).free
+        except OSError:
+            local_backup_free_disk = None
+        if local_backup_free_disk is not None:
+            local_backup_capacity_status = (
+                "sufficient"
+                if local_backup_free_disk >= local_backup_required_free_bytes
+                else "insufficient"
+            )
+
+    export_filesystem_differs = None
+    if export_dir and database_path and export_dir.is_dir():
+        try:
+            export_filesystem_differs = (
+                export_dir.stat().st_dev != database_path.parent.stat().st_dev
+            )
+        except OSError:
+            export_filesystem_differs = None
 
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
+
+    from ashare.data.operations_status_service import summarize_refresh_operations
+    session = SessionLocal()
+    try:
+        refresh_operations = summarize_refresh_operations(session, recent_limit=10)
+    finally:
+        session.close()
+
+    def _schedule_value(name, default, minimum, maximum):
+        raw = os.getenv(name, str(default)).strip()
+        try:
+            parsed = int(raw)
+        except ValueError:
+            return {"value": None, "valid": False}
+        return {"value": parsed, "valid": minimum <= parsed <= maximum}
+
+    schedule = {
+        "timezone": "Asia/Shanghai",
+        "market_refresh": {
+            "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
+            "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
+            "days": "mon-fri",
+        },
+        "database_backup": {
+            "hour": _schedule_value("STOCK1_BACKUP_HOUR", 2, 0, 23),
+            "minute": _schedule_value("STOCK1_BACKUP_MINUTE", 30, 0, 59),
+        },
+        "recovery_interval_seconds": _schedule_value(
+            "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
+        ),
+    }
 
     return {
         "service": {"name": "stock1", "version": app.version},
@@ -489,6 +1651,21 @@ def system_status():
             "configured": os.getenv(
                 "STOCK1_SCHEDULER_ENABLED", "false"
             ).strip().lower() in {"1", "true", "yes", "on"},
+            "backup_export_configured": bool(export_dir_value),
+            "schedule": schedule,
+            "refresh_operations": refresh_operations,
+        },
+        "backup": {
+            "export_configured": bool(export_dir_value),
+            "storage_filesystem_differs_from_database": export_filesystem_differs,
+            "export_free_disk_bytes": export_free_disk,
+            "minimum_free_disk_bytes": backup_min_free_bytes,
+            "required_free_disk_bytes": backup_required_free_bytes,
+            "export_capacity_status": export_capacity_status,
+            "local_backup_free_disk_bytes": local_backup_free_disk,
+            "local_backup_required_free_bytes": local_backup_required_free_bytes,
+            "local_backup_capacity_status": local_backup_capacity_status,
+            "latest_export": latest_backup,
         },
     }
 
