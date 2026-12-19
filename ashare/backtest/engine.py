@@ -302,6 +302,29 @@ def _resize_pending_sell_orders_after_bonus(pending, code, position, sleeve_ledg
     return updated
 
 
+def _unresolved_bonus_before_share_ratio_change(
+    corporate_actions, action_entitlements, code, trade_date,
+):
+    """Find uncredited bonus shares whose quantity basis crosses a split date."""
+    unresolved = []
+    for action_idx, action in corporate_actions.iterrows():
+        entitlement = action_entitlements.get(int(action_idx))
+        credit_date = (
+            action.share_credit_date.date()
+            if pd.notna(action.share_credit_date) else None
+        )
+        if (
+            str(action.code) == code
+            and entitlement is not None
+            and float(action.share_ratio) > 0
+            and not entitlement.get("shares_credited", False)
+            and credit_date is not None
+            and trade_date <= credit_date
+        ):
+            unresolved.append(str(action.event_id))
+    return unresolved
+
+
 def _unresolved_rights_before_share_ratio_change(corporate_actions, action_entitlements, code, trade_date):
     """Find uncredited rights whose share quantity basis crosses a split date."""
     unresolved = []
@@ -1230,15 +1253,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 split_date = event.split_effective_date.date() if pd.notna(event.split_effective_date) else None
                 if (split_date == day and float(event.split_ratio) != 1.0
                         and not entitlement.get("split_applied", False)):
-                    unresolved_bonus = []
-                    for action_idx, action in corporate_actions.iterrows():
-                        action_entitlement = action_entitlements.get(int(action_idx))
-                        credit = action.share_credit_date.date() if pd.notna(action.share_credit_date) else None
-                        if (str(action.code) == code and action_entitlement is not None
-                                and float(action.share_ratio) > 0
-                                and not action_entitlement.get("shares_credited", False)
-                                and credit is not None and day < credit):
-                            unresolved_bonus.append(str(action.event_id))
+                    unresolved_bonus = _unresolved_bonus_before_share_ratio_change(
+                        corporate_actions, action_entitlements, code, day
+                    )
                     if unresolved_bonus:
                         raise BacktestError(
                             f"{code} 拆并股与未到账送转权益重叠：{unresolved_bonus}；"
