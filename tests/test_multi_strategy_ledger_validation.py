@@ -338,7 +338,7 @@ def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     assert sum(first_cash.values()) == pytest.approx(2.0)
 
     ledger.register_buy_fill(
-        "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 3)
+        "sh600000", 103, 1030, {"alpha": 1, "beta": 1}, date(2025, 1, 3)
     )
     realized_start = len(ledger.realized)
     ledger.apply_share_exchange(
