@@ -153,3 +153,70 @@ def list_user_paper_account_ids(*, user_id: str, limit: int = 100) -> list[str]:
         return list(rows)
     finally:
         session.close()
+
+
+
+def request_password_reset(*, email: str) -> tuple[str, str, datetime] | None:
+    """Create a single-use reset token; caller is responsible for email delivery."""
+    import secrets
+    from datetime import timedelta
+
+    normalized = email.strip().lower()
+    if not normalized or len(normalized) > 254:
+        return None
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(minutes=30)
+    session = SessionLocal()
+    try:
+        row = session.execute(
+            text("SELECT id FROM app_users WHERE email=:email AND is_active=1"),
+            {"email": normalized},
+        ).scalar_one_or_none()
+        if row is None:
+            return None
+        session.execute(
+            text("DELETE FROM password_reset_tokens WHERE user_id=:user_id OR expires_at < UTC_TIMESTAMP(6) OR used_at IS NOT NULL"),
+            {"user_id": row},
+        )
+        session.execute(
+            text("""INSERT INTO password_reset_tokens(id,user_id,token_hash,expires_at)
+                VALUES (:id,:user_id,:token_hash,:expires_at)"""),
+            {"id": str(uuid.uuid4()), "user_id": row,
+             "token_hash": hashlib.sha256(token.encode()).hexdigest(),
+             "expires_at": expires.replace(tzinfo=None)},
+        )
+        session.commit()
+        return normalized, token, expires
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def reset_user_password(*, token: str, new_password: str) -> bool:
+    if not isinstance(token, str) or len(token) < 32:
+        return False
+    password_hash = hash_password(new_password)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    session = SessionLocal()
+    try:
+        row = session.execute(text("""SELECT user_id FROM password_reset_tokens
+            WHERE token_hash=:digest AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(6)
+            LIMIT 1 FOR UPDATE"""), {"digest": digest}).mappings().first()
+        if row is None:
+            return False
+        session.execute(text("""UPDATE app_users SET password_hash=:password_hash,
+            failed_login_count=0,locked_until=NULL WHERE id=:user_id"""),
+            {"password_hash": password_hash, "user_id": row["user_id"]})
+        session.execute(text("""UPDATE app_sessions SET revoked_at=UTC_TIMESTAMP(6)
+            WHERE user_id=:user_id AND revoked_at IS NULL"""), {"user_id": row["user_id"]})
+        session.execute(text("""UPDATE password_reset_tokens SET used_at=UTC_TIMESTAMP(6)
+            WHERE token_hash=:digest"""), {"digest": digest})
+        session.commit()
+        return True
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
