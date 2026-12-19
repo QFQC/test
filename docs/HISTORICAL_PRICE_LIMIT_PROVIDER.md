@@ -40,3 +40,24 @@ Tushare's response contains prices, not a complete security-status history.
 Therefore status is cross-checked against the selected local daily-bar source.
 An empty response, malformed code/date, duplicate security, missing price, or
 unexpected response schema fails the import rather than inventing values.
+
+
+## Scheduled refresh
+
+The scheduler registers a separate weekday job at 17:15 China time by
+default, after the normal 16:30 market refresh. It selects the latest date
+present in verified (`quality_status=passed`) unadjusted bars from
+`STOCK1_PRICE_LIMIT_BAR_SOURCE` (default `baostock`) and requests that exact
+date from Tushare. The job is single-instance and coalesced.
+
+Configure `TUSHARE_TOKEN` and, if needed, these optional settings:
+
+- `STOCK1_PRICE_LIMIT_BAR_SOURCE` (default `baostock`)
+- `STOCK1_PRICE_LIMIT_HOUR` (default `17`)
+- `STOCK1_PRICE_LIMIT_MINUTE` (default `15`)
+
+The scheduler remains globally disabled unless
+`STOCK1_SCHEDULER_ENABLED=true` is explicitly set. No production scheduler
+was enabled as part of this change. If no verified unadjusted bar exists, the
+job skips without requesting data. Unknown security statuses are logged and
+alerted, and remain ineligible for paper execution.
