@@ -3,6 +3,194 @@
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 
+-- Core market-data and collection tables (MySQL equivalents of ashare.database.Base).
+CREATE TABLE IF NOT EXISTS stocks (
+ code VARCHAR(10) NOT NULL PRIMARY KEY,
+ name VARCHAR(50) NOT NULL,
+ market VARCHAR(10) NOT NULL DEFAULT '',
+ industry VARCHAR(50) NOT NULL DEFAULT '',
+ board VARCHAR(30) NULL,
+ industry_classification VARCHAR(50) NULL,
+ listing_date DATE NULL,
+ delisting_date DATE NULL,
+ listing_status VARCHAR(20) NOT NULL DEFAULT 'unknown',
+ source VARCHAR(30) NULL,
+ updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS stock_pools (
+ id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ name VARCHAR(100) NOT NULL UNIQUE,
+ description TEXT NULL,
+ pool_type VARCHAR(20) NOT NULL DEFAULT 'manual',
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS stock_pool_items (
+ id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ pool_id INT NOT NULL,
+ code VARCHAR(10) NOT NULL,
+ added_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ notes TEXT NULL,
+ UNIQUE KEY uq_stock_pool_code(pool_id,code),
+ KEY idx_stock_pool_items_code(code),
+ CONSTRAINT fk_stock_pool_items_pool FOREIGN KEY(pool_id) REFERENCES stock_pools(id) ON DELETE CASCADE,
+ CONSTRAINT fk_stock_pool_items_stock FOREIGN KEY(code) REFERENCES stocks(code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS daily_bars (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ code VARCHAR(10) NOT NULL,
+ trade_date DATE NOT NULL,
+ open DOUBLE NOT NULL,
+ high DOUBLE NOT NULL,
+ low DOUBLE NOT NULL,
+ close DOUBLE NOT NULL,
+ volume DOUBLE NOT NULL,
+ amount DOUBLE NOT NULL DEFAULT 0,
+ preclose DOUBLE NULL,
+ turn DOUBLE NULL,
+ tradestatus INT NULL,
+ pct_chg DOUBLE NULL,
+ pe_ttm DOUBLE NULL,
+ pb_mrq DOUBLE NULL,
+ ps_ttm DOUBLE NULL,
+ pcf_ncf_ttm DOUBLE NULL,
+ is_st INT NULL,
+ source VARCHAR(30) NOT NULL DEFAULT 'unknown',
+ adjust_type VARCHAR(10) NOT NULL DEFAULT 'qfq',
+ collected_at DATETIME(6) NULL,
+ quality_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+ UNIQUE KEY uq_daily_bars_identity(code,trade_date,adjust_type,source),
+ KEY idx_daily_code_date(code,trade_date),
+ KEY idx_daily_bars_coverage(trade_date,source,adjust_type,code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS daily_price_limits (
+ code VARCHAR(10) NOT NULL,
+ trade_date DATE NOT NULL,
+ source VARCHAR(30) NOT NULL,
+ upper_limit DECIMAL(12,4) NOT NULL,
+ lower_limit DECIMAL(12,4) NOT NULL,
+ security_status VARCHAR(16) NOT NULL,
+ collected_at DATETIME(6) NOT NULL,
+ PRIMARY KEY(code,trade_date,source),
+ KEY idx_daily_price_limits_date_source(trade_date,source,code),
+ CONSTRAINT ck_daily_price_limits_range CHECK(upper_limit > 0 AND lower_limit > 0 AND upper_limit >= lower_limit),
+ CONSTRAINT ck_daily_price_limits_security_status CHECK(security_status IN ('active','suspended','delisted','unknown'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS data_sources (
+ source VARCHAR(30) NOT NULL PRIMARY KEY,
+ provider VARCHAR(100) NOT NULL,
+ enabled INT NOT NULL DEFAULT 1,
+ status VARCHAR(20) NOT NULL DEFAULT 'unknown',
+ last_success_at DATETIME(6) NULL,
+ cooldown_until DATETIME(6) NULL,
+ notes TEXT NULL,
+ updated_at DATETIME(6) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS data_quality (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ code VARCHAR(10) NOT NULL,
+ trade_date DATE NOT NULL,
+ source VARCHAR(30) NOT NULL,
+ adjust_type VARCHAR(10) NOT NULL,
+ quality_status VARCHAR(20) NOT NULL,
+ checks_json LONGTEXT NULL,
+ issues_json LONGTEXT NULL,
+ checked_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6),
+ KEY idx_quality_code_date(code,trade_date),
+ KEY idx_data_quality_coverage(trade_date,source,adjust_type,quality_status,code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS collect_tasks (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ task_type VARCHAR(30) NOT NULL,
+ source VARCHAR(30) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'pending',
+ total_count INT NULL DEFAULT 0,
+ success_count INT NULL DEFAULT 0,
+ failed_count INT NULL DEFAULT 0,
+ last_code VARCHAR(10) NULL,
+ start_date DATE NULL,
+ end_date DATE NULL,
+ started_at DATETIME(6) NULL,
+ finished_at DATETIME(6) NULL,
+ error_message TEXT NULL,
+ created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6),
+ worker_id VARCHAR(100) NULL,
+ heartbeat_at DATETIME(6) NULL,
+ lease_version INT NOT NULL DEFAULT 0,
+ KEY idx_collect_tasks_status(status),
+ KEY idx_collect_tasks_status_heartbeat(status,heartbeat_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS collect_task_items (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ task_id BIGINT NOT NULL,
+ code VARCHAR(10) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'pending',
+ fetched_count INT NOT NULL DEFAULT 0,
+ inserted_count INT NOT NULL DEFAULT 0,
+ updated_count INT NOT NULL DEFAULT 0,
+ error_message TEXT NULL,
+ started_at DATETIME(6) NULL,
+ finished_at DATETIME(6) NULL,
+ created_at DATETIME(6) NOT NULL,
+ updated_at DATETIME(6) NOT NULL,
+ UNIQUE KEY uq_collect_task_code(task_id,code),
+ KEY idx_task_items_task_status(task_id,status),
+ KEY idx_task_items_code(code),
+ CONSTRAINT fk_collect_task_items_task FOREIGN KEY(task_id) REFERENCES collect_tasks(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS collect_logs (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ task_id BIGINT NULL,
+ level VARCHAR(20) NOT NULL,
+ source VARCHAR(30) NULL,
+ code VARCHAR(10) NULL,
+ message LONGTEXT NOT NULL,
+ created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS trade_calendar (
+ id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ market VARCHAR(10) NOT NULL,
+ trade_date DATE NOT NULL,
+ is_open INT NOT NULL,
+ source VARCHAR(30) NULL,
+ updated_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6),
+ UNIQUE KEY uq_trade_calendar_market_date(market,trade_date),
+ KEY idx_trade_calendar_open_date(is_open,trade_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+ version VARCHAR(100) NOT NULL PRIMARY KEY,
+ checksum CHAR(64) NOT NULL,
+ applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ backup_path VARCHAR(1024) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS schema_migration_bootstrap (
+ id INT NOT NULL PRIMARY KEY,
+ backup_path VARCHAR(1024) NOT NULL,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+INSERT IGNORE INTO schema_migrations(version,checksum) VALUES
+ ('0001_stock_master',REPEAT('0',64)),('0002_market_data_base',REPEAT('0',64)),
+ ('0003_collect_task_items',REPEAT('0',64)),('0004_collect_task_lease',REPEAT('0',64)),
+ ('0005_collect_log_lookup',REPEAT('0',64)),('0006_daily_bar_market_fields',REPEAT('0',64)),
+ ('0007_daily_valuation_fields',REPEAT('0',64)),('0008_market_coverage_indexes',REPEAT('0',64)),
+ ('0009_paper_trading',REPEAT('0',64)),('0010_daily_price_limits',REPEAT('0',64)),
+ ('0011_paper_execution_watermark',REPEAT('0',64)),('0012_paper_order_expiry',REPEAT('0',64));
+INSERT IGNORE INTO schema_migration_bootstrap(id,backup_path) VALUES (1,'mysql-initialized-by-v1.2.0-sql');
+
+
 CREATE TABLE IF NOT EXISTS app_users (
  id CHAR(36) NOT NULL PRIMARY KEY,
  email VARCHAR(254) NOT NULL,
