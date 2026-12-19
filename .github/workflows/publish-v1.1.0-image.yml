@@ -71,8 +71,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     env:
       IMAGE_NAME: ghcr.io/qfqc/test
       RELEASE_VERSION: 1.1.0
@@ -100,6 +98,9 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          # BuildKit embeds provenance and SBOM attestations in the published OCI index.
+          # Do not call actions/attest-build-provenance: GitHub does not support
+          # persisted attestations for user-owned private repositories.
           provenance: mode=max
           sbom: true
           build-args: |
@@ -109,13 +110,6 @@ jobs:
           tags: |
             ghcr.io/qfqc/test:1.1.0
             ghcr.io/qfqc/test:sha-${{ github.sha }}
-
-      - name: Attest the published image digest
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-name: ghcr.io/qfqc/test
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
 
       - name: Record immutable release identity
         env:
@@ -136,6 +130,9 @@ jobs:
             echo "Immutable pull reference: $IMAGE_NAME@$IMAGE_DIGEST"
             echo "Commit-pinned tag: $IMAGE_NAME:sha-$SOURCE_SHA"
             echo "Version tag (mutable unless registry policy prevents updates): $IMAGE_NAME:$RELEASE_VERSION"
+            echo "BuildKit provenance: included in the published OCI index (mode=max)"
+            echo "BuildKit SBOM: included in the published OCI index"
+            echo "GitHub persisted attestation: not available for user-owned private repositories"
           } | tee release-manifest.txt
           cat release-manifest.txt >> "$GITHUB_STEP_SUMMARY"
 
