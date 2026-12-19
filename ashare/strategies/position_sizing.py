@@ -36,12 +36,11 @@ def equal_weight(
     max_single_weight: 单只股票权重上限。
     """
     codes = _validate_codes(codes)
+    max_position = _validate_fraction(max_position, "max_position")
+    max_single_weight = _validate_fraction(max_single_weight, "max_single_weight")
 
     if not codes:
         return {}
-
-    max_position = _validate_fraction(max_position, "max_position")
-    max_single_weight = _validate_fraction(max_single_weight, "max_single_weight")
 
     weight = min(
         max_position / len(codes),
