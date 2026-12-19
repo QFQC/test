@@ -445,6 +445,14 @@ def test_market_quality_audit_processes_one_security_per_bounded_batch(monkeypat
 
     fake_session = FakeSession()
     monkeypatch.setattr(service, "SessionLocal", lambda: fake_session)
+    monkeypatch.setattr(
+        service,
+        "_iter_market_quality_audit_batches",
+        lambda scopes: iter([
+            [{"code": "sh600000", "trade_date": date(2026, 12, 17)}],
+            [{"code": "sz000001", "trade_date": date(2026, 12, 17)}],
+        ]),
+    )
     calls = []
     lease_checks = []
     monkeypatch.setattr(
