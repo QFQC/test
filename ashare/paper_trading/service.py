@@ -626,7 +626,10 @@ def execute_paper_orders_for_day(
     # same-day purchases.
     with SessionLocal() as session:
         with session.begin():
-            positions = session.scalars(select(PaperPosition)).all()
+            position_query = select(PaperPosition)
+            if account_id is not None:
+                position_query = position_query.where(PaperPosition.account_id == account_id)
+            positions = session.scalars(position_query).all()
             for position in positions:
                 bought_today = session.scalar(select(func.coalesce(
                     func.sum(PaperFill.quantity), 0
