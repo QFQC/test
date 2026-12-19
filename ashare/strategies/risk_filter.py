@@ -33,6 +33,8 @@ def _truthy(value):
 
 
 def _number(value):
+    if isinstance(value, bool):
+        return None
     try:
         result = float(value)
         if not math.isfinite(result):
@@ -83,11 +85,9 @@ def check_tradeability(
         checks["risk_warning"] = False
         reasons.append("缺少有效点时 ST/风险警示状态数据")
 
-    tradestatus = (
-        _number(row.get("tradestatus"))
-        if "tradestatus" in row.index else None
-    )
-    if tradestatus is not None:
+    raw_tradestatus = row.get("tradestatus") if "tradestatus" in row.index else None
+    if "tradestatus" in row.index and not _is_missing(raw_tradestatus):
+        tradestatus = _number(raw_tradestatus)
         if tradestatus not in (0, 1):
             checks["trading_status"] = False
             reasons.append("交易状态值无效")
