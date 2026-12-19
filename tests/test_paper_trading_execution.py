@@ -1063,3 +1063,35 @@ def test_paper_execution_requires_open_calendar_before_expiry_mutation(monkeypat
         )
     assert get_order(submitted["order_id"])["status"] == "pending"
     assert Decimal(get_account(account_id)["reserved_cash"]) == reserved
+
+
+def test_paper_reconciliation_detects_terminal_order_reservation_drift(monkeypatch):
+    from datetime import datetime
+    from ashare.database import PaperOrder, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, reconcile_paper_account, reject_order, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-terminal-reservation-drift", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "terminal-reservation-drift-001",
+        "sh600000", "buy", 100, "10.00",
+    )
+    reject_order(submitted["order_id"], "test rejection")
+
+    with SessionLocal() as session, session.begin():
+        order = session.get(PaperOrder, submitted["order_id"])
+        order.reserved_amount = Decimal("1.0000")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "terminal_order_reservation_not_released"
+        and item["order_id"] == submitted["order_id"]
+        for item in report["discrepancies"]
+    )
