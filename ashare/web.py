@@ -1642,9 +1642,12 @@ def list_strategies(
 def list_factors(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
-    from ashare.analysis import factor_registry as registry_module
-    from ashare.analysis.factor_registry import factor_registry
     from importlib import import_module, reload
+
+    # Resolve both the decorator and singleton from the canonical sys.modules
+    # entry. Package attributes can retain a stale module after isolated reloads.
+    registry_module = import_module("ashare.analysis.factor_registry")
+    factor_registry = registry_module.factor_registry
 
     factor_modules = (
         "ashare.analysis.fundamental_factors",
