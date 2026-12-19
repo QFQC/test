@@ -198,7 +198,7 @@ def load_backtest_data(start_date, end_date, codes=None,
             raise ValueError("行情存在不符合 OHLC 关系的记录")
         return frame.sort_values(["trade_date", "code"]).reset_index(drop=True)
     finally:
-        conn.close()
+        _close_connection(conn)
 
 
 def load_stock_metadata(codes, session=None):
@@ -226,7 +226,7 @@ def load_stock_metadata(codes, session=None):
             result[item["code"]] = item
         return result
     finally:
-        conn.close()
+        _close_connection(conn)
 
 
 def load_calendar(start_date, end_date, market="cn"):
@@ -249,4 +249,4 @@ def load_calendar(start_date, end_date, market="cn"):
             raise ValueError("指定区间没有交易日历数据，拒绝按自然日猜测交易日")
         return days
     finally:
-        conn.close()
+        _close_connection(conn)
