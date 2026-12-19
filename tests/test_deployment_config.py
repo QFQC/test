@@ -116,6 +116,18 @@ def test_production_image_installs_optional_market_data_adapter():
     assert "requirements-market-data.txt" in dockerfile
 
 
+def test_scheduler_compose_passes_backup_capacity_and_recovery_batch_limits():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    scheduler = compose["services"]["scheduler"]["environment"]
+
+    assert scheduler["STOCK1_BACKUP_MIN_FREE_BYTES"] == (
+        "${STOCK1_BACKUP_MIN_FREE_BYTES:-67108864}"
+    )
+    assert scheduler["STOCK1_RECOVERY_BATCH_SIZE"] == (
+        "${STOCK1_RECOVERY_BATCH_SIZE:-20}"
+    )
+
+
 def test_scheduler_compose_passes_alert_dedupe_cooldown():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     scheduler = compose["services"]["scheduler"]
