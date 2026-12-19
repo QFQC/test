@@ -7,6 +7,7 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 - **普通用户账户**：注册、登录、退出、修改密码、SMTP 邮件找回密码、会话失效与登录失败锁定。
 - **股票研究**：MA、EMA、MACD、RSI、CCI、KDJ、布林带、ATR、成交量指标和 OBV。
 - **市场筛选**：交易所、行业、价格、涨跌幅、换手率、PE、PB 条件筛选。
+- **基本面边界**：当前采集链路提供估值快照和行情数据；营收/利润增长率、ROE、毛利率、资产负债质量等财报指标尚未接入，不会用缺失数据伪造基本面结论。
 - **历史模型**：按 1/3/5/10/20 个交易日预测周期训练逻辑回归基线，使用时间顺序划分训练、校准、验证和测试集。
 - **概率排名**：按上涨概率、风险等级、交易所和行业筛选，显示主要模型特征贡献。
 - **个人自选股**：创建自选列表，添加和移除股票。
@@ -39,7 +40,7 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
 4. 构建并升级应用服务。
 
-由于旧 SQLite 业务数据不会自动迁移，新 MySQL 库只有表结构。升级后，先在新 MySQL 中执行历史行情初始化（按实际需要调整起始日期）：
+由于新 MySQL 数据库只有空表结构，升级后需要按实际历史区间执行一次历史行情初始化（该任务可能耗时较长）：
 
 ```bash
 docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
@@ -49,7 +50,6 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
   --calendar-start-date 2020-01-01
 ```
 
-
 初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
 
 ## 邮件找回密码
@@ -58,7 +58,7 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 
 ## 模拟撮合数据
 
-模拟撮合使用 Baostock 日线和 Tushare `stk_limit` 涨跌停数据。要使用浏览器中的“执行当日模拟撮合”，需要配置具备 `stk_limit` 权限的 `TUSHARE_TOKEN`。自动采集时同时启用 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true`；也可按交易日运行 `python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD --bar-source baostock` 手动补充快照。没有对应交易日的可信涨跌停快照时，系统会拒绝安全撮合。
+模拟撮合使用 Baostock 日线和 Tushare `stk_limit` 涨跌停数据。要使用浏览器中的“执行当日模拟撮合”，需要配置具备 `stk_limit` 权限的 `TUSHARE_TOKEN`，并同时启用 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true` 以自动采集涨跌停快照；也可按交易日运行 `python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD --bar-source baostock` 手动补充。没有对应交易日的可信涨跌停快照时，系统会拒绝安全撮合。
 
 ## Docker Compose 部署
 
