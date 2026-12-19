@@ -259,9 +259,13 @@ class BacktestRunRegistry:
         return record
 
     @_registry_locked("run", "run_id")
-    def start_resume(self, run_id: str, *, checkpoint_path=None) -> dict:
+    def start_resume(self, run_id: str, *, checkpoint_path=None, expected_status=None) -> dict:
         record = self.get_run(run_id)
         current_status = record.get("status")
+        if expected_status is not None and current_status != expected_status:
+            raise BacktestError(
+                f"任务状态已从预期的 {expected_status} 变为 {current_status}，拒绝重复接管"
+            )
         if current_status not in {"running", "failed"}:
             raise BacktestError(f"任务状态为 {current_status}，不能直接续跑")
         # Explicit --resume-from is treated as operator confirmation that the
