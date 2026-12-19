@@ -157,11 +157,34 @@ def test_paper_execution_service_is_exposed_and_requires_explicit_data_sources()
         execute_paper_orders_for_day(date(2026, 12, 19), bar_source="", limit_source="limits")
 
 
+def _seed_paper_execution_calendar(day, is_open=True):
+    from ashare.database import SessionLocal, TradeCalendar
+    from sqlalchemy import select
+
+    with SessionLocal() as session, session.begin():
+        record = session.scalar(select(TradeCalendar).where(
+            TradeCalendar.market == "cn",
+            TradeCalendar.trade_date == day,
+        ))
+        if record is None:
+            session.add(TradeCalendar(
+                market="cn", trade_date=day, is_open=int(bool(is_open)),
+                source="paper_test_calendar",
+            ))
+        else:
+            record.is_open = int(bool(is_open))
+            record.source = "paper_test_calendar"
+
+
 def _seed_paper_execution_market(day):
-    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock
+    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock, TradeCalendar
     with SessionLocal() as session, session.begin():
         if session.get(Stock, "sh600000") is None:
             session.add(Stock(code="sh600000", name="浦发银行", market="sh", listing_status="listed", source="test"))
+        session.add(TradeCalendar(
+            market="cn", trade_date=day, is_open=1,
+            source="paper_test_calendar",
+        ))
         session.add(DailyBar(
             code="sh600000", trade_date=day,
             open=9.90, high=10.20, low=9.80, close=10.00,
