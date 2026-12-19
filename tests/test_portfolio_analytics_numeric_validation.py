@@ -166,7 +166,7 @@ def test_annualized_volatility_rejects_duplicate_trade_dates():
 
 
 def test_daily_risk_snapshot_rejects_top_concentration_sum_overflow():
-    with pytest.raises(ValueError, match="集中度"):
+    with pytest.raises(ValueError, match="有限数值范围"):
         build_daily_risk_snapshot(
             date(2026, 12, 18), {"equity": 1e-308, "cash": 0.0},
             [{"code": f"sh60000{index}", "market_value": 1.0} for index in range(6)],

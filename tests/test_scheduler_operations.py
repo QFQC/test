@@ -1183,8 +1183,12 @@ def test_backup_job_logs_filenames_without_absolute_storage_paths(
     with caplog.at_level(logging.INFO, logger="stock1.scheduler"):
         scheduler.run_database_backup_job()
 
-    assert backup.name in caplog.text
-    assert str(backup_dir) not in caplog.text
+    record = next(
+        record for record in caplog.records
+        if record.getMessage() == "database_backup_finished"
+    )
+    assert record.backup_filename == backup.name
+    assert str(backup_dir) not in repr(record.__dict__)
 
 
 def test_scheduler_drains_running_jobs_and_restores_signal_on_start_error(
@@ -1319,7 +1323,7 @@ def test_send_alert_suppresses_concurrent_duplicate_delivery(monkeypatch):
         # second identical call must observe the in-flight reservation.
         assert scheduler._send_alert(
             "concurrent_failure", "failure", {"task_id": "same-task"}
-        )
+        ) is False
         assert len(requests) == 1
     finally:
         release.set()
@@ -1641,7 +1645,7 @@ def test_backup_retention_preserves_expired_sqlite_corrupt_recovery_point(
     )
 
     def verify(path):
-        if Path(path).name == corrupt.name:
+        if Path(path).read_bytes() == b"not a valid sqlite database":
             raise RuntimeError("integrity_check failed")
         return {"integrity": "ok", "foreign_key_violations": 0}
 

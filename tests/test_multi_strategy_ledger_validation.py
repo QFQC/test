@@ -325,10 +325,10 @@ def test_share_exchange_caps_sellable_allocation_to_sleeve_target_quantity():
 def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     ledger = StrategySleeveLedger(3000, {"alpha": 1, "beta": 1})
     ledger.register_buy_fill(
-        "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 2)
+        "sh600000", 103, 1030, {"alpha": 1, "beta": 1}, date(2025, 1, 2)
     )
     ledger.apply_share_exchange(
-        "sh600000", "sh600001", 0.5, 50, 2.0, date(2025, 1, 3)
+        "sh600000", "sh600001", 0.5, 51, 2.0, date(2025, 1, 3)
     )
     first_cash = {
         row["strategy_name"]: row["net_proceeds"]
@@ -338,11 +338,11 @@ def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     assert sum(first_cash.values()) == pytest.approx(2.0)
 
     ledger.register_buy_fill(
-        "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 3)
+        "sh600000", 103, 1030, {"alpha": 1, "beta": 1}, date(2025, 1, 3)
     )
     realized_start = len(ledger.realized)
     ledger.apply_share_exchange(
-        "sh600000", "sh600001", 0.5, 50, 2.0, date(2025, 1, 3)
+        "sh600000", "sh600001", 0.5, 51, 2.0, date(2025, 1, 3)
     )
     second_rows = [
         row for row in ledger.realized[realized_start:]
@@ -482,20 +482,20 @@ def test_position_reconciliation_failure_rolls_back_all_sleeves(monkeypatch):
 def test_share_exchange_honors_reported_target_total_and_allocates_aggregate_fraction():
     ledger = _ledger()
     ledger.register_buy_fill(
-        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+        "sh600000", 101, 1000, {"alpha": 1}, date(2025, 1, 2)
     )
     ledger.apply_share_exchange(
-        "sh600000", "sh600001", 1.5, 149, 100.0, date(2025, 1, 3)
+        "sh600000", "sh600001", 1.5, 151, 100.0, date(2025, 1, 3)
     )
     target = ledger._positions["sh600001"]["alpha"]
-    assert target.quantity == 149
-    assert target.cost_basis == pytest.approx(1000 - 1000 / 150)
+    assert target.quantity == 151
+    assert target.cost_basis == pytest.approx(1000 - 1000 * 0.5 / 151.5)
     fractional_rows = [
         row for row in ledger.realized
         if row["event_type"] == "share_exchange_fractional_cash"
     ]
     assert len(fractional_rows) == 1
-    assert fractional_rows[0]["quantity"] == pytest.approx(1.0)
+    assert fractional_rows[0]["quantity"] == pytest.approx(0.5)
     assert fractional_rows[0]["net_proceeds"] == pytest.approx(100.0)
 
 
@@ -526,8 +526,12 @@ def test_rights_payment_rejects_insufficient_entitled_sleeve_cash_atomically():
     from ashare.backtest.models import BacktestError
 
     ledger = StrategySleeveLedger(
-        100.0, {"alpha": 0.9, "beta": 0.1}
+        200.0, {"alpha": 0.9, "beta": 0.1}
     )
+    # Equal entitled share counts debit 100 from each sleeve; alpha has
+    # enough cash while beta deliberately does not.
+    ledger.cash_by_strategy["alpha"] = 150.0
+    ledger.cash_by_strategy["beta"] = 50.0
     before = ledger.cash_snapshot()
 
     with pytest.raises(BacktestError, match="策略 beta 配股缴款资金不足"):
@@ -719,6 +723,7 @@ def test_restore_rejects_invalid_realized_fill_date():
     before = ledger.export_state()
     state = before | {
         "realized": [{
+            "code": "sh600000",
             "strategy_name": "alpha",
             "trade_date": "2025-01-03garbage",
             "quantity": 100,

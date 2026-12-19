@@ -150,10 +150,9 @@ def _execute_order_transactionally(
     fill = staged_broker.execute_order(staged_order, bar, trade_date)
     staged_ledger = None
     if sleeve_ledger is not None:
-        staged_ledger = copy(sleeve_ledger)
-        staged_ledger._positions = deepcopy(sleeve_ledger._positions)
-        staged_ledger.realized = list(sleeve_ledger.realized)
-        staged_ledger.cash_by_strategy = dict(sleeve_ledger.cash_by_strategy)
+        # Deep-copy the complete ledger object so custom/test ledger state is
+        # isolated too; shallow copies can leak list/dict mutations on rollback.
+        staged_ledger = deepcopy(sleeve_ledger)
     if fill is not None and staged_ledger is not None:
         if fill.side == "buy":
             allocations = getattr(staged_order, "strategy_allocations", None)

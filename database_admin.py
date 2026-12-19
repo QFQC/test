@@ -220,6 +220,13 @@ def _stage_verified_backup(
     backup: Path, manifest_result: dict | None, staging_directory: str | Path
 ) -> Path:
     """Copy the pinned source descriptor into private staging and verify its digest."""
+    if manifest_result is not None and (
+        not isinstance(manifest_result, dict)
+        or manifest_result.get("valid") is not True
+        or not isinstance(manifest_result.get("sha256"), str)
+        or len(manifest_result["sha256"]) != 64
+    ):
+        raise RuntimeError("备份 SHA-256 校验清单无效，拒绝使用")
     staged_backup = Path(staging_directory) / "verified-source.db"
     with _open_private_regular_file(backup) as source_stream:
         with staged_backup.open("xb") as staged_stream:
@@ -259,6 +266,11 @@ def verify_backup_snapshot(backup_path: str | Path) -> dict:
         return {
             "manifest_valid": False,
             "reason": "manifest_missing",
+        }
+    if manifest_result.get("valid") is not True:
+        return {
+            "manifest_valid": False,
+            "reason": manifest_result.get("reason") or "manifest_invalid",
         }
 
     import tempfile
@@ -365,6 +377,11 @@ def restore_database(
             "备份缺少 SHA-256 校验清单；如确需恢复旧版备份，"
             "必须显式启用 allow_legacy_unverified。"
         )
+    if manifest_result is not None and manifest_result.get("valid") is not True:
+        raise RuntimeError(
+            "备份 SHA-256 校验失败："
+            + str(manifest_result.get("reason") or "manifest_invalid")
+        )
     target.parent.mkdir(parents=True, exist_ok=True)
 
     # Pin the exact backup bytes that will be restored. Manifest verification
@@ -436,6 +453,11 @@ def rehearse_restore(
     manifest_result = verify_backup_manifest(backup)
     if manifest_result is None:
         raise RuntimeError("恢复演练要求备份具有 SHA-256 校验清单")
+    if manifest_result.get("valid") is not True:
+        raise RuntimeError(
+            "恢复演练备份 SHA-256 校验失败："
+            + str(manifest_result.get("reason") or "manifest_invalid")
+        )
     root = Path(rehearsal_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     if not root.is_dir():

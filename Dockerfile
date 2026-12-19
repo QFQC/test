@@ -29,7 +29,7 @@ RUN groupadd --gid 10001 stock1 && \
     useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app --shell /usr/sbin/nologin stock1 && \
     mkdir -p /app/data && chown -R 10001:10001 /app
 
-COPY requirements.txt ./
+COPY requirements.txt requirements-market-data.txt ./
 # Include the separately maintained market-data extra in the deployable image;
 # the Tushare scheduler job remains disabled unless explicitly opted in.
 RUN python -m pip install --upgrade pip && \

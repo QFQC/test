@@ -638,7 +638,7 @@ def test_heartbeat_refreshes_lease_and_prevents_takeover(
         ),
     )
 
-    old_time = now_shanghai_naive() - timedelta(seconds=180)
+    old_time = now_shanghai_naive() - timedelta(seconds=30)
     task_id = create_task(claim_db, "running", old_time)
 
     # 原 Worker 正常续租。

@@ -240,6 +240,7 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
         },
     ])
 
+    monkeypatch.setattr(engine, "_capture_external_csv_inputs", lambda config: ({}, {}))
     monkeypatch.setattr(engine, "load_backtest_data", lambda *args, **kwargs: bars.copy())
     monkeypatch.setattr(engine, "load_calendar", lambda *args, **kwargs: dates)
     monkeypatch.setattr(
@@ -274,7 +275,7 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
         transfer_fee_rate=0.0, slippage_rate=0.0, max_participation_rate=1.0,
         max_position=1.0, max_single_weight=0.1,
         stop_loss_pct=None, take_profit_pct=None, trailing_stop_pct=None,
-        corporate_actions_path="mocked-actions.csv",
+        corporate_actions_path=None,
     )
 
     result = engine.run_backtest(config)

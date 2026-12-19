@@ -5,6 +5,25 @@ import pytest
 from ashare.database import CollectLog, CollectTask, SessionLocal, now_shanghai_naive
 from ashare.data import market_refresh_service as service
 
+PLAN = {
+    "scope": "codes",
+    "mode": "history",
+    "source": "baostock",
+    "adjust_type": "qfq",
+    "start_date": "2026-12-01",
+    "end_date": "2026-12-15",
+    "total_count": 1,
+    "planned_count": 1,
+    "skipped_count": 0,
+    "groups": [{
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-15",
+        "codes": ["sh600000"],
+        "count": 1,
+    }],
+    "skipped": [],
+}
+
 
 def _create_parent():
     return service.create_market_refresh({
@@ -713,14 +732,14 @@ def test_market_refresh_detail_redacts_error_messages(monkeypatch):
 
     monkeypatch.setattr(service, "SessionLocal", lambda: FakeSession())
     monkeypatch.setattr(service, "iter_events", lambda session, task_id: iter(events))
-    monkeypatch.setattr(
-        service,
-        "rebuild_state",
-        lambda values: {
+    def rebuild_and_consume(values):
+        list(values)
+        return {
             "last_error": secret,
             "stage_status": {"daily_bars": "failed"},
-        },
-    )
+        }
+
+    monkeypatch.setattr(service, "rebuild_state", rebuild_and_consume)
 
     result = service.get_market_refresh_detail(9, event_limit=10)
 

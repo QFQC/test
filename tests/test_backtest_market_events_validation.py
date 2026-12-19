@@ -3,7 +3,13 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from ashare.backtest.market_events import load_corporate_actions, resolve_cash_ex_date
+from ashare.backtest.market_events import (
+    load_corporate_actions,
+    load_delisting_settlements,
+    load_security_status,
+    resolve_cash_ex_date,
+    status_on_day,
+)
 from ashare.backtest.models import BacktestError
 
 
@@ -151,3 +157,56 @@ def test_cash_ex_date_infers_next_exchange_session_when_not_supplied():
     ]
 
     assert resolve_cash_ex_date(event, calendar) == date(2026, 12, 15)
+
+
+
+def test_corporate_action_settlement_on_end_date_keeps_intraday_timestamp(tmp_path):
+    path = tmp_path / "corporate_actions.csv"
+    pd.DataFrame([
+        _base_event(
+            record_date="2026-12-10",
+            cash_per_share=0.5,
+            cash_pay_date="2026-12-31 16:00:00",
+        )
+    ]).to_csv(path, index=False)
+
+    events = load_corporate_actions(
+        path, ["sh600000"], date(2026, 12, 15), date(2026, 12, 31)
+    )
+
+    assert len(events) == 1
+    assert events.loc[0, "cash_pay_date"] == pd.Timestamp("2026-12-31 16:00:00")
+
+
+def test_security_status_effective_on_end_date_is_included_for_whole_day(tmp_path):
+    path = tmp_path / "security_status.csv"
+    pd.DataFrame([{
+        "code": "sh600000",
+        "effective_from": "2026-12-31 16:00:00",
+        "effective_to": "2026-12-31 18:00:00",
+        "status": "suspended",
+        "is_st": 0,
+    }]).to_csv(path, index=False)
+
+    frame = load_security_status(
+        path, ["sh600000"], date(2026, 12, 31), date(2026, 12, 31)
+    )
+
+    assert len(frame) == 1
+    assert status_on_day(frame, "sh600000", date(2026, 12, 31))["status"] == "suspended"
+
+
+def test_delisting_settlement_on_end_date_keeps_intraday_timestamp(tmp_path):
+    path = tmp_path / "delisting.csv"
+    pd.DataFrame([{
+        "code": "sh600000",
+        "settlement_date": "2026-12-31 16:00:00",
+        "cash_per_share": 1.25,
+    }]).to_csv(path, index=False)
+
+    frame = load_delisting_settlements(
+        path, ["sh600000"], date(2026, 12, 31), date(2026, 12, 31)
+    )
+
+    assert len(frame) == 1
+    assert frame.loc[0, "settlement_date"] == pd.Timestamp("2026-12-31 16:00:00")

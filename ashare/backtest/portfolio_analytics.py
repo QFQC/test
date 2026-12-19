@@ -98,6 +98,14 @@ def estimate_annualized_volatility(history, lookback=20):
         if ordered["trade_date"].duplicated().any():
             raise ValueError(f"{code} 波动率历史包含重复交易日期")
         raw_closes = ordered["close"]
+        non_finite_observed = raw_closes.map(
+            lambda value: (
+                isinstance(value, (float, np.floating))
+                and not math.isfinite(float(value))
+            )
+        )
+        if non_finite_observed.any():
+            raise ValueError(f"{code} 波动率历史包含非有限收盘价")
         boolean_mask = raw_closes.map(lambda value: isinstance(value, (bool, np.bool_)))
         if boolean_mask.any():
             raise ValueError(f"{code} 波动率收盘价不能是布尔值")

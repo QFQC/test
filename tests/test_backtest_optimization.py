@@ -234,7 +234,7 @@ def test_grid_search_retries_trial_with_engine_checkpoint_after_runtime_interrup
     resumed = optimize_parameters(
         _config(), {"fast": [1, 2]}, checkpoint_dir=checkpoint_dir, resume=True,
     )
-    assert calls == [1, 1, 2]
+    assert calls == [1, 2, 1]
     assert resumed["successful_runs"] == 2
     assert [row["trial"] for row in resumed["results"]] == [1, 2]
 

@@ -15,6 +15,7 @@ from ashare.data.market_refresh_events import (
     read_events,
     rebuild_state,
 )
+from ashare.data import market_refresh_service as service
 from ashare.data.market_refresh_service import _execute_daily_stage
 
 
@@ -107,6 +108,7 @@ def test_rebuild_state_tracks_latest_stage_status():
             source="baostock",
             status="running",
             worker_id="parent-worker",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
         session.add(parent)
@@ -137,6 +139,7 @@ def test_rebuild_state_rejects_child_group_plan_mismatch():
             source="baostock",
             status="running",
             worker_id="parent-worker",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
         session.add(parent)
@@ -198,6 +201,7 @@ def test_daily_stage_propagates_parent_lease_loss_from_child_creation():
             source="baostock",
             status="running",
             worker_id="parent-worker",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
         session.add(parent)

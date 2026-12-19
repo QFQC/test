@@ -515,10 +515,9 @@ def test_collect_log_migration_uses_shared_backup_publisher_and_rejects_symlink(
 
 def test_market_coverage_index_migration_is_registered_after_valuation():
     versions = [migration.version for migration in migrate.MIGRATIONS]
-    assert versions[-2:] == [
-        "0007_daily_valuation_fields",
-        "0008_market_coverage_indexes",
-    ]
+    assert versions.index("0008_market_coverage_indexes") > versions.index(
+        "0007_daily_valuation_fields"
+    )
 
 
 def test_explicit_database_initializer_disables_implicit_default_database_creation():

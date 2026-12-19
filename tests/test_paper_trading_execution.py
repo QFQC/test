@@ -3,6 +3,26 @@ from decimal import Decimal
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _seed_default_paper_security(reset_global_test_database):
+    """Seed the valid security master required by every paper-order test."""
+    from ashare.database import SessionLocal, Stock
+
+    with SessionLocal() as session, session.begin():
+        for code, name, market in (
+            ("sh600000", "浦发银行", "sh"),
+            ("sz000001", "平安银行", "sz"),
+        ):
+            stock = session.get(Stock, code)
+            if stock is None:
+                session.add(Stock(
+                    code=code, name=name, market=market,
+                    listing_status="listed", source="test",
+                ))
+            else:
+                stock.listing_status = "listed"
+
 from ashare.paper_trading.service import evaluate_daily_limit_fill
 
 
@@ -611,6 +631,7 @@ def test_paper_account_reconciliation_detects_fill_order_identity_drift():
                 created_at=datetime.now(),
                 updated_at=datetime.now(),
             ))
+            session.flush()
             session.add(PaperFill(
                 id="paper-fill-identity-drift",
                 account_id=account_id,
@@ -660,6 +681,7 @@ def test_paper_account_reconciliation_detects_fill_amount_arithmetic_drift():
                 reserved_amount=Decimal("0"), reason="",
                 version=2, created_at=datetime.now(), updated_at=datetime.now(),
             ))
+            session.flush()
             session.add(PaperFill(
                 id="paper-fill-arithmetic-drift", account_id=account_id,
                 order_id=order_id, idempotency_key="paper-fill-arithmetic-drift-key",

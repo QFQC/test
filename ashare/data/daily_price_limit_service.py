@@ -26,8 +26,10 @@ def save_daily_price_limits(records, *, session=None):
         if not isinstance(item, dict):
             raise ValueError("每条记录必须是对象")
         code, source, day, status = (item.get("code"), item.get("source"), item.get("trade_date"), item.get("security_status"))
-        if not isinstance(code, str) or len(code) != 6 or not code.isdigit():
-            raise ValueError("证券代码必须为六位数字")
+        if (not isinstance(code, str) or len(code) != 8
+                or code[:2] not in {"sh", "sz", "bj"}
+                or not code[2:].isdigit()):
+            raise ValueError("证券代码必须是规范的交易所前缀加六位数字")
         if not isinstance(source, str) or not source.strip() or source.strip().lower() == "unknown" or len(source.strip()) > 30:
             raise ValueError("必须提供明确的涨跌停数据来源")
         source = source.strip()

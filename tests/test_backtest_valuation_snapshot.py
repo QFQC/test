@@ -4,7 +4,7 @@ import pandas as pd
 
 from ashare.backtest.data_loader import load_backtest_data
 from ashare.backtest.engine import _decorate_execution_bars
-from ashare.database import DailyBar, SessionLocal
+from ashare.database import DailyBar, DataQuality, SessionLocal
 
 
 def _daily_bar(trade_date, adjust_type, close, pe_ttm=None, is_st=None):
@@ -33,6 +33,12 @@ def test_backtest_loader_joins_point_in_time_valuation_to_adjusted_bars():
     try:
         session.add(_daily_bar(trade_date, "qfq", 12.5))
         session.add(_daily_bar(trade_date, "none", 10.5, pe_ttm=8.2, is_st=1))
+        session.add_all([
+            DataQuality(code="sh600000", trade_date=trade_date,
+                        source="baostock", adjust_type=adjust_type,
+                        quality_status="passed")
+            for adjust_type in ("qfq", "none")
+        ])
         session.commit()
     finally:
         session.close()
@@ -93,6 +99,10 @@ def test_backtest_loader_rejects_non_finite_valuation_snapshot_values():
     try:
         session.add(_daily_bar(
             trade_date, "none", 10.5, pe_ttm=float("inf"), is_st=0
+        ))
+        session.add(DataQuality(
+            code="sh600000", trade_date=trade_date,
+            source="baostock", adjust_type="none", quality_status="passed",
         ))
         session.commit()
     finally:
