@@ -57,7 +57,7 @@ def load_security_status(path, codes, start_date, end_date, *, source_bytes=None
     if (frame.effective_from > frame.effective_to).any():
         raise BacktestError("历史证券状态 effective_from 不能晚于 effective_to")
     frame = frame[frame.code.isin(codes)].copy()
-    frame = frame[(frame.effective_to.dt.date >= start_date) & (frame.effective_from.dt.date <= end_date)]
+    frame = frame[(frame.effective_to >= pd.Timestamp(start_date)) & (frame.effective_from <= pd.Timestamp(end_date))]
     frame = frame.sort_values(["code", "effective_from", "effective_to"]).reset_index(drop=True)
     for code, group in frame.groupby("code"):
         previous_end = None
@@ -158,15 +158,15 @@ def load_corporate_actions(path, codes, start_date, end_date, *, expected_sha256
     relevant_dates = ["record_date", "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
     relevant = pd.Series(False, index=frame.index)
     for col in relevant_dates:
-        relevant |= frame[col].notna() & (frame[col].dt.date >= start_date) & (frame[col].dt.date <= end_date)
+        relevant |= frame[col].notna() & (frame[col] >= pd.Timestamp(start_date)) & (frame[col] <= pd.Timestamp(end_date))
     # Keep pre-start record dates whose settlement/effective date falls in range.
-    relevant |= (frame.record_date.dt.date <= end_date) & (
-        (frame.cash_ex_date.notna() & (frame.cash_ex_date.dt.date >= start_date)) |
-        (frame.cash_pay_date.notna() & (frame.cash_pay_date.dt.date >= start_date)) |
-        (frame.share_credit_date.notna() & (frame.share_credit_date.dt.date >= start_date)) |
-        (frame.rights_pay_date.notna() & (frame.rights_pay_date.dt.date >= start_date)) |
-        (frame.rights_credit_date.notna() & (frame.rights_credit_date.dt.date >= start_date)) |
-        (frame.split_effective_date.notna() & (frame.split_effective_date.dt.date >= start_date))
+    relevant |= (frame.record_date <= pd.Timestamp(end_date)) & (
+        (frame.cash_ex_date.notna() & (frame.cash_ex_date >= pd.Timestamp(start_date))) |
+        (frame.cash_pay_date.notna() & (frame.cash_pay_date >= pd.Timestamp(start_date))) |
+        (frame.share_credit_date.notna() & (frame.share_credit_date >= pd.Timestamp(start_date))) |
+        (frame.rights_pay_date.notna() & (frame.rights_pay_date >= pd.Timestamp(start_date))) |
+        (frame.rights_credit_date.notna() & (frame.rights_credit_date >= pd.Timestamp(start_date))) |
+        (frame.split_effective_date.notna() & (frame.split_effective_date >= pd.Timestamp(start_date)))
     )
     frame = frame[relevant].copy()
     duplicate_key = ["code", "record_date", "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date"]
@@ -299,7 +299,7 @@ def load_delisting_settlements(path, codes, start_date, end_date, *, source_byte
     if (frame.cash_per_share < 0).any():
         raise BacktestError("退市结算 cash_per_share 不能为负数")
     frame = frame[frame.code.isin(codes)].copy()
-    frame = frame[(frame.settlement_date.dt.date >= start_date) & (frame.settlement_date.dt.date <= end_date)]
+    frame = frame[(frame.settlement_date >= pd.Timestamp(start_date)) & (frame.settlement_date <= pd.Timestamp(end_date))]
     if frame.duplicated(["code", "settlement_date"]).any():
         raise BacktestError("退市现金结算文件存在重复 code + settlement_date")
     return frame.sort_values(["settlement_date", "code"]).reset_index(drop=True)
@@ -308,7 +308,7 @@ def load_delisting_settlements(path, codes, start_date, end_date, *, source_byte
 def status_on_day(status_frame, code, day):
     if status_frame is None:
         return None
-    rows = status_frame[(status_frame.code == code) & (status_frame.effective_from.dt.date <= day) & (status_frame.effective_to.dt.date >= day)]
+    rows = status_frame[(status_frame.code == code) & (status_frame.effective_from <= pd.Timestamp(day)) & (status_frame.effective_to >= pd.Timestamp(day))]
     if rows.empty:
         return None
     row = rows.iloc[0]
