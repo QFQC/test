@@ -596,8 +596,12 @@ def test_system_status_reports_latest_exported_backup_without_exposing_path(
     export_dir.mkdir()
     backup = export_dir / "private-status_backup_20261218_010000_000001.db"
     backup.write_bytes(b"not a real database; status only reads metadata")
+    import hashlib
     manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text("placeholder checksum", encoding="ascii")
+    manifest.write_text(
+        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\\n",
+        encoding="ascii",
+    )
 
     monkeypatch.setattr(web, "engine", engine)
     monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
@@ -666,8 +670,10 @@ def test_latest_backup_status_classifies_freshness(
     backup = export_dir / "private-status_backup_20261218_010000_000001.db"
     backup.write_bytes(b"metadata-only fixture")
     if manifest_present:
+        import hashlib
         backup.with_name(backup.name + ".sha256").write_text(
-            "placeholder", encoding="ascii"
+            f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\\n",
+            encoding="ascii",
         )
     timestamp = time.time() - age_hours * 3600
     os.utime(backup, (timestamp, timestamp))
@@ -685,8 +691,10 @@ def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
     export_dir.mkdir()
     backup = export_dir / "private-status_backup_20261218_010000_000001.db"
     backup.write_bytes(b"metadata-only fixture")
+    import hashlib
     backup.with_name(backup.name + ".sha256").write_text(
-        "placeholder", encoding="ascii"
+        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\\n",
+        encoding="ascii",
     )
 
     result = web._latest_backup_export_status(
