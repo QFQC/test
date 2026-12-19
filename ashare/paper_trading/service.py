@@ -990,10 +990,10 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             fills_by_order[fill.order_id].append(fill)
             expected_gross = _money(Decimal(fill.quantity) * fill.price)
             expected_net_cash = _money(
-                -(fill.gross_amount + fill.commission + fill.transfer_fee + fill.slippage)
+                -(fill.gross_amount + fill.commission + fill.transfer_fee)
                 if fill.side == "buy"
                 else fill.gross_amount - fill.commission - fill.stamp_duty
-                - fill.transfer_fee + fill.slippage
+                - fill.transfer_fee
             )
             if (
                 fill.quantity <= 0
