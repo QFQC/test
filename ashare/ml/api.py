@@ -218,6 +218,10 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
     def stock_predictions(
         limit: int = Query(default=50, ge=1, le=500),
         horizon: int | None = Query(default=None, ge=1, le=60),
+        min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
+        risk_level: str | None = Query(default=None, pattern="^(low|medium|high|unknown)$"),
+        market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
+        industry: str | None = Query(default=None, min_length=1, max_length=80),
     ):
         model = _read_model(horizon)
         latest_date = date.today()
@@ -225,24 +229,44 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         if bars.empty:
             raise HTTPException(status_code=422, detail="近期行情数据不足，无法生成预测")
         try:
-            candidates = predict_candidates(bars, model, limit=limit)
+            candidates = predict_candidates(bars, model, limit=500)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         session = SessionLocal()
         try:
             codes = [item["code"] for item in candidates]
-            names = {
-                row.code: row.name
-                for row in session.query(Stock).filter(Stock.code.in_(codes)).all()
-            } if codes else {}
+            stocks = session.query(Stock).filter(Stock.code.in_(codes)).all() if codes else []
+            metadata = {
+                row.code: {"name": row.name, "market": row.market, "industry": row.industry}
+                for row in stocks
+            }
         finally:
             session.close()
+        filtered = []
         for item in candidates:
-            item["name"] = names.get(item["code"], "")
+            stock = metadata.get(item["code"], {})
+            item["name"] = stock.get("name", "")
+            item["market"] = stock.get("market", "")
+            item["industry"] = stock.get("industry", "")
+            if item.get("up_probability", 0.0) < min_probability:
+                continue
+            if risk_level and item.get("risk_level") != risk_level:
+                continue
+            if market and item["market"] != market:
+                continue
+            if industry and industry.casefold() not in item["industry"].casefold():
+                continue
+            filtered.append(item)
         return {
             "model_version": model["model_version"],
             "target": model["target"],
-            "items": candidates,
+            "items": filtered[:limit],
+            "filters": {
+                "min_probability": min_probability,
+                "risk_level": risk_level,
+                "market": market,
+                "industry": industry,
+            },
             "note": model["probability_note"],
         }
 
