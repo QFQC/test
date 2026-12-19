@@ -5,6 +5,25 @@ import pytest
 from ashare.database import CollectLog, CollectTask, SessionLocal, now_shanghai_naive
 from ashare.data import market_refresh_service as service
 
+PLAN = {
+    "scope": "codes",
+    "mode": "history",
+    "source": "baostock",
+    "adjust_type": "qfq",
+    "start_date": "2026-12-01",
+    "end_date": "2026-12-15",
+    "total_count": 1,
+    "planned_count": 1,
+    "skipped_count": 0,
+    "groups": [{
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-15",
+        "codes": ["sh600000"],
+        "count": 1,
+    }],
+    "skipped": [],
+}
+
 
 def _create_parent():
     return service.create_market_refresh({
