@@ -165,3 +165,43 @@ def test_grid_search_aborts_when_data_fingerprint_changes_between_trials(monkeyp
 
     with pytest.raises(BacktestError, match="数据输入版本变化"):
         optimize_parameters(_config(), {"fast": [1, 2]})
+
+
+def test_grid_search_persists_completed_trials_and_resumes_remaining_work(tmp_path, monkeypatch):
+    calls = []
+    interrupted = False
+
+    def fake_run(config, **kwargs):
+        nonlocal interrupted
+        fast = config.strategy_params["fast"]
+        calls.append(fast)
+        if fast == 2 and not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt("simulated process stop")
+        return _result(score=float(fast))
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run)
+    checkpoint_dir = tmp_path / "optimization"
+    with pytest.raises(KeyboardInterrupt, match="simulated process stop"):
+        optimize_parameters(
+            _config(), {"fast": [1, 2, 3]}, checkpoint_dir=checkpoint_dir,
+        )
+
+    result = optimize_parameters(
+        _config(), {"fast": [1, 2, 3]}, checkpoint_dir=checkpoint_dir, resume=True,
+    )
+    assert calls == [1, 2, 2, 3]
+    assert [row["trial"] for row in result["results"]] == [1, 2, 3]
+    assert result["successful_runs"] == 3
+
+
+def test_grid_search_resume_rejects_changed_search_identity(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine, "run_backtest", lambda config, **kwargs: _result())
+    checkpoint_dir = tmp_path / "optimization"
+    optimize_parameters(
+        _config(), {"fast": [1]}, checkpoint_dir=checkpoint_dir,
+    )
+    with pytest.raises(BacktestError, match="配置/参数空间不一致"):
+        optimize_parameters(
+            _config(), {"fast": [2]}, checkpoint_dir=checkpoint_dir, resume=True,
+        )
