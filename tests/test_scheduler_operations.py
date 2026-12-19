@@ -1676,3 +1676,73 @@ def test_scheduler_lock_rejects_symlinked_parent_directory(
 
     assert linked_directory.is_symlink()
     assert not (real_directory / "scheduler.lock").exists()
+
+
+
+def test_daily_price_limit_job_uses_latest_verified_unadjusted_bar_date(monkeypatch):
+    from datetime import date
+    from contextlib import contextmanager
+    from sqlalchemy import func
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def scalar(self, statement):
+            return date(2026, 12, 18)
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(scheduler, "now_shanghai_naive", lambda: __import__(
+        "datetime"
+    ).datetime(2026, 12, 19, 18, 0))
+    monkeypatch.setattr("ashare.database.SessionLocal", FakeSession)
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+
+    captured = {}
+
+    def fake_refresh(day, *, bar_source):
+        captured.update(day=day, bar_source=bar_source)
+        return {
+            "trade_date": day.isoformat(), "fetched": 5000,
+            "saved": 5000, "unknown_status": 3,
+        }
+
+    monkeypatch.setattr(
+        "ashare.data.tushare_price_limit_provider.fetch_and_store_daily_price_limits",
+        fake_refresh,
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda *args, **kwargs: alerts.append((args, kwargs)) or True,
+    )
+
+    result = scheduler.run_daily_price_limit_refresh_job()
+
+    assert captured == {"day": date(2026, 12, 18), "bar_source": "baostock"}
+    assert result["status"] == "completed"
+    assert result["unknown_status"] == 3
+    assert len(alerts) == 1
+
+
+def test_daily_price_limit_job_skips_when_no_verified_bars(monkeypatch):
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def scalar(self, statement):
+            return None
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr("ashare.database.SessionLocal", FakeSession)
+    result = scheduler.run_daily_price_limit_refresh_job()
+    assert result == {
+        "status": "skipped",
+        "reason": "no_verified_unadjusted_bars",
+    }
