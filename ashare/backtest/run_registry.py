@@ -5,6 +5,7 @@ creates, migrates, or writes the market-data database.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -437,7 +438,8 @@ class BacktestRunRegistry:
                 "params": params, "period": list(period) if period else None,
                 "score": score, "input_fingerprint": input_fingerprint,
             }
-            rid = f"{batch_id[:32]}-{fold or 0}-{trial}-{kind[:8]}"
+            batch_key = hashlib.sha256(batch_id.encode("utf-8")).hexdigest()[:12]
+            rid = f"{batch_id[:20]}-{batch_key}-{fold or 0}-{trial}-{kind[:8]}"
             rid = _safe_id(rid[:80], "run_id")
             normalized_metrics = dict(metrics or {})
             normalized_metrics.update({"input_fingerprint": input_fingerprint,
