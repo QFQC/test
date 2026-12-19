@@ -173,8 +173,14 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         # The versioned runner must apply migration 0008, not merely expose
         # the standalone migration script.
-        assert migrate.migration_status(database)[-1]["version"] == "0008_market_coverage_indexes"
+        assert migrate.migration_status(database)[-1]["version"] == "0011_paper_execution_watermark"
         assert migrate.migration_status(database)[-1]["status"] == "applied"
+        account_columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(paper_accounts)"
+            ).fetchall()
+        }
+        assert "last_execution_date" in account_columns
         expected_indexes = {
             "idx_daily_bars_coverage": (
                 "daily_bars", ["trade_date", "source", "adjust_type", "code"]
