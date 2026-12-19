@@ -1,3 +1,4 @@
+import ast
 import os
 import sqlite3
 from pathlib import Path
@@ -518,3 +519,27 @@ def test_market_coverage_index_migration_is_registered_after_valuation():
         "0007_daily_valuation_fields",
         "0008_market_coverage_indexes",
     ]
+
+
+def test_explicit_database_initializer_disables_implicit_default_database_creation():
+    source = (Path(__file__).resolve().parents[1] / "ashare" / "database_init.py").read_text(encoding="utf-8")
+    module = ast.parse(source)
+    top_level_database_imports = [
+        node for node in module.body
+        if isinstance(node, ast.ImportFrom) and node.module == "ashare.database"
+    ]
+    main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    auto_init_assignment = next(
+        index for index, node in enumerate(main.body)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Subscript) for target in node.targets)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value == "false"
+    )
+    database_import = next(
+        index for index, node in enumerate(main.body)
+        if isinstance(node, ast.ImportFrom) and node.module == "ashare.database"
+    )
+
+    assert top_level_database_imports == []
+    assert auto_init_assignment < database_import
