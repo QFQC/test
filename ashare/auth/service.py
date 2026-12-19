@@ -1,0 +1,96 @@
+"""Database-backed account and session operations.
+
+Requires the V1.2.0 app_users and app_sessions tables from the MySQL init SQL.
+Session tokens are stored only as SHA-256 digests.
+"""
+from __future__ import annotations
+import hashlib
+import uuid
+from datetime import datetime, timezone
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from ashare.database import SessionLocal
+from ashare.auth.security import hash_password, verify_password, issue_session_token, session_expiry
+
+
+def register_user(*, email: str, username: str, password: str) -> dict:
+    email = email.strip().lower()
+    username = username.strip()
+    if not email or len(email) > 254 or "@" not in email:
+        raise ValueError("请输入有效邮箱")
+    if not username or len(username) > 64:
+        raise ValueError("用户名长度必须为 1–64 个字符")
+    user_id = str(uuid.uuid4())
+    session = SessionLocal()
+    try:
+        session.execute(text("""INSERT INTO app_users
+            (id,email,username,password_hash,role,is_active,failed_login_count)
+            VALUES (:id,:email,:username,:password_hash,'user',1,0)"""),
+            {"id":user_id,"email":email,"username":username,"password_hash":hash_password(password)})
+        session.commit()
+        return {"id":user_id,"email":email,"username":username,"role":"user"}
+    except IntegrityError as exc:
+        session.rollback()
+        raise ValueError("邮箱或用户名已注册") from exc
+    finally:
+        session.close()
+
+
+def login_user(*, account: str, password: str) -> tuple[dict, str, datetime] | None:
+    session = SessionLocal()
+    try:
+        row = session.execute(text("""SELECT id,email,username,password_hash,role,is_active,
+            failed_login_count,locked_until FROM app_users
+            WHERE email=:account OR username=:account LIMIT 1"""), {"account":account.strip().lower()}).mappings().first()
+        if row is None or not row["is_active"]:
+            return None
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        if row["locked_until"] is not None and row["locked_until"] > now:
+            return None
+        if not verify_password(password, row["password_hash"]):
+            failures = int(row["failed_login_count"] or 0) + 1
+            lock_until = now.replace(microsecond=0) if failures >= 5 else None
+            if lock_until is not None:
+                from datetime import timedelta
+                lock_until = now + timedelta(minutes=15)
+            session.execute(text("UPDATE app_users SET failed_login_count=:count, locked_until=:locked WHERE id=:id"),
+                            {"count":failures,"locked":lock_until,"id":row["id"]})
+            session.commit()
+            return None
+        session.execute(text("UPDATE app_users SET failed_login_count=0, locked_until=NULL WHERE id=:id"), {"id":row["id"]})
+        token = issue_session_token()
+        expiry = session_expiry(hours=24)
+        session.execute(text("""INSERT INTO app_sessions(id,user_id,token_hash,expires_at)
+            VALUES (:id,:user_id,:token_hash,:expires_at)"""),
+            {"id":str(uuid.uuid4()),"user_id":row["id"],"token_hash":hashlib.sha256(token.encode()).hexdigest(),
+             "expires_at":expiry.replace(tzinfo=None)})
+        session.commit()
+        return ({"id":row["id"],"email":row["email"],"username":row["username"],"role":row["role"]}, token, expiry)
+    finally:
+        session.close()
+
+
+def get_session_user(token: str) -> dict | None:
+    if not token: return None
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    session = SessionLocal()
+    try:
+        row = session.execute(text("""SELECT u.id,u.email,u.username,u.role
+            FROM app_sessions s JOIN app_users u ON u.id=s.user_id
+            WHERE s.token_hash=:digest AND s.revoked_at IS NULL
+              AND s.expires_at > CURRENT_TIMESTAMP AND u.is_active=1"""),
+            {"digest":digest}).mappings().first()
+        return dict(row) if row else None
+    finally:
+        session.close()
+
+
+def revoke_session(token: str) -> None:
+    if not token: return
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    session = SessionLocal()
+    try:
+        session.execute(text("UPDATE app_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=:digest AND revoked_at IS NULL"), {"digest":digest})
+        session.commit()
+    finally:
+        session.close()
