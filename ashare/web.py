@@ -82,7 +82,7 @@ class BacktestExecutionRequest(BaseModel):
     end_date: date
     strategy_name: str = Field(min_length=1, max_length=80)
     strategy_params: dict[str, Any] = Field(default_factory=dict)
-    codes: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    codes: list[str] = Field(min_length=1, max_length=100)
     initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
     source: str = Field(default="baostock", min_length=1, max_length=30)
     signal_adjust_type: Literal["qfq", "hfq", "none"] = "qfq"
@@ -107,16 +107,15 @@ class BacktestExecutionRequest(BaseModel):
             raise ValueError("start_date 不能晚于 end_date")
         if (self.end_date - self.start_date).days > 365 * 30:
             raise ValueError("回测日期范围不得超过 30 年")
-        if self.codes is not None:
-            normalized = [code.strip() for code in self.codes]
-            if any(not code for code in normalized) or len(normalized) != len(set(normalized)):
-                raise ValueError("codes 必须是非空且不重复的证券代码")
+        normalized = [code.strip() for code in self.codes]
+        if any(not code for code in normalized) or len(normalized) != len(set(normalized)):
+            raise ValueError("codes 必须是非空且不重复的证券代码")
         return BacktestConfig(
             start_date=self.start_date,
             end_date=self.end_date,
             strategy_name=self.strategy_name.strip(),
             strategy_params=self.strategy_params,
-            codes=[code.strip() for code in self.codes] if self.codes else None,
+            codes=normalized,
             initial_cash=self.initial_cash,
             source=self.source,
             signal_adjust_type=self.signal_adjust_type,
