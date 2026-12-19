@@ -962,6 +962,14 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     }
 
 
+def _active_stage_for_failure(state):
+    """Return the stage that still owns an unfinished attempt, if any."""
+    stage = state.get("stage")
+    if stage and state.get("stage_status", {}).get(stage) == "running":
+        return stage
+    return None
+
+
 def run_market_refresh(task_id, worker_id=None, lease_version=None):
     """Run a newly-created parent task or a task already claimed by resume."""
     parent = _load_parent(task_id)
@@ -1003,10 +1011,11 @@ def run_market_refresh(task_id, worker_id=None, lease_version=None):
                 state = rebuild_state(events)
             finally:
                 session.close()
-            if state.get("stage"):
+            active_stage = _active_stage_for_failure(state)
+            if active_stage:
                 _record_stage(
                     task_id, worker_id, lease_version,
-                    state["stage"], "stage_failed",
+                    active_stage, "stage_failed",
                     {"error": type(exc).__name__},
                 )
         except TaskLeaseLostError:
