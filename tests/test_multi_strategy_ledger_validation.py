@@ -325,10 +325,10 @@ def test_share_exchange_caps_sellable_allocation_to_sleeve_target_quantity():
 def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     ledger = StrategySleeveLedger(3000, {"alpha": 1, "beta": 1})
     ledger.register_buy_fill(
-        "sh600000", 102, 1020, {"alpha": 1, "beta": 1}, date(2025, 1, 2)
+        "sh600000", 103, 1030, {"alpha": 1, "beta": 1}, date(2025, 1, 2)
     )
     ledger.apply_share_exchange(
-        "sh600000", "sh600001", 0.5, 50, 2.0, date(2025, 1, 3)
+        "sh600000", "sh600001", 0.5, 51, 2.0, date(2025, 1, 3)
     )
     first_cash = {
         row["strategy_name"]: row["net_proceeds"]
@@ -342,7 +342,7 @@ def test_share_exchange_fractional_cash_residue_is_scoped_to_current_event():
     )
     realized_start = len(ledger.realized)
     ledger.apply_share_exchange(
-        "sh600000", "sh600001", 0.5, 50, 2.0, date(2025, 1, 3)
+        "sh600000", "sh600001", 0.5, 51, 2.0, date(2025, 1, 3)
     )
     second_rows = [
         row for row in ledger.realized[realized_start:]
