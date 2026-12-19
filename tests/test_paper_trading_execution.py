@@ -879,3 +879,115 @@ def test_expiring_multiple_orders_for_one_account_is_atomic_and_releases_all_res
     assert result["expired_count"] == 2
     assert all(get_order(item["order_id"])["status"] == "expired" for item in orders)
     assert Decimal(get_account(account_id)["reserved_cash"]) == 0
+
+
+def test_paper_order_rejection_releases_buy_reservation_and_is_idempotent(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, get_account, get_order, list_ledger,
+        reject_order, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-reject-buy", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "reject-buy-001", "sh600000", "buy", 500, "10.00"
+    )
+    assert Decimal(get_account(account_id)["reserved_cash"]) > 0
+
+    first = reject_order(submitted["order_id"], "模拟风控拒绝")
+    second = reject_order(submitted["order_id"], "重复拒绝请求")
+
+    assert first["status"] == "rejected"
+    assert first["reject_reason"] == "模拟风控拒绝"
+    assert second["version"] == first["version"]
+    assert second["reject_reason"] == first["reject_reason"]
+    assert Decimal(first["reserved_amount"]) == 0
+    assert Decimal(get_account(account_id)["reserved_cash"]) == 0
+    releases = [
+        item for item in list_ledger(account_id)
+        if item["event_type"] == "reservation_release"
+    ]
+    assert len(releases) == 1
+    assert get_order(submitted["order_id"])["status"] == "rejected"
+
+
+def test_partial_paper_order_rejection_preserves_fills_and_releases_remainder(monkeypatch):
+    from datetime import datetime
+    from ashare.database import DailyBar, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account, get_order,
+        list_fills, reject_order, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-reject-partial", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "reject-partial-001", "sh600000", "buy", 500, "10.00"
+    )
+    day = date(2026, 12, 20)
+    _seed_paper_execution_market(day)
+    with SessionLocal() as session, session.begin():
+        bar = session.scalar(
+            __import__("sqlalchemy").select(DailyBar).where(
+                DailyBar.code == "sh600000",
+                DailyBar.trade_date == day,
+                DailyBar.source == "paper_test_bars",
+                DailyBar.adjust_type == "none",
+            )
+        )
+        bar.volume = 2500
+
+    execution = execute_paper_orders_for_day(
+        day, bar_source="paper_test_bars",
+        limit_source="paper_test_limits", account_id=account_id,
+    )
+    assert execution["orders"][0]["status"] == "partially_filled"
+    assert get_order(submitted["order_id"])["filled_quantity"] == 100
+
+    rejected = reject_order(submitted["order_id"], "模拟交易规则拒绝剩余数量")
+
+    assert rejected["status"] == "rejected"
+    assert rejected["filled_quantity"] == 100
+    assert len(list_fills(account_id, order_id=submitted["order_id"])) == 1
+    assert Decimal(rejected["reserved_amount"]) == 0
+    assert Decimal(get_account(account_id)["reserved_cash"]) == 0
+
+
+def test_paper_order_rejection_releases_sell_share_reservation(monkeypatch):
+    from datetime import datetime
+    from ashare.database import PaperPosition, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, get_order, reject_order, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-reject-sell", "100000")["account_id"]
+    with SessionLocal() as session, session.begin():
+        session.add(PaperPosition(
+            account_id=account_id, code="sh600000",
+            quantity=500, sellable_quantity=500,
+            average_cost=Decimal("10.00"), version=1,
+        ))
+    first = submit_limit_order(
+        account_id, "reject-sell-001", "sh600000", "sell", 500, "10.00"
+    )
+    reject_order(first["order_id"], "模拟卖单拒绝")
+    second = submit_limit_order(
+        account_id, "reject-sell-002", "sh600000", "sell", 500, "10.00"
+    )
+
+    assert get_order(first["order_id"])["status"] == "rejected"
+    assert second["status"] == "pending"
