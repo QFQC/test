@@ -117,6 +117,8 @@ jobs:
             docker inspect --format 'container_state={{json .State}}' stock1-ci-smoke || true
             docker inspect --format 'health_state={{if .State.Health}}{{json .State.Health}}{{else}}not_configured{{end}}' stock1-ci-smoke || true
             docker ps -a --filter name=stock1-ci-smoke || true
+            docker top stock1-ci-smoke || true
+            docker port stock1-ci-smoke || true
             docker logs --timestamps stock1-ci-smoke || true
             readiness_status="$(curl --silent --show-error --max-time 5 --output /tmp/stock1-ready-error.json --write-out '%{http_code}' http://127.0.0.1:18000/health/ready || true)"
             echo "readiness_http_status=$readiness_status"
