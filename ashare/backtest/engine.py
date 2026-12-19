@@ -5,6 +5,7 @@ from dataclasses import asdict
 from pathlib import Path
 import pandas as pd
 from io import BytesIO
+import hashlib
 
 from ashare.strategies.strategy_context import StrategyContext
 from ashare.strategies.strategy_service import run_strategy
@@ -44,6 +45,38 @@ from ashare.backtest.multi_strategy import (
     allocate_capped_lots, build_strategy_attribution,
     build_strategy_equity_summary, _normalized_positive_weights,
 )
+
+
+_EXTERNAL_CSV_FIELDS = (
+    "factor_data_path", "security_status_path", "corporate_actions_path",
+    "delisting_settlements_path", "security_reorganizations_path",
+    "historical_price_limits_path", "historical_limit_rules_path",
+    "industry_data_path", "historical_fee_schedule_path",
+)
+
+
+def _capture_external_csv_inputs(config):
+    """Read every configured external CSV once for a run-wide immutable input set."""
+    snapshots = {}
+    manifest = {}
+    for field_name in _EXTERNAL_CSV_FIELDS:
+        configured_path = getattr(config, field_name, None)
+        if not configured_path:
+            continue
+        source = Path(configured_path).expanduser()
+        if not source.is_file():
+            raise BacktestError(f"找不到回测输入文件 {field_name}：{source}")
+        try:
+            raw = source.read_bytes()
+        except OSError as exc:
+            raise BacktestError(f"读取回测输入文件 {field_name} 失败：{exc}") from exc
+        snapshots[field_name] = raw
+        manifest[field_name] = {
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "size_bytes": len(raw),
+        }
+    return snapshots, manifest
+
 
 def _publish_staged_account_state(
     portfolio, sleeve_ledger, portfolio_action, sleeve_action=None,
@@ -655,6 +688,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         )
 
     history_start = config.start_date - timedelta(days=400)
+    external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(config)
     from .data_loader import backtest_read_snapshot
 
     # All SQLite-backed inputs are read before releasing the transaction; the
@@ -697,7 +731,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     execution_data = execution_data[execution_data.code.isin(codes)].copy()
     metadata = {code: metadata[code] for code in codes if code in metadata}
     status_data = load_security_status(
-        config.security_status_path, codes, history_start, config.end_date
+        config.security_status_path, codes, history_start, config.end_date,
+        source_bytes=external_csv_snapshots.get('security_status_path'),
     )
     corporate_action_coverage = None
     if config.corporate_action_strict:
@@ -711,6 +746,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             corporate_action_coverage["csv_sha256"]
             if corporate_action_coverage is not None else None
         ),
+        source_bytes=external_csv_snapshots.get('corporate_actions_path'),
     )
     if config.corporate_action_strict and corporate_actions is not None and (
         (corporate_actions.cash_per_share > 0)
@@ -721,19 +757,24 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "请勿依赖下一交易日推定"
         )
     delisting_settlements = load_delisting_settlements(
-        config.delisting_settlements_path, codes, config.start_date, config.end_date
+        config.delisting_settlements_path, codes, config.start_date, config.end_date,
+        source_bytes=external_csv_snapshots.get('delisting_settlements_path'),
     )
     security_reorganizations = load_security_reorganizations(
-        config.security_reorganizations_path, codes, config.start_date, config.end_date
+        config.security_reorganizations_path, codes, config.start_date, config.end_date,
+        source_bytes=external_csv_snapshots.get('security_reorganizations_path'),
     )
     historical_price_limits = load_historical_price_limits(
-        config.historical_price_limits_path, codes, history_start, config.end_date
+        config.historical_price_limits_path, codes, history_start, config.end_date,
+        source_bytes=external_csv_snapshots.get('historical_price_limits_path'),
     )
     historical_limit_rules = load_historical_limit_rules(
-        config.historical_limit_rules_path, history_start, config.end_date
+        config.historical_limit_rules_path, history_start, config.end_date,
+        source_bytes=external_csv_snapshots.get('historical_limit_rules_path'),
     )
     historical_fee_schedules = load_historical_fee_schedules(
-        config.historical_fee_schedule_path, config.start_date, config.end_date
+        config.historical_fee_schedule_path, config.start_date, config.end_date,
+        source_bytes=external_csv_snapshots.get('historical_fee_schedule_path'),
     )
     validate_event_calendar_dates(
         calendar, config.start_date, config.end_date,
@@ -741,17 +782,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         delisting_settlements=delisting_settlements,
         security_reorganizations=security_reorganizations,
     )
-    # Capture the factor CSV once so every strategy in a multi-strategy run
-    # parses identical source bytes even if the configured file is replaced.
-    factor_source_bytes = None
-    if config.factor_data_path:
-        factor_source_path = Path(config.factor_data_path).expanduser()
-        if not factor_source_path.is_file():
-            raise BacktestError(f"找不到历史因子文件：{factor_source_path}")
-        try:
-            factor_source_bytes = factor_source_path.read_bytes()
-        except OSError as exc:
-            raise BacktestError(f"读取历史因子文件失败：{exc}") from exc
+    # All configured external CSV inputs were captured before loading.
+    factor_source_bytes = external_csv_snapshots.get('factor_data_path')
 
     if multi_strategy_config is not None:
         if not isinstance(multi_strategy_config, MultiStrategyConfig):
@@ -775,7 +807,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             source_bytes=factor_source_bytes,
         )
     industry_data = load_industry_map(
-        config.industry_data_path, codes, history_start, config.end_date
+        config.industry_data_path, codes, history_start, config.end_date,
+        source_bytes=external_csv_snapshots.get('industry_data_path'),
     )
     industry_lookup = lambda code, day: industry_on_day(industry_data, code, day)
 
@@ -1906,6 +1939,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
             "data_fingerprint": data_fingerprint,
+            "external_input_manifest": external_csv_manifest,
             "ending_cash": float(portfolio.cash),
             "ending_dividend_receivables": float(portfolio.total_dividend_receivables),
             "source": config.source,
