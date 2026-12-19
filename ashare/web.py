@@ -1187,26 +1187,6 @@ def list_factor_catalog(
     }
 
 
-@app.get(
-    "/api/v1/strategies",
-    dependencies=[Depends(require_api_key)],
-)
-def list_strategy_catalog(
-    category: str | None = Query(default=None, min_length=1, max_length=40),
-):
-    """Return registered strategy descriptions and default parameters."""
-    import ashare.strategies  # noqa: F401
-    from ashare.strategies.strategy_registry import strategy_registry
-
-    items = strategy_registry.list_strategies(category=category)
-    items.sort(key=lambda item: item["name"])
-    return {
-        "count": len(items),
-        "category": category,
-        "items": items,
-    }
-
-
 @app.post(
     "/api/v1/analysis/factors/calculate",
     dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
@@ -1647,11 +1627,19 @@ def collect_task_detail(
 
 
 @app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
-def list_strategies():
+def list_strategies(
+    category: str | None = Query(default=None, min_length=1, max_length=40),
+):
     import ashare.strategies  # noqa: F401
     from ashare.strategies.strategy_service import list_strategies as service_list
 
-    return {"items": service_list()}
+    items = service_list(category=category)
+    items.sort(key=lambda item: item["name"])
+    return {
+        "count": len(items),
+        "category": category,
+        "items": items,
+    }
 
 
 @app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
