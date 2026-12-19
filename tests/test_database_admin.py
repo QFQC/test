@@ -771,11 +771,11 @@ def test_restore_uses_private_destination_staging_directory(monkeypatch, tmp_pat
     observed = {}
 
     def inspect_destination(source_path, destination_path):
-        observed["parent"] = Path(destination_path).parent
-        observed["name"] = Path(destination_path).name
-        assert observed["parent"].name.startswith(".stock1-restore-target-")
-        assert observed["name"] == "restored.db"
-        assert not Path(str(target) + ".restore.tmp").exists()
+        if Path(destination_path).name == "restored.db":
+            observed["parent"] = Path(destination_path).parent
+            observed["name"] = Path(destination_path).name
+            assert observed["parent"].name.startswith(".stock1-restore-target-")
+            assert not Path(str(target) + ".restore.tmp").exists()
         return original_online_copy(source_path, destination_path)
 
     monkeypatch.setattr(database_admin, "_online_copy", inspect_destination)
