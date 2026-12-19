@@ -22,6 +22,7 @@ from ashare.database import (
     PaperPosition,
     SessionLocal,
     Stock,
+    TradeCalendar,
     now_shanghai_naive,
 )
 
@@ -667,6 +668,15 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
     """
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    with SessionLocal() as calendar_session:
+        calendar_open = calendar_session.scalar(select(TradeCalendar.is_open).where(
+            TradeCalendar.market == "cn",
+            TradeCalendar.trade_date == trade_date,
+        ))
+    if calendar_open is None:
+        raise ValueError("交易日历缺失，拒绝模拟订单执行及到期状态变更")
+    if int(calendar_open) != 1:
+        raise ValueError("指定日期不是 A 股交易日，拒绝模拟订单执行及到期状态变更")
     now = now_shanghai_naive()
     expired = []
     with SessionLocal() as session:
