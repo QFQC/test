@@ -116,9 +116,9 @@ def _persist_grid_state(path, identity, total_combinations, rows, data_fingerpri
                "results": list(rows), "data_fingerprint": data_fingerprint}
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -173,6 +173,12 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
             expected_data_fingerprint = saved.get("data_fingerprint")
             if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise BacktestError("优化检查点试验结果格式无效")
+            if any(row.get("status") == "input_changed" for row in rows):
+                raise BacktestError("优化检查点已记录数据输入版本变化，拒绝继续比较试验")
+            if expected_data_fingerprint is not None and (
+                not isinstance(expected_data_fingerprint, str) or len(expected_data_fingerprint) != 64
+            ):
+                raise BacktestError("优化检查点数据指纹格式无效")
             completed = [row.get("trial") for row in rows]
             if len(completed) != len(set(completed)) or any(isinstance(value, bool) or
                 not isinstance(value, int) or not 1 <= value <= count for value in completed):
