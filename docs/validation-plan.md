@@ -65,7 +65,7 @@ Run the full in-scope suite once at feature freeze/candidate acceptance, not aft
 
 ## Explicit scope exclusions
 
-Database backup, checksums, restore drills and isolated recovery are not release acceptance requirements. This does not authorize deleting existing maintenance code, data, database volumes or production mounts.
+Database backup, checksums, restore drills and isolated recovery are not intermediate-version acceptance requirements; they are reserved for the single final project-wide operational acceptance. This does not authorize deleting existing maintenance code, data, database volumes or production mounts.
 
 ## Intermediate-version merge gate
 
