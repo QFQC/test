@@ -1,4 +1,6 @@
+import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -169,6 +171,36 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert bootstrap_record[0] == str(pre_registry_backup)
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        # The versioned runner must apply migration 0008, not merely expose
+        # the standalone migration script.
+        assert migrate.migration_status(database)[-1]["version"] == "0008_market_coverage_indexes"
+        assert migrate.migration_status(database)[-1]["status"] == "applied"
+        expected_indexes = {
+            "idx_daily_bars_coverage": (
+                "daily_bars", ["trade_date", "source", "adjust_type", "code"]
+            ),
+            "idx_data_quality_coverage": (
+                "data_quality",
+                ["trade_date", "source", "adjust_type", "quality_status", "code"],
+            ),
+            "idx_trade_calendar_open_date": (
+                "trade_calendar", ["is_open", "trade_date"]
+            ),
+        }
+        for index_name, (table_name, expected_columns) in expected_indexes.items():
+            index_table = connection.execute(
+                "SELECT tbl_name FROM sqlite_master "
+                "WHERE type='index' AND name=?",
+                (index_name,),
+            ).fetchone()
+            assert index_table == (table_name,)
+            actual_columns = [
+                row[2]
+                for row in connection.execute(
+                    f"PRAGMA index_info({index_name})"
+                ).fetchall()
+            ]
+            assert actual_columns == expected_columns
     finally:
         connection.close()
 
@@ -195,38 +227,279 @@ def test_migration_lock_releases_after_exception(tmp_path):
         pass
 
 
+def test_migration_lock_rejects_symlink_without_touching_target(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"preserve")
+    lock_path = database.with_name(database.name + ".migration.lock")
+    lock_path.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="符号链接"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert target.read_bytes() == b"preserve"
+    assert lock_path.is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX hard-link semantics")
+def test_migration_lock_rejects_hardlinked_file(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"preserve")
+    lock_path = database.with_name(database.name + ".migration.lock")
+    os.link(target, lock_path)
+
+    with pytest.raises(RuntimeError, match="硬链接"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert target.read_bytes() == b"preserve"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX FIFO semantics")
+def test_migration_lock_rejects_fifo(tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    lock_path = database.with_name(database.name + ".migration.lock")
+    os.mkfifo(lock_path)
+
+    with pytest.raises(RuntimeError, match="普通文件"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert lock_path.exists()
+
+
+def test_migration_cli_path_rejects_database_symlink(tmp_path):
+    target = tmp_path / "real.db"
+    sqlite3.connect(target).close()
+    link = tmp_path / "linked.db"
+    link.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.resolve_database_path(str(link))
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.migration_status(link)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.apply_migrations(link)
+
+    assert target.exists()
+    assert not (tmp_path / "real.db.migration.lock").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX descriptor/path race semantics")
+def test_migration_lock_detects_path_replacement_after_open(monkeypatch, tmp_path):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    lock_path = database.with_name(database.name + ".migration.lock")
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"preserve")
+    real_open = os.open
+    swapped = False
+
+    monkeypatch.delattr(migrate.os, "O_NOFOLLOW", raising=False)
+
+    def open_then_swap(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal swapped
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if Path(path) == lock_path and not swapped:
+            lock_path.unlink()
+            lock_path.symlink_to(target)
+            swapped = True
+        return descriptor
+
+    monkeypatch.setattr(migrate.os, "open", open_then_swap)
+    with pytest.raises(RuntimeError, match="打开期间发生变化"):
+        with migrate._migration_lock(database):
+            pass
+
+    assert swapped is True
+    assert target.read_bytes() == b"preserve"
+    assert lock_path.is_symlink()
+
+
+def test_migration_runner_recovers_if_process_stops_before_registry_record(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    monkeypatch.setattr(
+        migrate,
+        "ROOT",
+        Path(__file__).resolve().parents[1],
+    )
+
+    calls = {"apply": 0}
+
+    def idempotent_migration(path):
+        calls["apply"] += 1
+        connection = sqlite3.connect(path)
+        try:
+            with connection:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS crash_recovery_probe "
+                    "(value INTEGER PRIMARY KEY)"
+                )
+                connection.execute(
+                    "INSERT OR IGNORE INTO crash_recovery_probe(value) VALUES (1)"
+                )
+        finally:
+            connection.close()
+        return None
+
+    monkeypatch.setattr(
+        migrate,
+        "MIGRATIONS",
+        (
+            migrate.Migration(
+                "test_crash_recovery",
+                "simulated interrupted migration",
+                ("migrate.py",),
+                idempotent_migration,
+            ),
+        ),
+    )
+
+    original_connect = migrate._connect
+    connect_calls = {"count": 0}
+
+    def fail_before_registry_record(path):
+        connect_calls["count"] += 1
+        if connect_calls["count"] == 4:
+            raise RuntimeError("simulated stop before migration registry commit")
+        return original_connect(path)
+
+    monkeypatch.setattr(migrate, "_connect", fail_before_registry_record)
+    with pytest.raises(RuntimeError, match="simulated stop"):
+        migrate.apply_migrations(database)
+
+    # The schema change committed, but the migration registry did not.
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM crash_recovery_probe"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT COUNT(*) FROM schema_migrations"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()
+
+    monkeypatch.setattr(migrate, "_connect", original_connect)
+    assert migrate.apply_migrations(database) == ["test_crash_recovery"]
+    assert calls["apply"] == 2
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM crash_recovery_probe"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT version FROM schema_migrations"
+        ).fetchall() == [("test_crash_recovery",)]
+    finally:
+        connection.close()
+
+
+def test_standalone_migration_helpers_reject_database_symlinks(tmp_path):
+    import upgrade_db
+    import upgrade_daily_bar_market_fields
+    import upgrade_daily_valuation_fields
+    import upgrade_market_coverage_indexes
+
+    target = tmp_path / "real.db"
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute(
+            "CREATE TABLE daily_bars (id INTEGER PRIMARY KEY)"
+        )
+        connection.execute(
+            "CREATE TABLE data_quality (id INTEGER PRIMARY KEY)"
+        )
+        connection.execute(
+            "CREATE TABLE trade_calendar (id INTEGER PRIMARY KEY)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    linked = tmp_path / "linked.db"
+    linked.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_db.get_migration_engine(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_db.backup_database(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_daily_bar_market_fields.upgrade(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_daily_valuation_fields.upgrade(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_market_coverage_indexes.upgrade(linked)
+
+    assert target.is_file()
+    assert not (tmp_path / "backups").exists()
+
+
+def test_stock_schema_helpers_reject_database_symlinks(tmp_path, monkeypatch):
+    import yaml
+    import upgrade_stock_schema
+
+    target = tmp_path / "real.db"
+    sqlite3.connect(target).close()
+    linked = tmp_path / "linked.db"
+    linked.symlink_to(target)
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump({"database": {"path": str(linked)}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(upgrade_stock_schema, "CONFIG", config)
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_stock_schema.get_database_path()
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_stock_schema.backup_database(linked)
+
+    assert target.is_file()
+    assert not (tmp_path / "backups").exists()
+
+
+def test_collect_log_migration_uses_shared_backup_publisher_and_rejects_symlink(
+    tmp_path, monkeypatch
+):
+    import database_admin
+    import upgrade_collect_log_index
+
+    target = tmp_path / "market.db"
+    sqlite3.connect(target).close()
+    expected_backup = tmp_path / "managed-backup.db"
+    calls = []
+
+    def managed_backup(source, backup_dir=None):
+        calls.append((Path(source), backup_dir))
+        return expected_backup
+
+    monkeypatch.setattr(database_admin, "backup_database", managed_backup)
+    assert upgrade_collect_log_index.backup_database(target) == expected_backup
+    assert calls == [(target, None)]
+
+    linked = tmp_path / "linked.db"
+    linked.symlink_to(target)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_collect_log_index.resolve_database_path(linked)
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        upgrade_collect_log_index.upgrade(linked)
+
+    assert target.is_file()
+
+
 def test_market_coverage_index_migration_is_registered_after_valuation():
     versions = [migration.version for migration in migrate.MIGRATIONS]
     assert versions[-2:] == [
         "0007_daily_valuation_fields",
         "0008_market_coverage_indexes",
     ]
-
-
-def test_resolve_database_path_rejects_symlink_target(tmp_path):
-    target = tmp_path / "stock.db"
-    target.write_bytes(b"sqlite")
-    link = tmp_path / "stock-link.db"
-    try:
-        link.symlink_to(target)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks are unavailable on this platform")
-
-    with pytest.raises(RuntimeError, match="不能是符号链接"):
-        migrate.resolve_database_path(str(link))
-
-
-def test_migration_lock_rejects_symlink_lock_file(tmp_path):
-    database = tmp_path / "stock.db"
-    database.write_bytes(b"sqlite")
-    target = tmp_path / "outside.lock"
-    target.write_bytes(b"lock")
-    lock_path = database.with_name(database.name + ".migration.lock")
-    try:
-        lock_path.symlink_to(target)
-    except (OSError, NotImplementedError):
-        pytest.skip("symlinks are unavailable on this platform")
-
-    with pytest.raises(RuntimeError, match="迁移锁不能是符号链接"):
-        with migrate._migration_lock(database):
-            pass
