@@ -450,8 +450,8 @@ def evaluate_daily_limit_fill(
     required_order = {"side", "quantity", "filled_quantity", "limit_price", "created_at"}
     if not required_order.issubset(order):
         raise ValueError("订单缺少撮合必需字段")
-    if order["side"] not in ("buy", "sell"):
-        raise ValueError("订单方向无效")
+    if order.get("order_type") != "limit" or order["side"] not in ("buy", "sell"):
+        raise ValueError("仅支持有效限价订单")
     quantity, filled = order["quantity"], order["filled_quantity"]
     if (isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0
             or isinstance(filled, bool) or not isinstance(filled, int)

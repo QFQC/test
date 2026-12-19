@@ -9,6 +9,7 @@ from ashare.paper_trading.service import evaluate_daily_limit_fill
 def _order(side="buy", limit="10", quantity=500, filled=0):
     return {
         "side": side,
+        "order_type": "limit",
         "quantity": quantity,
         "filled_quantity": filled,
         "limit_price": Decimal(limit),
@@ -86,7 +87,7 @@ def test_daily_limit_order_respects_volume_participation_and_lot_size():
         _order(quantity=1000), _bar(volume=2500), date(2026, 12, 19),
         max_participation_rate=Decimal("0.05"),
     )
-    assert result is None
+    assert result["quantity"] == 100
 
 
 def test_daily_limit_order_does_not_fill_locked_limit_up_or_down():
