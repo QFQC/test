@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 
 
 def _finite_number(value, name, *, minimum=None, maximum=None, strict_minimum=False):
@@ -142,10 +143,7 @@ def target_quantities(
             while quantity > 0 and (
                 not math.isfinite(amount)
                 or (
-                    amount > budget
-                    and not math.isclose(
-                        amount, budget, rel_tol=0.0, abs_tol=1e-8
-                    )
+                    Decimal(quantity) * Decimal(str(price)) > Decimal(str(budget))
                 )
             ):
                 quantity -= lot_size

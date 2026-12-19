@@ -1642,6 +1642,7 @@ def list_strategies(
 def list_factors(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
+    from ashare.analysis import factor_registry as registry_module
     from ashare.analysis.factor_registry import factor_registry
     from importlib import import_module, reload
 
@@ -1657,7 +1658,11 @@ def list_factors(
     # the registry is completely empty; normal requests never reload modules.
     if not factor_registry.definitions():
         for module_name in factor_modules:
-            reload(import_module(module_name))
+            module = import_module(module_name)
+            # Tests and administrative reloads may replace the registry module
+            # while factor modules retain an older imported decorator reference.
+            module.register_factor = registry_module.register_factor
+            reload(module)
 
     definitions = factor_registry.definitions()
     items = []

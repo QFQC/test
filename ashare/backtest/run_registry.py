@@ -449,6 +449,12 @@ class BacktestRunRegistry:
                 "params": params, "period": list(period) if period else None,
                 "score": score, "input_fingerprint": input_fingerprint,
             }
+            # Persisted JSON normalizes dates and other supported values. Compare
+            # retries against that same canonical representation, otherwise a
+            # date-valued period differs from its ISO string after interruption.
+            run_meta = json.loads(
+                json.dumps(run_meta, ensure_ascii=False, default=_json_default)
+            )
             batch_key = hashlib.sha256(batch_id.encode("utf-8")).hexdigest()[:12]
             rid = f"{batch_id[:20]}-{batch_key}-{fold or 0}-{trial}-{kind[:8]}"
             rid = _safe_id(rid[:80], "run_id")

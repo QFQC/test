@@ -228,13 +228,16 @@ def test_grid_search_retries_trial_with_engine_checkpoint_after_runtime_interrup
     first = optimize_parameters(
         _config(), {"fast": [1, 2]}, checkpoint_dir=checkpoint_dir,
     )
-    assert first["successful_runs"] == 1
+    # An interrupted checkpoint blocks later trials in this invocation;
+    # resume retries the interrupted trial before advancing to trial 2.
+    assert first["successful_runs"] == 0
     assert first["results"][0]["status"] == "interrupted"
+    assert calls == [1]
 
     resumed = optimize_parameters(
         _config(), {"fast": [1, 2]}, checkpoint_dir=checkpoint_dir, resume=True,
     )
-    assert calls == [1, 2, 1]
+    assert calls == [1, 1, 2]
     assert resumed["successful_runs"] == 2
     assert [row["trial"] for row in resumed["results"]] == [1, 2]
 
