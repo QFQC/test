@@ -40,7 +40,7 @@ def _checkpoint_run_id(path):
 def _run_managed(config, runner, *, config_path=None, output_dir=None,
                  checkpoint_path=None, resume_from=None, checkpoint_every=1,
                  run_id=None, task_store_dir=None, experiment_id=None,
-                 tags=None, notes="", runner_kwargs=None, task_config=None):
+                 tags=None, notes="", runner_kwargs=None, task_config=None, resume_expected_status=None):
     if os.getenv("STOCK1_DATABASE_AUTO_INIT", "true").strip().lower() in {
         "0", "false", "no", "off"
     }:
@@ -68,7 +68,10 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
             from .run_registry import config_snapshot
             if saved_fp != config_snapshot(task_config if task_config is not None else config)["sha256"]:
                 raise BacktestError("续跑配置与任务注册记录不一致")
-            record = registry.start_resume(resolved_run_id, checkpoint_path=resume_from)
+            record = registry.start_resume(
+                resolved_run_id, checkpoint_path=resume_from,
+                expected_status=resume_expected_status,
+            )
         else:
             record = registry.create_run(
                 run_id=resolved_run_id, config=(task_config if task_config is not None else config), config_path=config_path,
@@ -112,7 +115,8 @@ def run_backtest_service(config: BacktestConfig | None = None, *, config_path: s
                          resume_from: str | Path | None = None,
                          checkpoint_every: int = 1, run_id: str | None = None,
                          task_store_dir: str | Path | None = None,
-                         experiment_id: str | None = None, tags=None, notes: str = ""):
+                         experiment_id: str | None = None, tags=None, notes: str = "",
+                         resume_expected_status=None):
     """Validate, run, and optionally register/export a single-strategy backtest."""
     config = _resolve_config(config, config_path, overrides)
     import ashare.strategies  # noqa: F401
@@ -124,7 +128,7 @@ def run_backtest_service(config: BacktestConfig | None = None, *, config_path: s
         checkpoint_path=checkpoint_path, resume_from=resume_from,
         checkpoint_every=checkpoint_every, run_id=run_id,
         task_store_dir=task_store_dir, experiment_id=experiment_id,
-        tags=tags, notes=notes,
+        tags=tags, notes=notes, resume_expected_status=resume_expected_status,
     )
 
 
@@ -132,7 +136,7 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
                                          output_dir=None, checkpoint_path=None,
                                          resume_from=None, checkpoint_every=1,
                                          run_id=None, task_store_dir=None,
-                                         experiment_id=None, tags=None, notes=""):
+                                         experiment_id=None, tags=None, notes="", resume_expected_status=None):
     """Managed service entry point for a shared-account multi-strategy run."""
     if not isinstance(config, BacktestConfig):
         raise TypeError("config 必须是 BacktestConfig")
@@ -150,7 +154,7 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
         checkpoint_path=checkpoint_path, resume_from=resume_from,
         checkpoint_every=checkpoint_every, run_id=run_id,
         task_store_dir=task_store_dir, experiment_id=experiment_id,
-        tags=tags, notes=notes,
+        tags=tags, notes=notes, resume_expected_status=resume_expected_status,
         runner_kwargs={"multi_strategy_config": multi_strategy_config},
         task_config={"backtest": config, "multi_strategy": {
             "allocation_mode": multi_strategy_config.allocation_mode,
