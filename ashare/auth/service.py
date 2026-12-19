@@ -5,6 +5,7 @@ Session tokens are stored only as SHA-256 digests.
 """
 from __future__ import annotations
 import hashlib
+import re
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import text
@@ -16,7 +17,7 @@ from ashare.auth.security import hash_password, verify_password, issue_session_t
 def register_user(*, email: str, username: str, password: str) -> dict:
     email = email.strip().lower()
     username = username.strip().lower()
-    if not email or len(email) > 254 or "@" not in email:
+    if len(email) > 254 or not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
         raise ValueError("请输入有效邮箱")
     if not username or len(username) > 64:
         raise ValueError("用户名长度必须为 1–64 个字符")
@@ -48,13 +49,12 @@ def login_user(*, account: str, password: str) -> tuple[dict, str, datetime] | N
         if row["locked_until"] is not None and row["locked_until"] > now:
             return None
         if not verify_password(password, row["password_hash"]):
-            failures = int(row["failed_login_count"] or 0) + 1
-            lock_until = now.replace(microsecond=0) if failures >= 5 else None
-            if lock_until is not None:
-                from datetime import timedelta
-                lock_until = now + timedelta(minutes=15)
-            session.execute(text("UPDATE app_users SET failed_login_count=:count, locked_until=:locked WHERE id=:id"),
-                            {"count":failures,"locked":lock_until,"id":row["id"]})
+            session.execute(text("""UPDATE app_users
+                SET failed_login_count=failed_login_count+1,
+                    locked_until=CASE
+                        WHEN failed_login_count+1 >= 5 THEN DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 15 MINUTE)
+                        ELSE locked_until END
+                WHERE id=:id"""), {"id": row["id"]})
             session.commit()
             return None
         session.execute(text("UPDATE app_users SET failed_login_count=0, locked_until=NULL WHERE id=:id"), {"id":row["id"]})
