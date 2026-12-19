@@ -102,7 +102,20 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
 
     @router.get("/indicators")
     def indicators_catalog():
-        return {"items": list_indicators()}
+        guide = [
+            {"name": "ma", "label": "简单移动平均线", "default_periods": [5, 10, 20, 60], "meaning": "平滑价格观察趋势；短期均线上穿长期均线可作为趋势增强线索。"},
+            {"name": "ema", "label": "指数移动平均线", "default_periods": [5, 10, 20, 60], "meaning": "对近期价格赋予更高权重，响应快于同周期 MA。"},
+            {"name": "macd", "label": "指数平滑异同移动平均线", "default_periods": [12, 26, 9], "meaning": "DIF、DEA 与柱体观察趋势和动能变化。"},
+            {"name": "rsi", "label": "相对强弱指标", "default_periods": [6, 12, 24], "meaning": "常用 70/30 作为偏强/偏弱参考区间，不是独立买卖信号。"},
+            {"name": "cci", "label": "商品通道指数", "default_periods": [20], "meaning": "常用 +100/-100 观察价格偏离程度。"},
+            {"name": "kdj", "label": "随机指标", "default_periods": [9, 3, 3], "meaning": "K、D、J 观察短期动量和区间位置。"},
+            {"name": "bollinger", "label": "布林带", "default_periods": [20, 2], "meaning": "中轨为均线，上下轨为波动区间参考。"},
+            {"name": "atr", "label": "平均真实波幅", "default_periods": [14], "meaning": "衡量价格波动幅度，不判断涨跌方向。"},
+            {"name": "volume", "label": "成交量均线", "default_periods": [5, 10, 20], "meaning": "比较当前成交量与不同周期均量。"},
+            {"name": "volume_ratio", "label": "量比（简化历史口径）", "default_periods": [5], "meaning": "当前成交量与最近 5 个交易日均量的比值。"},
+            {"name": "obv", "label": "能量潮", "default_periods": [], "meaning": "按涨跌方向累积成交量，观察量价趋势。"},
+        ]
+        return {"items": list_indicators(), "guide": guide}
 
     @router.get("/stocks/{code}/indicators")
     def stock_indicators(
