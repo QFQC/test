@@ -631,6 +631,7 @@ def test_paper_account_reconciliation_detects_fill_order_identity_drift():
                 created_at=datetime.now(),
                 updated_at=datetime.now(),
             ))
+            session.flush()
             session.add(PaperFill(
                 id="paper-fill-identity-drift",
                 account_id=account_id,
@@ -680,6 +681,7 @@ def test_paper_account_reconciliation_detects_fill_amount_arithmetic_drift():
                 reserved_amount=Decimal("0"), reason="",
                 version=2, created_at=datetime.now(), updated_at=datetime.now(),
             ))
+            session.flush()
             session.add(PaperFill(
                 id="paper-fill-arithmetic-drift", account_id=account_id,
                 order_id=order_id, idempotency_key="paper-fill-arithmetic-drift-key",
