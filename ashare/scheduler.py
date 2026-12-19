@@ -276,7 +276,7 @@ def run_daily_price_limit_refresh_job() -> dict:
             "daily_price_limit_refresh_skipped",
             extra={"reason": "no_verified_qfq_bars", "bar_source": bar_source},
         )
-        return {"status": "skipped", "reason": "no_verified_unadjusted_bars"}
+        return {"status": "skipped", "reason": "no_verified_qfq_bars"}
 
     from ashare.data.tushare_price_limit_provider import (
         fetch_and_store_daily_price_limits,
