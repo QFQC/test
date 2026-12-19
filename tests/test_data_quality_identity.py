@@ -226,7 +226,7 @@ def test_quality_audit_does_not_pass_stale_bar_snapshot():
 
     from ashare import database
     from ashare.data.storage import upsert_daily_bars
-    from ashare.database import DailyBar, DataQuality
+    from ashare.database import DailyBar
 
     engine = create_engine(
         "sqlite://",
@@ -244,16 +244,16 @@ def test_quality_audit_does_not_pass_stale_bar_snapshot():
         with session.begin():
             result = check_daily_bars(pd.DataFrame([stale]), session=session)
 
-        audit = session.query(DataQuality).filter_by(
+        audit_count = session.query(database.DataQuality).filter_by(
             code=stale["code"],
             trade_date=stale["trade_date"],
             source=stale["source"],
             adjust_type=stale["adjust_type"],
-        ).one()
+        ).count()
         assert result["passed"] == 0
         assert result["results"][0]["quality_status"] == "pending"
         assert result["results"][0]["persisted"] is False
-        assert audit.quality_status != "passed"
+        assert audit_count == 0
         stored = session.query(DailyBar).filter_by(
             code=stale["code"],
             trade_date=stale["trade_date"],
