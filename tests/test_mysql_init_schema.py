@@ -35,14 +35,14 @@ def test_mysql_init_script_covers_every_orm_column():
     sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
     for table_name, table in Base.metadata.tables.items():
         match = re.search(
-            rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table_name)}\s*\\((.*?)\\)\s*ENGINE=",
+            rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table_name)}\s*\((.*?)\)\s*ENGINE=",
             sql,
             re.IGNORECASE | re.DOTALL,
         )
         assert match is not None, f"missing DDL for {table_name}"
         definition = match.group(1)
         for column in table.columns:
-            column_pattern = rf"^\s*{re.escape(column.name)}\s+[A-Z][A-Z0-9_]*(?:\s*\\([^)]*\\))?"
+            column_pattern = rf"^\s*{re.escape(column.name)}\s+[A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?"
             assert re.search(column_pattern, definition, re.IGNORECASE | re.MULTILINE), (
                 f"missing column {table_name}.{column.name} in MySQL bootstrap"
             )
