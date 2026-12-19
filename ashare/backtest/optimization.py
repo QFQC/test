@@ -266,6 +266,11 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
         rows = [saved_row for saved_row in rows if saved_row.get("trial") != index]
         rows.append(row)
         _persist_grid_state(state_path, identity, count, rows, expected_data_fingerprint)
+        # An engine checkpoint means this trial was interrupted mid-run, not
+        # merely rejected as an invalid parameter set. Stop here so later
+        # trials cannot overtake it; resume will retry this exact trial first.
+        if row.get("status") == "interrupted":
+            break
     if inconsistent_data_inputs:
         raise BacktestError(
             "参数优化期间检测到数据输入版本变化，已停止搜索；"
