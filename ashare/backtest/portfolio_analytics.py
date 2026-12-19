@@ -22,7 +22,9 @@ def load_industry_map(path, codes, start_date, end_date, *, source_bytes=None):
     if not path:
         return None
     source = Path(path).expanduser()
-    if not source.is_file():
+    # A captured immutable byte snapshot is authoritative for this backtest;
+    # the original path may disappear after snapshot capture.
+    if source_bytes is None and not source.is_file():
         raise BacktestError(f"找不到行业分类文件：{source}")
     try:
         frame = pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else source, dtype={"code": "string", "industry": "string"})
