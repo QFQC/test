@@ -1642,3 +1642,25 @@ def test_backup_job_rejects_symlink_destination_directory(
     assert database.exists()
     assert real_directory.is_dir()
     assert list(real_directory.iterdir()) == []
+
+
+
+def test_scheduler_lock_rejects_symlinked_parent_directory(
+    monkeypatch, tmp_path
+):
+    real_directory = tmp_path / "real-lock-directory"
+    real_directory.mkdir()
+    linked_directory = tmp_path / "linked-lock-directory"
+    try:
+        linked_directory.symlink_to(real_directory, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+
+    lock_path = linked_directory / "scheduler.lock"
+    monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
+
+    with pytest.raises(RuntimeError, match="parent directories"):
+        scheduler._acquire_scheduler_lock()
+
+    assert linked_directory.is_symlink()
+    assert not (real_directory / "scheduler.lock").exists()

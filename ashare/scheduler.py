@@ -699,6 +699,24 @@ def _job_listener(event) -> None:
         )
 
 
+def _reject_symlinked_lock_parent(lock_path: Path) -> None:
+    """Reject symlinked or non-directory ancestors before creating a lock file."""
+    parent = lock_path.absolute().parent
+    for ancestor in (parent, *parent.parents):
+        try:
+            info = os.lstat(ancestor)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            raise RuntimeError(
+                "Scheduler lock parent directories must not be symbolic links"
+            )
+        if not stat.S_ISDIR(info.st_mode):
+            raise RuntimeError(
+                "Scheduler lock parent path components must be directories"
+            )
+
+
 def _acquire_scheduler_lock():
     """Hold an OS-level lock in the shared data volume to prevent duplicate schedulers."""
     lock_path = Path(
@@ -707,7 +725,11 @@ def _acquire_scheduler_lock():
             str(PROJECT_ROOT / "data" / ".scheduler.lock"),
         )
     ).expanduser()
+    # Check both before and after mkdir: do not create files through an
+    # already-present symlinked parent, and detect a parent swapped mid-setup.
+    _reject_symlinked_lock_parent(lock_path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
+    _reject_symlinked_lock_parent(lock_path)
     if lock_path.is_symlink():
         raise RuntimeError("Scheduler lock path must not be a symbolic link")
     descriptor = None
