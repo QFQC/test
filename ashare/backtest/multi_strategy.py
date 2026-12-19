@@ -565,7 +565,7 @@ class StrategySleeveLedger:
             else:
                 cost = (
                     pooled_unit_cost * sold if index < len(active) - 1
-                    else float(total_cost_basis) * qty / sum(p.quantity for p in book.values()) - allocated_cost
+                    else float(total_cost_basis) * qty / sleeve_quantity - allocated_cost
                 )
             allocated_cost += cost
             cash = (
