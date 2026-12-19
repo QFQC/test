@@ -635,7 +635,10 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
                     PaperAccount.id == account.id,
                     PaperAccount.version == account.version,
                     PaperAccount.status == "active",
+                    (PaperAccount.last_execution_date.is_(None)
+                     | (PaperAccount.last_execution_date <= trade_date)),
                 ).values(
+                    last_execution_date=trade_date,
                     version=PaperAccount.version + 1,
                     updated_at=now,
                 ).execution_options(synchronize_session=False))
