@@ -669,6 +669,16 @@ def _register_default_sources_with_lease(task_id, worker_id, lease_version):
         session.close()
 
 
+def _append_resumed_stage_warnings(stage_results, warnings):
+    """Reconstruct warnings from already-finished stages during parent replay."""
+    stock_result = stage_results.get("stock_basic", {})
+    if stock_result.get("industry_error"):
+        warnings.append("行业分类刷新失败：" + stock_result["industry_error"])
+    valuation_result = stage_results.get("valuation_snapshot", {})
+    if valuation_result.get("status") == "failed":
+        warnings.append("全市场估值与历史 ST 快照采集失败")
+
+
 def _run_stages(task_id, worker_id, lease_version, options, state=None):
     """Execute stages sequentially. Child tasks remain independently leased."""
     from ashare.data.baostock_provider import BaostockProvider
@@ -682,6 +692,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
     state = state or _load_parent_state(task_id)
     stage_results = dict(state.get("stage_results", {}))
     warnings = []
+    _append_resumed_stage_warnings(stage_results, warnings)
 
     _register_default_sources_with_lease(task_id, worker_id, lease_version)
 
@@ -697,8 +708,6 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
 
     if "stock_basic" in state.get("finished_stages", []):
         stage_results["stock_basic"] = state["stage_results"].get("stock_basic", {})
-        if stage_results["stock_basic"].get("industry_error"):
-            warnings.append("行业分类刷新失败：" + stage_results["stock_basic"]["industry_error"])
     else:
         # Stage 1: stock master and industry.
         start("stock_basic")

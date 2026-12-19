@@ -992,3 +992,37 @@ def test_refresh_replay_only_reruns_incomplete_integrity_stage(monkeypatch):
     assert calls == {"quality": 0, "integrity": 1}
     assert result["warnings"] == [], result["warnings"]
     assert result["status"] == "completed", result["warnings"]
+
+
+def test_resume_reconstructs_warnings_from_failed_completed_stages():
+    warnings = []
+    service._append_resumed_stage_warnings(
+        {
+            "stock_basic": {
+                "industry_error": "RuntimeError",
+            },
+            "valuation_snapshot": {
+                "status": "failed",
+                "error": "RuntimeError",
+            },
+        },
+        warnings,
+    )
+
+    assert warnings == [
+        "行业分类刷新失败：RuntimeError",
+        "全市场估值与历史 ST 快照采集失败",
+    ]
+
+
+def test_resume_does_not_add_warnings_for_successful_completed_stages():
+    warnings = []
+    service._append_resumed_stage_warnings(
+        {
+            "stock_basic": {"industry_error": None},
+            "valuation_snapshot": {"status": "completed"},
+        },
+        warnings,
+    )
+
+    assert warnings == []
