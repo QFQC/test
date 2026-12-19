@@ -208,9 +208,12 @@ def summarize_portfolio_risk(daily_snapshots):
                 cash_value, f"第 {index + 1} 个快照现金权重", minimum=0.0
             ))
 
-    average_cash_weight = (
-        math.fsum(cash_weights) / len(cash_weights) if cash_weights else 0.0
-    )
+    try:
+        average_cash_weight = (
+            math.fsum(cash_weights) / len(cash_weights) if cash_weights else 0.0
+        )
+    except OverflowError as exc:
+        raise ValueError("平均现金权重超出有限数值范围") from exc
     if not math.isfinite(average_cash_weight):
         raise ValueError("平均现金权重超出有限数值范围")
     return {
