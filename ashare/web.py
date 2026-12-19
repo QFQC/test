@@ -847,7 +847,13 @@ def require_user_or_api_key(
         user = get_session_user(stock1_session)
         if user is not None:
             return user
-    require_api_key(supplied_key)
+        raise HTTPException(status_code=401, detail="登录会话已失效，请重新登录")
+    if supplied_key:
+        require_api_key(supplied_key)
+        return None
+    if not os.getenv("STOCK1_API_KEY", "").strip():
+        raise HTTPException(status_code=401, detail="请先登录")
+    require_api_key(None)
     return None
 
 
