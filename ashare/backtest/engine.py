@@ -532,7 +532,7 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name, *, sourc
     from pathlib import Path
 
     factor_path = Path(path).expanduser()
-    if not factor_path.is_file():
+    if source_bytes is None and not factor_path.is_file():
         raise BacktestError(f"找不到历史因子文件：{factor_path}")
 
     try:
