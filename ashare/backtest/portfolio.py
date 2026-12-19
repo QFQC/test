@@ -14,7 +14,7 @@ def _require_action_code(value, field_name="证券代码"):
 
 def _require_action_date(value, field_name="公司行为日期"):
     if type(value) is not date:
-        raise ValueError(f"{field_name}必须是纯 date")
+        raise ValueError(f"{field_name}必须是纯 date（纯日期）")
     return value
 
 
