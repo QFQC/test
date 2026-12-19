@@ -313,54 +313,132 @@ def optimize_parameters(base_config: BacktestConfig,
     )
 
 
+def _persist_json_state(path, payload):
+    """Atomically persist one optimization stage state."""
+    if path is None:
+        return
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def optimize_with_holdout(base_config: BacktestConfig,
                           parameter_space: Mapping[str, Sequence[Any]], *,
                           train_end: date,
                           objective: str = "sharpe_ratio",
                           max_combinations: int = 100,
-                          min_closed_trades: int = 0) -> dict[str, Any]:
-    """Select parameters on the in-sample period, then run one untouched OOS test."""
+                          min_closed_trades: int = 0, checkpoint_dir=None,
+                          resume: bool = False, checkpoint_every: int = 5) -> dict[str, Any]:
+    """Select parameters in-sample and resume the single untouched OOS test safely."""
     _validate_config(base_config)
     if type(train_end) is not date:
         raise TypeError("train_end 必须是 datetime.date，不能是 datetime")
     if not base_config.start_date < train_end < base_config.end_date:
         raise ValueError("train_end 必须严格位于 base_config 的起止日期之间")
-    train_config = replace(base_config, end_date=train_end)
-    search = _run_grid(
-        train_config, parameter_space, objective=objective,
-        max_combinations=max_combinations,
-        min_closed_trades=min_closed_trades,
-    )
-    if search["best_params"] is None:
-        raise BacktestError("样本内没有可用参数组合，无法进行样本外验证")
+    from dataclasses import asdict
+    from .checkpoint import fingerprint_payload
+    root = Path(checkpoint_dir).expanduser().resolve() if checkpoint_dir is not None else None
+    if resume and root is None:
+        raise ValueError("resume=True 时必须提供 checkpoint_dir")
+    if root is not None:
+        root.mkdir(parents=True, exist_ok=True)
+    state_path = root / "holdout-state.json" if root else None
+    train_dir = root / "train" if root else None
+    test_checkpoint = root / "holdout-test.checkpoint.json" if root else None
+    test_run_id = ("holdout-" + fingerprint_payload({
+        "config": asdict(base_config), "parameter_space": _normalize_space(parameter_space),
+        "train_end": train_end.isoformat(), "objective": objective,
+        "max_combinations": max_combinations, "min_closed_trades": min_closed_trades,
+    })[:24]) if root else None
+    identity = fingerprint_payload({
+        "config": asdict(base_config), "parameter_space": _normalize_space(parameter_space),
+        "train_end": train_end.isoformat(), "objective": objective,
+        "max_combinations": max_combinations, "min_closed_trades": min_closed_trades,
+    })
+    saved = None
+    if state_path is not None and state_path.exists():
+        if not resume:
+            raise BacktestError("Holdout 检查点已存在；请显式启用 resume，或使用新的批次 ID")
+        try:
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BacktestError("Holdout 检查点损坏或不可读取") from exc
+        if saved.get("schema_version") != 1 or saved.get("identity") != identity:
+            raise BacktestError("Holdout 检查点与当前配置/参数空间不一致，拒绝续算")
+        if saved.get("result") is not None:
+            return saved["result"]
+    elif resume and train_dir is not None and (train_dir / "grid-state.json").exists():
+        saved = {"schema_version": 1, "identity": identity, "train_result": None, "result": None}
+    elif resume:
+        raise BacktestError("找不到可恢复的 Holdout 检查点")
+
+    train_result = saved.get("train_result") if saved else None
+    if train_result is None:
+        train_config = replace(base_config, end_date=train_end)
+        search = _run_grid(
+            train_config, parameter_space, objective=objective,
+            max_combinations=max_combinations, min_closed_trades=min_closed_trades,
+            checkpoint_dir=train_dir, resume=bool(resume and train_dir is not None
+                and (train_dir / "grid-state.json").exists()),
+            checkpoint_every=checkpoint_every,
+        )
+        if search["best_params"] is None:
+            raise BacktestError("样本内没有可用参数组合，无法进行样本外验证")
+        train_result = search
+        _persist_json_state(state_path, {
+            "schema_version": 1, "identity": identity,
+            "train_result": train_result, "result": None,
+        })
 
     from .engine import run_backtest
-
     test_start = train_end + timedelta(days=1)
     test_config = replace(
-        base_config,
-        start_date=test_start,
-        strategy_params={**(base_config.strategy_params or {}), **search["best_params"]},
+        base_config, start_date=test_start,
+        strategy_params={**(base_config.strategy_params or {}), **train_result["best_params"]},
     )
-    test_result = run_backtest(test_config)
+    test_result = run_backtest(
+        test_config,
+        **({
+            "checkpoint_path": test_checkpoint,
+            "resume_from": test_checkpoint if test_checkpoint.exists() else None,
+            "checkpoint_every": checkpoint_every,
+            "run_id": test_run_id,
+        } if root is not None else {}),
+    )
     test_metrics = _metric_snapshot(test_result)
-    return {
+    result = {
         "method": "holdout",
         "objective": objective,
         "train_period": [base_config.start_date.isoformat(), train_end.isoformat()],
         "test_period": [test_start.isoformat(), base_config.end_date.isoformat()],
-        "optimization": search,
-        "selected_params": search["best_params"],
-        "train_metrics": search["best_metrics"],
+        "optimization": train_result,
+        "selected_params": train_result["best_params"],
+        "train_metrics": train_result["best_metrics"],
         "test_metrics": test_metrics,
         "generalization_gap": {
-            key: (search["best_metrics"].get(key) - test_metrics.get(key)
-                  if search["best_metrics"].get(key) is not None and test_metrics.get(key) is not None
+            key: (train_result["best_metrics"].get(key) - test_metrics.get(key)
+                  if train_result["best_metrics"].get(key) is not None and test_metrics.get(key) is not None
                   else None)
             for key in ("total_return", "annualized_return", "sharpe_ratio", "max_drawdown")
         },
         "warning": "样本外区间只使用样本内选出的参数运行一次；单次划分仍可能受市场阶段影响。",
     }
+    _persist_json_state(state_path, {
+        "schema_version": 1, "identity": identity,
+        "train_result": train_result, "result": result,
+    })
+    return result
 
 
 def _positive_days(name: str, value: int) -> None:
@@ -375,8 +453,9 @@ def walk_forward_validation(base_config: BacktestConfig,
                              step_days: int | None = None,
                              objective: str = "sharpe_ratio",
                              max_combinations: int = 100,
-                             min_closed_trades: int = 0) -> dict[str, Any]:
-    """Rolling walk-forward; window sizes are calendar days, not sessions."""
+                             min_closed_trades: int = 0, checkpoint_dir=None,
+                             resume: bool = False, checkpoint_every: int = 5) -> dict[str, Any]:
+    """Run rolling walk-forward folds with durable per-fold and per-stage resume."""
     _validate_config(base_config)
     _positive_days("train_window_days", train_window_days)
     _positive_days("test_window_days", test_window_days)
@@ -385,57 +464,142 @@ def walk_forward_validation(base_config: BacktestConfig,
     _positive_days("step_days", step_days)
     if step_days < test_window_days:
         raise ValueError("step_days 不得小于 test_window_days，避免样本外区间重叠")
+    if isinstance(checkpoint_every, bool) or not isinstance(checkpoint_every, int) or checkpoint_every <= 0:
+        raise ValueError("checkpoint_every 必须是正整数")
     _validate_search_options(objective, max_combinations, min_closed_trades)
-    _normalize_space(parameter_space)
+    space = _normalize_space(parameter_space)
+    from dataclasses import asdict
+    from .checkpoint import fingerprint_payload
 
-    folds = []
+    windows = []
     train_start = base_config.start_date
-    fold_no = 1
     while True:
         train_end = train_start + timedelta(days=train_window_days - 1)
         test_start = train_end + timedelta(days=1)
         test_end = test_start + timedelta(days=test_window_days - 1)
         if test_end > base_config.end_date:
             break
-        train_config = replace(base_config, start_date=train_start, end_date=train_end)
-        fold: dict[str, Any] = {
-            "fold": fold_no,
+        windows.append((train_start, train_end, test_start, test_end))
+        train_start += timedelta(days=step_days)
+    if not windows:
+        raise ValueError("日期范围不足以形成一个完整的训练窗口和样本外窗口")
+
+    root = Path(checkpoint_dir).expanduser().resolve() if checkpoint_dir is not None else None
+    if resume and root is None:
+        raise ValueError("resume=True 时必须提供 checkpoint_dir")
+    if root is not None:
+        root.mkdir(parents=True, exist_ok=True)
+    state_path = root / "walk-forward-state.json" if root else None
+    identity = fingerprint_payload({
+        "config": asdict(base_config), "parameter_space": space,
+        "train_window_days": train_window_days, "test_window_days": test_window_days,
+        "step_days": step_days, "objective": objective,
+        "max_combinations": max_combinations, "min_closed_trades": min_closed_trades,
+    })
+    saved = None
+    if state_path is not None and state_path.exists():
+        if not resume:
+            raise BacktestError("Walk-forward 检查点已存在；请显式启用 resume，或使用新的批次 ID")
+        try:
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BacktestError("Walk-forward 检查点损坏或不可读取") from exc
+        if saved.get("schema_version") != 1 or saved.get("identity") != identity:
+            raise BacktestError("Walk-forward 检查点与当前配置/窗口参数不一致，拒绝续算")
+        if saved.get("result") is not None:
+            return saved["result"]
+    elif resume:
+        raise BacktestError("找不到可恢复的 Walk-forward 检查点")
+
+    folds = saved.get("folds", []) if saved else []
+    if not isinstance(folds, list) or len(folds) > len(windows):
+        raise BacktestError("Walk-forward 检查点折叠结果格式无效")
+    for index, existing in enumerate(folds):
+        train_start, train_end, test_start, test_end = windows[index]
+        expected = {
+            "fold": index + 1,
             "train_period": [train_start.isoformat(), train_end.isoformat()],
             "test_period": [test_start.isoformat(), test_end.isoformat()],
         }
-        try:
+        if (not isinstance(existing, dict)
+                or any(existing.get(key) != value for key, value in expected.items())
+                or existing.get("status") not in {"running", "ok", "failed"}):
+            raise BacktestError("Walk-forward 检查点包含无效折次或窗口")
+        if existing.get("status") == "running" and existing.get("phase") not in {"training", "testing"}:
+            raise BacktestError("Walk-forward 检查点阶段无效")
+        if existing.get("status") == "ok" and (
+            not isinstance(existing.get("optimization"), dict)
+            or not isinstance(existing.get("test_metrics"), dict)
+            or not isinstance(existing.get("selected_params"), dict)
+        ):
+            raise BacktestError("Walk-forward 已完成折次缺少必要结果")
+
+    def persist(current_folds, final_result=None):
+        _persist_json_state(state_path, {
+            "schema_version": 1, "identity": identity,
+            "folds": current_folds, "result": final_result,
+        })
+
+    from .engine import run_backtest
+    for index, (train_start, train_end, test_start, test_end) in enumerate(windows):
+        if index < len(folds) and folds[index].get("status") in {"ok", "failed"}:
+            continue
+        if index < len(folds):
+            fold = folds[index]
+        else:
+            fold = {
+                "fold": index + 1,
+                "train_period": [train_start.isoformat(), train_end.isoformat()],
+                "test_period": [test_start.isoformat(), test_end.isoformat()],
+                "status": "running",
+                "phase": "training",
+            }
+            folds.append(fold)
+            persist(folds)
+
+        if fold.get("optimization") is None:
+            train_config = replace(base_config, start_date=train_start, end_date=train_end)
+            fold_dir = root / f"fold-{index + 1:03d}" if root else None
             search = _run_grid(
-                train_config, parameter_space, objective=objective,
-                max_combinations=max_combinations,
-                min_closed_trades=min_closed_trades,
+                train_config, space, objective=objective,
+                max_combinations=max_combinations, min_closed_trades=min_closed_trades,
+                checkpoint_dir=(fold_dir / "train") if fold_dir else None,
+                resume=bool(resume and fold_dir and (fold_dir / "train" / "grid-state.json").exists()),
+                checkpoint_every=checkpoint_every,
             )
             fold["optimization"] = search
             if search["best_params"] is None:
                 fold["status"] = "failed"
+                fold["phase"] = "complete"
                 fold["error"] = "样本内没有可用参数组合"
-            else:
-                from .engine import run_backtest
-                test_config = replace(
-                    base_config,
-                    start_date=test_start,
-                    end_date=test_end,
-                    strategy_params={**(base_config.strategy_params or {}), **search["best_params"]},
-                )
-                test_result = run_backtest(test_config)
-                fold["status"] = "ok"
-                fold["selected_params"] = search["best_params"]
-                fold["train_metrics"] = search["best_metrics"]
-                fold["test_metrics"] = _metric_snapshot(test_result)
-        except Exception as exc:
-            fold["status"] = "failed"
-            fold["error"] = f"{type(exc).__name__}: {exc}"
-        folds.append(fold)
-        fold_no += 1
-        train_start += timedelta(days=step_days)
+                persist(folds)
+                continue
+            fold["phase"] = "testing"
+            persist(folds)
+
+        fold_dir = root / f"fold-{index + 1:03d}" if root else None
+        test_checkpoint = fold_dir / "test.checkpoint.json" if fold_dir else None
+        test_config = replace(
+            base_config, start_date=test_start, end_date=test_end,
+            strategy_params={**(base_config.strategy_params or {}), **fold["optimization"]["best_params"]},
+        )
+        test_result = run_backtest(
+            test_config,
+            **({
+                "checkpoint_path": test_checkpoint,
+                "resume_from": test_checkpoint if test_checkpoint.exists() else None,
+                "checkpoint_every": checkpoint_every,
+                "run_id": "wf-" + fingerprint_payload({"identity": identity, "fold": index + 1})[:24],
+            } if fold_dir else {}),
+        )
+        fold["status"] = "ok"
+        fold["phase"] = "complete"
+        fold["selected_params"] = fold["optimization"]["best_params"]
+        fold["train_metrics"] = fold["optimization"]["best_metrics"]
+        fold["test_metrics"] = _metric_snapshot(test_result)
+        persist(folds)
 
     valid = [fold for fold in folds if fold.get("status") == "ok"]
-    if not folds:
-        raise ValueError("日期范围不足以形成一个完整的训练窗口和样本外窗口")
     if not valid:
         raise BacktestError("Walk-forward 所有窗口均失败，无法汇总样本外表现")
 
@@ -451,15 +615,11 @@ def walk_forward_validation(base_config: BacktestConfig,
             "observations": len(values),
         }
     compounded = 1.0
-    compoundable = len(valid) == len(folds)
+    compoundable = len(valid) == len(folds) == len(windows)
     if compoundable:
         for previous, current in zip(valid, valid[1:]):
-            try:
-                previous_end = date.fromisoformat(previous["test_period"][1])
-                current_start = date.fromisoformat(current["test_period"][0])
-            except (KeyError, TypeError, ValueError):
-                compoundable = False
-                break
+            previous_end = date.fromisoformat(previous["test_period"][1])
+            current_start = date.fromisoformat(current["test_period"][0])
             if current_start != previous_end + timedelta(days=1):
                 compoundable = False
                 break
@@ -477,7 +637,7 @@ def walk_forward_validation(base_config: BacktestConfig,
             compoundable = False
             continue
         compounded *= 1.0 + numeric_return
-    return {
+    result = {
         "method": "walk_forward",
         "objective": objective,
         "train_window_days": train_window_days,
@@ -496,3 +656,7 @@ def walk_forward_validation(base_config: BacktestConfig,
             "未模拟跨折持仓连续性；若任一折失败或总收益无效，则不报告复合收益。"
         ),
     }
+    persist(folds, result)
+    return result
+
+
