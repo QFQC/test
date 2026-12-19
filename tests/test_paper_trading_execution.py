@@ -320,6 +320,44 @@ def test_paper_account_reconciliation_detects_position_quantity_drift():
     )
 
 
+def test_paper_account_reconciliation_detects_sellable_quantity_out_of_range():
+    from ashare.database import PaperPosition, SessionLocal, engine
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-sellable-reconcile", "100000")["account_id"]
+    with SessionLocal() as session:
+        with session.begin():
+            session.add(PaperPosition(
+                account_id=account_id,
+                code="sh600000",
+                quantity=100,
+                sellable_quantity=50,
+                average_cost=Decimal("10.0000"),
+                version=1,
+                updated_at=datetime.now(),
+            ))
+
+    # Simulate out-of-band database corruption while preserving the normal
+    # schema constraint for all application writes.
+    with engine.begin() as connection:
+        connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+        connection.exec_driver_sql(
+            "UPDATE paper_positions SET sellable_quantity = 150 "
+            "WHERE account_id = ? AND code = ?",
+            (account_id, "sh600000"),
+        )
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "position_sellable_quantity_out_of_range"
+        and item["security_code"] == "sh600000"
+        and item["quantity"] == 100
+        and item["sellable_quantity"] == 150
+        for item in report["discrepancies"]
+    )
+
+
 def test_paper_account_reconciliation_rebuilds_cash_from_ledger_amounts():
     from sqlalchemy import select
 
