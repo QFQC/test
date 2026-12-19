@@ -27,6 +27,8 @@ def test_calibration_and_validation_metrics_use_separate_chronological_windows()
     model = train_probability_model(pd.DataFrame(rows), horizon=5, minimum_samples=1000)
     assert model["calibration_period"] is not None
     assert model["calibration_period"][1] < model["validation_period"][0]
+    assert model["calibration_target_end"] < model["validation_evaluation_start"]
+    assert model["validation_evaluation_start"] == model["validation_period"][0]
     assert model["validation_metrics"]["samples"] < model["sample_counts"]["validation"]
     predictions = predict_candidates(pd.DataFrame(rows), model, limit=10)
     assert predictions
