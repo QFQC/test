@@ -684,3 +684,51 @@ def test_safe_child_task_summary_redacts_error_payloads():
     assert "sensitive SQL" not in repr(summary)
     assert "private path" not in repr(summary)
     assert "raw_provider_response" not in summary
+
+
+def test_market_refresh_detail_redacts_error_messages(monkeypatch):
+    from types import SimpleNamespace
+
+    secret = "postgres://private-user:private-password@db.internal/stock"
+    events = [{
+        "event_type": "stage_failed",
+        "payload": {"stage": "daily_bars", "error": secret},
+    }]
+
+    class FakeSession:
+        def get(self, model, task_id):
+            return SimpleNamespace(
+                id=task_id,
+                task_type="market_refresh",
+                status="failed",
+                worker_id=None,
+                lease_version=3,
+                created_at=None,
+                started_at=None,
+                finished_at=None,
+                error_message=secret,
+            )
+        def close(self):
+            pass
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: FakeSession())
+    monkeypatch.setattr(service, "iter_events", lambda session, task_id: iter(events))
+    monkeypatch.setattr(
+        service,
+        "rebuild_state",
+        lambda values: {
+            "last_error": secret,
+            "stage_status": {"daily_bars": "failed"},
+        },
+    )
+
+    result = service.get_market_refresh_detail(9, event_limit=10)
+
+    assert result["has_error"] is True
+    assert result["error_message"] == "error details redacted"
+    assert result["state"]["last_error"] is None
+    assert result["events"][0]["payload"] == {
+        "stage": "daily_bars",
+        "has_error": True,
+    }
+    assert secret not in repr(result)

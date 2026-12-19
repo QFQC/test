@@ -938,11 +938,11 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             finalize_result,
             ensure_ascii=False,
             separators=(",", ":"),
-            default=str,
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(
-            f"finalize result is not JSON serializable: {exc}"
+            "finalize result is not JSON serializable: "
+            f"{type(exc).__name__}"
         ) from exc
     finish("finalize", finalize_result)
     return {
@@ -1081,6 +1081,18 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             state = rebuild_state(track_events())
             events = list(recent_events)
 
+        safe_events = []
+        for event in events:
+            safe_event = dict(event)
+            payload = dict(event.get("payload") or {})
+            if "error" in payload:
+                payload.pop("error", None)
+                payload["has_error"] = True
+            safe_event["payload"] = payload
+            safe_events.append(safe_event)
+
+        has_error = bool(task.error_message) or state.get("last_error") is not None
+        safe_state = {**state, "last_error": None}
         return {
             "task_id": task.id,
             "status": task.status,
@@ -1089,12 +1101,13 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             "created_at": task.created_at,
             "started_at": task.started_at,
             "finished_at": task.finished_at,
-            "error_message": task.error_message,
-            "state": state,
+            "has_error": has_error,
+            "error_message": "error details redacted" if has_error else None,
+            "state": safe_state,
             "event_count": event_count,
-            "events_returned": len(events),
-            "events_truncated": len(events) < event_count,
-            "events": events,
+            "events_returned": len(safe_events),
+            "events_truncated": len(safe_events) < event_count,
+            "events": safe_events,
         }
     finally:
         session.close()
