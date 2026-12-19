@@ -10,7 +10,7 @@ from ashare.data.tushare_price_limit_provider import fetch_and_store_daily_price
 def main(argv=None):
     parser = argparse.ArgumentParser(description="刷新指定交易日的历史涨跌停价格")
     parser.add_argument("--trade-date", required=True, help="YYYY-MM-DD")
-    parser.add_argument("--bar-source", required=True, help="已落库的未复权日线来源")
+    parser.add_argument("--bar-source", required=True, help="未复权日线来源；baostock 会自动采集该日全市场未复权快照")
     args = parser.parse_args(argv)
     try:
         day = date.fromisoformat(args.trade_date)
