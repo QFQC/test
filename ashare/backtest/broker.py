@@ -124,7 +124,7 @@ class SimulatedBroker:
                 signal_date = date.fromisoformat(raw_signal_date)
                 execute_date = date.fromisoformat(raw_execute_date)
             except ValueError as exc:
-                raise ValueError("Broker 快照订单信号日期/执行日期无效") from exc
+                raise ValueError("Broker 快照订单信号日期/执行日期无效或非标准 ISO 日期") from exc
             if (
                 signal_date.isoformat() != raw_signal_date
                 or execute_date.isoformat() != raw_execute_date
@@ -160,7 +160,7 @@ class SimulatedBroker:
                         }
                     ))
                 except (TypeError, ValueError, KeyError) as exc:
-                    raise ValueError("Broker 快照订单历史费率字段无效") from exc
+                    raise ValueError("Broker 快照订单历史费率数值字段无效") from exc
                 restored_fee_source = raw_fee_source.strip()
             else:
                 if raw_fee_source is not None:
@@ -314,7 +314,7 @@ class SimulatedBroker:
         for order in orders:
             total = fill_totals.get(order.order_id, {"quantity": 0, "gross": 0.0, "commission": 0.0, "stamp": 0.0, "transfer": 0.0})
             if total["quantity"] != order.filled_quantity:
-                raise ValueError(f"Broker 快照订单 {order.order_id} 累计成交数量与成交明细不一致")
+                raise ValueError(f"Broker 快照订单 {order.order_id} 状态与累计成交数量/成交明细不一致")
             if total["quantity"] > 0 and order.fee_schedule is None:
                 raise ValueError(
                     f"Broker 快照订单 {order.order_id} 已有成交但缺少锁定的历史费率"
