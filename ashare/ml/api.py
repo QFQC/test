@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable
@@ -15,7 +16,11 @@ from sqlalchemy import or_, select
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
 from ashare.database import DailyBar, SessionLocal, Stock, engine
+from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
+
+
+_MODEL_TRAIN_LOCK = threading.Lock()
 
 
 class ModelTrainRequest(BaseModel):
@@ -27,13 +32,23 @@ class ModelTrainRequest(BaseModel):
     adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
 
 
-def _model_path() -> Path:
-    database_path = engine.url.database or "data/ashare.db"
-    return Path(database_path).expanduser().resolve().parent / "models" / "probability_latest.json"
+def _model_path(horizon: int | None = None) -> Path:
+    configured = os.getenv("STOCK1_MODEL_DIR", "").strip()
+    if configured:
+        root = Path(configured).expanduser()
+        if not root.is_absolute():
+            root = PROJECT_ROOT / root
+    elif engine.dialect.name == "sqlite":
+        database_path = engine.url.database or "data/ashare.db"
+        root = Path(database_path).expanduser().resolve().parent / "models"
+    else:
+        root = PROJECT_ROOT / "data" / "models"
+    filename = "probability_latest.json" if horizon is None else f"probability_{horizon}d.json"
+    return root / filename
 
 
-def _read_model() -> dict:
-    path = _model_path()
+def _read_model(horizon: int | None = None) -> dict:
+    path = _model_path(horizon)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="尚未训练模型，请先提交训练任务")
     try:
@@ -65,16 +80,42 @@ def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) 
         session.close()
 
 
-def build_router(require_api_key: Callable):
+def _normalize_stock_code(value: str) -> str:
+    from ashare.data.stock_service import normalize_stock_code
+
+    code = value.strip().lower() if isinstance(value, str) else value
+    if isinstance(code, str) and len(code) == 6 and code.isdigit():
+        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        if prefix:
+            code = prefix + code
+    return normalize_stock_code(code)
+
+
+def build_router(require_api_key: Callable, require_user_or_api_key: Callable | None = None):
+    # Browser sessions and legacy API-key clients share the same protected analysis API.
+    auth_dependency = require_user_or_api_key or require_api_key
     router = APIRouter(
         prefix="/api/v1",
-        dependencies=[Depends(require_api_key)],
+        dependencies=[Depends(auth_dependency)],
         tags=["stock-analysis"],
     )
 
     @router.get("/indicators")
     def indicators_catalog():
-        return {"items": list_indicators()}
+        guide = [
+            {"name": "ma", "label": "简单移动平均线", "default_periods": [5, 10, 20, 60], "meaning": "平滑价格观察趋势；短期均线上穿长期均线可作为趋势增强线索。"},
+            {"name": "ema", "label": "指数移动平均线", "default_periods": [5, 10, 20, 60], "meaning": "对近期价格赋予更高权重，响应快于同周期 MA。"},
+            {"name": "macd", "label": "指数平滑异同移动平均线", "default_periods": [12, 26, 9], "meaning": "DIF、DEA 与柱体观察趋势和动能变化。"},
+            {"name": "rsi", "label": "相对强弱指标", "default_periods": [6, 12, 24], "meaning": "常用 70/30 作为偏强/偏弱参考区间，不是独立买卖信号。"},
+            {"name": "cci", "label": "商品通道指数", "default_periods": [20], "meaning": "常用 +100/-100 观察价格偏离程度。"},
+            {"name": "kdj", "label": "随机指标", "default_periods": [9, 3, 3], "meaning": "K、D、J 观察短期动量和区间位置。"},
+            {"name": "bollinger", "label": "布林带", "default_periods": [20, 2], "meaning": "中轨为均线，上下轨为波动区间参考。"},
+            {"name": "atr", "label": "平均真实波幅", "default_periods": [14], "meaning": "衡量价格波动幅度，不判断涨跌方向。"},
+            {"name": "volume", "label": "成交量均线", "default_periods": [5, 10, 20], "meaning": "比较当前成交量与不同周期均量。"},
+            {"name": "volume_ratio", "label": "量比（简化历史口径）", "default_periods": [5], "meaning": "当前成交量与最近 5 个交易日均量的比值。"},
+            {"name": "obv", "label": "能量潮", "default_periods": [], "meaning": "按涨跌方向累积成交量，观察量价趋势。"},
+        ]
+        return {"items": list_indicators(), "guide": guide}
 
     @router.get("/stocks/{code}/indicators")
     def stock_indicators(
@@ -83,6 +124,10 @@ def build_router(require_api_key: Callable):
         adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
         limit: int = Query(default=250, ge=60, le=1000),
     ):
+        try:
+            code = _normalize_stock_code(code)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
         session = SessionLocal()
         try:
             rows = session.execute(
@@ -95,7 +140,7 @@ def build_router(require_api_key: Callable):
                     DailyBar.code == code,
                     DailyBar.source == source,
                     DailyBar.adjust_type == adjust_type,
-                    DailyBar.tradestatus != 0,
+                    or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
                 )
                 .order_by(DailyBar.trade_date.desc())
                 .limit(limit)
@@ -124,6 +169,14 @@ def build_router(require_api_key: Callable):
 
     @router.post("/models/train")
     def train_model(payload: ModelTrainRequest):
+        if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        try:
+            return _train_model_locked(payload)
+        finally:
+            _MODEL_TRAIN_LOCK.release()
+
+    def _train_model_locked(payload: ModelTrainRequest):
         if payload.start_date >= payload.end_date:
             raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
         bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type)
@@ -136,18 +189,20 @@ def build_router(require_api_key: Callable):
             model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        path = _model_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix="probability-", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(model, stream, ensure_ascii=False, allow_nan=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
+        paths = (_model_path(payload.horizon), _model_path())
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(prefix="probability-", suffix=".tmp", dir=path.parent)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                    stream.write(artifact)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
         return {
             "model_version": model["model_version"],
             "algorithm": model["algorithm"],
@@ -156,47 +211,86 @@ def build_router(require_api_key: Callable):
             "sample_counts": model["sample_counts"],
             "validation_metrics": model["validation_metrics"],
             "test_metrics": model["test_metrics"],
+            "calibration": model.get("calibration", {"method": "none"}),
+            "calibration_period": model.get("calibration_period"),
             "model_file": path.name,
         }
 
     @router.get("/models/latest")
-    def latest_model():
-        model = _read_model()
+    def latest_model(horizon: int | None = Query(default=None, ge=1, le=60)):
+        model = _read_model(horizon)
         return {
             key: model[key]
             for key in (
                 "model_version", "algorithm", "target", "horizon", "features", "data_source", "adjust_type", "requested_period",
                 "trained_at", "train_period", "validation_period", "test_period",
-                "sample_counts", "validation_metrics", "test_metrics", "probability_note",
+                "sample_counts", "validation_metrics", "test_metrics", "calibration", "calibration_period", "probability_note",
             )
         }
 
     @router.get("/predictions")
-    def stock_predictions(limit: int = Query(default=50, ge=1, le=500)):
-        model = _read_model()
-        latest_date = date.today()
-        bars = _load_bars(latest_date - timedelta(days=240), latest_date, model.get("data_source", "baostock"), model.get("adjust_type", "qfq"))
+    def stock_predictions(
+        limit: int = Query(default=50, ge=1, le=500),
+        horizon: int | None = Query(default=None, ge=1, le=60),
+        min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
+        risk_level: str | None = Query(default=None, pattern="^(高|中|相对较低)$"),
+        market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
+        industry: str | None = Query(default=None, min_length=1, max_length=80),
+    ):
+        model = _read_model(horizon)
+        source = model.get("data_source", "baostock")
+        adjust_type = model.get("adjust_type", "qfq")
+        session = SessionLocal()
+        try:
+            latest_date = session.query(DailyBar.trade_date).filter(
+                DailyBar.source == source, DailyBar.adjust_type == adjust_type
+            ).order_by(DailyBar.trade_date.desc()).limit(1).scalar()
+        finally:
+            session.close()
+        if latest_date is None:
+            raise HTTPException(status_code=422, detail="数据库中没有可用于预测的行情日期")
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type)
         if bars.empty:
             raise HTTPException(status_code=422, detail="近期行情数据不足，无法生成预测")
         try:
-            candidates = predict_candidates(bars, model, limit=limit)
+            candidates = predict_candidates(bars, model, limit=500)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         session = SessionLocal()
         try:
             codes = [item["code"] for item in candidates]
-            names = {
-                row.code: row.name
-                for row in session.query(Stock).filter(Stock.code.in_(codes)).all()
-            } if codes else {}
+            stocks = session.query(Stock).filter(Stock.code.in_(codes)).all() if codes else []
+            metadata = {
+                row.code: {"name": row.name, "market": row.market, "industry": row.industry}
+                for row in stocks
+            }
         finally:
             session.close()
+        filtered = []
         for item in candidates:
-            item["name"] = names.get(item["code"], "")
+            stock = metadata.get(item["code"], {})
+            item["name"] = stock.get("name", "")
+            item["market"] = stock.get("market", "")
+            item["industry"] = stock.get("industry", "")
+            if item.get("up_probability", 0.0) < min_probability:
+                continue
+            if risk_level and item.get("risk_level") != risk_level:
+                continue
+            if market and item["market"] != market:
+                continue
+            if industry and industry.casefold() not in item["industry"].casefold():
+                continue
+            filtered.append(item)
         return {
             "model_version": model["model_version"],
             "target": model["target"],
-            "items": candidates,
+            "items": filtered[:limit],
+            "filters": {
+                "min_probability": min_probability,
+                "risk_level": risk_level,
+                "market": market,
+                "industry": industry,
+            },
             "note": model["probability_note"],
         }
 
