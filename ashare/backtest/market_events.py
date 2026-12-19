@@ -1,6 +1,7 @@
 """Point-in-time security status and corporate-action CSV loaders."""
 from datetime import date
 from pathlib import Path
+from io import BytesIO
 import hashlib
 import json
 import math
@@ -8,12 +9,21 @@ import pandas as pd
 from .models import BacktestError
 
 
-def _read_csv(path, label):
+def _read_csv(path, label, expected_sha256=None):
     p = Path(path).expanduser()
     if not p.is_file():
         raise BacktestError(f"找不到{label}文件：{p}")
     try:
-        return pd.read_csv(p, dtype={"code": "string"})
+        raw = p.read_bytes()
+        if expected_sha256 is not None:
+            actual_sha256 = hashlib.sha256(raw).hexdigest()
+            if actual_sha256 != expected_sha256:
+                raise BacktestError(
+                    f"{label}文件在覆盖校验后发生变化，拒绝混用不同版本"
+                )
+        return pd.read_csv(BytesIO(raw), dtype={"code": "string"})
+    except BacktestError:
+        raise
     except Exception as exc:
         raise BacktestError(f"读取{label}文件失败：{exc}") from exc
 
@@ -59,10 +69,10 @@ def load_security_status(path, codes, start_date, end_date):
     return frame
 
 
-def load_corporate_actions(path, codes, start_date, end_date):
+def load_corporate_actions(path, codes, start_date, end_date, *, expected_sha256=None):
     if not path:
         return None
-    frame = _read_csv(path, "公司行为")
+    frame = _read_csv(path, "公司行为", expected_sha256=expected_sha256)
     required = {"code", "record_date", "cash_pay_date", "share_credit_date", "cash_per_share", "share_ratio"}
     missing = required - set(frame.columns)
     if missing:
