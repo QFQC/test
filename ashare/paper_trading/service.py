@@ -13,6 +13,7 @@ from sqlalchemy import func, select, update
 from ashare.database import (
     PaperAccount,
     PaperLedgerEntry,
+    PaperOrder,
     PaperPosition,
     SessionLocal,
     Stock,
