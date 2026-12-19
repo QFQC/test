@@ -73,20 +73,15 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             }
             for day in day_batch
         }
-        batch_codes = sorted({
-            code for expected in expected_by_day.values() for code in expected
-        })
-
         bars_by_day = {day: set() for day in day_batch}
         quality_by_day = {day: {} for day in day_batch}
-        if batch_codes:
+        if any(expected_by_day.values()):
             bar_rows = session.query(
                 DailyBar.trade_date, DailyBar.code
             ).filter(
                 DailyBar.trade_date.in_(day_batch),
                 DailyBar.source == source,
                 DailyBar.adjust_type == adjust_type,
-                DailyBar.code.in_(batch_codes),
             ).distinct().all()
             for trade_date, code in bar_rows:
                 if code in expected_by_day.get(trade_date, set()):
@@ -102,7 +97,6 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
                 DataQuality.trade_date.in_(day_batch),
                 DataQuality.source == source,
                 DataQuality.adjust_type == adjust_type,
-                DataQuality.code.in_(batch_codes),
             ).group_by(DataQuality.trade_date, DataQuality.code).all()
             for trade_date, code, has_failure in quality_rows:
                 if code in expected_by_day.get(trade_date, set()):
