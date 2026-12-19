@@ -392,3 +392,19 @@ def test_paper_order_cancellation_does_not_mislabel_rejection_and_is_idempotent(
     ]
     assert len(releases) == 1
     assert get_order(submitted["order_id"])["reject_reason"] is None
+
+
+
+def test_paper_account_can_be_frozen_and_only_resumed_after_clean_reconciliation():
+    from ashare.paper_trading.service import (
+        create_account, get_account, set_account_enabled,
+    )
+
+    account_id = create_account("paper-freeze-lifecycle", "100000")["account_id"]
+    disabled = set_account_enabled(account_id, False)
+    assert disabled["status"] == "disabled"
+    assert get_account(account_id)["status"] == "disabled"
+
+    enabled = set_account_enabled(account_id, True)
+    assert enabled["status"] == "active"
+

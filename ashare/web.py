@@ -57,6 +57,12 @@ class PaperAccountCreateRequest(BaseModel):
 
 
 
+class PaperAccountStatusRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    enabled: bool
+
+
 class PaperCashMovementRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -1689,6 +1695,19 @@ def list_paper_positions_api(account_id: str):
     if items is None:
         raise HTTPException(status_code=404, detail="Paper account not found.")
     return {"items": items}
+
+
+@app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_api_key)])
+def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest):
+    from ashare.paper_trading.service import set_account_enabled
+
+    try:
+        account = set_account_enabled(account_id, payload.enabled)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if account is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    return account
 
 
 @app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_api_key)])
