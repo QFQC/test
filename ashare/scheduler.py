@@ -604,8 +604,7 @@ def run_database_backup_job() -> dict:
         "expired_exports_removed": exported_removed,
     }
     logger.info(
-        "database_backup_finished: %s",
-        backup.name,
+        "database_backup_finished",
         extra={
             "backup_filename": backup.name,
             "exported_backup_filename": exported_backup.name if exported_backup else None,
@@ -981,6 +980,8 @@ def _release_scheduler_lock(stream) -> None:
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
+    backup_hour = _bounded_int("STOCK1_BACKUP_HOUR", 2, 0, 23)
+    backup_minute = _bounded_int("STOCK1_BACKUP_MINUTE", 30, 0, 59)
     recovery_interval = _bounded_int(
         "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
     )
@@ -1035,6 +1036,30 @@ def build_scheduler() -> BlockingScheduler:
         misfire_grace_time=recovery_interval,
         replace_existing=True,
     )
+    scheduler.add_job(
+        check_backup_freshness,
+        CronTrigger(hour=9, minute=0, timezone=TZ),
+        id="check_backup_freshness",
+        name="检查外部备份新鲜度",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        run_database_backup_job,
+        CronTrigger(
+            hour=backup_hour,
+            minute=backup_minute,
+            timezone=TZ,
+        ),
+        id="daily_database_backup",
+        name="SQLite 在线备份与校验",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600,
+        replace_existing=True,
+    )
     return scheduler
 
 
@@ -1042,19 +1067,22 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Stock1 定时任务调度器")
     parser.add_argument(
         "--once",
-        choices=("market-refresh",),
+        choices=("market-refresh", "backup"),
         help="立即执行一次指定任务后退出",
     )
     args = parser.parse_args(argv)
 
-    if args.once == "market-refresh":
+    if args.once in {"market-refresh", "backup"}:
         # One-shot maintenance commands must share the same process lock as the
         # long-running scheduler; otherwise an operator can accidentally launch
         # a second refresh/backup while the scheduled instance is active.
         lock_stream = _acquire_scheduler_lock()
         try:
             try:
-                run_market_refresh_job()
+                if args.once == "market-refresh":
+                    run_market_refresh_job()
+                else:
+                    run_database_backup_job()
             except Exception as exc:
                 _send_alert(
                     "one_shot_job_failed",
