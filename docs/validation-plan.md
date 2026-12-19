@@ -2,10 +2,10 @@
 
 ## Development policy
 
-- Complete all planned functionality for a version before triggering its blocking CI; do not make CI completion a prerequisite for continuing feature development or commits.
-- Do not trigger the blocking version CI after each partial feature or ordinary commit. Focused checks may be run when useful during development.
-- Once the version scope is complete and frozen, trigger the consolidated release-gate CI against the exact candidate SHA; fix failures and rerun the required gates before merge.
-- Apply this same develop-first, validate-at-feature-freeze sequence to every current and future `short-lived feature branches` branch.
+- Complete all planned functionality on the `main` integration line before manually triggering blocking CI.
+- Do not run CI or automated regression during active development; do not trigger tests after partial features or ordinary commits.
+- Once the version scope is complete and frozen, manually trigger the consolidated release-gate CI against the exact candidate SHA; fix failures and rerun the required gates before merge.
+- Apply this develop-first, validate-at-feature-freeze sequence to all current and future short-lived branches.
 - Do not describe unexecuted tests as passed.
 - Pure documentation changes may be reviewed and merged without waiting for full regression. Code, Docker, Compose, CI, migration and runtime changes require risk-appropriate validation.
 

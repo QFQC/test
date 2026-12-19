@@ -80,7 +80,7 @@ standalone production launch.
    version branch and commit evidence for traceability.
 
 The blocking gates above are sufficient for an intermediate-version merge.
-During active feature development, continue implementing and committing the remaining V1.1.0 scope without triggering CI or full automated regression. Do not trigger CI after partial features or ordinary commits. Once all planned V1.1.0 functionality is complete and frozen, manually trigger the consolidated blocking CI against the exact candidate SHA; fix failures and rerun the required gates before final acceptance. Once all planned V1.1.0 functionality is complete and frozen, trigger the consolidated blocking CI against the exact candidate SHA; fix any failures and rerun the required gates before merge. This is the standard process for every later `dev-<version>` branch as well. Deferred V2 regression remains non-blocking and is not a reason to expand V1.1.0 scope.
+During active feature development, continue implementing and committing the remaining V1.1.0 scope without triggering CI or automated regression. Do not trigger CI after partial features or ordinary commits. Once all planned V1.1.0 functionality is complete and frozen on `main`, manually trigger the consolidated blocking CI against the exact candidate SHA; fix failures and rerun the required gates before final acceptance. Deferred V2 regression remains non-blocking and is not a reason to expand V1.1.0 scope.
 
 ### Deferred to one final project-wide release
 
@@ -135,9 +135,9 @@ artifacts, production rollout evidence and final image digests are recorded
 once in the project-wide final release record. A feature is not called complete
 solely because its code or documentation exists.
 
-## Implementation progress (`dev-1.1.0` branch)
+## Historical implementation record (legacy `dev-1.1.0` branch)
 
-The following implementation increments have been committed to `dev-1.1.0`;
+The following implementation increments were originally recorded on the legacy `dev-1.1.0` branch. That branch is not the current development or integration source; review the corresponding changes on `main` before treating any item as integrated:
 they are feature-development milestones, not release acceptance:
 
 - Data-quality summary API with bounded issue scanning and deterministic ranking.
@@ -257,7 +257,7 @@ application-level recovery exercise and measured recovery time objective.
 
 ## Merged V1.1.0 validation evidence
 
-- Release candidate PR #225 was squash-merged into `dev-1.1.0`.
+- Historical release candidate PR #225 was squash-merged into the legacy `dev-1.1.0` branch; this historical merge alone does not establish integration into current `main`.
 - Merge commit: `80e6f2479e669b0076c34763bf7f886c2849c5af`.
 - PR head `cfdf325462feb22a33fc14f85a5b29ac247e7282` passed CI workflow run #259: 879 passed, 11 deselected, 2 warnings; Docker production-image build and isolated deployment smoke checks passed.
 - The 11 deselected tests include explicitly deferred V2/backtest coverage and maintenance acceptance tests outside the agreed release scope. The separate deferred V2 evidence job is non-blocking by design.
