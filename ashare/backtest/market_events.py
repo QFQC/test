@@ -104,6 +104,9 @@ def load_corporate_actions(path, codes, start_date, end_date, *, expected_sha256
     for col, default in optional_defaults.items():
         if col not in frame.columns:
             frame[col] = default
+    # Missing event IDs are later filled with strings. Keep an object dtype
+    # under pandas 3.x, which otherwise may infer float64 from all-None values.
+    frame["event_id"] = frame["event_id"].astype("object")
     _normalize_codes(frame)
     date_cols = ("record_date", "cash_ex_date", "cash_pay_date", "share_credit_date", "share_ex_date", "rights_pay_date", "rights_credit_date", "split_effective_date")
     raw_date_values = {col: frame[col].copy() for col in date_cols}
