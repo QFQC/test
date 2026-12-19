@@ -15,7 +15,7 @@ from ashare.auth.security import hash_password, verify_password, issue_session_t
 
 def register_user(*, email: str, username: str, password: str) -> dict:
     email = email.strip().lower()
-    username = username.strip()
+    username = username.strip().lower()
     if not email or len(email) > 254 or "@" not in email:
         raise ValueError("请输入有效邮箱")
     if not username or len(username) > 64:
