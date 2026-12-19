@@ -22,11 +22,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Security
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 import pandas as pd
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import Request
 from sqlalchemy import func, or_, text
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -422,9 +422,9 @@ HTTP_REQUEST_DURATION = Histogram(
 async def lifespan(_app: FastAPI):
     assert_schema_migrated(engine)
     configured_key = os.getenv("STOCK1_API_KEY", "").strip()
-    if len(configured_key.encode("utf-8")) < 32:
+    if configured_key and len(configured_key.encode("utf-8")) < 32:
         raise RuntimeError(
-            "STOCK1_API_KEY must be configured with at least 32 random bytes before startup."
+            "STOCK1_API_KEY must contain at least 32 random bytes when configured."
         )
     logger.info("api_starting")
     try:
@@ -436,8 +436,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Stock1 A股量化研究系统 API",
-    version="1.1.0",
-    description="Authenticated research and operations API with historical simulation; no broker connectivity or live orders.",
+    version="1.2.0",
+    description="Browser account sessions, A-share research and indicators, ML probability screening, watchlists and simulation-only paper trading; no broker connectivity or live orders.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     lifespan=lifespan,
@@ -609,9 +609,375 @@ def require_api_key(
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 
+class UserRegisterRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str = Field(min_length=3, max_length=254)
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=10, max_length=256)
+
+
+class UserLoginRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    account: str = Field(min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    token: str = Field(min_length=32, max_length=256)
+    new_password: str = Field(min_length=10, max_length=256)
+
+
+class UserPasswordChangeRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=10, max_length=256)
+
+class WatchlistCreateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    name: str = Field(min_length=1, max_length=100)
+
+
+class WatchlistStockRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    code: str = Field(min_length=1, max_length=20)
+
+
+def _current_user(stock1_session: str | None = Cookie(default=None)):
+    from ashare.auth.service import get_session_user
+    user = get_session_user(stock1_session or "")
+    if user is None:
+        raise HTTPException(status_code=401, detail="请先登录")
+    return user
+
+
+@app.post("/api/v1/auth/register", tags=["account"])
+def register_account(payload: UserRegisterRequest):
+    from ashare.auth.service import register_user
+    try:
+        return {"user": register_user(email=payload.email, username=payload.username, password=payload.password)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/auth/login", tags=["account"])
+def login_account(payload: UserLoginRequest, response: Response):
+    from ashare.auth.service import login_user
+    result = login_user(account=payload.account, password=payload.password)
+    if result is None:
+        raise HTTPException(status_code=401, detail="账号或密码错误，或账号暂时锁定")
+    user, token, expires = result
+    secure_cookie = os.getenv("STOCK1_COOKIE_SECURE", "true").strip().lower() not in {"0", "false", "no", "off"}
+    response.set_cookie(
+        key="stock1_session", value=token, httponly=True, secure=secure_cookie,
+        samesite="lax", expires=expires, path="/",
+    )
+    return {"user": user, "expires_at": expires.isoformat()}
+
+
+@app.post("/api/v1/auth/logout", tags=["account"])
+def logout_account(response: Response, stock1_session: str | None = Cookie(default=None)):
+    from ashare.auth.service import revoke_session
+    revoke_session(stock1_session or "")
+    response.delete_cookie("stock1_session", path="/", httponly=True, samesite="lax")
+    return {"status": "logged_out"}
+
+
+@app.get("/api/v1/auth/me", tags=["account"])
+def current_account(user: dict = Depends(_current_user)):
+    return {"user": user}
+
+
+def _normalize_browser_stock_code(value: str) -> str:
+    from ashare.data.stock_service import normalize_stock_code
+    code = value.strip().lower() if isinstance(value, str) else value
+    if isinstance(code, str) and len(code) == 6 and code.isdigit():
+        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        if prefix:
+            code = prefix + code
+    return normalize_stock_code(code)
+
+
+@app.get("/api/v1/watchlists", tags=["watchlists"])
+def list_user_watchlists(user: dict = Depends(_current_user)):
+    session = SessionLocal()
+    try:
+        rows = session.execute(text("""
+            SELECT w.id, w.name, w.created_at, COUNT(s.stock_code) AS stock_count
+            FROM user_watchlists w
+            LEFT JOIN user_watchlist_stocks s ON s.watchlist_id=w.id
+            WHERE w.user_id=:user_id
+            GROUP BY w.id, w.name, w.created_at
+            ORDER BY w.created_at DESC, w.id DESC
+        """), {"user_id": user["id"]}).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/watchlists", tags=["watchlists"])
+def create_user_watchlist(payload: WatchlistCreateRequest, user: dict = Depends(_current_user)):
+    from sqlalchemy.exc import IntegrityError
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="自选列表名称不能为空")
+    session = SessionLocal()
+    try:
+        result = session.execute(text("""
+            INSERT INTO user_watchlists(user_id,name) VALUES (:user_id,:name)
+        """), {"user_id": user["id"], "name": name})
+        session.commit()
+        return {"id": result.lastrowid, "name": name, "stock_count": 0}
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="自选股列表名称已存在") from exc
+    finally:
+        session.close()
+
+
+@app.get("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
+def list_user_watchlist_stocks(watchlist_id: int, user: dict = Depends(_current_user)):
+    session = SessionLocal()
+    try:
+        owned = session.execute(text("""
+            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
+        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        rows = session.execute(text("""
+            SELECT s.stock_code AS code, st.name, s.created_at
+            FROM user_watchlist_stocks s
+            LEFT JOIN stocks st ON st.code=s.stock_code
+            WHERE s.watchlist_id=:id ORDER BY s.created_at DESC, s.stock_code
+        """), {"id": watchlist_id}).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
+def add_user_watchlist_stock(watchlist_id: int, payload: WatchlistStockRequest, user: dict = Depends(_current_user)):
+    from sqlalchemy.exc import IntegrityError
+    try:
+        code = _normalize_browser_stock_code(payload.code)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    session = SessionLocal()
+    try:
+        owned = session.execute(text("""
+            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
+        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        exists = session.execute(text("SELECT code FROM stocks WHERE code=:code"), {"code": code}).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="股票代码不存在")
+        session.execute(text("""
+            INSERT INTO user_watchlist_stocks(watchlist_id,stock_code)
+            VALUES (:watchlist_id,:code)
+        """), {"watchlist_id": watchlist_id, "code": code})
+        session.commit()
+        return {"watchlist_id": watchlist_id, "code": code, "status": "added"}
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="该股票已在自选列表中") from exc
+    finally:
+        session.close()
+
+
+@app.delete("/api/v1/watchlists/{watchlist_id}/stocks/{code}", tags=["watchlists"])
+def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depends(_current_user)):
+    try:
+        normalized = _normalize_browser_stock_code(code)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    session = SessionLocal()
+    try:
+        owned = session.execute(text("""
+            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
+        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        result = session.execute(text("""
+            DELETE FROM user_watchlist_stocks WHERE watchlist_id=:id AND stock_code=:code
+        """), {"id": watchlist_id, "code": normalized})
+        session.commit()
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="自选股项目不存在")
+        return {"watchlist_id": watchlist_id, "code": normalized, "status": "removed"}
+    finally:
+        session.close()
+
+
+
+@app.post("/api/v1/auth/change-password", tags=["account"])
+def change_account_password(
+    payload: UserPasswordChangeRequest,
+    user: dict = Depends(_current_user),
+    stock1_session: str | None = Cookie(default=None),
+):
+    from ashare.auth.service import change_user_password
+    try:
+        changed = change_user_password(
+            user_id=user["id"],
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+            current_token=stock1_session or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(status_code=401, detail="当前密码不正确")
+    return {"status": "password_changed", "other_sessions_revoked": True}
+
+
+@app.post("/api/v1/auth/request-password-reset", tags=["account"])
+def request_account_password_reset(payload: PasswordResetRequest):
+    import smtplib
+    from email.message import EmailMessage
+    from ashare.auth.service import request_password_reset, revoke_password_reset_token
+
+    result = request_password_reset(email=payload.email)
+    # Do not disclose whether an account exists or whether a recent request was throttled.
+    if result is None:
+        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
+    email_address, token, expires = result
+    public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
+    smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
+    sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
+    if not public_url.startswith("https://") or not smtp_host or not sender:
+        revoke_password_reset_token(token=token)
+        raise HTTPException(status_code=503, detail="密码重置邮件服务尚未配置")
+    link = public_url + "/reset-password?token=" + token
+    message = EmailMessage()
+    message["Subject"] = "Stock1 账户密码重置"
+    message["From"] = sender
+    message["To"] = email_address
+    message.set_content(
+        "你正在申请重置 Stock1 账户密码。请在 30 分钟内打开以下链接完成重置：\n"
+        + link + "\n\n如非本人操作，请忽略此邮件。"
+    )
+    try:
+        port = int(os.getenv("STOCK1_SMTP_PORT", "587"))
+        timeout = float(os.getenv("STOCK1_SMTP_TIMEOUT_SECONDS", "10"))
+        username = os.getenv("STOCK1_SMTP_USER", "").strip()
+        password = os.getenv("STOCK1_SMTP_PASSWORD", "")
+        use_ssl = os.getenv("STOCK1_SMTP_SSL", "false").strip().lower() in {"1", "true", "yes"}
+        if use_ssl:
+            with smtplib.SMTP_SSL(smtp_host, port, timeout=timeout) as smtp:
+                if username:
+                    smtp.login(username, password)
+                smtp.send_message(message)
+        else:
+            with smtplib.SMTP(smtp_host, port, timeout=timeout) as smtp:
+                smtp.ehlo()
+                if os.getenv("STOCK1_SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}:
+                    smtp.starttls()
+                    smtp.ehlo()
+                if username:
+                    smtp.login(username, password)
+                smtp.send_message(message)
+    except Exception as exc:
+        revoke_password_reset_token(token=token)
+        logger.error("password_reset_email_delivery_failed", extra={"error_type": type(exc).__name__})
+        raise HTTPException(status_code=503, detail="重置邮件发送失败，请稍后重试") from exc
+    return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。", "expires_at": expires.isoformat()}
+
+
+@app.post("/api/v1/auth/reset-password", tags=["account"])
+def confirm_account_password_reset(payload: PasswordResetConfirmRequest):
+    from ashare.auth.service import reset_user_password
+    try:
+        changed = reset_user_password(token=payload.token, new_password=payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(status_code=400, detail="重置链接无效或已过期")
+    return {"status": "password_reset", "message": "密码已重置，请重新登录"}
+
+
+@app.get("/login", response_class=HTMLResponse, include_in_schema=False)
+def login_page():
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 登录</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}.muted{font-size:13px;color:#667085}#message{color:#b42318;min-height:1.4em}</style><main class="panel"><h2>Stock1 账户登录</h2><form id="login"><input name="account" autocomplete="username" placeholder="邮箱或用户名" required><input name="password" type="password" autocomplete="current-password" placeholder="密码" required><button>登录</button></form><p class="muted">还没有账户？<a href="/register">立即注册</a></p><p class="muted"><a href="/forgot-password">忘记密码？</a></p><p id="message"></p></main><script>document.querySelector('#login').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account:f.get('account'),password:f.get('password')})});const d=await r.json();if(r.ok){location.href='/research'}else{document.querySelector('#message').textContent=d.detail||'登录失败'}})</script></html>""")
+
+
+@app.get("/forgot-password", response_class=HTMLResponse, include_in_schema=False)
+def forgot_password_page():
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>找回密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#344054;min-height:1.4em}</style><main class="panel"><h2>找回账户密码</h2><form id="request"><input name="email" type="email" placeholder="注册邮箱" required><button>发送重置邮件</button></form><p id="message"></p><a href="/login">返回登录</a></main><script>document.querySelector('#request').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/api/v1/auth/request-password-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email')})});const d=await r.json();document.querySelector('#message').textContent=d.message||d.detail||'请求失败'})</script></html>""")
+
+
+@app.get("/reset-password", response_class=HTMLResponse, include_in_schema=False)
+def reset_password_page():
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>重置密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#344054;min-height:1.4em}</style><main class="panel"><h2>设置新密码</h2><form id="reset"><input name="password" type="password" minlength="10" maxlength="256" autocomplete="new-password" placeholder="新密码（至少 10 位）" required><button>确认重置</button></form><p id="message"></p></main><script>document.querySelector('#reset').addEventListener('submit',async e=>{e.preventDefault();const token=new URLSearchParams(location.search).get('token')||'';const password=new FormData(e.target).get('password');const r=await fetch('/api/v1/auth/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,new_password:password})});const d=await r.json();document.querySelector('#message').textContent=d.message||d.detail||'重置失败';if(r.ok)setTimeout(()=>location.href='/login',900)})</script></html>""")
+
+
+@app.get("/register", response_class=HTMLResponse, include_in_schema=False)
+def register_page():
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 注册</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}.muted{font-size:13px;color:#667085}#message{color:#b42318;min-height:1.4em}</style><main class="panel"><h2>创建 Stock1 账户</h2><form id="register"><input name="email" type="email" autocomplete="email" placeholder="邮箱" maxlength="254" required><input name="username" autocomplete="username" placeholder="用户名（1–64 字符）" maxlength="64" required><input name="password" type="password" autocomplete="new-password" placeholder="密码（至少 10 位）" minlength="10" maxlength="256" required><button>注册账户</button></form><p class="muted">已有账户？<a href="/login">返回登录</a></p><p id="message"></p></main><script>document.querySelector('#register').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.target);const r=await fetch('/api/v1/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:f.get('email'),username:f.get('username'),password:f.get('password')})});const d=await r.json();if(r.ok){document.querySelector('#message').textContent='注册成功，请登录';setTimeout(()=>location.href='/login',500)}else{document.querySelector('#message').textContent=d.detail||'注册失败'}})</script></html>""")
+
+@app.get("/research", response_class=HTMLResponse, include_in_schema=False)
+def research_dashboard():
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 研究工作台</title><style>body{font:15px system-ui;background:#f4f6fa;color:#172033;margin:0}.top{background:#14233b;color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}.wrap{max-width:1100px;margin:24px auto;padding:0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.card{background:white;border:1px solid #e4e8ef;border-radius:12px;padding:18px;margin-bottom:16px}input,select,button{font:inherit;padding:10px;border:1px solid #cbd3df;border-radius:8px;margin:5px 0}input,select{width:100%;box-sizing:border-box}button{background:#175cd3;color:white;border:0;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px;border-radius:8px;max-height:360px;overflow:auto}.muted{color:#667085;font-size:13px}a{color:#175cd3}</style><header class="top"><strong>Stock1 · A股研究工作台</strong><nav><a style="color:white" href="/paper">模拟交易</a>　<button id="logout">退出登录</button></nav></header><main class="wrap"><p class="muted">技术指标与模型概率为历史数据研究估计，不构成收益保证或投资建议。</p><div class="grid"><section class="card"><h2>个股技术指标</h2><input id="code" placeholder="股票代码，例如 600000"><button id="indicator">分析指标</button><button id="indicatorGuide" type="button">查看指标说明</button><pre id="indicatorResult">输入股票代码后分析 MA、EMA、MACD、KDJ、RSI、BOLL、ATR 等指标</pre></section><section class="card"><h2>历史训练模型</h2><label>开始日期</label><input id="start" type="date" value="2020-01-01"><label>结束日期</label><input id="end" type="date"><label>预测周期</label><select id="horizon"><option value="1">1 个交易日</option><option value="3">3 个交易日</option><option value="5" selected>5 个交易日</option><option value="10">10 个交易日</option><option value="20">20 个交易日</option></select><button id="train">训练模型</button><pre id="modelResult">使用历史行情训练上涨概率模型</pre></section></div><section class="card"><h2>账户安全</h2><input id="currentPassword" type="password" autocomplete="current-password" placeholder="当前密码"><input id="newPassword" type="password" minlength="10" autocomplete="new-password" placeholder="新密码（至少 10 位）"><button id="changePassword">修改密码</button><pre id="passwordResult">修改密码后其他登录会话将失效</pre></section><section class="card"><h2>我的自选股</h2><input id="watchlistName" placeholder="新自选列表名称"><button id="createWatchlist">创建列表</button><select id="watchlists" aria-label="选择自选列表"></select><input id="watchlistCode" placeholder="股票代码，例如 600000"><button id="addWatchlistStock">加入自选</button><pre id="watchlistResult">尚未加载自选股</pre></section><section class="card"><h2>市场选股筛选器</h2><div class="grid"><input id="minPrice" type="number" min="0" step="0.01" placeholder="最低股价"><input id="maxPrice" type="number" min="0" step="0.01" placeholder="最高股价"><input id="minPct" type="number" step="0.01" placeholder="最低涨跌幅 %"><input id="maxPct" type="number" step="0.01" placeholder="最高涨跌幅 %"><input id="minTurn" type="number" min="0" step="0.01" placeholder="最低换手率 %"><input id="maxTurn" type="number" min="0" step="0.01" placeholder="最高换手率 %"><input id="maxPe" type="number" min="0" step="0.01" placeholder="最高市盈率"><input id="maxPb" type="number" min="0" step="0.01" placeholder="最高市净率"></div><button id="screen">筛选股票</button><pre id="screenResult">根据最新交易日数据筛选股票</pre></section><section class="card"><h2>上涨概率选股筛选</h2><label>最低上涨概率（0–1）</label><input id="minProbability" type="number" min="0" max="1" step="0.05" value="0"><label>风险等级</label><select id="riskLevel"><option value="">全部</option><option value="相对较低">相对较低</option><option value="中">中</option><option value="高">高</option></select><label>市场</label><select id="market"><option value="">全部</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><label>行业（可选）</label><input id="industry" placeholder="行业名称关键字"><button id="predictions">刷新预测</button><pre id="predictionResult">尚未加载预测结果</pre></section></main><script>const $=id=>document.getElementById(id);async function api(path,options={}){const r=await fetch(path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json();if(r.status===401){location.href='/login';throw Error('请先登录')}if(!r.ok)throw Error(d.detail||'请求失败');return d} $('indicator').onclick=async()=>{try{const d=await api('/api/v1/stocks/'+encodeURIComponent($('code').value.trim())+'/indicators');$('indicatorResult').textContent=JSON.stringify(d,null,2)}catch(e){$('indicatorResult').textContent=e.message}};$('indicatorGuide').onclick=async()=>{try{const d=await api('/api/v1/indicators');$('indicatorResult').textContent=JSON.stringify(d.guide,null,2)}catch(e){$('indicatorResult').textContent=e.message}};$('train').onclick=async()=>{try{const d=await api('/api/v1/models/train',{method:'POST',body:JSON.stringify({start_date:$('start').value,end_date:$('end').value,horizon:Number($('horizon').value),source:'baostock',adjust_type:'qfq'})});$('modelResult').textContent=JSON.stringify(d,null,2)}catch(e){$('modelResult').textContent=e.message}};$('screen').onclick=async()=>{try{const q=new URLSearchParams({limit:'100'});[['min_price','minPrice'],['max_price','maxPrice'],['min_pct_chg','minPct'],['max_pct_chg','maxPct'],['min_turnover','minTurn'],['max_turnover','maxTurn'],['max_pe','maxPe'],['max_pb','maxPb']].forEach(([key,id])=>{if($(id).value!=='')q.set(key,$(id).value)});const d=await api('/api/v1/screener?'+q.toString());$('screenResult').textContent='交易日：'+d.trade_date+'\\n'+JSON.stringify(d.items,null,2)}catch(e){$('screenResult').textContent=e.message}};$('predictions').onclick=async()=>{try{const params=new URLSearchParams({limit:'50',horizon:$('horizon').value,min_probability:$('minProbability').value||'0'});if($('riskLevel').value)params.set('risk_level',$('riskLevel').value);if($('market').value)params.set('market',$('market').value);if($('industry').value.trim())params.set('industry',$('industry').value.trim());const d=await api('/api/v1/predictions?'+params.toString());$('predictionResult').textContent=JSON.stringify(d,null,2)}catch(e){$('predictionResult').textContent=e.message}};$('changePassword').onclick=async()=>{try{const d=await api('/api/v1/auth/change-password',{method:'POST',body:JSON.stringify({current_password:$('currentPassword').value,new_password:$('newPassword').value})});$('passwordResult').textContent=JSON.stringify(d);$('currentPassword').value='';$('newPassword').value=''}catch(e){$('passwordResult').textContent=e.message}};$('createWatchlist').onclick=async()=>{try{await api('/api/v1/watchlists',{method:'POST',body:JSON.stringify({name:$('watchlistName').value.trim()})});await refreshWatchlists()}catch(e){$('watchlistResult').textContent=e.message}};$('addWatchlistStock').onclick=async()=>{try{const id=$('watchlists').value;if(!id)throw Error('请先创建自选列表');await api('/api/v1/watchlists/'+id+'/stocks',{method:'POST',body:JSON.stringify({code:$('watchlistCode').value.trim()})});await refreshWatchlists();$('watchlistResult').textContent='已加入自选'}catch(e){$('watchlistResult').textContent=e.message}};async function refreshWatchlists(){const d=await api('/api/v1/watchlists');const select=$('watchlists'),previous=select.value;select.replaceChildren();d.items.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name+' · '+item.stock_count+' 只';select.append(option)});if(d.items.some(item=>String(item.id)===previous))select.value=previous;if(select.value){const items=await api('/api/v1/watchlists/'+select.value+'/stocks');const host=$('watchlistResult');host.replaceChildren();if(!items.items.length){host.textContent='该列表暂无股票';return}items.items.forEach(stock=>{const row=document.createElement('div');row.style.display='flex';row.style.justifyContent='space-between';row.style.padding='7px 0';const label=document.createElement('span');label.textContent=stock.code+' '+(stock.name||'');const button=document.createElement('button');button.textContent='移除';button.addEventListener('click',async()=>{try{await api('/api/v1/watchlists/'+select.value+'/stocks/'+encodeURIComponent(stock.code),{method:'DELETE'});await refreshWatchlists()}catch(error){host.textContent=error.message}});row.append(label,button);host.append(row)})}else{$('watchlistResult').textContent='暂无自选列表'}};$('watchlists').onchange=()=>refreshWatchlists();refreshWatchlists().catch(e=>$('watchlistResult').textContent=e.message);$('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}finally{location.href='/login'}};$('end').value=new Date().toISOString().slice(0,10);api('/api/v1/auth/me').catch(()=>{});</script></html>""")
+
+
+
+
+def require_user_or_api_key(
+    stock1_session: str | None = Cookie(default=None),
+    supplied_key: str | None = Security(api_key_header),
+):
+    if stock1_session:
+        from ashare.auth.service import get_session_user
+        user = get_session_user(stock1_session)
+        if user is not None:
+            return user
+        raise HTTPException(status_code=401, detail="登录会话已失效，请重新登录")
+    if supplied_key:
+        require_api_key(supplied_key)
+        return None
+    if not os.getenv("STOCK1_API_KEY", "").strip():
+        raise HTTPException(status_code=401, detail="请先登录")
+    require_api_key(None)
+    return None
+
+
+
+def _ensure_paper_account_access(account_id: str, user: dict | None) -> None:
+    if user is None:
+        return
+    from ashare.auth.service import assert_paper_account_access
+    if not assert_paper_account_access(account_id=account_id, user_id=user["id"]):
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+
+
+def _ensure_paper_order_access(order_id: str, user: dict | None) -> None:
+    if user is None:
+        return
+    session = SessionLocal()
+    try:
+        account_id = session.execute(
+            text("SELECT account_id FROM paper_orders WHERE id=:order_id"),
+            {"order_id": order_id},
+        ).scalar_one_or_none()
+    finally:
+        session.close()
+    if account_id is None:
+        raise HTTPException(status_code=404, detail="Paper order not found.")
+    _ensure_paper_account_access(account_id, user)
+
+
+from ashare.paper_trading.web_ui import build_router as build_paper_dashboard_router
+
+app.include_router(build_paper_dashboard_router())
+
 from ashare.ml.api import build_router as build_stock_analysis_router
 
-app.include_router(build_stock_analysis_router(require_api_key))
+app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key))
 
 
 def _json_safe(value):
@@ -1030,12 +1396,15 @@ def metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@app.get("/", response_class=HTMLResponse, include_in_schema=False)
-def dashboard():
-    return HTMLResponse(DASHBOARD_HTML)
+@app.get("/", include_in_schema=False)
+def dashboard(stock1_session: str | None = Cookie(default=None)):
+    from ashare.auth.service import get_session_user
+    if get_session_user(stock1_session or "") is not None:
+        return RedirectResponse("/research", status_code=303)
+    return RedirectResponse("/login", status_code=303)
 
 
-@app.get("/api/v1/stocks", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/stocks", dependencies=[Depends(require_user_or_api_key)])
 def list_stocks(
     q: str | None = Query(default=None, max_length=80),
     market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
@@ -1083,7 +1452,7 @@ def list_stocks(
         session.close()
 
 
-@app.get("/api/v1/market/valuation-coverage", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/market/valuation-coverage", dependencies=[Depends(require_user_or_api_key)])
 def valuation_snapshot_coverage(
     start_date: date | None = None,
     end_date: date | None = None,
@@ -1138,7 +1507,7 @@ def valuation_snapshot_coverage(
         session.close()
 
 
-@app.get("/api/v1/market/latest-date", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/market/latest-date", dependencies=[Depends(require_user_or_api_key)])
 def latest_market_date(
     source: str = Query(default="baostock", min_length=1, max_length=30),
     adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
@@ -1162,7 +1531,7 @@ def latest_market_date(
         session.close()
 
 
-@app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_user_or_api_key)])
 def daily_bars(
     code: str = Query(min_length=8, max_length=9),
     start_date: date = Query(),
@@ -1379,6 +1748,65 @@ def run_strategy_api(request: StrategyRunRequest):
             "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
         ],
     }
+
+
+@app.get("/api/v1/screener", dependencies=[Depends(require_user_or_api_key)], tags=["stock-analysis"])
+def screen_stocks(
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+    min_price: float | None = Query(default=None, gt=0),
+    max_price: float | None = Query(default=None, gt=0),
+    min_pct_chg: float | None = Query(default=None, ge=-100, le=1000),
+    max_pct_chg: float | None = Query(default=None, ge=-100, le=1000),
+    min_turnover: float | None = Query(default=None, ge=0),
+    max_turnover: float | None = Query(default=None, ge=0),
+    min_pe: float | None = Query(default=None, ge=0),
+    max_pe: float | None = Query(default=None, ge=0),
+    min_pb: float | None = Query(default=None, ge=0),
+    max_pb: float | None = Query(default=None, ge=0),
+    exclude_st: bool = Query(default=True),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    """Screen the latest available daily snapshot; missing valuation fields remain null."""
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(status_code=422, detail="min_price must not exceed max_price")
+    if min_pct_chg is not None and max_pct_chg is not None and min_pct_chg > max_pct_chg:
+        raise HTTPException(status_code=422, detail="min_pct_chg must not exceed max_pct_chg")
+    if min_turnover is not None and max_turnover is not None and min_turnover > max_turnover:
+        raise HTTPException(status_code=422, detail="min_turnover must not exceed max_turnover")
+    if min_pe is not None and max_pe is not None and min_pe > max_pe:
+        raise HTTPException(status_code=422, detail="min_pe must not exceed max_pe")
+    if min_pb is not None and max_pb is not None and min_pb > max_pb:
+        raise HTTPException(status_code=422, detail="min_pb must not exceed max_pb")
+    session = SessionLocal()
+    try:
+        latest = session.query(func.max(DailyBar.trade_date)).filter(
+            DailyBar.source == source, DailyBar.adjust_type == adjust_type
+        ).scalar()
+        if latest is None:
+            return {"trade_date": None, "items": []}
+        query = session.query(DailyBar, Stock.name).outerjoin(Stock, Stock.code == DailyBar.code).filter(
+            DailyBar.source == source, DailyBar.adjust_type == adjust_type, DailyBar.trade_date == latest,
+            or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
+        )
+        if min_price is not None: query = query.filter(DailyBar.close >= min_price)
+        if max_price is not None: query = query.filter(DailyBar.close <= max_price)
+        if min_pct_chg is not None: query = query.filter(DailyBar.pct_chg >= min_pct_chg)
+        if max_pct_chg is not None: query = query.filter(DailyBar.pct_chg <= max_pct_chg)
+        if min_turnover is not None: query = query.filter(DailyBar.turn >= min_turnover)
+        if max_turnover is not None: query = query.filter(DailyBar.turn <= max_turnover)
+        if min_pe is not None: query = query.filter(DailyBar.pe_ttm >= min_pe)
+        if max_pe is not None: query = query.filter(DailyBar.pe_ttm <= max_pe)
+        if min_pb is not None: query = query.filter(DailyBar.pb_mrq >= min_pb)
+        if max_pb is not None: query = query.filter(DailyBar.pb_mrq <= max_pb)
+        if exclude_st: query = query.filter((DailyBar.is_st.is_(None)) | (DailyBar.is_st == 0))
+        rows = query.order_by(DailyBar.pct_chg.desc().nullslast(), DailyBar.code.asc()).limit(limit).all()
+        return {"trade_date": latest.isoformat(), "source": source, "adjust_type": adjust_type,
+                "items": [{"code": bar.code, "name": name, "close": bar.close, "pct_chg": bar.pct_chg,
+                           "turnover": bar.turn, "pe_ttm": bar.pe_ttm, "pb_mrq": bar.pb_mrq,
+                           "volume": bar.volume, "amount": bar.amount, "is_st": bar.is_st} for bar, name in rows]}
+    finally:
+        session.close()
 
 
 @app.get("/api/v1/data-quality", dependencies=[Depends(require_api_key)])
@@ -1627,7 +2055,7 @@ def collect_task_detail(
     return detail
 
 
-@app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/strategies", dependencies=[Depends(require_user_or_api_key)])
 def list_strategies(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
@@ -1643,7 +2071,7 @@ def list_strategies(
     }
 
 
-@app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/factors", dependencies=[Depends(require_user_or_api_key)])
 def list_factors(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
@@ -1693,20 +2121,25 @@ def list_factors(
     }
 
 
-@app.post("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
-def create_paper_account_api(payload: PaperAccountCreateRequest):
+@app.post("/api/v1/paper/accounts", dependencies=[Depends(require_user_or_api_key)])
+def create_paper_account_api(payload: PaperAccountCreateRequest, user: dict | None = Depends(require_user_or_api_key)):
     """Create an isolated simulation-only cash account."""
     from ashare.paper_trading.service import create_account
 
     try:
-        return create_account(payload.name, payload.initial_cash)
+        account = create_account(payload.name, payload.initial_cash)
+        if user is not None:
+            from ashare.auth.service import claim_paper_account
+            claim_paper_account(account_id=account["id"], user_id=user["id"])
+        return account
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/cash/deposit", dependencies=[Depends(require_api_key)])
-def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
+@app.post("/api/v1/paper/accounts/{account_id}/cash/deposit", dependencies=[Depends(require_user_or_api_key)])
+def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import apply_cash_movement
 
     try:
@@ -1719,8 +2152,9 @@ def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/cash/withdrawal", dependencies=[Depends(require_api_key)])
-def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
+@app.post("/api/v1/paper/accounts/{account_id}/cash/withdrawal", dependencies=[Depends(require_user_or_api_key)])
+def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import apply_cash_movement
 
     try:
@@ -1733,15 +2167,22 @@ def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@app.get("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
-def list_paper_accounts_api(limit: int = Query(default=100, ge=1, le=500)):
-    from ashare.paper_trading.service import list_accounts
+@app.get("/api/v1/paper/accounts", dependencies=[Depends(require_user_or_api_key)])
+def list_paper_accounts_api(
+    limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    from ashare.paper_trading.service import list_accounts, get_account
+    if user is None:
+        return {"items": list_accounts(limit=limit)}
+    from ashare.auth.service import list_user_paper_account_ids
+    account_ids = list_user_paper_account_ids(user_id=user["id"], limit=limit)
+    return {"items": [item for account_id in account_ids if (item := get_account(account_id)) is not None]}
 
-    return {"items": list_accounts(limit=limit)}
 
-
-@app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_api_key)])
-def get_paper_account_api(account_id: str):
+@app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_user_or_api_key)])
+def get_paper_account_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import get_account
 
     account = get_account(account_id)
@@ -1750,8 +2191,9 @@ def get_paper_account_api(account_id: str):
     return account
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/positions", dependencies=[Depends(require_api_key)])
-def list_paper_positions_api(account_id: str):
+@app.get("/api/v1/paper/accounts/{account_id}/positions", dependencies=[Depends(require_user_or_api_key)])
+def list_paper_positions_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_positions
 
     items = list_positions(account_id)
@@ -1760,8 +2202,100 @@ def list_paper_positions_api(account_id: str):
     return {"items": items}
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_api_key)])
-def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest):
+
+@app.get("/api/v1/paper/accounts/{account_id}/valuation", tags=["paper-trading"])
+def paper_account_valuation_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
+    from decimal import Decimal
+    from sqlalchemy import and_
+    from ashare.paper_trading.service import get_account, list_positions
+
+    account = get_account(account_id)
+    positions = list_positions(account_id)
+    if account is None or positions is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    codes = [item["code"] for item in positions]
+    latest_prices = {}
+    if codes:
+        session = SessionLocal()
+        try:
+            latest = session.query(
+                DailyBar.code.label("code"),
+                func.max(DailyBar.trade_date).label("trade_date"),
+            ).filter(
+                DailyBar.code.in_(codes),
+                DailyBar.source == "baostock",
+                DailyBar.adjust_type == "qfq",
+            ).group_by(DailyBar.code).subquery()
+            rows = session.query(
+                DailyBar.code, DailyBar.close, DailyBar.trade_date
+            ).join(
+                latest,
+                and_(
+                    DailyBar.code == latest.c.code,
+                    DailyBar.trade_date == latest.c.trade_date,
+                    DailyBar.source == "baostock",
+                    DailyBar.adjust_type == "qfq",
+                ),
+            ).all()
+            latest_prices = {
+                row.code: {"price": Decimal(str(row.close)), "trade_date": row.trade_date.isoformat()}
+                for row in rows
+            }
+        finally:
+            session.close()
+    valued = []
+    total_market_value = Decimal("0")
+    complete = True
+    for item in positions:
+        quote = latest_prices.get(item["code"])
+        if quote is None:
+            complete = False
+            valued.append({**item, "last_price": None, "price_date": None, "market_value": None, "unrealized_pnl": None})
+            continue
+        market_value = quote["price"] * item["quantity"]
+        unrealized = (quote["price"] - Decimal(item["average_cost"])) * item["quantity"]
+        total_market_value += market_value
+        valued.append({
+            **item,
+            "last_price": str(quote["price"]),
+            "price_date": quote["trade_date"],
+            "market_value": str(market_value),
+            "unrealized_pnl": str(unrealized),
+        })
+    cash = Decimal(account["cash_balance"])
+    reserved = Decimal(account["reserved_cash"])
+    net_contributions = None
+    ledger_session = SessionLocal()
+    try:
+        net_contributions = Decimal(str(ledger_session.execute(text("""SELECT COALESCE(SUM(amount),0)
+            FROM paper_ledger_entries
+            WHERE account_id=:account_id AND event_type IN ('deposit','withdrawal')"""),
+            {"account_id": account_id}).scalar_one()))
+    finally:
+        ledger_session.close()
+    total_equity = cash + total_market_value if complete else None
+    return_amount = total_equity - net_contributions if total_equity is not None else None
+    return_pct = (return_amount / net_contributions * Decimal("100")) if return_amount is not None and net_contributions > 0 else None
+    return {
+        "account_id": account_id,
+        "cash_balance": str(cash),
+        "reserved_cash": str(reserved),
+        "available_cash": str(cash - reserved),
+        "market_value": str(total_market_value) if complete else None,
+        "total_equity": str(total_equity) if total_equity is not None else None,
+        "net_contributions": str(net_contributions),
+        "return_amount": str(return_amount) if return_amount is not None else None,
+        "return_pct": str(return_pct) if return_pct is not None else None,
+        "valuation_complete": complete,
+        "price_source": "baostock/qfq",
+        "positions": valued,
+    }
+
+
+@app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_user_or_api_key)])
+def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import set_account_enabled
 
     try:
@@ -1773,8 +2307,9 @@ def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusReq
     return account
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_api_key)])
-def reconcile_paper_account_api(account_id: str):
+@app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_user_or_api_key)])
+def reconcile_paper_account_api(account_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import reconcile_paper_account
 
     report = reconcile_paper_account(account_id)
@@ -1783,11 +2318,13 @@ def reconcile_paper_account_api(account_id: str):
     return report
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/ledger", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/ledger", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_ledger_api(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_ledger
 
     items = list_ledger(account_id, limit=limit)
@@ -1796,15 +2333,16 @@ def list_paper_ledger_api(
     return {"items": items}
 
 
-@app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_api_key)])
-def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
+@app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_user_or_api_key)])
+def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import submit_limit_order
 
     try:
         return submit_limit_order(
             account_id=account_id,
             client_order_id=payload.client_order_id,
-            code=payload.code,
+            code=_normalize_browser_stock_code(payload.code),
             side=payload.side,
             quantity=payload.quantity,
             limit_price=payload.limit_price,
@@ -1817,11 +2355,13 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_orders_api(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_orders
 
     items = list_orders(account_id, limit=limit)
@@ -1830,8 +2370,9 @@ def list_paper_orders_api(
     return {"items": items}
 
 
-@app.get("/api/v1/paper/orders/{order_id}", dependencies=[Depends(require_api_key)])
-def get_paper_order_api(order_id: str):
+@app.get("/api/v1/paper/orders/{order_id}", dependencies=[Depends(require_user_or_api_key)])
+def get_paper_order_api(order_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_order_access(order_id, user)
     from ashare.paper_trading.service import get_order
 
     order = get_order(order_id)
@@ -1840,12 +2381,14 @@ def get_paper_order_api(order_id: str):
     return order
 
 
-@app.get("/api/v1/paper/accounts/{account_id}/fills", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/paper/accounts/{account_id}/fills", dependencies=[Depends(require_user_or_api_key)])
 def list_paper_fills_api(
     account_id: str,
     order_id: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
+    _ensure_paper_account_access(account_id, user)
     from ashare.paper_trading.service import list_fills
 
     items = list_fills(account_id, order_id=order_id, limit=limit)
@@ -1854,8 +2397,9 @@ def list_paper_fills_api(
     return {"items": items}
 
 
-@app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_api_key)])
-def cancel_paper_order_api(order_id: str):
+@app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_user_or_api_key)])
+def cancel_paper_order_api(order_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_order_access(order_id, user)
     from ashare.paper_trading.service import cancel_order
 
     try:
@@ -1868,8 +2412,9 @@ def cancel_paper_order_api(order_id: str):
 
 
 
-@app.post("/api/v1/paper/orders/{order_id}/reject", dependencies=[Depends(require_api_key)])
-def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
+@app.post("/api/v1/paper/orders/{order_id}/reject", dependencies=[Depends(require_user_or_api_key)])
+def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest, user: dict | None = Depends(require_user_or_api_key)):
+    _ensure_paper_order_access(order_id, user)
     from ashare.paper_trading.service import reject_order
 
     try:
@@ -1881,8 +2426,12 @@ def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
     return order
 
 
-@app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_api_key)])
-def execute_paper_orders_api(payload: PaperExecutionRequest):
+@app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_user_or_api_key)])
+def execute_paper_orders_api(payload: PaperExecutionRequest, user: dict | None = Depends(require_user_or_api_key)):
+    if payload.account_id is not None:
+        _ensure_paper_account_access(payload.account_id, user)
+    elif user is not None:
+        raise HTTPException(status_code=422, detail='登录用户必须指定自己的模拟账户进行撮合。')
     from ashare.paper_trading.service import execute_paper_orders_for_day
 
     try:

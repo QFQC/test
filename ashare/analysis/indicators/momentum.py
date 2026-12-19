@@ -106,3 +106,21 @@ def calculate_kdj(
         },
         index=df.index,
     )
+
+
+
+@register_indicator("cci")
+def calculate_cci(data, period=20, constant=0.015):
+    """商品通道指数 CCI；使用典型价格及滚动平均绝对偏差。"""
+    df = validate_ohlcv(data)
+    period = validate_period(period)
+    if not np.isfinite(float(constant)) or float(constant) <= 0:
+        raise ValueError("constant 必须是有限正数")
+    typical = (df["high"] + df["low"] + df["close"]) / 3.0
+    average = typical.rolling(window=period, min_periods=period).mean()
+    mean_deviation = typical.rolling(window=period, min_periods=period).apply(
+        lambda values: float(np.mean(np.abs(values - np.mean(values)))),
+        raw=True,
+    )
+    cci = (typical - average) / (float(constant) * mean_deviation.replace(0, np.nan))
+    return pd.DataFrame({f"cci_{period}": cci}, index=df.index)

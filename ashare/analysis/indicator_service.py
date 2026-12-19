@@ -12,6 +12,7 @@ DEFAULT_INDICATORS = [
     "ema",
     "macd",
     "rsi",
+    "cci",
     "kdj",
     "bollinger",
     "atr",
