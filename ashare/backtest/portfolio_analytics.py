@@ -7,6 +7,7 @@ from pathlib import Path
 from io import BytesIO
 from numbers import Real
 
+import numpy as np
 import pandas as pd
 
 from .models import BacktestError
@@ -93,12 +94,26 @@ def estimate_annualized_volatility(history, lookback=20):
     if history is None or history.empty:
         return result
     for code, group in history.groupby("code"):
-        closes = pd.to_numeric(group.sort_values("trade_date")["close"], errors="coerce")
-        returns = closes.pct_change().replace([float("inf"), float("-inf")], pd.NA).dropna()
-        returns = returns.tail(lookback)
+        ordered = group.sort_values("trade_date")
+        if ordered["trade_date"].duplicated().any():
+            raise ValueError(f"{code} 波动率历史包含重复交易日期")
+        raw_closes = ordered["close"]
+        boolean_mask = raw_closes.map(lambda value: isinstance(value, (bool, np.bool_)))
+        if boolean_mask.any():
+            raise ValueError(f"{code} 波动率收盘价不能是布尔值")
+        closes = pd.to_numeric(raw_closes, errors="coerce")
+        invalid = raw_closes.notna() & closes.isna()
+        if invalid.any():
+            raise ValueError(f"{code} 波动率历史包含非数值收盘价")
+        closes = closes.dropna().astype(float)
+        if not closes.map(math.isfinite).all() or (closes <= 0).any():
+            raise ValueError(f"{code} 波动率收盘价必须是有限正数")
+        returns = closes.pct_change(fill_method=None).dropna().tail(lookback)
         if len(returns) >= max(5, min(lookback, 10)):
             value = float(returns.std(ddof=1) * math.sqrt(252))
-            if math.isfinite(value) and value > 0:
+            if not math.isfinite(value):
+                raise ValueError(f"{code} 年化波动率超出有限数值范围")
+            if value > 0:
                 result[str(code)] = value
     return result
 
@@ -158,6 +173,15 @@ def build_daily_risk_snapshot(trade_date, valuation, positions, industry_lookup)
         for _, value in position_values
     ]
     sorted_stock_weights = sorted(stock_weights, reverse=True)
+    top_weights = {}
+    for label, selected in (
+        ("top5", sorted_stock_weights[:5]),
+        ("top10", sorted_stock_weights[:10]),
+    ):
+        total = 0.0
+        for weight in selected:
+            total = _checked_add(total, weight, f"{label} 个股集中度")
+        top_weights[label] = total
     sector_weight_values = list(sector_weights.values())
     industry_hhi = 0.0
     for weight in sector_weight_values:
@@ -174,8 +198,8 @@ def build_daily_risk_snapshot(trade_date, valuation, positions, industry_lookup)
         "gross_exposure": gross_exposure,
         "position_count": len(position_values),
         "top1_stock_weight": sorted_stock_weights[0] if sorted_stock_weights else 0.0,
-        "top5_stock_weight": sum(sorted_stock_weights[:5]),
-        "top10_stock_weight": sum(sorted_stock_weights[:10]),
+        "top5_stock_weight": top_weights["top5"],
+        "top10_stock_weight": top_weights["top10"],
         "industry_hhi": industry_hhi,
         "max_industry_weight": max(sector_weight_values, default=0.0),
         "industry_weights": sector_weights,
