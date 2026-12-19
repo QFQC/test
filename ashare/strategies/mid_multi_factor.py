@@ -1,4 +1,6 @@
 ﻿import pandas as pd
+import numpy as np
+from numbers import Real
 
 from ashare.analysis.factor_service import calculate_composite_score
 from ashare.strategies.strategy_base import BaseStrategy
@@ -31,8 +33,22 @@ class MultiFactorStrategy(BaseStrategy):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{key} 必须是正整数")
 
-        if not 0 <= self.params["min_factor_coverage"] <= 1:
-            raise ValueError("min_factor_coverage 必须在 0 到 1 之间")
+        coverage = self.params["min_factor_coverage"]
+        if (
+            isinstance(coverage, (bool, np.bool_))
+            or not isinstance(coverage, Real)
+            or not np.isfinite(coverage)
+            or not 0 <= coverage <= 1
+        ):
+            raise ValueError("min_factor_coverage 必须是 [0, 1] 内的有限数值")
+
+        min_score = self.params["min_score"]
+        if (
+            isinstance(min_score, (bool, np.bool_))
+            or not isinstance(min_score, Real)
+            or not np.isfinite(min_score)
+        ):
+            raise ValueError("min_score 必须是有限数值")
 
     def generate_signals(self, context):
         # 只允许对信号日有最新行情的股票生成信号。
