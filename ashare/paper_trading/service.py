@@ -1253,12 +1253,34 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "quantity": order.quantity,
                     "filled_quantity": order.filled_quantity,
                 })
+            if order.reserved_amount < 0:
+                discrepancies.append({
+                    "code": "order_reserved_amount_negative",
+                    "order_id": order.id,
+                    "reserved_amount": str(order.reserved_amount),
+                })
+            if order.side == "sell" and order.reserved_amount != 0:
+                discrepancies.append({
+                    "code": "sell_order_cash_reservation_unexpected",
+                    "order_id": order.id,
+                    "reserved_amount": str(order.reserved_amount),
+                })
+            if (
+                order.status not in _ACTIVE_ORDER_STATUSES
+                and order.reserved_amount != 0
+            ):
+                discrepancies.append({
+                    "code": "terminal_order_reservation_not_released",
+                    "order_id": order.id,
+                    "status": order.status,
+                    "reserved_amount": str(order.reserved_amount),
+                })
             if order.status == "filled" and order.filled_quantity != order.quantity:
                 discrepancies.append({
                     "code": "filled_status_quantity_mismatch",
                     "order_id": order.id,
                 })
-            if order.status in ("pending", "cancelled", "rejected") and order.filled_quantity == order.quantity and order.quantity > 0:
+            if order.status in ("pending", "cancelled", "rejected", "expired") and order.filled_quantity == order.quantity and order.quantity > 0:
                 discrepancies.append({
                     "code": "order_status_quantity_mismatch",
                     "order_id": order.id,
