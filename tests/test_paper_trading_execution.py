@@ -1308,3 +1308,56 @@ def test_paper_reconciliation_flags_invalid_order_and_fill_sides():
     codes = {item["code"] for item in report["discrepancies"]}
     assert "order_side_invalid" in codes
     assert "fill_side_invalid" in codes
+
+
+@pytest.mark.parametrize(
+    "parameter,bad_value",
+    [
+        ("max_participation_rate", True),
+        ("max_participation_rate", "not-a-number"),
+        ("max_participation_rate", float("nan")),
+        ("max_participation_rate", float("inf")),
+        ("max_participation_rate", 0),
+        ("max_participation_rate", 1.01),
+        ("commission_rate", True),
+        ("commission_rate", "not-a-number"),
+        ("commission_rate", float("nan")),
+        ("commission_rate", float("inf")),
+        ("commission_rate", -0.01),
+        ("commission_rate", 0.11),
+        ("stamp_duty_rate", True),
+        ("stamp_duty_rate", "not-a-number"),
+        ("stamp_duty_rate", float("nan")),
+        ("stamp_duty_rate", float("inf")),
+        ("stamp_duty_rate", -0.01),
+        ("stamp_duty_rate", 0.11),
+        ("transfer_fee_rate", True),
+        ("transfer_fee_rate", "not-a-number"),
+        ("transfer_fee_rate", float("nan")),
+        ("transfer_fee_rate", float("inf")),
+        ("transfer_fee_rate", -0.01),
+        ("transfer_fee_rate", 0.11),
+    ],
+)
+def test_paper_execution_rejects_invalid_rate_parameters(parameter, bad_value):
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    with pytest.raises(ValueError):
+        execute_paper_orders_for_day(
+            date(2026, 12, 21),
+            bar_source="paper_test_bars",
+            limit_source="paper_test_limits",
+            **{parameter: bad_value},
+        )
+
+
+def test_paper_execution_rejects_invalid_minimum_commission_as_value_error():
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    with pytest.raises(ValueError):
+        execute_paper_orders_for_day(
+            date(2026, 12, 21),
+            bar_source="paper_test_bars",
+            limit_source="paper_test_limits",
+            min_commission=True,
+        )
