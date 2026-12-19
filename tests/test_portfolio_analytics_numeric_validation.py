@@ -1,5 +1,6 @@
 from datetime import date
 
+import numpy as np
 import pytest
 
 from ashare.backtest.portfolio_analytics import (
@@ -116,3 +117,58 @@ def test_annualized_volatility_accepts_positive_integer_lookback():
     })
     result = estimate_annualized_volatility(history, lookback=10)
     assert "sh600000" in result
+
+
+@pytest.mark.parametrize("bad_close", [True, False, np.bool_(True), np.bool_(False), 0.0, -1.0, float("nan"), float("inf"), "bad"])
+def test_annualized_volatility_rejects_invalid_observed_closes(bad_close):
+    import pandas as pd
+
+    from ashare.backtest.portfolio_analytics import estimate_annualized_volatility
+
+    closes = [10.0 + index for index in range(12)]
+    closes[5] = bad_close
+    history = pd.DataFrame({
+        "code": ["sh600000"] * 12,
+        "trade_date": pd.date_range("2026-01-01", periods=12, freq="D"),
+        "close": closes,
+    })
+    with pytest.raises(ValueError, match="收盘价"):
+        estimate_annualized_volatility(history, lookback=10)
+
+
+def test_annualized_volatility_does_not_forward_fill_missing_close():
+    import pandas as pd
+
+    from ashare.backtest.portfolio_analytics import estimate_annualized_volatility
+
+    history = pd.DataFrame({
+        "code": ["sh600000"] * 12,
+        "trade_date": pd.date_range("2026-01-01", periods=12, freq="D"),
+        "close": [10.0, 10.2, 10.1, 10.4, 10.3, None, 10.5, 10.8, 10.7, 11, 10.9, 11.2],
+    })
+    result = estimate_annualized_volatility(history, lookback=10)
+    assert "sh600000" in result
+
+
+def test_annualized_volatility_rejects_duplicate_trade_dates():
+    import pandas as pd
+
+    from ashare.backtest.portfolio_analytics import estimate_annualized_volatility
+
+    dates = list(pd.date_range("2026-01-01", periods=12, freq="D"))
+    dates[-1] = dates[-2]
+    history = pd.DataFrame({
+        "code": ["sh600000"] * 12, "trade_date": dates,
+        "close": [10.0 + index for index in range(12)],
+    })
+    with pytest.raises(ValueError, match="重复交易日期"):
+        estimate_annualized_volatility(history, lookback=10)
+
+
+def test_daily_risk_snapshot_rejects_top_concentration_sum_overflow():
+    with pytest.raises(ValueError, match="集中度"):
+        build_daily_risk_snapshot(
+            date(2026, 12, 18), {"equity": 1e-308, "cash": 0.0},
+            [{"code": f"sh60000{index}", "market_value": 1.0} for index in range(6)],
+            lookup,
+        )
