@@ -96,3 +96,27 @@ def test_risk_manager_rejects_corrupt_existing_high_watermark():
             {"A": 11.0}, date(2026, 1, 5),
         )
     assert manager.high_watermarks["A"] != manager.high_watermarks["A"]
+
+
+
+def test_risk_manager_does_not_partially_update_watermarks_on_later_invalid_position():
+    manager = RiskManager(RiskPolicy(trailing_stop_pct=0.1))
+    manager.high_watermarks["A"] = 11.0
+    positions = {
+        "A": SimpleNamespace(average_cost=10.0),
+        "B": SimpleNamespace(average_cost=True),
+    }
+    with pytest.raises(ValueError, match="有限正数"):
+        manager.evaluate_close(
+            positions, {"A": 12.0, "B": 10.0}, date(2026, 1, 5),
+        )
+    assert manager.high_watermarks == {"A": 11.0}
+
+
+@pytest.mark.parametrize("bad_scale", [True, False, "2"])
+def test_risk_manager_rejects_non_numeric_price_scales(bad_scale):
+    manager = RiskManager(RiskPolicy(trailing_stop_pct=0.1))
+    manager.high_watermarks["A"] = 12.0
+    with pytest.raises(ValueError, match="缩放比例"):
+        manager.adjust_price_scale("A", bad_scale)
+    assert manager.high_watermarks == {"A": 12.0}
