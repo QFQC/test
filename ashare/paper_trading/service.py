@@ -8,15 +8,19 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from ashare.database import (
     PaperAccount,
     PaperLedgerEntry,
+    PaperOrder,
     PaperPosition,
     SessionLocal,
+    Stock,
     now_shanghai_naive,
 )
+
+from ashare.data.stock_service import normalize_stock_code
 
 
 _CENT = Decimal("0.0001")
@@ -142,3 +146,239 @@ def list_ledger(account_id: str, limit: int = 100) -> list[dict] | None:
             "balance_after": str(item.balance_after),
             "created_at": item.created_at.isoformat(),
         } for item in rows]
+
+
+
+_ACTIVE_ORDER_STATUSES = ("pending", "partially_filled")
+_BUY_COMMISSION_RATE = Decimal("0.0003")
+_BUY_MIN_COMMISSION = Decimal("5")
+_TRANSFER_FEE_RATE = Decimal("0.00001")
+
+
+def _order_dict(order: PaperOrder) -> dict:
+    return {
+        "order_id": order.id,
+        "account_id": order.account_id,
+        "client_order_id": order.client_order_id,
+        "code": order.code,
+        "side": order.side,
+        "order_type": order.order_type,
+        "quantity": order.quantity,
+        "limit_price": str(order.limit_price),
+        "status": order.status,
+        "filled_quantity": order.filled_quantity,
+        "remaining_quantity": order.quantity - order.filled_quantity,
+        "average_fill_price": str(order.average_fill_price),
+        "cumulative_fees": str(order.cumulative_fees),
+        "reserved_amount": str(order.reserved_amount),
+        "reason": order.reason,
+        "reject_reason": order.reject_reason,
+        "version": order.version,
+        "created_at": order.created_at.isoformat(),
+        "updated_at": order.updated_at.isoformat(),
+    }
+
+
+def _buy_reservation(quantity: int, price: Decimal) -> Decimal:
+    gross = Decimal(quantity) * price
+    commission = max(gross * _BUY_COMMISSION_RATE, _BUY_MIN_COMMISSION)
+    transfer_fee = gross * _TRANSFER_FEE_RATE
+    return (gross + commission + transfer_fee).quantize(
+        _CENT, rounding=ROUND_HALF_UP
+    )
+
+
+def submit_limit_order(
+    account_id: str,
+    client_order_id: str,
+    code: str,
+    side: str,
+    quantity: int,
+    limit_price,
+    reason: str = "",
+) -> dict:
+    """Create a simulation-only limit order and reserve its buying power."""
+    if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
+        raise ValueError("client_order_id 必须为 1 至 128 个字符")
+    if side not in ("buy", "sell"):
+        raise ValueError("side 仅支持 buy/sell")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 < quantity <= 2**31 - 1:
+        raise ValueError("quantity 必须是正整数")
+    price = _money(limit_price)
+    if price <= 0 or price > Decimal("9999999.9999"):
+        raise ValueError("limit_price 超出允许范围")
+    if not isinstance(reason, str) or len(reason) > 2000:
+        raise ValueError("reason 必须是字符串且不超过 2000 字符")
+    try:
+        normalized_code = normalize_stock_code(code)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("证券代码格式无效") from exc
+    if side == "buy" and quantity % 100:
+        raise ValueError("A 股买入数量必须为 100 股的整数倍")
+
+    reserve = _buy_reservation(quantity, price) if side == "buy" else Decimal("0")
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            existing = session.scalar(select(PaperOrder).where(
+                PaperOrder.account_id == account_id,
+                PaperOrder.client_order_id == client_order_id.strip(),
+            ))
+            if existing is not None:
+                same = (
+                    existing.code == normalized_code
+                    and existing.side == side
+                    and existing.quantity == quantity
+                    and existing.limit_price == price
+                    and existing.order_type == "limit"
+                    and existing.reason == reason.strip()
+                )
+                if not same:
+                    raise ValueError("client_order_id 已用于不同订单参数")
+                return _order_dict(existing)
+
+            account = session.get(PaperAccount, account_id)
+            if account is None:
+                raise LookupError("模拟账户不存在")
+            if account.status != "active":
+                raise ValueError("模拟账户不可用")
+
+            # Atomic account-version compare-and-swap serializes reservations
+            # across simultaneous submissions and cancellations.
+            changed = session.execute(update(PaperAccount).where(
+                PaperAccount.id == account_id,
+                PaperAccount.version == account.version,
+                PaperAccount.status == "active",
+            ).values(
+                version=PaperAccount.version + 1,
+                updated_at=now,
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise ValueError("账户状态已变化，请重试订单")
+            account.version += 1
+            account.updated_at = now
+
+            stock = session.get(Stock, normalized_code)
+            if stock is None or stock.listing_status == "delisted":
+                raise ValueError("证券不存在或已退市")
+
+            if side == "buy":
+                if account.cash_balance - account.reserved_cash < reserve:
+                    raise ValueError("可用资金不足，无法预留买入资金")
+                account.reserved_cash += reserve
+            else:
+                position = session.get(PaperPosition, (account_id, normalized_code))
+                if position is None:
+                    raise ValueError("卖出持仓不存在")
+                reserved_quantity = session.scalar(select(func.coalesce(
+                    func.sum(PaperOrder.quantity - PaperOrder.filled_quantity), 0
+                )).where(
+                    PaperOrder.account_id == account_id,
+                    PaperOrder.code == normalized_code,
+                    PaperOrder.side == "sell",
+                    PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+                )) or 0
+                available = position.sellable_quantity - int(reserved_quantity)
+                if quantity > available:
+                    raise ValueError("可卖数量不足（已扣除其他活动卖单预留）")
+                if quantity != available and quantity % 100:
+                    raise ValueError("卖出零股仅允许一次性卖出全部剩余可卖股份")
+
+            order = PaperOrder(
+                id=str(uuid4()),
+                account_id=account_id,
+                client_order_id=client_order_id.strip(),
+                code=normalized_code,
+                side=side,
+                order_type="limit",
+                quantity=quantity,
+                limit_price=price,
+                status="pending",
+                filled_quantity=0,
+                average_fill_price=Decimal("0"),
+                cumulative_fees=Decimal("0"),
+                reserved_amount=reserve,
+                reason=reason.strip(),
+                version=1,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(order)
+            if side == "buy":
+                session.add(PaperLedgerEntry(
+                    id=str(uuid4()),
+                    account_id=account_id,
+                    idempotency_key=f"order-reserve:{order.id}",
+                    event_type="buy_reservation",
+                    reference_id=order.id,
+                    amount=-reserve,
+                    balance_after=account.cash_balance,
+                    created_at=now,
+                ))
+            session.flush()
+            return _order_dict(order)
+
+
+def list_orders(account_id: str, limit: int = 100) -> list[dict] | None:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("limit 必须在 1 至 500 之间")
+    with SessionLocal() as session:
+        if session.get(PaperAccount, account_id) is None:
+            return None
+        rows = session.scalars(select(PaperOrder).where(
+            PaperOrder.account_id == account_id
+        ).order_by(PaperOrder.created_at.desc(), PaperOrder.id.desc()).limit(limit)).all()
+        return [_order_dict(item) for item in rows]
+
+
+def get_order(order_id: str) -> dict | None:
+    with SessionLocal() as session:
+        order = session.get(PaperOrder, order_id)
+        return _order_dict(order) if order is not None else None
+
+
+def cancel_order(order_id: str) -> dict | None:
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            order = session.get(PaperOrder, order_id)
+            if order is None:
+                return None
+            if order.status not in _ACTIVE_ORDER_STATUSES:
+                return _order_dict(order)
+            account = session.get(PaperAccount, order.account_id)
+            changed = session.execute(update(PaperAccount).where(
+                PaperAccount.id == account.id,
+                PaperAccount.version == account.version,
+            ).values(
+                version=PaperAccount.version + 1,
+                updated_at=now,
+            ).execution_options(synchronize_session=False))
+            if changed.rowcount != 1:
+                raise ValueError("账户状态已变化，请重试撤单")
+            account.version += 1
+            account.updated_at = now
+
+            if order.side == "buy":
+                release = order.reserved_amount
+                account.reserved_cash -= release
+                if account.reserved_cash < 0:
+                    raise ValueError("资金预留账务不一致，拒绝撤单")
+                if release:
+                    session.add(PaperLedgerEntry(
+                        id=str(uuid4()),
+                        account_id=account.id,
+                        idempotency_key=f"order-release:{order.id}",
+                        event_type="reservation_release",
+                        reference_id=order.id,
+                        amount=release,
+                        balance_after=account.cash_balance,
+                        created_at=now,
+                    ))
+            order.reserved_amount = Decimal("0")
+            order.status = "cancelled"
+            order.reject_reason = "用户撤单"
+            order.version += 1
+            order.updated_at = now
+            session.flush()
+            return _order_dict(order)
