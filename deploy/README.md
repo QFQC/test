@@ -75,6 +75,8 @@ Market refresh commands can write the configured database and contact Baostock. 
 
 The scheduler can emit structured JSON notifications for scheduled-job and recovery failures. If this capability is enabled after its own acceptance, configure `STOCK1_ALERT_WEBHOOK_URL` in the protected `.env` file and validate it with a non-production receiver. Alert delivery is supplementary; it does not replace service logs and operator monitoring.
 
+Historical price-limit collection is separately opt-in through `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true`. Configure `TUSHARE_TOKEN` in the protected `.env` file and confirm the account has the required Tushare API permission. Compose passes this credential only to the scheduler service; it is not exposed to the API container. The Docker image includes the optional adapter dependency, but no Tushare requests occur unless the scheduler job is explicitly enabled.
+
 ## Security boundaries
 
 - The API is read-only for market data and supports stateless factor/strategy research; it does not connect to brokers or place live orders.
