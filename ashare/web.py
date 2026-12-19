@@ -1148,7 +1148,7 @@ def market_data_coverage(
     source: str = Query(default="baostock", min_length=1, max_length=30),
     adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
     sample_limit: int = Query(default=100, ge=1, le=500),
-    market: str = Query(default="cn", min_length=1, max_length=10),
+    market: str = Query(default="cn", pattern="^(cn|hk)$"),
 ):
     """Return exchange-calendar-based market data coverage."""
     from ashare.database import now_shanghai_naive
