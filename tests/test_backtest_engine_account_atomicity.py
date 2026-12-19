@@ -408,3 +408,24 @@ def test_split_allows_rights_entitlement_already_credited():
     )
 
     assert unresolved == []
+
+
+def test_split_rejects_same_day_rights_credit_until_credit_is_processed():
+    import pandas as pd
+
+    actions = pd.DataFrame([{
+        "code": "sh600000", "rights_ratio": 0.3,
+        "rights_subscribe": True,
+        "rights_credit_date": pd.Timestamp("2026-01-15"),
+        "event_id": "rights-same-day",
+    }])
+    pending = {0: {"rights_paid": True, "rights_credited": False}}
+    credited = {0: {"rights_paid": True, "rights_credited": True}}
+    split_date = pd.Timestamp("2026-01-15").date()
+
+    assert _unresolved_rights_before_share_ratio_change(
+        actions, pending, "sh600000", split_date
+    ) == ["rights-same-day"]
+    assert _unresolved_rights_before_share_ratio_change(
+        actions, credited, "sh600000", split_date
+    ) == []
