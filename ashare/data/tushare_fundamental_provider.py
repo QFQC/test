@@ -32,8 +32,17 @@ FIELDS = ("ts_code", "ann_date", "end_date", *FIELD_MAP.values())
 MAX_REPORT_ROWS = 240
 
 
+def _normalize_code(code: str) -> str:
+    value = code.strip().lower() if isinstance(code, str) else code
+    if isinstance(value, str) and len(value) == 6 and value.isdigit():
+        prefix = "sh" if value[0] in "569" else "sz" if value[0] in "0123" else "bj" if value[0] in "48" else ""
+        if prefix:
+            value = prefix + value
+    return normalize_stock_code(value)
+
+
 def _tushare_code(code: str) -> str:
-    normalized = normalize_stock_code(code)
+    normalized = _normalize_code(code)
     return normalized[2:] + "." + normalized[:2].upper()
 
 
@@ -81,7 +90,7 @@ class TushareFinancialIndicatorProvider:
     def fetch_stock(self, code: str, start_date: date, end_date: date) -> list[dict]:
         if type(start_date) is not date or type(end_date) is not date or start_date > end_date:
             raise ValueError("公告日期范围无效")
-        normalized = normalize_stock_code(code)
+        normalized = _normalize_code(code)
         frame = self._client.fina_indicator(
             ts_code=_tushare_code(normalized),
             start_date=start_date.strftime("%Y%m%d"),
@@ -191,7 +200,7 @@ def refresh_stock_financial_indicators(
     rows = source.fetch_stock(code, start_date, end_date)
     saved = upsert_financial_snapshots(rows)
     return {
-        "code": normalize_stock_code(code),
+        "code": _normalize_code(code),
         "source": source.source,
         "requested_announcement_period": [start_date.isoformat(), end_date.isoformat()],
         "fetched": len(rows),
