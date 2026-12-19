@@ -77,8 +77,9 @@ def main(argv=None):
             "objective": args.objective,
             "max_combinations": args.max_combinations,
             "min_closed_trades": args.min_closed_trades,
-            "checkpoint_every": args.checkpoint_every,
         }
+        if method == "grid_search":
+            options["checkpoint_every"] = args.checkpoint_every
         if method == "walk_forward":
             options.update({
                 "train_window_days": args.train_window_days,
