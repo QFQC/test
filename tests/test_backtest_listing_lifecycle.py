@@ -20,11 +20,20 @@ def test_backtest_bars_are_limited_to_listing_lifecycle():
     assert result["close"].tolist() == [10.0, 11.0]
 
 
-def test_backtest_lifecycle_filter_preserves_symbols_without_master_dates():
+def test_backtest_lifecycle_filter_preserves_master_rows_without_optional_dates():
     frame = pd.DataFrame([
         {"code": "sh600001", "trade_date": pd.Timestamp("2020-01-02"), "close": 10.0},
     ])
-    assert _filter_listing_lifecycle(frame, {}).equals(frame)
+    metadata = {"sh600001": {"listing_date": None, "delisting_date": None}}
+    assert _filter_listing_lifecycle(frame, metadata).equals(frame)
+
+
+def test_backtest_lifecycle_filter_rejects_missing_security_master_record():
+    frame = pd.DataFrame([
+        {"code": "sh600001", "trade_date": pd.Timestamp("2020-01-02"), "close": 10.0},
+    ])
+    with pytest.raises(BacktestError, match="证券主数据缺失"):
+        _filter_listing_lifecycle(frame, {})
 
 
 def test_backtest_lifecycle_filter_rejects_malformed_master_date():
