@@ -660,6 +660,7 @@ def test_paper_order_expiry_releases_buy_reservation_and_is_idempotent(monkeypat
     assert submitted["expires_on"] == expires_on.isoformat()
     assert Decimal(get_account(account_id)["reserved_cash"]) > 0
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     first = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
     second = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
 
@@ -770,6 +771,7 @@ def test_paper_order_expiry_releases_sell_share_reservation(monkeypatch):
         account_id, "expiry-sell-001", "sh600000", "sell", 500, "10.00",
         expires_on=expires_on,
     )
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
     second = submit_limit_order(
         account_id, "expiry-sell-002", "sh600000", "sell", 500, "10.00",
@@ -833,6 +835,7 @@ def test_disabled_paper_account_preserves_expired_order_reservations(monkeypatch
     reserved = Decimal(get_account(account_id)["reserved_cash"])
     set_account_enabled(account_id, False)
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
 
     assert result["expired_count"] == 0
@@ -857,6 +860,7 @@ def test_good_till_cancelled_paper_order_has_no_implicit_expiry(monkeypatch):
         account_id, "expiry-gtc-001", "sh600000", "buy", 100, "10.00"
     )
 
+    _seed_paper_execution_calendar(date(2030, 1, 1))
     result = expire_paper_orders_for_day(date(2030, 1, 1), account_id=account_id)
 
     assert result["expired_count"] == 0
