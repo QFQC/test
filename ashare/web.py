@@ -1785,7 +1785,11 @@ def create_paper_account_api(payload: PaperAccountCreateRequest, user: dict | No
     from ashare.paper_trading.service import create_account
 
     try:
-        return create_account(payload.name, payload.initial_cash)
+        account = create_account(payload.name, payload.initial_cash)
+        if user is not None:
+            from ashare.auth.service import claim_paper_account
+            claim_paper_account(account_id=account["id"], user_id=user["id"])
+        return account
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1822,10 +1826,16 @@ def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest, 
 
 
 @app.get("/api/v1/paper/accounts", dependencies=[Depends(require_user_or_api_key)])
-def list_paper_accounts_api(limit: int = Query(default=100, ge=1, le=500)):
-    from ashare.paper_trading.service import list_accounts
-
-    return {"items": list_accounts(limit=limit)}
+def list_paper_accounts_api(
+    limit: int = Query(default=100, ge=1, le=500),
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    from ashare.paper_trading.service import list_accounts, get_account
+    if user is None:
+        return {"items": list_accounts(limit=limit)}
+    from ashare.auth.service import list_user_paper_account_ids
+    account_ids = list_user_paper_account_ids(user_id=user["id"], limit=limit)
+    return {"items": [item for account_id in account_ids if (item := get_account(account_id)) is not None]}
 
 
 @app.get("/api/v1/paper/accounts/{account_id}", dependencies=[Depends(require_user_or_api_key)])
