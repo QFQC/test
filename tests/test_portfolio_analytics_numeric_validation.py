@@ -65,3 +65,25 @@ def test_trade_attribution_rejects_accumulated_pnl_overflow():
     ]
     with pytest.raises(ValueError, match="累计值"):
         build_trade_attribution(trades, lookup)
+
+
+@pytest.mark.parametrize("bad", [False, "0.5"])
+def test_daily_risk_snapshot_rejects_boolean_and_string_equity(bad):
+    with pytest.raises(ValueError, match="组合权益"):
+        build_daily_risk_snapshot(
+            date(2026, 12, 18), {"equity": bad, "cash": 0.0}, [], lookup,
+        )
+
+
+def test_daily_risk_snapshot_rejects_derived_weight_overflow():
+    with pytest.raises(ValueError, match="有限数值范围"):
+        build_daily_risk_snapshot(
+            date(2026, 12, 18), {"equity": 1e-308, "cash": 1e308}, [], lookup,
+        )
+
+
+def test_trade_attribution_rejects_boolean_cost_basis_even_when_false():
+    with pytest.raises(ValueError, match="成本基础"):
+        build_trade_attribution(
+            [{"code": "sh600000", "sell_date": "2026-12-18", "pnl": 10.0, "cost_basis": False}], lookup,
+        )
