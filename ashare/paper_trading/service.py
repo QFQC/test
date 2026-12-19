@@ -441,6 +441,65 @@ def cancel_order(order_id: str) -> dict | None:
 
 
 
+def reject_order(order_id: str, reason: str) -> dict | None:
+    """Reject an active paper order and release only its remaining reservation."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+        raise ValueError("reject reason 必须为 1 至 2000 个非空字符")
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            order = session.get(PaperOrder, order_id)
+            if order is None:
+                return None
+            if order.status not in _ACTIVE_ORDER_STATUSES:
+                return _order_dict(order)
+            account = session.get(PaperAccount, order.account_id)
+            if account is None:
+                raise ValueError("模拟账户不存在，拒绝变更订单状态")
+            order_claim = session.execute(update(PaperOrder).where(
+                PaperOrder.id == order.id,
+                PaperOrder.version == order.version,
+                PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+            ).values(
+                version=PaperOrder.version + 1,
+                updated_at=now,
+            ).execution_options(synchronize_session=False))
+            account_claim = session.execute(update(PaperAccount).where(
+                PaperAccount.id == account.id,
+                PaperAccount.version == account.version,
+                PaperAccount.status == "active",
+            ).values(
+                version=PaperAccount.version + 1,
+                updated_at=now,
+            ).execution_options(synchronize_session=False))
+            if order_claim.rowcount != 1 or account_claim.rowcount != 1:
+                raise ValueError("订单或账户状态已变化，请重试拒单")
+            release = order.reserved_amount if order.side == "buy" else Decimal("0")
+            if release < 0 or account.reserved_cash < release:
+                raise ValueError("资金预留账务不一致，拒绝拒单")
+            account.version += 1
+            account.updated_at = now
+            if release:
+                account.reserved_cash -= release
+                session.add(PaperLedgerEntry(
+                    id=str(uuid4()),
+                    account_id=account.id,
+                    idempotency_key=f"order-reject-release:{order.id}",
+                    event_type="reservation_release",
+                    reference_id=order.id,
+                    amount=release,
+                    balance_after=account.cash_balance,
+                    created_at=now,
+                ))
+            order.reserved_amount = Decimal("0")
+            order.status = "rejected"
+            order.reject_reason = reason.strip()
+            order.version += 1
+            order.updated_at = now
+            session.flush()
+            return _order_dict(order)
+
+
 def load_paper_market_snapshot(
     code: str,
     trade_date,
