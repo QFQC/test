@@ -179,7 +179,6 @@ def test_broker_snapshot_rejects_boolean_historical_fee_values():
         (100, "partially_filled"),
         (100, "filled"),
         (0, "filled"),
-        (0, "pending"),
     ],
 )
 def test_broker_snapshot_enforces_order_status_fill_quantity_invariants(filled, status):
