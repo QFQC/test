@@ -41,14 +41,15 @@ def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwardin
     assert "stock1" in deployment_guide
 
 
-def test_full_docker_regression_is_manual_for_release_candidates_only():
+def test_full_docker_regression_runs_on_main_and_supports_manual_dispatch():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
-    assert "\npull_request:" not in workflow
-    assert "\npush:" not in workflow
+    assert "push:" in workflow
+    assert "branches:" in workflow
+    assert "main" in workflow
     assert "docker run --rm" in workflow
     assert "windows-regression:" not in workflow
     assert "python -m pip install" in workflow
