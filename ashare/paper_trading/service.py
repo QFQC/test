@@ -988,6 +988,25 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for fill in fills:
             fills_by_order[fill.order_id].append(fill)
 
+        # Rebuild total position quantity independently from immutable fills.
+        # Paper trading has no manual position-adjustment path; corporate-action
+        # entitlements are not applied to these simulation accounts.
+        fill_net_quantity = defaultdict(int)
+        for fill in fills:
+            signed_quantity = fill.quantity if fill.side == "buy" else -fill.quantity
+            fill_net_quantity[fill.code] += signed_quantity
+        for code in sorted(set(position_by_code) | set(fill_net_quantity)):
+            position = position_by_code.get(code)
+            stored_quantity = position.quantity if position is not None else 0
+            expected_quantity = fill_net_quantity.get(code, 0)
+            if stored_quantity != expected_quantity:
+                discrepancies.append({
+                    "code": "position_fill_quantity_mismatch",
+                    "security_code": code,
+                    "position_quantity": stored_quantity,
+                    "fill_quantity": expected_quantity,
+                })
+
         for order in orders:
             order_fills = fills_by_order.get(order.id, [])
             fill_quantity = sum(item.quantity for item in order_fills)
