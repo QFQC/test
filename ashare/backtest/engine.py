@@ -178,6 +178,15 @@ def _filter_listing_lifecycle(frame, metadata):
         mask = filtered["code"] == code
         if not mask.any():
             continue
+        raw_listing_date = meta.get("listing_date")
+        if (
+            raw_listing_date is None
+            or pd.isna(raw_listing_date)
+            or (isinstance(raw_listing_date, str) and not raw_listing_date.strip())
+        ):
+            raise BacktestError(
+                f"证券 {code} 缺少 listing_date，无法核验上市生命周期"
+            )
         for field, comparison in (("listing_date", "lower"), ("delisting_date", "upper")):
             raw = meta.get(field)
             if raw is None or (isinstance(raw, str) and not raw.strip()):
