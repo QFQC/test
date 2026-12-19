@@ -154,7 +154,8 @@ CREATE TABLE IF NOT EXISTS collect_logs (
  source VARCHAR(30) NULL,
  code VARCHAR(10) NULL,
  message LONGTEXT NOT NULL,
- created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)
+ created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6),
+ KEY idx_collect_logs_task_id_id(task_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS trade_calendar (
