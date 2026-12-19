@@ -117,7 +117,8 @@ jobs:
           from decimal import Decimal
           import pandas as pd
           from sqlalchemy import select
-          from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock
+          from ashare.database import DailyBar, DailyPriceLimit, SessionLocal
+          from ashare.data.stock_service import sync_stock_basic
           from ashare.data.storage import upsert_daily_bars
           from ashare.data.tushare_price_limit_provider import fetch_and_store_daily_price_limits
           from ashare.paper_trading.service import create_account
@@ -159,11 +160,18 @@ jobs:
                   DailyBar.adjust_type == "qfq",
               ))
               assert saved_bar is not None and saved_bar.close == 10.3
-          with SessionLocal() as session, session.begin():
-              session.add(Stock(
-                  code="sh600000", name="CI Test Bank", market="sh",
-                  listing_status="listed", source="ci",
-              ))
+          stock_sync = sync_stock_basic(
+              pd.DataFrame([{
+                  "code": "sh.600000", "code_name": "CI Test Bank",
+                  "ipoDate": "1999-11-10", "outDate": "",
+                  "type": 1, "status": 1,
+              }]),
+              industry_df=pd.DataFrame([{
+                  "code": "sh.600000", "industry": "银行",
+                  "industryClassification": "金融",
+              }]),
+          )
+          assert stock_sync["processed"] == 1, stock_sync
 
           class LimitProvider:
               source = "tushare_stk_limit"

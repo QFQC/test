@@ -64,3 +64,33 @@ def test_industry_map_rejects_duplicate_stock_records():
     ])
     with pytest.raises(ValueError, match="行业数据存在重复"):
         _build_industry_map(frame)
+
+
+
+def test_sync_stock_basic_upserts_stock_and_industry_fields():
+    from ashare.data.stock_service import sync_stock_basic
+    from ashare.database import SessionLocal, Stock
+
+    first = sync_stock_basic(
+        _basic(),
+        industry_df=pd.DataFrame([{
+            "code": "sh.600000", "industry": "银行",
+            "industryClassification": "金融",
+        }]),
+    )
+    assert first["processed"] == 1
+
+    updated = sync_stock_basic(
+        _basic().assign(code_name="浦发银行股份有限公司"),
+        industry_df=pd.DataFrame([{
+            "code": "sh.600000", "industry": "股份制银行",
+            "industryClassification": "金融",
+        }]),
+    )
+    assert updated["processed"] == 1
+
+    with SessionLocal() as session:
+        stock = session.get(Stock, "sh600000")
+        assert stock.name == "浦发银行股份有限公司"
+        assert stock.industry == "股份制银行"
+        assert stock.industry_classification == "金融"

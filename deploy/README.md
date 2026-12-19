@@ -35,7 +35,14 @@ docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image
 
 V1.2.0 uses the existing MySQL database; it does not create a MySQL container, database, user, or migrate old SQLite business data. Before upgrading, execute `sql/v1.2.0_init_mysql.sql` against the designated empty application database on MySQL 8.0.16 or newer. The script creates the application tables and migration bootstrap registry only. Configure the same `STOCK1_DATABASE_URL` for the app and scheduler, keep `STOCK1_DATABASE_AUTO_INIT=false`, then upgrade the application image. The SQL script and service upgrade are explicit deployment operations; never run them during read-only inspection or against a live database without the approved release window.
 
-Because V1.2.0 does not migrate the old SQLite business data, the newly initialized MySQL database contains schema only. After the upgraded service is running, perform the required historical market-data load against the new MySQL database before using indicators, screening or ML training. Example (adjust the start date if a shorter history is intended):
+Because V1.2.0 does not migrate the old SQLite business data, the newly initialized MySQL database contains schema only. After the upgraded service is running, refresh the security master and industry classification first:
+
+```bash
+docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \\
+  python -m ashare.data.stock_master_cli refresh
+```
+
+Then perform the historical market-data load against the new MySQL database before using indicators, screening or ML training. Example (adjust the start date if a shorter history is intended):
 
 ```bash
 docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \

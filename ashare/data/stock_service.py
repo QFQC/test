@@ -233,21 +233,38 @@ def sync_stock_basic(
         session = get_session()
 
     try:
-        statement = sqlite_insert(Stock).values(records)
+        dialect_name = session.get_bind().dialect.name
+        if dialect_name == "sqlite":
+            statement = sqlite_insert(Stock).values(records)
+            statement = statement.on_conflict_do_update(
+                index_elements=["code"],
+                set_={
+                    "name": statement.excluded.name,
+                    "market": statement.excluded.market,
+                    "board": statement.excluded.board,
+                    "listing_date": statement.excluded.listing_date,
+                    "delisting_date": statement.excluded.delisting_date,
+                    "listing_status": statement.excluded.listing_status,
+                    "source": statement.excluded.source,
+                    "updated_at": statement.excluded.updated_at,
+                },
+            )
+        elif dialect_name in {"mysql", "mariadb"}:
+            from sqlalchemy.dialects.mysql import insert as mysql_insert
 
-        statement = statement.on_conflict_do_update(
-            index_elements=["code"],
-            set_={
-                "name": statement.excluded.name,
-                "market": statement.excluded.market,
-                "board": statement.excluded.board,
-                "listing_date": statement.excluded.listing_date,
-                "delisting_date": statement.excluded.delisting_date,
-                "listing_status": statement.excluded.listing_status,
-                "source": statement.excluded.source,
-                "updated_at": statement.excluded.updated_at,
-            },
-        )
+            statement = mysql_insert(Stock).values(records)
+            statement = statement.on_duplicate_key_update(
+                name=statement.inserted.name,
+                market=statement.inserted.market,
+                board=statement.inserted.board,
+                listing_date=statement.inserted.listing_date,
+                delisting_date=statement.inserted.delisting_date,
+                listing_status=statement.inserted.listing_status,
+                source=statement.inserted.source,
+                updated_at=statement.inserted.updated_at,
+            )
+        else:
+            raise RuntimeError(f"Unsupported database dialect for stock master upsert: {dialect_name}")
 
         if own_session:
             with session.begin():

@@ -46,7 +46,7 @@ This checklist applies to Docker-only deployments. Docker Compose is the applica
 - Execute `sql/v1.2.0_init_mysql.sql` against the designated empty application database before upgrading the service.
 - The SQL script creates the application schema only; it does not create a database, database user or MySQL container.
 - Keep `STOCK1_DATABASE_AUTO_INIT=false` and configure the same `STOCK1_DATABASE_URL` for app and scheduler.
-- Old SQLite business data is intentionally not migrated. After upgrade, run the historical market-data refresh into MySQL before using research and ML features.
+- Old SQLite business data is intentionally not migrated. After upgrade, refresh the security master and industry classification, then run the historical market-data refresh into MySQL before using research and ML features.
 - Password recovery requires the optional SMTP configuration. Paper daily matching requires Tushare price-limit snapshots; configure `TUSHARE_TOKEN` and refresh the required dates.
 
 ## Docker-only validation

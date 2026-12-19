@@ -40,7 +40,14 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
 4. 构建并升级应用服务。
 
-由于新 MySQL 数据库只有空表结构，升级后需要按实际历史区间执行一次历史行情初始化（该任务可能耗时较长）：
+由于新 MySQL 数据库只有空表结构，升级后先刷新证券主数据和行业分类：
+
+```bash
+docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \\
+  python -m ashare.data.stock_master_cli refresh
+```
+
+证券主表建立后，再按实际历史区间执行一次历史行情初始化（该任务可能耗时较长）：
 
 ```bash
 docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
