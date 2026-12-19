@@ -182,17 +182,28 @@ def train_probability_model(
     if len(np.unique(y_train)) != 2:
         raise ValueError("训练集只有一个类别，无法训练上涨概率模型")
     weights = _fit_logistic(x_train, y_train)
-    validation_logits = matrix(validation) @ weights
-    calibration_intercept, calibration_slope = _fit_platt_calibration(
-        validation_logits, validation["target"].to_numpy(dtype=float)
-    )
+    # Split the chronological validation window again: fit calibration on its
+    # earlier portion and report validation metrics only on its later portion.
+    # This avoids reporting in-sample calibration performance as validation quality.
+    calibration_cut = max(1, int(len(validation) * 0.60))
+    calibration_fit = validation.iloc[:calibration_cut]
+    validation_eval = validation.iloc[calibration_cut:]
+    if len(calibration_fit) >= 50 and len(validation_eval) >= 50:
+        calibration_logits = matrix(calibration_fit) @ weights
+        calibration_intercept, calibration_slope = _fit_platt_calibration(
+            calibration_logits, calibration_fit["target"].to_numpy(dtype=float)
+        )
+    else:
+        calibration_intercept, calibration_slope = 0.0, 1.0
+        validation_eval = validation
+    validation_logits = matrix(validation_eval) @ weights
     validation_probability = _sigmoid(
         calibration_intercept + calibration_slope * validation_logits
     )
     test_logits = matrix(test) @ weights
     test_probability = _sigmoid(calibration_intercept + calibration_slope * test_logits)
     validation_metrics = _metrics(
-        validation["target"].to_numpy(dtype=float), validation_probability,
+        validation_eval["target"].to_numpy(dtype=float), validation_probability,
     )
     test_metrics = _metrics(
         test["target"].to_numpy(dtype=float), test_probability,
@@ -209,7 +220,8 @@ def train_probability_model(
         "scales": scale.to_dict(),
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "train_period": [train.trade_date.min().date().isoformat(), train.trade_date.max().date().isoformat()],
-        "validation_period": [validation.trade_date.min().date().isoformat(), validation.trade_date.max().date().isoformat()],
+        "validation_period": [validation_eval.trade_date.min().date().isoformat(), validation_eval.trade_date.max().date().isoformat()],
+        "calibration_period": [calibration_fit.trade_date.min().date().isoformat(), calibration_fit.trade_date.max().date().isoformat()] if len(calibration_fit) >= 50 and len(validation_eval) >= 50 else None,
         "test_period": [test.trade_date.min().date().isoformat(), test.trade_date.max().date().isoformat()],
         "validation_metrics": validation_metrics,
         "test_metrics": test_metrics,
