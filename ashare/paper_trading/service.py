@@ -631,6 +631,21 @@ def execute_paper_orders_for_day(
         order_ids = [row.id for row in orders]
         execution_account_ids = sorted({row.account_id for row in orders})
 
+    # Preserve the fill-history guard for accounts with no active orders too;
+    # a replay must never reach the T+1 rollover merely because every order
+    # for that account is already terminal.
+    with SessionLocal() as session:
+        latest_fill_date_query = select(func.max(PaperFill.trade_date))
+        if account_id is not None:
+            latest_fill_date_query = latest_fill_date_query.where(
+                PaperFill.account_id == account_id
+            )
+        latest_fill_date = session.scalar(latest_fill_date_query)
+        if latest_fill_date is not None and trade_date < latest_fill_date:
+            raise ValueError(
+                "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
+            )
+
     # Persist a per-account execution watermark before touching T+1 inventory.
     # The conditional UPDATE is the serialization point: a later date may
     # advance the watermark, but an older concurrent worker cannot move it
