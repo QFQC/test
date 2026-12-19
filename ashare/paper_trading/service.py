@@ -436,7 +436,7 @@ def load_paper_market_snapshot(
     """
     from datetime import date
 
-    if not isinstance(code, str) or len(code) != 8 or code[:2] not in {"sh", "sz"} or not code[2:].isdigit():
+    if not isinstance(code, str) or len(code) != 8 or code[:2] not in {"sh", "sz", "bj"} or not code[2:].isdigit():
         raise ValueError("证券代码必须是 sh/sz 加六位数字")
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")

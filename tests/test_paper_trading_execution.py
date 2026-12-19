@@ -155,3 +155,80 @@ def test_paper_execution_service_is_exposed_and_requires_explicit_data_sources()
     from datetime import date
     with pytest.raises(ValueError, match="来源"):
         execute_paper_orders_for_day(date(2026, 12, 19), bar_source="", limit_source="limits")
+
+
+def _seed_paper_execution_market(day):
+    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock
+    with SessionLocal() as session, session.begin():
+        if session.get(Stock, "sh600000") is None:
+            session.add(Stock(code="sh600000", name="浦发银行", market="sh", listing_status="listed", source="test"))
+        session.add(DailyBar(
+            code="sh600000", trade_date=day,
+            open=9.90, high=10.20, low=9.80, close=10.00,
+            volume=100000, amount=1000000, source="paper_test_bars",
+            adjust_type="none", quality_status="passed",
+        ))
+        session.add(DailyPriceLimit(
+            code="sh600000", trade_date=day, source="paper_test_limits",
+            upper_limit=Decimal("10.90"), lower_limit=Decimal("8.90"),
+            security_status="active",
+        ))
+
+
+def test_paper_buy_execution_commits_fill_cash_ledger_and_t1_position_atomically():
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account,
+        get_order, list_fills, list_ledger, list_positions, submit_limit_order,
+    )
+
+    account = create_account("paper-execution-buy", "100000")
+    account_id = account["account_id"]
+    submit_limit_order(account_id, "buy-001", "sh600000", "buy", 500, "10.00")
+    day = date(2026, 12, 20)
+    _seed_paper_execution_market(day)
+
+    result = execute_paper_orders_for_day(
+        day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert result["orders"][0]["status"] == "filled"
+    order = get_order(result["orders"][0]["order_id"])
+    assert order["filled_quantity"] == 500
+    assert order["status"] == "filled"
+    assert len(list_fills(account_id)) == 1
+    assert Decimal(get_account(account_id)["reserved_cash"]) == Decimal("0")
+    position = list_positions(account_id)[0]
+    assert position["quantity"] == 500
+    assert position["sellable_quantity"] == 0
+    assert any(row["event_type"] == "buy_fill" for row in list_ledger(account_id))
+
+    replay = execute_paper_orders_for_day(
+        day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert replay["processed"] == 0
+    assert len(list_fills(account_id)) == 1
+
+
+def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, list_positions,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-execution-t1", "100000")["account_id"]
+    submit_limit_order(account_id, "buy-t1", "sh600000", "buy", 500, "10.00")
+    buy_day = date(2026, 12, 20)
+    _seed_paper_execution_market(buy_day)
+    execute_paper_orders_for_day(
+        buy_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert list_positions(account_id)[0]["sellable_quantity"] == 0
+
+    next_day = date(2026, 12, 21)
+    execute_paper_orders_for_day(
+        next_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert list_positions(account_id)[0]["sellable_quantity"] == 500
