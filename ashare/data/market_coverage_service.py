@@ -1,6 +1,6 @@
 """Exchange-calendar-based market-data coverage aggregation."""
 from datetime import date
-from sqlalchemy import case, distinct, func
+from sqlalchemy import case, func
 from ashare.database import DailyBar, DataQuality, Stock, TradeCalendar
 
 
@@ -62,10 +62,10 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
             and listing_date <= day
             and (delisting_date is None or delisting_date >= day)
         }
-        present = {r[0] for r in session.query(distinct(DailyBar.code)).filter(
+        present = {r[0] for r in session.query(DailyBar.code).filter(
             DailyBar.trade_date == day, DailyBar.source == source,
             DailyBar.adjust_type == adjust_type,
-            DailyBar.code.in_(expected) if expected else False).all()}
+            DailyBar.code.in_(expected) if expected else False).distinct().all()}
         # Quality failures are independent observations: retain failures
         # even when the corresponding bar is absent. This lets operators see
         # both missing data and a failed quality record for the same symbol-day.
