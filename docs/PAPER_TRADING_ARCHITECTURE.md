@@ -60,6 +60,9 @@ either commit the entire fill/state transition or none of it.
 - Enforce A-share lot, price-limit, trading-calendar, suspension, T+1 and
   instrument-specific rules using the same validated rule services as the
   backtest engine. Do not use future data to determine order eligibility.
+  Paper execution and expiry must fail closed when the CN trading-calendar
+  record is missing or explicitly closed; a non-trading date cannot release
+  reservations or advance an account execution watermark.
 - Use integer share quantities and decimal-safe monetary arithmetic. Reject
   non-finite, negative, overflowed or inconsistent monetary inputs.
 - Idempotency keys are unique per account. Repeating a create/cancel/fill
