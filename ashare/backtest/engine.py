@@ -188,7 +188,7 @@ def _execute_order_transactionally(
 
 
 # Increment when execution/accounting semantics change incompatibly with saved run state.
-ENGINE_SEMANTICS_VERSION = 22
+ENGINE_SEMANTICS_VERSION = 23
 
 
 def _filter_listing_lifecycle(frame, metadata):
@@ -834,6 +834,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             ],
         }
     data_manifest = {
+        "external_csv_inputs": external_csv_manifest,
         "signal_data": _frame_fingerprint(signal_data),
         "execution_data": _frame_fingerprint(execution_data),
         "calendar": [d.isoformat() for d in calendar],
