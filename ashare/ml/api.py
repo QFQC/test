@@ -199,6 +199,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "validation_metrics": model["validation_metrics"],
             "test_metrics": model["test_metrics"],
             "calibration": model.get("calibration", {"method": "none"}),
+            "calibration_period": model.get("calibration_period"),
             "model_file": path.name,
         }
 
