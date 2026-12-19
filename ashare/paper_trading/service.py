@@ -44,6 +44,19 @@ def _money(value) -> Decimal:
     return result
 
 
+def _rate_decimal(value, name: str) -> Decimal:
+    """Parse a configurable rate without leaking Decimal conversion errors."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} 必须是有效有限数值")
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"{name} 必须是有效有限数值") from exc
+    if not result.is_finite():
+        raise ValueError(f"{name} 必须是有效有限数值")
+    return result
+
+
 def _account_dict(account: PaperAccount) -> dict:
     return {
         "account_id": account.id,
@@ -781,11 +794,11 @@ def execute_paper_orders_for_day(
         raise ValueError("trade_date 必须是纯 date")
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须明确指定行情和涨跌停数据来源")
-    participation = Decimal(str(max_participation_rate))
-    commission_rate = Decimal(str(commission_rate))
+    participation = _rate_decimal(max_participation_rate, "成交参与率")
+    commission_rate = _rate_decimal(commission_rate, "佣金费率")
     min_commission = _money(min_commission)
-    stamp_duty_rate = Decimal(str(stamp_duty_rate))
-    transfer_fee_rate = Decimal(str(transfer_fee_rate))
+    stamp_duty_rate = _rate_decimal(stamp_duty_rate, "印花税率")
+    transfer_fee_rate = _rate_decimal(transfer_fee_rate, "过户费率")
     if (not participation.is_finite() or not Decimal("0") < participation <= Decimal("1")
             or any(not x.is_finite() or x < 0 or x > Decimal("0.1")
                    for x in (commission_rate, stamp_duty_rate, transfer_fee_rate))
