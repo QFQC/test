@@ -255,8 +255,8 @@ class BacktestOptimizationRequest(BaseModel):
 
     def to_execution(self):
         config = self.backtest.to_backtest_config()
-        if self.resume_execution and (self.method not in {"grid_search", "holdout"} or not self.batch_id):
-            raise ValueError("resume_execution 仅支持指定原 batch_id 的 grid_search 或 holdout")
+        if self.resume_execution and (self.method not in {"grid_search", "holdout", "walk_forward"} or not self.batch_id):
+            raise ValueError("resume_execution 仅支持指定原 batch_id 的 grid_search、holdout 或 walk_forward")
         if self.batch_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", self.batch_id):
             raise ValueError("batch_id 格式无效")
         normalized_space = {}
