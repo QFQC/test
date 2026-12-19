@@ -1,7 +1,9 @@
-"""Read-only HTTP API and lightweight operations dashboard for Stock1.
+"""Authenticated research and operations API plus the Stock1 dashboard.
 
-The API intentionally exposes no mutating or live-trading endpoints. All data
-routes require STOCK1_API_KEY; liveness/readiness probes remain unauthenticated.
+Business routes require STOCK1_API_KEY. Historical backtest submission writes
+only task/result metadata to the configured task registry; it never writes
+market data, connects to a broker, or submits live orders. Liveness/readiness
+probes remain unauthenticated.
 """
 from __future__ import annotations
 
@@ -184,7 +186,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Stock1 A股量化研究系统 API",
     version="1.0.0",
-    description="Research and operations API; compute-only endpoints never write market data or submit orders.",
+    description="Authenticated research and operations API with historical simulation; no broker connectivity or live orders.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     lifespan=lifespan,
