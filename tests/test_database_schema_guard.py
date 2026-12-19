@@ -20,6 +20,7 @@ REQUIRED_VERSIONS = (
     "0008_market_coverage_indexes",
     "0009_paper_trading",
     "0010_daily_price_limits",
+    "0011_paper_execution_watermark",
 )
 
 
