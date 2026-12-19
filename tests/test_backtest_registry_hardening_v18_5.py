@@ -39,3 +39,9 @@ def test_optimization_registration_persists_intermediate_status():
     assert '"registration_status": state' in body
     assert '"registration_status": "completed"' in body
     assert "persist_batch_progress()" in body
+
+
+
+def test_result_summary_preserves_config_independent_data_fingerprint():
+    body = _function_source("summarize_result")
+    assert '"data_fingerprint": (result.metadata or {}).get("data_fingerprint")' in body

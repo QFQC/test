@@ -165,6 +165,7 @@ def summarize_result(result) -> dict:
         "order_count": len(result.orders),
         "warnings_count": len(result.warnings),
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
+        "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
         "run_id": (result.metadata or {}).get("run_id"),
     }
 
