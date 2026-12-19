@@ -41,7 +41,7 @@ def test_npm_overlay_uses_external_proxy_network_and_documented_header_forwardin
     assert "stock1" in deployment_guide
 
 
-def test_full_docker_regression_is_manual_for_release_candidates_only():
+def test_full_docker_regression_runs_on_main_and_supports_manual_dispatch():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
@@ -65,7 +65,7 @@ def test_production_docker_image_disables_implicit_database_initialization():
 
 
 
-def test_ci_is_manual_main_only_and_uses_docker_without_host_python_matrix():
+def test_ci_runs_only_on_main_and_uses_docker_without_host_python_matrix():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
