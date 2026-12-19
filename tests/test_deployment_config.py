@@ -146,16 +146,28 @@ def test_ci_scope_uses_only_project_runtime_and_npm_checks():
     assert "Validate Nginx TLS" not in workflow
 
 
-def test_v1_1_scheduler_operations_are_release_blocking():
+def test_v1_1_functional_backtest_and_ledger_suites_are_release_blocking():
     workflow = (
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     acceptance = (
         ROOT / "deploy" / "PRODUCTION_ACCEPTANCE.md"
     ).read_text(encoding="utf-8")
-    assert "--ignore=tests/test_scheduler_operations.py" not in workflow
-    assert "tests/test_scheduler_operations.py" not in workflow.split(
-        "deferred-v2-regression:", 1
-    )[1]
+
+    deferred_functional_suites = (
+        "tests/test_backtest_bonus_entitlements.py",
+        "tests/test_backtest_broker_contracts.py",
+        "tests/test_backtest_dividend_receivables.py",
+        "tests/test_backtest_engine_account_atomicity.py",
+        "tests/test_backtest_market_events_validation.py",
+        "tests/test_multi_strategy_ledger_validation.py",
+    )
+    assert "pytest -q tests" in workflow
+    assert all(
+        f"--ignore={path}" not in workflow
+        for path in deferred_functional_suites
+    )
+    assert "deferred-v2-regression:" not in workflow
+    assert "continue-on-error: true" not in workflow
     assert "Scheduler single-instance lock" in acceptance
     assert "graceful shutdown" in acceptance
