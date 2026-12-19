@@ -72,4 +72,36 @@ def validate_event_calendar_dates(
                         f"{code}{identity} {column}={event_day}。"
                         "请核对来源，并将事件执行日期修正为对应的实际交易日。"
                     )
+
+    # A share-only exchange removes the source-code position before the
+    # settlement phase runs. A later cash settlement keyed to that old code
+    # would otherwise be silently recorded as a zero-quantity settlement,
+    # while the converted target position remains open.
+    if (
+        delisting_settlements is not None
+        and not delisting_settlements.empty
+        and security_reorganizations is not None
+        and not security_reorganizations.empty
+    ):
+        for reorganization in security_reorganizations.itertuples(index=False):
+            source_code = str(reorganization.source_code)
+            effective_day = pd.Timestamp(reorganization.effective_date).date()
+            conflicting = delisting_settlements[
+                (delisting_settlements.code.astype(str) == source_code)
+                & (
+                    delisting_settlements.settlement_date.dt.date
+                    >= effective_day
+                )
+            ]
+            if not conflicting.empty:
+                settlement_day = conflicting.iloc[0].settlement_date.date()
+                event_id = str(getattr(reorganization, "event_id", "") or "")
+                raise BacktestError(
+                    "证券换股后仍存在原证券代码的退市现金结算，"
+                    "结算权益无法自动映射到换股后证券："
+                    f"{source_code} event_id={event_id} "
+                    f"effective_date={effective_day} settlement_date={settlement_day}。"
+                    "请核实法律结算条款并提供无冲突的事件序列。"
+                )
+
     return True

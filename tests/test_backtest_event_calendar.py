@@ -110,3 +110,44 @@ def test_event_calendar_rejects_non_session_cash_ex_date():
             date(2026, 12, 18),
             corporate_actions=actions,
         )
+
+def test_event_calendar_rejects_delisting_settlement_after_share_exchange():
+    settlements = pd.DataFrame([{
+        "code": "sh600000",
+        "settlement_date": pd.Timestamp("2026-12-18"),
+    }])
+    reorganizations = pd.DataFrame([{
+        "event_id": "reorg-002",
+        "source_code": "sh600000",
+        "effective_date": pd.Timestamp("2026-12-15"),
+    }])
+
+    with pytest.raises(BacktestError, match="换股后仍存在原证券代码"):
+        validate_event_calendar_dates(
+            [date(2026, 12, 14), date(2026, 12, 15), date(2026, 12, 18)],
+            date(2026, 12, 14),
+            date(2026, 12, 18),
+            delisting_settlements=settlements,
+            security_reorganizations=reorganizations,
+        )
+
+
+def test_event_calendar_accepts_settlement_before_share_exchange():
+    settlements = pd.DataFrame([{
+        "code": "sh600000",
+        "settlement_date": pd.Timestamp("2026-12-14"),
+    }])
+    reorganizations = pd.DataFrame([{
+        "event_id": "reorg-003",
+        "source_code": "sh600000",
+        "effective_date": pd.Timestamp("2026-12-15"),
+    }])
+
+    assert validate_event_calendar_dates(
+        [date(2026, 12, 14), date(2026, 12, 15)],
+        date(2026, 12, 14),
+        date(2026, 12, 15),
+        delisting_settlements=settlements,
+        security_reorganizations=reorganizations,
+    )
+
