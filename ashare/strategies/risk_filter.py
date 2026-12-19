@@ -6,6 +6,11 @@ import pandas as pd
 DEFAULT_MIN_LISTING_DAYS = 60
 
 
+def _validate_min_listing_days(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("min_listing_days 必须是非负整数")
+
+
 def _is_missing(value):
     if value is None:
         return True
@@ -55,6 +60,7 @@ def check_tradeability(
 
     缺少点时 ST 或交易状态会直接拒绝；其他不可用检查会在 checks 中标记。
     """
+    _validate_min_listing_days(min_listing_days)
     reasons = []
     checks = {}
 
@@ -160,8 +166,7 @@ def filter_tradeable_stocks(
     if "code" not in data.columns:
         raise ValueError("行情数据缺少 code")
 
-    if min_listing_days < 0:
-        raise ValueError("min_listing_days 不能小于 0")
+    _validate_min_listing_days(min_listing_days)
 
     accepted_positions = []
     rejected = []
