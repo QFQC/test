@@ -750,3 +750,56 @@ def test_paper_order_expiry_releases_sell_share_reservation(monkeypatch):
 
     assert get_order(first["order_id"])["status"] == "expired"
     assert second["status"] == "pending"
+
+
+def test_stale_paper_execution_cannot_expire_orders_or_release_reservations(monkeypatch):
+    from datetime import datetime
+    from ashare.database import PaperAccount, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account, get_order,
+        submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-stale-worker", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "expiry-stale-001", "sh600000", "buy", 100, "10.00",
+        expires_on=date(2026, 12, 19),
+    )
+    with SessionLocal() as session, session.begin():
+        account = session.get(PaperAccount, account_id)
+        account.last_execution_date = date(2026, 12, 22)
+
+    with pytest.raises(ValueError, match="拒绝旧日期处理订单到期状态"):
+        execute_paper_orders_for_day(
+            date(2026, 12, 20), bar_source="paper_test_bars",
+            limit_source="paper_test_limits", account_id=account_id,
+        )
+
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) > 0
+
+
+def test_disabled_paper_account_preserves_expired_order_reservations():
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_account,
+        get_order, set_account_enabled, submit_limit_order,
+    )
+
+    account_id = create_account("paper-expiry-frozen", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "expiry-frozen-001", "sh600000", "buy", 100, "10.00",
+        expires_on=date(2026, 12, 19),
+    )
+    reserved = Decimal(get_account(account_id)["reserved_cash"])
+    set_account_enabled(account_id, False)
+
+    result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+
+    assert result["expired_count"] == 0
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) == reserved
