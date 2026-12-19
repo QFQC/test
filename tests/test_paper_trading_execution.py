@@ -233,6 +233,15 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
     )
     assert list_positions(account_id)[0]["sellable_quantity"] == 500
 
+    # Replaying the earlier buy date after a later execution must fail closed;
+    # it must not overwrite the current T+1 sellable inventory.
+    with pytest.raises(ValueError, match="单调递增"):
+        execute_paper_orders_for_day(
+            buy_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+            account_id=account_id,
+        )
+    assert list_positions(account_id)[0]["sellable_quantity"] == 500
+
 
 def test_paper_sell_execution_uses_only_t1_sellable_shares():
     from ashare.paper_trading.service import (
