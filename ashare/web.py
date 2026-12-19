@@ -842,17 +842,18 @@ def request_account_password_reset(payload: PasswordResetRequest):
     from email.message import EmailMessage
     from ashare.auth.service import request_password_reset, revoke_password_reset_token
 
+    # Configuration errors are checked before account lookup so they cannot be
+    # used to distinguish registered from unregistered email addresses.
+    public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
+    smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
+    sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
+    if not public_url.startswith("https://") or not smtp_host or not sender:
+        raise HTTPException(status_code=503, detail="密码重置邮件服务暂不可用")
     result = request_password_reset(email=payload.email)
     # Do not disclose whether an account exists or whether a recent request was throttled.
     if result is None:
         return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
     email_address, token, expires = result
-    public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
-    smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
-    sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
-    if not public_url.startswith("https://") or not smtp_host or not sender:
-        revoke_password_reset_token(token=token)
-        raise HTTPException(status_code=503, detail="密码重置邮件服务尚未配置")
     link = public_url + "/reset-password?token=" + token
     message = EmailMessage()
     message["Subject"] = "Stock1 账户密码重置"
@@ -885,8 +886,9 @@ def request_account_password_reset(payload: PasswordResetRequest):
     except Exception as exc:
         revoke_password_reset_token(token=token)
         logger.error("password_reset_email_delivery_failed", extra={"error_type": type(exc).__name__})
-        raise HTTPException(status_code=503, detail="重置邮件发送失败，请稍后重试") from exc
-    return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。", "expires_at": expires.isoformat()}
+        # Keep the public response identical for existing and unknown accounts.
+        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
+    return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
 
 
 @app.post("/api/v1/auth/reset-password", tags=["account"])
