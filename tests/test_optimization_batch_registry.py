@@ -213,3 +213,28 @@ def test_interrupted_batch_recovery_rejects_changed_input(tmp_path, monkeypatch)
             result=changed, base_config=_config(), experiment_id="exp-recovery",
             batch_id="batch-recovery",
         )
+
+
+def test_batch_ids_with_shared_prefix_generate_distinct_trial_run_ids(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1)],
+    }
+    prefix = "shared-batch-prefix-1234567890"
+    assert len(prefix) == 30
+    first = registry.register_optimization_result(
+        result=result, base_config=_config(), experiment_id="exp-shared-prefix",
+        batch_id=prefix + "-first",
+    )
+    second = registry.register_optimization_result(
+        result=result, base_config=_config(), experiment_id="exp-shared-prefix",
+        batch_id=prefix + "-second",
+    )
+
+    first_run_id = first["trial_records"][0]["run_id"]
+    second_run_id = second["trial_records"][0]["run_id"]
+    assert first_run_id != second_run_id
+    assert registry.get_run(first_run_id)["metadata"]["batch_id"] == prefix + "-first"
+    assert registry.get_run(second_run_id)["metadata"]["batch_id"] == prefix + "-second"
