@@ -54,7 +54,7 @@ def test_run_strategy_accepts_one_signal_per_security(monkeypatch):
         "create",
         lambda name, **params: _StaticStrategy(signals),
     )
-    context = SimpleNamespace(signal_date=day, execute_date=execute_day)
+    context = StrategyContext(signal_date=day, execute_date=execute_day, market_data=pd.DataFrame({"code": [], "trade_date": []}))
 
     result = strategy_service.run_strategy(
         "static", context, apply_risk_filter=False,
