@@ -128,7 +128,10 @@ def target_quantities(
         if not math.isfinite(raw_quantity) or not math.isfinite(raw_lots):
             raise ValueError(f"{code} 可买数量超出有限计算范围")
         tolerance = 1e-12 * max(1.0, abs(raw_lots))
-        quantity = int(math.floor(raw_lots + tolerance)) * lot_size
+        rounded_lots = raw_lots + tolerance
+        if not math.isfinite(rounded_lots):
+            raise ValueError(f"{code} 可买数量超出有限计算范围")
+        quantity = int(math.floor(rounded_lots)) * lot_size
         if quantity > 0:
             try:
                 amount = quantity * price
