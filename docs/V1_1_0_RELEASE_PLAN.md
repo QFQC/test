@@ -83,10 +83,7 @@ standalone production launch.
    version branch and commit evidence for traceability.
 
 The blocking gates above are sufficient for an intermediate-version merge.
-Focused tests may run during development, but the complete in-scope regression
-suite is required only at feature freeze / candidate acceptance, not after every
-small change or documentation-only commit. Deferred V2 regression remains
-non-blocking and is not a reason to expand V1.1.0 scope.
+During active feature development, continue implementing and committing the remaining V1.1.0 scope without waiting for CI runs to finish. Focused checks may be used when useful, but CI completion is not a development hand-off gate. Do not trigger the blocking version CI after each partial feature or commit. Once all planned V1.1.0 functionality is complete and frozen, trigger the consolidated blocking CI against the exact candidate SHA; fix any failures and rerun the required gates before merge. This is the standard process for every later `dev-<version>` branch as well. Deferred V2 regression remains non-blocking and is not a reason to expand V1.1.0 scope.
 
 ### Deferred to one final project-wide release
 
