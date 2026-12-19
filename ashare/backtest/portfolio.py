@@ -582,7 +582,10 @@ class Portfolio:
         exact_new_shares = quantity * ratio
         if not isfinite(exact_new_shares) or exact_new_shares > 2**63 - 1:
             raise ValueError("送转股数量超出可处理范围")
-        new_shares = int(exact_new_shares)
+        rounded_shares = round(exact_new_shares)
+        if abs(exact_new_shares - rounded_shares) > 1e-8:
+            raise ValueError("送转股产生零碎权益，必须先按公司行为规则处理现金补偿")
+        new_shares = int(rounded_shares)
         if new_shares <= 0:
             return 0
         old_economic_quantity = pos.quantity + pos.pending_bonus_quantity
@@ -649,7 +652,10 @@ class Portfolio:
             return {"quantity": 0, "cash_paid": 0.0}
         if not isfinite(exact_quantity) or exact_quantity > 2**63 - 1:
             raise ValueError("配股数量超出可处理范围")
-        quantity = int(exact_quantity)
+        rounded_quantity = round(exact_quantity)
+        if abs(exact_quantity - rounded_quantity) > 1e-8:
+            raise ValueError("配股产生零碎权益，必须先按公司行为规则处理现金补偿")
+        quantity = int(rounded_quantity)
         if quantity <= 0:
             return {"quantity": 0, "cash_paid": 0.0}
         cash_paid = quantity * price
