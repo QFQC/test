@@ -217,3 +217,51 @@ def test_quality_accepts_complete_iso_date_and_timestamp_strings():
     assert result["passed"] == 2
     assert result["failed"] == 0
     assert all(item["trade_date"] == date(2026, 12, 16) for item in result["results"])
+
+
+def test_quality_audit_does_not_pass_stale_bar_snapshot():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from ashare import database
+    from ashare.data.storage import upsert_daily_bars
+    from ashare.database import DailyBar, DataQuality
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    database.Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    session = factory()
+    stale = _row()
+    current = {**stale, "close": 10.4, "high": 10.6, "amount": 104000}
+    try:
+        with session.begin():
+            upsert_daily_bars(pd.DataFrame([current]), session=session)
+        with session.begin():
+            result = check_daily_bars(pd.DataFrame([stale]), session=session)
+
+        audit = session.query(DataQuality).filter_by(
+            code=stale["code"],
+            trade_date=stale["trade_date"],
+            source=stale["source"],
+            adjust_type=stale["adjust_type"],
+        ).one()
+        assert result["passed"] == 0
+        assert result["results"][0]["quality_status"] == "pending"
+        assert result["results"][0]["persisted"] is False
+        assert audit.quality_status != "passed"
+        stored = session.query(DailyBar).filter_by(
+            code=stale["code"],
+            trade_date=stale["trade_date"],
+            source=stale["source"],
+            adjust_type=stale["adjust_type"],
+        ).one()
+        assert stored.close == 10.4
+    finally:
+        session.close()
+        database.Base.metadata.drop_all(engine)
+        engine.dispose()
