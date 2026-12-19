@@ -5,6 +5,7 @@ from datetime import date
 import math
 from pathlib import Path
 from io import BytesIO
+from numbers import Real
 
 import pandas as pd
 
@@ -101,12 +102,9 @@ def estimate_annualized_volatility(history, lookback=20):
 
 
 def _finite_number(value, name, *, minimum=None):
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, Real):
         raise ValueError(f"{name} 必须是有限数值")
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{name} 必须是有限数值") from exc
+    number = float(value)
     if not math.isfinite(number) or (minimum is not None and number < minimum):
         raise ValueError(f"{name} 必须是有限数值且不小于 {minimum}")
     return number
@@ -116,6 +114,13 @@ def _checked_add(total, value, name):
     result = total + value
     if not math.isfinite(result):
         raise ValueError(f"{name} 累计值超出有限数值范围")
+    return result
+
+
+def _checked_ratio(numerator, denominator, name):
+    result = numerator / denominator
+    if not math.isfinite(result):
+        raise ValueError(f"{name} 超出有限数值范围")
     return result
 
 
@@ -140,26 +145,33 @@ def build_daily_risk_snapshot(trade_date, valuation, positions, industry_lookup)
     for _, value in position_values:
         total_market_value = _checked_add(total_market_value, value, "组合持仓市值")
     sector_weights = {
-        name: value / equity if equity > 0 else 0.0
+        name: _checked_ratio(value, equity, "行业权重")
         for name, value in sorted(industry_values.items())
     }
     stock_weights = [
-        value / equity if equity > 0 else 0.0
+        _checked_ratio(value, equity, "个股权重")
         for _, value in position_values
     ]
     sorted_stock_weights = sorted(stock_weights, reverse=True)
     sector_weight_values = list(sector_weights.values())
+    industry_hhi = 0.0
+    for weight in sector_weight_values:
+        industry_hhi = _checked_add(
+            industry_hhi, weight * weight, "行业集中度 HHI"
+        )
+    cash_weight = _checked_ratio(cash, equity, "现金权重")
+    gross_exposure = _checked_ratio(total_market_value, equity, "总敞口")
     return {
         "trade_date": trade_date.isoformat(),
         "equity": equity,
         "cash": cash,
-        "cash_weight": cash / equity if equity > 0 else None,
-        "gross_exposure": total_market_value / equity if equity > 0 else None,
+        "cash_weight": cash_weight,
+        "gross_exposure": gross_exposure,
         "position_count": len(position_values),
         "top1_stock_weight": sorted_stock_weights[0] if sorted_stock_weights else 0.0,
         "top5_stock_weight": sum(sorted_stock_weights[:5]),
         "top10_stock_weight": sum(sorted_stock_weights[:10]),
-        "industry_hhi": sum(w * w for w in sector_weight_values),
+        "industry_hhi": industry_hhi,
         "max_industry_weight": max(sector_weight_values, default=0.0),
         "industry_weights": sector_weights,
     }
@@ -192,7 +204,11 @@ def build_trade_attribution(trades, industry_lookup):
         if pnl is None:
             continue
         pnl = _finite_number(pnl, "已实现盈亏")
-        cost_basis = _finite_number(trade.get("cost_basis") or 0.0, "交易成本基础", minimum=0.0)
+        raw_cost_basis = trade.get("cost_basis")
+        cost_basis = _finite_number(
+            0.0 if raw_cost_basis is None else raw_cost_basis,
+            "交易成本基础", minimum=0.0,
+        )
         item["trade_count"] += 1
         item["realized_pnl"] = _checked_add(item["realized_pnl"], pnl, "行业已实现盈亏")
         item["cost_basis"] = _checked_add(item["cost_basis"], cost_basis, "行业交易成本基础")
@@ -202,7 +218,8 @@ def build_trade_attribution(trades, industry_lookup):
     for item in grouped.values():
         item["win_rate"] = item["wins"] / item["trade_count"] if item["trade_count"] else None
         item["realized_return_on_cost"] = (
-            item["realized_pnl"] / item["cost_basis"] if item["cost_basis"] > 0 else None
+            _checked_ratio(item["realized_pnl"], item["cost_basis"], "已实现成本收益率")
+            if item["cost_basis"] > 0 else None
         )
         result.append(item)
     return sorted(result, key=lambda x: x["realized_pnl"], reverse=True)
