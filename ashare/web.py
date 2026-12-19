@@ -723,13 +723,16 @@ def list_user_watchlists(user: dict = Depends(_current_user)):
 @app.post("/api/v1/watchlists", tags=["watchlists"])
 def create_user_watchlist(payload: WatchlistCreateRequest, user: dict = Depends(_current_user)):
     from sqlalchemy.exc import IntegrityError
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="自选列表名称不能为空")
     session = SessionLocal()
     try:
         result = session.execute(text("""
             INSERT INTO user_watchlists(user_id,name) VALUES (:user_id,:name)
-        """), {"user_id": user["id"], "name": payload.name.strip()})
+        """), {"user_id": user["id"], "name": name})
         session.commit()
-        return {"id": result.lastrowid, "name": payload.name.strip(), "stock_count": 0}
+        return {"id": result.lastrowid, "name": name, "stock_count": 0}
     except IntegrityError as exc:
         session.rollback()
         raise HTTPException(status_code=409, detail="自选股列表名称已存在") from exc
