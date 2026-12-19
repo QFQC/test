@@ -173,7 +173,7 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         # The versioned runner must apply migration 0008, not merely expose
         # the standalone migration script.
-        assert migrate.migration_status(database)[-1]["version"] == "0011_paper_execution_watermark"
+        assert migrate.migration_status(database)[-1]["version"] == "0012_paper_order_expiry"
         assert migrate.migration_status(database)[-1]["status"] == "applied"
         account_columns = {
             row[1] for row in connection.execute(
@@ -181,7 +181,16 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
             ).fetchall()
         }
         assert "last_execution_date" in account_columns
+        order_columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(paper_orders)"
+            ).fetchall()
+        }
+        assert "expires_on" in order_columns
         expected_indexes = {
+            "idx_paper_orders_status_expiry": (
+                "paper_orders", ["status", "expires_on"]
+            ),
             "idx_daily_bars_coverage": (
                 "daily_bars", ["trade_date", "source", "adjust_type", "code"]
             ),

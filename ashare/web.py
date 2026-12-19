@@ -92,6 +92,7 @@ class PaperLimitOrderRequest(BaseModel):
     side: Literal["buy", "sell"]
     quantity: int = Field(gt=0, le=2**31 - 1)
     limit_price: Decimal = Field(gt=0, le=9999999.9999)
+    expires_on: date | None = None
     reason: str = Field(default="", max_length=2000)
 
 
@@ -1762,6 +1763,7 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
             quantity=payload.quantity,
             limit_price=payload.limit_price,
             reason=payload.reason,
+            expires_on=payload.expires_on,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

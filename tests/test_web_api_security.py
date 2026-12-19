@@ -1473,3 +1473,40 @@ def test_strategy_catalog_is_authenticated_and_returns_sorted_metadata(monkeypat
     assert [item["name"] for item in payload["items"]] == [
         "a_strategy", "z_strategy"
     ]
+
+
+def test_paper_order_api_accepts_and_forwards_expiry_date(monkeypatch):
+    from datetime import date
+    import ashare.paper_trading.service as service
+
+    captured = {}
+
+    def fake_submit(**kwargs):
+        captured.update(kwargs)
+        return {"order_id": "paper-order-expiry-api", "expires_on": kwargs["expires_on"].isoformat()}
+
+    monkeypatch.setattr(service, "submit_limit_order", fake_submit)
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    payload = {
+        "client_order_id": "expiry-api-001",
+        "code": "sh600000",
+        "side": "buy",
+        "quantity": 100,
+        "limit_price": "10.00",
+        "expires_on": "2026-12-31",
+    }
+
+    unauthorized = client.post(
+        "/api/v1/paper/accounts/account-123/orders", json=payload,
+    )
+    response = client.post(
+        "/api/v1/paper/accounts/account-123/orders",
+        headers={"X-API-Key": API_KEY},
+        json=payload,
+    )
+
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200
+    assert captured["expires_on"] == date(2026, 12, 31)
+    assert response.json()["expires_on"] == "2026-12-31"

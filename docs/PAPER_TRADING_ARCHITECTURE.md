@@ -21,8 +21,8 @@ Use separate persistent records with stable opaque identifiers:
   version. Account state is isolated by account ID.
 - **PaperOrder**: order ID, account ID, client idempotency key, security code,
   side, order type, quantity, limit price where applicable, status, cumulative
-  filled quantity, average fill price, cumulative fees, reject/cancel reason,
-  submitted/updated timestamps, and version.
+  filled quantity, average fill price, cumulative fees, optional `expires_on`
+  date, reject/cancel reason, submitted/updated timestamps, and version.
 - **PaperFill**: immutable fill ID, order/account IDs, trade date/time,
   quantity, price, gross amount, commission, stamp duty, transfer fee,
   slippage estimate, and cash change. A fill is never updated or deleted.
@@ -45,6 +45,11 @@ either commit the entire fill/state transition or none of it.
 - A partial fill increments cumulative filled quantity and fees exactly once;
   cancellation releases only the unfilled reservation and preserves all fills.
 - Reject/expiry releases reservation and cannot erase prior partial fills.
+- An optional `expires_on` date is inclusive: the order remains eligible through
+  that date and expires before execution on the next later trade date. `null`
+  means good-till-cancelled. Expiry releases only the remaining buy-cash
+  reservation; an expired sell order stops reserving sellable shares. Disabled
+  accounts remain frozen with their reservations intact until resumed.
 - Enforce 0 <= filled_quantity <= quantity; fill quantity must be positive;
   cumulative fills must never exceed order quantity.
 - Buy orders reserve sufficient available cash, including a conservative fee
@@ -75,7 +80,7 @@ All business endpoints require the existing API-key authentication:
 - GET /api/v1/paper/accounts/{account_id}/positions — inspect positions.
 - GET /api/v1/paper/accounts/{account_id}/ledger — paginated cash ledger.
 - POST /api/v1/paper/accounts/{account_id}/orders — submit an idempotent
-  simulated order.
+  simulated order with optional `expires_on` (ISO date, inclusive).
 - GET /api/v1/paper/accounts/{account_id}/orders and
   GET /api/v1/paper/orders/{order_id} — query orders.
 - POST /api/v1/paper/orders/{order_id}/cancel — cancel remaining quantity.
@@ -104,6 +109,9 @@ creation as a production migration substitute.
 4. Add authenticated account/order/fill/ledger APIs and API security tests.
 5. Add lifecycle, partial-fill, cancel, reject, expiry, T+1, corporate-action,
    concurrency and restart/reconciliation regression coverage.
+   Expiry is explicit and deterministic: orders remain valid through their
+   configured date, then expire on the first later execution date; no implicit
+   market-calendar date is guessed for orders without an expiry.
 6. Freeze the integrated V1.1.0 feature set, then run the full Docker-based
    regression and acceptance suite. During active development, tests and CI
   remain intentionally unrun per the project workflow.

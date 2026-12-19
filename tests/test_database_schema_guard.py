@@ -21,6 +21,7 @@ REQUIRED_VERSIONS = (
     "0009_paper_trading",
     "0010_daily_price_limits",
     "0011_paper_execution_watermark",
+    "0012_paper_order_expiry",
 )
 
 
@@ -89,6 +90,31 @@ def test_schema_guard_rejects_missing_paper_execution_watermark(monkeypatch, tmp
         with pytest.raises(
             RuntimeError,
             match="0011_paper_execution_watermark",
+        ):
+            assert_schema_migrated(engine)
+    finally:
+        engine.dispose()
+
+
+def test_schema_guard_rejects_missing_paper_order_expiry(monkeypatch, tmp_path):
+    database = tmp_path / "guard-missing-order-expiry.db"
+    engine = _create_migrated_database(database)
+    monkeypatch.setattr(
+        migrate,
+        "migration_status",
+        lambda path: [
+            {"version": version, "status": "applied"}
+            for version in REQUIRED_VERSIONS
+        ],
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM schema_migrations WHERE version = '0012_paper_order_expiry'")
+            )
+        with pytest.raises(
+            RuntimeError,
+            match="0012_paper_order_expiry",
         ):
             assert_schema_migrated(engine)
     finally:
