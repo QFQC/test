@@ -1319,7 +1319,7 @@ def test_send_alert_suppresses_concurrent_duplicate_delivery(monkeypatch):
         # second identical call must observe the in-flight reservation.
         assert scheduler._send_alert(
             "concurrent_failure", "failure", {"task_id": "same-task"}
-        )
+        ) is False
         assert len(requests) == 1
     finally:
         release.set()
