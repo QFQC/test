@@ -622,6 +622,12 @@ class UserLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class UserPasswordChangeRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=10, max_length=256)
+
+
 def _current_user(stock1_session: str | None = Cookie(default=None)):
     from ashare.auth.service import get_session_user
     user = get_session_user(stock1_session or "")
@@ -665,6 +671,27 @@ def logout_account(response: Response, stock1_session: str | None = Cookie(defau
 @app.get("/api/v1/auth/me", tags=["account"])
 def current_account(user: dict = Depends(_current_user)):
     return {"user": user}
+
+
+@app.post("/api/v1/auth/change-password", tags=["account"])
+def change_account_password(
+    payload: UserPasswordChangeRequest,
+    user: dict = Depends(_current_user),
+    stock1_session: str | None = Cookie(default=None),
+):
+    from ashare.auth.service import change_user_password
+    try:
+        changed = change_user_password(
+            user_id=user["id"],
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+            current_token=stock1_session or "",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(status_code=401, detail="当前密码不正确")
+    return {"status": "password_changed", "other_sessions_revoked": True}
 
 
 @app.get("/login", response_class=HTMLResponse, include_in_schema=False)
