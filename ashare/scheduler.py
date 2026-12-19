@@ -969,21 +969,27 @@ def build_scheduler() -> BlockingScheduler:
         misfire_grace_time=3600,
         replace_existing=True,
     )
-    scheduler.add_job(
-        run_daily_price_limit_refresh_job,
-        CronTrigger(
-            day_of_week="mon-fri",
-            hour=price_limit_hour,
-            minute=price_limit_minute,
-            timezone=TZ,
-        ),
-        id="daily_price_limit_refresh",
-        name="A股历史涨跌停价格刷新",
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3600,
-        replace_existing=True,
-    )
+    # Tushare collection is an independently opt-in integration. Enabling the
+    # scheduler must not implicitly activate a paid/permission-gated data source.
+    price_limit_enabled = os.getenv(
+        "STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if price_limit_enabled:
+        scheduler.add_job(
+            run_daily_price_limit_refresh_job,
+            CronTrigger(
+                day_of_week="mon-fri",
+                hour=price_limit_hour,
+                minute=price_limit_minute,
+                timezone=TZ,
+            ),
+            id="daily_price_limit_refresh",
+            name="A股历史涨跌停价格刷新",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
+        )
     scheduler.add_job(
         recover_stale_market_refreshes,
         IntervalTrigger(seconds=recovery_interval, timezone=TZ),
