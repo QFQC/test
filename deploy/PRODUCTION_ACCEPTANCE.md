@@ -39,6 +39,7 @@ This checklist applies to Docker-only deployments. Docker Compose is the applica
 - Paper trading is simulation-only. Daily matching uses unadjusted bars and sourced historical price limits; T+1, price-limit, participation, fees and monotonic execution-date constraints must remain enforced.
 - No live broker credentials, live order route or real-money trading is included.
 - Historical statement growth/quality analysis is limited to fields available from the configured data sources; missing fundamental fields must remain null.
+- Optional Tushare financial snapshots preserve report period and announcement date; research and screener joins must use only reports announced strictly before the signal date, and select the latest available report period. Missing statement fields remain null.
 
 ## Database cutover
 
