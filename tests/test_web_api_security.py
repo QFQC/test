@@ -1510,3 +1510,36 @@ def test_paper_order_api_accepts_and_forwards_expiry_date(monkeypatch):
     assert response.status_code == 200
     assert captured["expires_on"] == date(2026, 12, 31)
     assert response.json()["expires_on"] == "2026-12-31"
+
+
+def test_paper_order_rejection_api_requires_authentication_and_forwards_reason(monkeypatch):
+    import ashare.paper_trading.service as service
+
+    captured = {}
+
+    def fake_reject(order_id, reason):
+        captured.update({"order_id": order_id, "reason": reason})
+        return {
+            "order_id": order_id,
+            "status": "rejected",
+            "reject_reason": reason,
+        }
+
+    monkeypatch.setattr(service, "reject_order", fake_reject)
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    path = "/api/v1/paper/orders/order-123/reject"
+    payload = {"reason": "simulation risk rejection"}
+
+    unauthorized = client.post(path, json=payload)
+    response = client.post(
+        path, headers={"X-API-Key": API_KEY}, json=payload,
+    )
+
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200
+    assert captured == {
+        "order_id": "order-123",
+        "reason": "simulation risk rejection",
+    }
+    assert response.json()["status"] == "rejected"
