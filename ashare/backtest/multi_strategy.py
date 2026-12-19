@@ -485,6 +485,7 @@ class StrategySleeveLedger:
             or quantity <= 0 or quantity > 2**63 - 1
         ):
             raise ValueError("卖出数量必须是正整数且不超过 int64 上限")
+        qty = int(quantity)
         proceeds = _require_ledger_real(net_proceeds, "net_proceeds")
         _require_ledger_date(trade_date)
         key = _require_ledger_code(code)
