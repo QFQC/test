@@ -298,6 +298,7 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
     built = scheduler.build_scheduler()
     expected = {
         "daily_market_refresh",
+        "daily_price_limit_refresh",
         "recover_stale_market_refreshes",
         "check_backup_freshness",
         "daily_database_backup",
