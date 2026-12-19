@@ -3,6 +3,22 @@ from decimal import Decimal
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def _seed_default_paper_security(reset_global_test_database):
+    """Seed the valid security master required by every paper-order test."""
+    from ashare.database import SessionLocal, Stock
+
+    with SessionLocal() as session, session.begin():
+        stock = session.get(Stock, "sh600000")
+        if stock is None:
+            session.add(Stock(
+                code="sh600000", name="浦发银行", market="sh",
+                listing_status="listed", source="test",
+            ))
+        else:
+            stock.listing_status = "listed"
+
 from ashare.paper_trading.service import evaluate_daily_limit_fill
 
 
