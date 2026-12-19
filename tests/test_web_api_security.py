@@ -864,7 +864,7 @@ def test_backtest_execution_api_validates_and_registers_run(
             max_drawdown=-0.02,
             sharpe_ratio=1.2,
             win_rate=0.6,
-            trade_count=3,
+            trades=[{}, {}, {}],
             warnings=[],
         )
 

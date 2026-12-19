@@ -1452,7 +1452,7 @@ def execute_backtest_api(
         "max_drawdown": result.max_drawdown,
         "sharpe_ratio": result.sharpe_ratio,
         "win_rate": result.win_rate,
-        "trade_count": result.trade_count,
+        "trade_count": len(result.trades),
         "warnings": result.warnings,
     })
 
