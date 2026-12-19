@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from ashare.ml.probability_model import train_probability_model
+from ashare.ml.probability_model import predict_candidates, train_probability_model
 
 
 def test_calibration_and_validation_metrics_use_separate_chronological_windows():
@@ -28,3 +28,7 @@ def test_calibration_and_validation_metrics_use_separate_chronological_windows()
     assert model["calibration_period"] is not None
     assert model["calibration_period"][1] < model["validation_period"][0]
     assert model["validation_metrics"]["samples"] < model["sample_counts"]["validation"]
+    predictions = predict_candidates(pd.DataFrame(rows), model, limit=10)
+    assert predictions
+    assert predictions[0]["drivers"]
+    assert len(predictions[0]["drivers"]) <= 3
