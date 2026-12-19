@@ -1387,36 +1387,38 @@ def test_paper_account_status_api_requires_authentication(monkeypatch):
 
 
 def test_factor_catalog_is_authenticated_and_deduplicates_aliases(monkeypatch):
-    from ashare.analysis import factor_service
+    from types import SimpleNamespace
+    from ashare.analysis.factor_registry import factor_registry
 
-    definition = {
-        "name": "momentum_20",
-        "category": "technical",
-        "direction": 1,
-        "description": "20-session momentum",
-        "requires": ["close"],
-    }
+    momentum = SimpleNamespace(
+        name="momentum_20",
+        category="technical",
+        direction=1,
+        description="20-session momentum",
+        requires=("close",),
+    )
+    roe = SimpleNamespace(
+        name="roe",
+        category="fundamental",
+        direction=1,
+        description="Return on equity",
+        requires=("roe",),
+    )
     monkeypatch.setattr(
-        factor_service,
-        "get_factor_definitions",
+        factor_registry,
+        "definitions",
         lambda: {
-            "momentum_20": definition,
-            "mom20": definition,
-            "roe": {
-                "name": "roe",
-                "category": "fundamental",
-                "direction": 1,
-                "description": "Return on equity",
-                "requires": ["roe"],
-            },
+            "momentum_20": momentum,
+            "mom20": momentum,
+            "roe": roe,
         },
     )
     monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
     client = TestClient(web.app)
 
-    assert client.get("/api/v1/analysis/factors").status_code == 401
+    assert client.get("/api/v1/factors").status_code == 401
     response = client.get(
-        "/api/v1/analysis/factors?category=technical",
+        "/api/v1/factors?category=technical",
         headers={"X-API-Key": API_KEY},
     )
 
@@ -1424,7 +1426,13 @@ def test_factor_catalog_is_authenticated_and_deduplicates_aliases(monkeypatch):
     payload = response.json()
     assert payload["count"] == 1
     assert payload["category"] == "technical"
-    assert payload["items"] == [definition]
+    assert payload["items"] == [{
+        "name": "momentum_20",
+        "category": "technical",
+        "direction": 1,
+        "description": "20-session momentum",
+        "requires": ["close"],
+    }]
 
 
 def test_strategy_catalog_is_authenticated_and_returns_sorted_metadata(monkeypatch):
