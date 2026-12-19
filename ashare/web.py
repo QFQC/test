@@ -1691,6 +1691,16 @@ def list_paper_positions_api(account_id: str):
     return {"items": items}
 
 
+@app.get("/api/v1/paper/accounts/{account_id}/reconciliation", dependencies=[Depends(require_api_key)])
+def reconcile_paper_account_api(account_id: str):
+    from ashare.paper_trading.service import reconcile_paper_account
+
+    report = reconcile_paper_account(account_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    return report
+
+
 @app.get("/api/v1/paper/accounts/{account_id}/ledger", dependencies=[Depends(require_api_key)])
 def list_paper_ledger_api(
     account_id: str,

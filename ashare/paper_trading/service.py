@@ -927,6 +927,134 @@ def execute_paper_orders_for_day(
     return {"trade_date": trade_date.isoformat(), "processed": len(results), "orders": results}
 
 
+
+def reconcile_paper_account(account_id: str) -> dict | None:
+    """Return a read-only consistency report for one paper-trading account.
+
+    This routine never repairs or mutates account state. It compares persisted
+    cash reservations, active sell reservations, order/fill aggregates, and
+    cumulative order fees, returning explicit discrepancies for operations.
+    """
+    from collections import defaultdict
+
+    with SessionLocal() as session:
+        account = session.get(PaperAccount, account_id)
+        if account is None:
+            return None
+
+        discrepancies = []
+        active_orders = session.scalars(select(PaperOrder).where(
+            PaperOrder.account_id == account_id,
+            PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+        ).order_by(PaperOrder.id)).all()
+        expected_reserved_cash = sum(
+            (item.reserved_amount for item in active_orders if item.side == "buy"),
+            Decimal("0"),
+        )
+        if _money(expected_reserved_cash) != _money(account.reserved_cash):
+            discrepancies.append({
+                "code": "reserved_cash_mismatch",
+                "account_value": str(account.reserved_cash),
+                "orders_value": str(_money(expected_reserved_cash)),
+            })
+
+        reserved_sell_by_code = defaultdict(int)
+        for item in active_orders:
+            if item.side == "sell":
+                reserved_sell_by_code[item.code] += item.quantity - item.filled_quantity
+
+        positions = session.scalars(select(PaperPosition).where(
+            PaperPosition.account_id == account_id
+        ).order_by(PaperPosition.code)).all()
+        position_by_code = {item.code: item for item in positions}
+        for code, reserved_quantity in sorted(reserved_sell_by_code.items()):
+            position = position_by_code.get(code)
+            sellable = position.sellable_quantity if position is not None else 0
+            if reserved_quantity > sellable:
+                discrepancies.append({
+                    "code": "sell_reservation_exceeds_sellable",
+                    "security_code": code,
+                    "reserved_quantity": reserved_quantity,
+                    "sellable_quantity": sellable,
+                })
+
+        orders = session.scalars(select(PaperOrder).where(
+            PaperOrder.account_id == account_id
+        ).order_by(PaperOrder.id)).all()
+        fills = session.scalars(select(PaperFill).where(
+            PaperFill.account_id == account_id
+        ).order_by(PaperFill.order_id, PaperFill.trade_date, PaperFill.id)).all()
+        fills_by_order = defaultdict(list)
+        for fill in fills:
+            fills_by_order[fill.order_id].append(fill)
+
+        for order in orders:
+            order_fills = fills_by_order.get(order.id, [])
+            fill_quantity = sum(item.quantity for item in order_fills)
+            fill_fees = sum((
+                item.commission + item.stamp_duty + item.transfer_fee + item.slippage
+                for item in order_fills
+            ), Decimal("0"))
+            if fill_quantity != order.filled_quantity:
+                discrepancies.append({
+                    "code": "order_fill_quantity_mismatch",
+                    "order_id": order.id,
+                    "order_quantity": order.filled_quantity,
+                    "fill_quantity": fill_quantity,
+                })
+            if _money(fill_fees) != _money(order.cumulative_fees):
+                discrepancies.append({
+                    "code": "order_fee_mismatch",
+                    "order_id": order.id,
+                    "order_fees": str(order.cumulative_fees),
+                    "fill_fees": str(_money(fill_fees)),
+                })
+            if order.filled_quantity < 0 or order.filled_quantity > order.quantity:
+                discrepancies.append({
+                    "code": "order_filled_quantity_out_of_range",
+                    "order_id": order.id,
+                    "quantity": order.quantity,
+                    "filled_quantity": order.filled_quantity,
+                })
+            if order.status == "filled" and order.filled_quantity != order.quantity:
+                discrepancies.append({
+                    "code": "filled_status_quantity_mismatch",
+                    "order_id": order.id,
+                })
+            if order.status in ("pending", "cancelled", "rejected") and order.filled_quantity == order.quantity and order.quantity > 0:
+                discrepancies.append({
+                    "code": "order_status_quantity_mismatch",
+                    "order_id": order.id,
+                    "status": order.status,
+                })
+
+        ledger = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id
+        ).order_by(PaperLedgerEntry.created_at.desc(), PaperLedgerEntry.id.desc()).limit(1)).first()
+        if ledger is not None and _money(ledger.balance_after) != _money(account.cash_balance):
+            discrepancies.append({
+                "code": "latest_ledger_balance_mismatch",
+                "account_balance": str(account.cash_balance),
+                "ledger_balance": str(ledger.balance_after),
+                "ledger_entry_id": ledger.id,
+            })
+
+        return {
+            "account_id": account_id,
+            "status": "consistent" if not discrepancies else "inconsistent",
+            "cash_balance": str(account.cash_balance),
+            "reserved_cash": str(account.reserved_cash),
+            "expected_reserved_cash": str(_money(expected_reserved_cash)),
+            "active_order_count": len(active_orders),
+            "position_count": len(positions),
+            "order_count": len(orders),
+            "fill_count": len(fills),
+            "discrepancy_count": len(discrepancies),
+            "discrepancies": discrepancies,
+            "read_only": True,
+        }
+
+
 def apply_cash_movement(
     account_id: str,
     client_transaction_id: str,
