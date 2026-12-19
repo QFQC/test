@@ -1183,8 +1183,12 @@ def test_backup_job_logs_filenames_without_absolute_storage_paths(
     with caplog.at_level(logging.INFO, logger="stock1.scheduler"):
         scheduler.run_database_backup_job()
 
-    assert backup.name in caplog.text
-    assert str(backup_dir) not in caplog.text
+    record = next(
+        record for record in caplog.records
+        if record.message == "database_backup_finished"
+    )
+    assert record.backup_filename == backup.name
+    assert str(backup_dir) not in repr(record.__dict__)
 
 
 def test_scheduler_drains_running_jobs_and_restores_signal_on_start_error(
