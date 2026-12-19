@@ -265,3 +265,43 @@ def test_paper_sell_execution_uses_only_t1_sellable_shares():
     assert sell_result["orders"][0]["status"] == "filled"
     assert list_positions(account_id)[0]["quantity"] == 0
     assert get_order(sell_result["orders"][0]["order_id"])["filled_quantity"] == 500
+
+
+def test_partial_buy_fill_keeps_only_remaining_reservation_and_cancel_releases_it():
+    from ashare.paper_trading.service import (
+        cancel_order, create_account, execute_paper_orders_for_day,
+        get_account, get_order, submit_limit_order,
+    )
+
+    account_id = create_account("paper-partial-buy", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "partial-buy-001", "sh600000", "buy", 500, "10.00"
+    )
+    original_reserved = Decimal(get_account(account_id)["reserved_cash"])
+    day = date(2026, 12, 20)
+    _seed_paper_execution_market(day)
+    from ashare.database import DailyBar, SessionLocal
+    with SessionLocal() as session, session.begin():
+        bar = session.scalar(
+            __import__("sqlalchemy").select(DailyBar).where(
+                DailyBar.code == "sh600000",
+                DailyBar.trade_date == day,
+                DailyBar.source == "paper_test_bars",
+                DailyBar.adjust_type == "none",
+            )
+        )
+        bar.volume = 2500
+
+    result = execute_paper_orders_for_day(
+        day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert result["orders"][0]["status"] == "partially_filled"
+    order = get_order(submitted["order_id"])
+    assert order["filled_quantity"] == 100
+    remaining_reserved = Decimal(get_account(account_id)["reserved_cash"])
+    assert Decimal("0") < remaining_reserved < original_reserved
+
+    cancelled = cancel_order(submitted["order_id"])
+    assert cancelled["status"] == "cancelled"
+    assert Decimal(get_account(account_id)["reserved_cash"]) == Decimal("0")
