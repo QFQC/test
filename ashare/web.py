@@ -272,6 +272,7 @@ class BacktestOptimizationRequest(BaseModel):
             "objective": self.objective,
             "max_combinations": self.max_combinations,
             "min_closed_trades": self.min_closed_trades,
+            "checkpoint_every": self.backtest.checkpoint_every,
         }
         if self.method == "holdout":
             if self.train_end is None:
