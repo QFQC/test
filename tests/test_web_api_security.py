@@ -830,6 +830,7 @@ def test_backtest_execution_api_requires_authentication_and_task_store(
         "start_date": "2024-01-01",
         "end_date": "2024-12-31",
         "strategy_name": "momentum",
+        "codes": ["sh600000"],
     }
 
     assert client.post("/api/v1/backtests/runs", json=payload).status_code == 401
@@ -912,6 +913,7 @@ def test_backtest_execution_api_rejects_invalid_ranges_and_duplicate_codes(
             "start_date": "2025-01-01",
             "end_date": "2024-01-01",
             "strategy_name": "momentum",
+            "codes": ["sh600000"],
         },
     )
     duplicate_codes = client.post(
@@ -969,6 +971,7 @@ def test_multi_strategy_backtest_api_executes_shared_account_run(
                 "start_date": "2024-01-01",
                 "end_date": "2024-12-31",
                 "strategy_name": "ignored-base-name",
+                "codes": ["sh600000"],
                 "initial_cash": 3_000_000,
             },
             "strategies": [
