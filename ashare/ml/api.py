@@ -298,4 +298,25 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
         }
 
+    @router.get("/stocks/{code}/fundamentals")
+    def stock_fundamentals(
+        code: str,
+        as_of: date | None = Query(default=None),
+    ):
+        from ashare.data.tushare_fundamental_provider import get_fundamental_snapshot
+        try:
+            normalized = _normalize_stock_code(code)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        cutoff = as_of or date.today()
+        snapshot = get_fundamental_snapshot(normalized, cutoff)
+        return {
+            "code": normalized,
+            "as_of_date": cutoff.isoformat(),
+            "available": snapshot is not None,
+            "source": "tushare_fina_indicator",
+            "items": snapshot,
+            "note": "仅使用公告日期早于查询日期的财报数据；缺失字段保持 null，不推算或填充。",
+        }
+
     return router

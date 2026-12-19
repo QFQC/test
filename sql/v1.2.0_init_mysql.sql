@@ -169,6 +169,33 @@ CREATE TABLE IF NOT EXISTS trade_calendar (
  KEY idx_trade_calendar_open_date(is_open,trade_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+
+CREATE TABLE IF NOT EXISTS financial_statement_snapshots (
+ code VARCHAR(10) NOT NULL,
+ report_period DATE NOT NULL,
+ ann_date DATE NOT NULL,
+ source VARCHAR(30) NOT NULL,
+ roe DOUBLE NULL,
+ debt_to_assets DOUBLE NULL,
+ revenue_growth DOUBLE NULL,
+ profit_growth DOUBLE NULL,
+ gross_margin DOUBLE NULL,
+ current_ratio DOUBLE NULL,
+ quick_ratio DOUBLE NULL,
+ operating_cashflow_to_revenue DOUBLE NULL,
+ eps DOUBLE NULL,
+ bps DOUBLE NULL,
+ total_revenue DOUBLE NULL,
+ net_profit_parent DOUBLE NULL,
+ total_assets DOUBLE NULL,
+ total_liabilities DOUBLE NULL,
+ collected_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ PRIMARY KEY(code,report_period,ann_date,source),
+ KEY idx_financial_snapshot_asof(code,ann_date,report_period),
+ KEY idx_financial_snapshot_period(report_period,source,code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
  version VARCHAR(100) NOT NULL PRIMARY KEY,
  checksum CHAR(64) NOT NULL,
