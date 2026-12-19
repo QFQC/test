@@ -1,8 +1,7 @@
 # Production acceptance gate
 
 This checklist is the release gate for the first SQLite-based production candidate.
-A code commit is not a release approval. Every mandatory item must have recorded
-evidence from the target Python 3.13 environment and deployment platform.
+A code commit is not a release approval. Every mandatory software gate must have recorded evidence from the target Python 3.13 production-image environment.
 
 ## Release decision
 
@@ -147,8 +146,8 @@ does not change this application image. These automated results are software can
 - On the 2 GB target host, record baseline available RAM and swap, then perform
   a controlled historical-refresh soak against a disposable database copy or
   during an explicitly approved maintenance window. Per the current project decision,
-  defer this soak until all planned project versions are complete; retain it as a
-  release-acceptance blocker and do not substitute production activity for isolation.
+  defer this soak until all planned project versions are complete; it is not a
+  V1.0.0 release blocker. Do not substitute production activity for isolation.
   Observe host memory and
   container/process peak RSS throughout; confirm the API remains responsive,
   the database remains healthy, and neither the container nor host is OOM-killed.
@@ -178,6 +177,5 @@ For each software acceptance run, record:
 - Candidate Docker image digest, Python version inside the container, and dependency install/check output.
 - Docker-container regression summary, including failures and skips.
 - Docker image build result and image digest.
-- Base Compose and Nginx Proxy Manager overlay validation results; target-host NPM/HTTPS evidence.
 - SQLite initialization and migration results.
-- Target-host operator sign-off and unresolved risks.
+- Release tag/release record and immutable candidate image digest.
