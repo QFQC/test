@@ -385,18 +385,6 @@ def list_fills(account_id: str, order_id: str | None = None, limit: int = 100) -
 
 def cancel_order(order_id: str) -> dict | None:
     now = now_shanghai_naive()
-    # If the explicit expiry date has already passed, expiry wins over a late
-    # cancellation request. The helper performs the same atomic release path
-    # used by the daily execution workflow.
-    with SessionLocal() as lookup_session:
-        lookup = lookup_session.get(PaperOrder, order_id)
-        if (
-            lookup is not None
-            and lookup.expires_on is not None
-            and lookup.expires_on < now.date()
-            and lookup.status in _ACTIVE_ORDER_STATUSES
-        ):
-            expire_paper_orders_for_day(now.date(), account_id=lookup.account_id)
     with SessionLocal() as session:
         with session.begin():
             order = session.get(PaperOrder, order_id)
@@ -636,6 +624,13 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
                 account = session.get(PaperAccount, order.account_id)
                 if account is None or account.status != "active":
                     continue
+                if (
+                    account.last_execution_date is not None
+                    and trade_date < account.last_execution_date
+                ):
+                    raise ValueError(
+                        "模拟成交日期必须单调递增，拒绝旧日期处理订单到期状态"
+                    )
                 account_claim = session.execute(update(PaperAccount).where(
                     PaperAccount.id == account.id,
                     PaperAccount.version == account.version,
@@ -724,6 +719,22 @@ def execute_paper_orders_for_day(
             or min_commission < 0):
         raise ValueError("成交参与率或费用参数无效")
 
+    # Preserve the fill-history guard before any expiry mutation. A rejected
+    # historical replay must never release reservations or change order state.
+    # a replay must never reach the T+1 rollover merely because every order
+    # for that account is already terminal.
+    with SessionLocal() as session:
+        latest_fill_date_query = select(func.max(PaperFill.trade_date))
+        if account_id is not None:
+            latest_fill_date_query = latest_fill_date_query.where(
+                PaperFill.account_id == account_id
+            )
+        latest_fill_date = session.scalar(latest_fill_date_query)
+        if latest_fill_date is not None and trade_date < latest_fill_date:
+            raise ValueError(
+                "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
+            )
+
     expiry_result = expire_paper_orders_for_day(trade_date, account_id=account_id)
 
     with SessionLocal() as session:
@@ -755,21 +766,6 @@ def execute_paper_orders_for_day(
             )).all() if execution_account_ids else []
             execution_account_ids = set(active_accounts)
         execution_account_ids = sorted(execution_account_ids)
-
-    # Preserve the fill-history guard for accounts with no active orders too;
-    # a replay must never reach the T+1 rollover merely because every order
-    # for that account is already terminal.
-    with SessionLocal() as session:
-        latest_fill_date_query = select(func.max(PaperFill.trade_date))
-        if account_id is not None:
-            latest_fill_date_query = latest_fill_date_query.where(
-                PaperFill.account_id == account_id
-            )
-        latest_fill_date = session.scalar(latest_fill_date_query)
-        if latest_fill_date is not None and trade_date < latest_fill_date:
-            raise ValueError(
-                "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
-            )
 
     # Persist a per-account execution watermark before touching T+1 inventory.
     # The conditional UPDATE is the serialization point: a later date may
