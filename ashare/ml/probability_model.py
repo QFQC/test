@@ -101,6 +101,20 @@ def _fit_logistic(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return weights
 
 
+def _fit_platt_calibration(logits: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Fit a two-parameter sigmoid calibrator on the chronological validation set."""
+    if len(np.unique(y)) != 2 or len(y) < 50:
+        return 0.0, 1.0
+    design = np.column_stack([np.ones(len(logits)), np.clip(logits, -20, 20)])
+    parameters = np.array([0.0, 1.0], dtype=float)
+    for _ in range(500):
+        probability = _sigmoid(design @ parameters)
+        gradient = (design.T @ (probability - y)) / len(y)
+        gradient[1] += 0.01 * (parameters[1] - 1.0)
+        parameters -= 0.05 * gradient
+    return float(parameters[0]), float(parameters[1])
+
+
 def _metrics(y: np.ndarray, probability: np.ndarray) -> dict[str, float | None]:
     probability = np.clip(probability, 1e-7, 1 - 1e-7)
     prediction = probability >= 0.5
@@ -168,13 +182,20 @@ def train_probability_model(
     if len(np.unique(y_train)) != 2:
         raise ValueError("训练集只有一个类别，无法训练上涨概率模型")
     weights = _fit_logistic(x_train, y_train)
+    validation_logits = matrix(validation) @ weights
+    calibration_intercept, calibration_slope = _fit_platt_calibration(
+        validation_logits, validation["target"].to_numpy(dtype=float)
+    )
+    validation_probability = _sigmoid(
+        calibration_intercept + calibration_slope * validation_logits
+    )
+    test_logits = matrix(test) @ weights
+    test_probability = _sigmoid(calibration_intercept + calibration_slope * test_logits)
     validation_metrics = _metrics(
-        validation["target"].to_numpy(dtype=float),
-        _sigmoid(matrix(validation) @ weights),
+        validation["target"].to_numpy(dtype=float), validation_probability,
     )
     test_metrics = _metrics(
-        test["target"].to_numpy(dtype=float),
-        _sigmoid(matrix(test) @ weights),
+        test["target"].to_numpy(dtype=float), test_probability,
     )
     return {
         "model_version": MODEL_VERSION,
@@ -183,6 +204,7 @@ def train_probability_model(
         "horizon": horizon,
         "features": list(FEATURES),
         "weights": weights.tolist(),
+        "calibration": {"method": "platt", "intercept": calibration_intercept, "slope": calibration_slope},
         "means": mean.to_dict(),
         "scales": scale.to_dict(),
         "trained_at": datetime.now(timezone.utc).isoformat(),
@@ -218,7 +240,11 @@ def predict_candidates(
     scales = pd.Series(model["scales"], dtype=float).replace(0, 1)
     normalized = ((latest[list(FEATURES)] - means) / scales).clip(-8, 8)
     matrix = np.column_stack([np.ones(len(latest)), normalized.to_numpy(dtype=float)])
-    probability = _sigmoid(matrix @ np.asarray(model["weights"], dtype=float))
+    logits = matrix @ np.asarray(model["weights"], dtype=float)
+    calibration = model.get("calibration") or {}
+    intercept = float(calibration.get("intercept", 0.0))
+    slope = float(calibration.get("slope", 1.0))
+    probability = _sigmoid(intercept + slope * logits)
     latest = latest.copy()
     latest["up_probability"] = probability
     latest["risk_volatility_20d"] = latest["volatility_20d"]
