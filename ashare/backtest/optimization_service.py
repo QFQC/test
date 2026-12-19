@@ -65,7 +65,8 @@ def run_registered_optimization(base_config: BacktestConfig, parameter_space, *,
                 batch_id=batch_id, tags=tags, notes=notes,
             )
     else:
-        result = runners[method](base_config, parameter_space, **options)
+        non_grid_options = {key: value for key, value in options.items() if key != "checkpoint_every"}
+        result = runners[method](base_config, parameter_space, **non_grid_options)
         batch = registry.register_optimization_result(
             result=result, base_config=base_config, experiment_id=experiment_id,
             batch_id=batch_id, tags=tags, notes=notes,
