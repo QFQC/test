@@ -3,6 +3,12 @@ name: Publish Stock1 V1.0.0 release
 on:
   push:
     tags: ["v1.0.0"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to publish"
+        required: true
+        default: "v1.0.0"
 
 permissions:
   contents: write
@@ -22,19 +28,20 @@ jobs:
       - name: Checkout exact release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ inputs.release_tag || github.ref }}
           fetch-depth: 0
 
       - name: Verify exact accepted source and prior successful acceptance
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
           ACCEPTED_SHA: e6ef458ba90e7a84753dad783a0509d0de21541f
           ACCEPTANCE_RUN_ID: "50420190472"
         run: |
           set -euo pipefail
           test "$RELEASE_TAG" = "v1.0.0"
-          test "$GITHUB_SHA" = "$ACCEPTED_SHA"
+          RELEASE_SHA="$(git rev-parse HEAD)"
+          test "$RELEASE_SHA" = "$ACCEPTED_SHA"
           test "$(git describe --tags --exact-match HEAD)" = "$RELEASE_TAG"
           run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ACCEPTANCE_RUN_ID")"
           test "$(jq -r .status <<<"$run_json")" = "completed"
@@ -89,7 +96,7 @@ jobs:
           cat > release-notes.md <<EOF
           ## Stock1 V1.0.0
 
-          Validated source commit: `$GITHUB_SHA`
+          Validated source commit: `$ACCEPTED_SHA`
 
           Prior acceptance: [Run #276](https://github.com/$GITHUB_REPOSITORY/actions/runs/50420190472) — 671 passed, 1 warning.
 
@@ -109,7 +116,7 @@ jobs:
             --notes-file release-notes.md
           {
             echo "### V1.0.0 release published"
-            echo "- Commit: `$GITHUB_SHA`"
+            echo "- Commit: `$ACCEPTED_SHA`"
             echo "- Image: `ghcr.io/qfqc/test:1.0.0`"
             echo "- Digest: `$IMAGE_DIGEST`"
           } >> "$GITHUB_STEP_SUMMARY"
