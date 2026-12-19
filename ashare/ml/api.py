@@ -75,6 +75,17 @@ def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) 
         session.close()
 
 
+def _normalize_stock_code(value: str) -> str:
+    from ashare.data.stock_service import normalize_stock_code
+
+    code = value.strip().lower() if isinstance(value, str) else value
+    if isinstance(code, str) and len(code) == 6 and code.isdigit():
+        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        if prefix:
+            code = prefix + code
+    return normalize_stock_code(code)
+
+
 def build_router(require_api_key: Callable, require_user_or_api_key: Callable | None = None):
     # Browser sessions and legacy API-key clients share the same protected analysis API.
     auth_dependency = require_user_or_api_key or require_api_key
@@ -95,6 +106,10 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
         limit: int = Query(default=250, ge=60, le=1000),
     ):
+        try:
+            code = _normalize_stock_code(code)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
         session = SessionLocal()
         try:
             rows = session.execute(
