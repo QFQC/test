@@ -864,3 +864,31 @@ def test_event_append_uses_latest_sequence_without_replaying_full_journal(monkey
     finally:
         session.close()
         _cleanup(created["task_id"])
+
+
+def test_failure_recording_ignores_last_completed_stage():
+    from ashare.data.market_refresh_service import _active_stage_for_failure
+
+    state = {
+        "stage": "trade_calendar",
+        "stage_status": {
+            "stock_basic": "completed",
+            "trade_calendar": "completed",
+        },
+    }
+
+    assert _active_stage_for_failure(state) is None
+
+
+def test_failure_recording_selects_only_running_stage():
+    from ashare.data.market_refresh_service import _active_stage_for_failure
+
+    state = {
+        "stage": "daily_bars",
+        "stage_status": {
+            "trade_calendar": "completed",
+            "daily_bars": "running",
+        },
+    }
+
+    assert _active_stage_for_failure(state) == "daily_bars"
