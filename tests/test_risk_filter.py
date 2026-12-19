@@ -98,7 +98,7 @@ def test_batch_risk_filter_rejects_invalid_min_listing_days():
         filter_tradeable_stocks(data, min_listing_days=float("nan"))
 
 
-@pytest.mark.parametrize("bad_status", [True, False])
+@pytest.mark.parametrize("bad_status", [True, False, np.bool_(True), np.bool_(False)])
 def test_risk_filter_rejects_boolean_tradestatus_even_with_fallback_fields(bad_status):
     row = pd.Series({
         "listing_status": "listed",
@@ -118,8 +118,8 @@ def test_risk_filter_does_not_coerce_boolean_limit_prices_to_numeric_values():
         "is_st": False,
         "tradestatus": 1,
         "close": 10.0,
-        "upper_limit": True,
-        "lower_limit": False,
+        "upper_limit": np.bool_(True),
+        "lower_limit": np.bool_(False),
     })
     result = check_tradeability(row)
     assert result["checks"]["upper_limit"] is False
