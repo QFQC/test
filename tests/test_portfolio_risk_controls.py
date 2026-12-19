@@ -256,7 +256,7 @@ def test_position_sizing_never_rounds_up_beyond_cash_budget():
     # turn it into an unaffordable lot.
     result = target_quantities(
         [signal("A", 0.1)], equity=1000.0,
-        prices={"A": 10.0}, cash=999.999999999999,
+        prices={"A": 10.0}, cash=99.999999999999,
         max_position=0.1, max_single_weight=0.1,
         lot_size=10,
     )
