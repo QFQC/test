@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 
 from ashare.database import (
     PaperAccount,
+    PaperFill,
     PaperLedgerEntry,
     PaperOrder,
     PaperPosition,
@@ -335,6 +336,38 @@ def get_order(order_id: str) -> dict | None:
     with SessionLocal() as session:
         order = session.get(PaperOrder, order_id)
         return _order_dict(order) if order is not None else None
+
+
+def list_fills(account_id: str, order_id: str | None = None, limit: int = 100) -> list[dict] | None:
+    """List immutable fills for a paper account, optionally scoped to one order."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("limit 必须在 1 至 500 之间")
+    with SessionLocal() as session:
+        if session.get(PaperAccount, account_id) is None:
+            return None
+        statement = select(PaperFill).where(PaperFill.account_id == account_id)
+        if order_id is not None:
+            statement = statement.where(PaperFill.order_id == order_id)
+        rows = session.scalars(
+            statement.order_by(PaperFill.trade_date.desc(), PaperFill.created_at.desc(), PaperFill.id.desc()).limit(limit)
+        ).all()
+        return [{
+            "fill_id": item.id,
+            "order_id": item.order_id,
+            "code": item.code,
+            "side": item.side,
+            "trade_date": item.trade_date.isoformat(),
+            "quantity": item.quantity,
+            "price": str(item.price),
+            "gross_amount": str(item.gross_amount),
+            "commission": str(item.commission),
+            "stamp_duty": str(item.stamp_duty),
+            "transfer_fee": str(item.transfer_fee),
+            "slippage": str(item.slippage),
+            "net_cash_change": str(item.net_cash_change),
+            "market_snapshot_id": item.market_snapshot_id,
+            "created_at": item.created_at.isoformat(),
+        } for item in rows]
 
 
 def cancel_order(order_id: str) -> dict | None:
