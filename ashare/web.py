@@ -422,9 +422,9 @@ HTTP_REQUEST_DURATION = Histogram(
 async def lifespan(_app: FastAPI):
     assert_schema_migrated(engine)
     configured_key = os.getenv("STOCK1_API_KEY", "").strip()
-    if len(configured_key.encode("utf-8")) < 32:
+    if configured_key and len(configured_key.encode("utf-8")) < 32:
         raise RuntimeError(
-            "STOCK1_API_KEY must be configured with at least 32 random bytes before startup."
+            "STOCK1_API_KEY must contain at least 32 random bytes when configured."
         )
     logger.info("api_starting")
     try:
