@@ -104,6 +104,7 @@ def fetch_and_store_daily_price_limits(
     *,
     bar_source: str,
     provider=None,
+    bar_provider=None,
 ) -> dict:
     """Fetch limits, cross-check same-day unadjusted bars, then persist.
 
@@ -124,6 +125,29 @@ def fetch_and_store_daily_price_limits(
     rows = source_provider.fetch_trade_date(trade_date)
     codes = [row["code"] for row in rows]
 
+    # Daily market refresh intentionally stores qfq bars for research. Paper
+    # matching requires unadjusted OHLC and trading status. Populate that
+    # separate identity from Baostock's one-call all-market raw snapshot when
+    # the default Baostock bar source is selected.
+    raw_status_by_code = {}
+    if bar_source.strip() == "baostock" and (bar_provider is not None or provider is None):
+        from ashare.data.baostock_provider import BaostockProvider
+        from ashare.data.storage import upsert_daily_bars
+
+        raw_provider = bar_provider or BaostockProvider()
+        with raw_provider as market_provider:
+            raw_bars = market_provider.get_daily_market_snapshot(trade_date)
+        if raw_bars is not None and not raw_bars.empty:
+            raw_bars = raw_bars[raw_bars["code"].isin(codes)].copy()
+            for raw in raw_bars[["code", "tradestatus"]].itertuples(index=False):
+                if raw.tradestatus == 0:
+                    raw_status_by_code[raw.code] = "suspended"
+                elif raw.tradestatus == 1:
+                    raw_status_by_code[raw.code] = "active"
+            active_bars = raw_bars[raw_bars["tradestatus"] == 1].copy()
+            if not active_bars.empty:
+                upsert_daily_bars(active_bars)
+
     with SessionLocal() as session:
         stocks = set(session.scalars(
             select(Stock.code).where(Stock.code.in_(codes))
@@ -134,8 +158,10 @@ def fetch_and_store_daily_price_limits(
             DailyBar.source == bar_source.strip(),
             DailyBar.adjust_type == "none",
         )).all()
-        status_by_code = {}
+        status_by_code = dict(raw_status_by_code)
         for bar in bars:
+            if bar.code in status_by_code:
+                continue
             if bar.tradestatus == 1:
                 status_by_code[bar.code] = "active"
             elif bar.tradestatus == 0:
