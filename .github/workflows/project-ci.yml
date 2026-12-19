@@ -114,10 +114,12 @@ jobs:
               request_password_reset, reset_user_password,
           )
           from datetime import date
+          from decimal import Decimal
           import pandas as pd
           from sqlalchemy import select
-          from ashare.database import DailyBar, SessionLocal
+          from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock
           from ashare.data.storage import upsert_daily_bars
+          from ashare.data.tushare_price_limit_provider import fetch_and_store_daily_price_limits
           from ashare.paper_trading.service import create_account
 
           report = assert_schema_migrated()
@@ -157,7 +159,58 @@ jobs:
                   DailyBar.adjust_type == "qfq",
               ))
               assert saved_bar is not None and saved_bar.close == 10.3
-          print("mysql_bootstrap_account_and_market_upsert=passed")
+          with SessionLocal() as session, session.begin():
+              session.add(Stock(
+                  code="sh600000", name="CI Test Bank", market="sh",
+                  listing_status="listed", source="ci",
+              ))
+
+          class LimitProvider:
+              source = "tushare_stk_limit"
+              def fetch_trade_date(self, requested_day):
+                  assert requested_day == date(2026, 12, 18)
+                  return [{
+                      "code": "sh600000", "trade_date": requested_day,
+                      "source": self.source,
+                      "upper_limit": Decimal("11"), "lower_limit": Decimal("9"),
+                  }]
+
+          class BarsProvider:
+              def __enter__(self):
+                  return self
+              def __exit__(self, *args):
+                  return False
+              def get_daily_market_snapshot(self, requested_day):
+                  assert requested_day == date(2026, 12, 18)
+                  return pd.DataFrame([{
+                      "code": "sh600000", "trade_date": requested_day,
+                      "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.2,
+                      "volume": 100000.0, "amount": 1020000.0, "preclose": 10.0,
+                      "turn": 1.2, "tradestatus": 1, "pct_chg": 2.0,
+                      "pe_ttm": 10.0, "pb_mrq": 1.0, "ps_ttm": 1.2,
+                      "pcf_ncf_ttm": 2.0, "is_st": 0,
+                      "source": "baostock", "adjust_type": "none",
+                  }])
+
+          limits_result = fetch_and_store_daily_price_limits(
+              date(2026, 12, 18), bar_source="baostock",
+              provider=LimitProvider(), bar_provider=BarsProvider(),
+          )
+          assert limits_result["unknown_status"] == 0, limits_result
+          with SessionLocal() as session:
+              raw_bar = session.scalar(select(DailyBar).where(
+                  DailyBar.code == "sh600000",
+                  DailyBar.trade_date == date(2026, 12, 18),
+                  DailyBar.source == "baostock",
+                  DailyBar.adjust_type == "none",
+              ))
+              price_limit = session.get(
+                  DailyPriceLimit,
+                  ("sh600000", date(2026, 12, 18), "tushare_stk_limit"),
+              )
+              assert raw_bar is not None and raw_bar.quality_status == "passed"
+              assert price_limit is not None and price_limit.security_status == "active"
+          print("mysql_bootstrap_account_market_upsert_and_paper_limits=passed")
           PY
 
       - name: Smoke-test isolated database initialization and hardened API runtime
