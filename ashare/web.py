@@ -1122,12 +1122,27 @@ def liveness():
 def readiness():
     try:
         migration_state = assert_schema_migrated(engine)
+        dialect = engine.dialect.name
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-            foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one()
-            busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
-            if foreign_keys != 1 or busy_timeout < 1000:
-                raise RuntimeError("sqlite_connection_pragmas_invalid")
+            if dialect == "sqlite":
+                foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one()
+                busy_timeout = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+                if foreign_keys != 1 or busy_timeout < 1000:
+                    raise RuntimeError("sqlite_connection_pragmas_invalid")
+                database_details = {
+                    "sqlite_foreign_keys": True,
+                    "busy_timeout_ms": int(busy_timeout),
+                }
+            elif dialect in {"mysql", "mariadb"}:
+                foreign_key_checks = connection.exec_driver_sql(
+                    "SELECT @@foreign_key_checks"
+                ).scalar_one()
+                if int(foreign_key_checks) != 1:
+                    raise RuntimeError("mysql_foreign_key_checks_disabled")
+                database_details = {"mysql_foreign_key_checks": True}
+            else:
+                raise RuntimeError("unsupported_database_dialect")
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -1136,8 +1151,8 @@ def readiness():
     return {
         "status": "ready",
         "database": "ok",
-        "sqlite_foreign_keys": True,
-        "busy_timeout_ms": int(busy_timeout),
+        "database_dialect": dialect,
+        **database_details,
         "migration_count": migration_state["migration_count"],
     }
 
