@@ -86,37 +86,39 @@ jobs:
           docker buildx imagetools inspect ghcr.io/qfqc/test:1.0.0
           echo "digest=$CANDIDATE_DIGEST" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub V1.0.0 release
+      - name: Create or update GitHub V1.0.0 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACCEPTED_SHA: e6ef458ba90e7a84753dad783a0509d0de21541f
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          cat > release-notes.md <<EOF
+          cat > release-notes.md <<'NOTES'
           ## Stock1 V1.0.0
 
-          Validated source commit: `$ACCEPTED_SHA`
+          Validated source commit: e6ef458ba90e7a84753dad783a0509d0de21541f
 
-          Prior acceptance: [Run #276](https://github.com/$GITHUB_REPOSITORY/actions/runs/50420190472) — 671 passed, 1 warning.
+          Prior acceptance: [Run #276](https://github.com/QFQC/test/actions/runs/50420190472) — 671 passed, 1 warning.
 
-          Production image: `ghcr.io/qfqc/test:1.0.0`
+          Production image: ghcr.io/qfqc/test:1.0.0
 
-          Immutable image: `ghcr.io/qfqc/test@$IMAGE_DIGEST`
+          Immutable image: ghcr.io/qfqc/test@sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f
 
-          Image digest: `$IMAGE_DIGEST`
+          Image digest: sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f
 
           This release promotes the previously validated candidate image without rerunning regression tests or rebuilding it.
 
-          The V1.0.0 software release scope excludes production `/app/data` permission verification, external TCP/81 and cloud security-group verification, production monitoring/disk/rollback acceptance, and the 2 GB isolated soak. These are deferred to the consolidated operational validation after all planned project versions. This software release does not itself authorize production deployment.
-          EOF
-          gh release create v1.0.0 \
-            --verify-tag \
-            --title "Stock1 V1.0.0" \
-            --notes-file release-notes.md
+          The V1.0.0 software release scope excludes production /app/data permission verification, external TCP/81 and cloud security-group verification, production monitoring/disk/rollback acceptance, and the 2 GB isolated soak. These are deferred to the consolidated operational validation after all planned project versions. This software release does not itself authorize production deployment.
+          NOTES
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release edit v1.0.0 --title "Stock1 V1.0.0" --notes-file release-notes.md
+          else
+            gh release create v1.0.0 --verify-tag --title "Stock1 V1.0.0" --notes-file release-notes.md
+          fi
           {
-            echo "### V1.0.0 release published"
-            echo "- Commit: `$ACCEPTED_SHA`"
-            echo "- Image: `ghcr.io/qfqc/test:1.0.0`"
-            echo "- Digest: `$IMAGE_DIGEST`"
+            echo "### V1.0.0 release published or updated"
+            echo "- Commit: $ACCEPTED_SHA"
+            echo "- Image: ghcr.io/qfqc/test:1.0.0"
+            echo "- Digest: $IMAGE_DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
