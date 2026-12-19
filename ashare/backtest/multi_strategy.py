@@ -988,14 +988,44 @@ class StrategySleeveLedger:
         order = sorted(raw, key=lambda n: (raw[n] - assigned[n], book[n].quantity, n), reverse=True)
         for name in order[:remainder]:
             assigned[name] += 1
+        # Allocate sellable shares with largest remainders as well. Flooring
+        # each sleeve independently can silently strand physical sellable shares
+        # after a corporate action (e.g. 2 sellable shares across 2 sleeves).
+        raw_sellable = {
+            name: sellable * assigned.get(name, 0) / qty
+            for name in book
+        }
+        assigned_sellable = {
+            name: min(assigned.get(name, 0), int(value))
+            for name, value in raw_sellable.items()
+        }
+        sellable_remainder = sellable - sum(assigned_sellable.values())
+        sellable_order = sorted(
+            book,
+            key=lambda name: (
+                raw_sellable[name] - int(raw_sellable[name]),
+                assigned.get(name, 0),
+                name,
+            ),
+            reverse=True,
+        )
+        for name in sellable_order:
+            if sellable_remainder <= 0:
+                break
+            if assigned_sellable[name] < assigned.get(name, 0):
+                assigned_sellable[name] += 1
+                sellable_remainder -= 1
+        if sellable_remainder:
+            raise BacktestError(
+                f"{key} 公司行为后策略可卖数量无法完整分配"
+            )
+
         allocated_cost = 0.0
         active_names = [name for name in sorted(book) if assigned.get(name, 0) > 0]
         for index, name in enumerate(sorted(book)):
             pos = book[name]
             pos.quantity = assigned.get(name, 0)
-            pos.sellable_quantity = (
-                int(sellable * pos.quantity / qty) if qty > 0 else 0
-            )
+            pos.sellable_quantity = assigned_sellable[name]
             if pos.quantity > 0:
                 if old_cost > 0:
                     part_cost = (
