@@ -59,10 +59,10 @@ def run_strategy(
         if signal.execute_date != context.execute_date:
             raise ValueError("信号执行日期与上下文不一致")
 
-        key = (signal.code, signal.action)
+        key = signal.code
         if key in seen:
             raise ValueError(
-                f"同一股票存在重复的相同方向信号：{key}"
+                f"同一股票存在多个信号（包括相反方向）：{key}"
             )
         seen.add(key)
 
