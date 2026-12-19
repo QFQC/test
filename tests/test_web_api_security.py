@@ -1028,3 +1028,69 @@ def test_backtest_checkpoint_allocator_rejects_symlink_directory(tmp_path):
 
     with pytest.raises(ValueError, match="符号链接"):
         web._allocate_backtest_checkpoint(str(task_store))
+
+
+
+def test_backtest_resume_api_requires_failed_run_and_safe_checkpoint(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+
+    class FakeRegistry:
+        def __init__(self, root):
+            assert root == tmp_path.resolve()
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "completed",
+                "checkpoint_path": None,
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/runs/run-123/resume",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 409
+
+
+def test_backtest_resume_api_rejects_checkpoint_symlink(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"run_id":"run-123"}', encoding="utf-8")
+    checkpoint = checkpoint_dir / "run-123.json"
+    checkpoint.symlink_to(outside)
+
+    class FakeRegistry:
+        def __init__(self, root):
+            pass
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "failed",
+                "checkpoint_path": str(checkpoint),
+                "config": {},
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/runs/run-123/resume",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 409
