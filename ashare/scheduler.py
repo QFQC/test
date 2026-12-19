@@ -338,6 +338,7 @@ def recover_stale_market_refreshes() -> dict:
     candidate_count = 0
     batch_count = 0
     resumed = []
+    incomplete = []
     failed = []
 
     while True:
@@ -353,10 +354,35 @@ def recover_stale_market_refreshes() -> dict:
         for task_id in task_ids:
             try:
                 result = resume_market_refresh(task_id)
+                status = result.get("status")
                 resumed.append({
                     "task_id": task_id,
-                    "status": result.get("status"),
+                    "status": status,
                 })
+                if status != "completed":
+                    warning_count = len(result.get("warnings") or [])
+                    incomplete.append({
+                        "task_id": task_id,
+                        "status": status,
+                        "warning_count": warning_count,
+                    })
+                    logger.warning(
+                        "market_refresh_recovery_incomplete",
+                        extra={
+                            "task_id": task_id,
+                            "status": status,
+                            "warning_count": warning_count,
+                        },
+                    )
+                    _send_alert(
+                        "market_refresh_recovery_incomplete",
+                        "中断行情刷新任务已恢复执行，但最终结果仍不完整",
+                        {
+                            "task_id": task_id,
+                            "status": status,
+                            "warning_count": warning_count,
+                        },
+                    )
             except Exception as exc:
                 # Exception messages may contain SQL, filesystem paths or provider
                 # payloads. Keep operational summaries and logs type-only.
@@ -383,6 +409,7 @@ def recover_stale_market_refreshes() -> dict:
         "batch_count": batch_count,
         "batch_limit": batch_limit,
         "resumed": resumed,
+        "incomplete": incomplete,
         "failed": failed,
     }
     logger.info(
@@ -390,7 +417,8 @@ def recover_stale_market_refreshes() -> dict:
         extra={
             "candidate_count": candidate_count,
             "batch_count": batch_count,
-            "success_count": len(resumed),
+            "success_count": len(resumed) - len(incomplete),
+            "incomplete_count": len(incomplete),
             "failed_count": len(failed),
         },
     )
