@@ -268,3 +268,31 @@ def test_registry_audit_detects_run_missing_from_completed_batch_manifest(tmp_pa
         and item["run_id"] == "unlisted-batch-run"
         for item in audit["issues"]
     )
+
+
+
+def test_interrupted_optimization_trial_is_not_registered_as_completed(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [{
+            "trial": 1,
+            "params": {"fast": 5},
+            "status": "interrupted",
+            "error": "engine checkpoint retained after interruption",
+        }],
+    }
+
+    batch = registry.register_optimization_result(
+        result=result,
+        base_config=_config(),
+        experiment_id="exp-interrupted-trial",
+        batch_id="batch-interrupted-trial",
+    )
+
+    assert batch["registration_status"] == "completed"
+    assert len(batch["trial_records"]) == 1
+    run = registry.get_run(batch["trial_records"][0]["run_id"])
+    assert run["status"] == "failed"
+    assert run["metadata"]["trial_status"] == "interrupted"
