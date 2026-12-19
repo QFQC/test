@@ -226,10 +226,17 @@ async def request_logging_middleware(request: Request, call_next):
         if request.url.path in {"/", "/metrics"} or request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
-    except Exception:
-        logger.exception(
+    except Exception as exc:
+        # Tracebacks can embed database URLs, SQL parameters, provider payloads
+        # or local paths. Keep request logs useful without serializing them.
+        logger.error(
             "request_failed",
-            extra={"request_id": request_id, "method": request.method, "path": request.url.path},
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "exception_type": type(exc).__name__,
+            },
         )
         raise
     finally:
