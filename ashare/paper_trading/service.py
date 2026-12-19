@@ -719,10 +719,8 @@ def execute_paper_orders_for_day(
             or min_commission < 0):
         raise ValueError("成交参与率或费用参数无效")
 
-    # Preserve the fill-history guard before any expiry mutation. A rejected
-    # historical replay must never release reservations or change order state.
-    # a replay must never reach the T+1 rollover merely because every order
-    # for that account is already terminal.
+    # Preserve the fill-history guard even when an account has no active
+    # orders: a historical replay must not mutate expiry or T+1 state.
     with SessionLocal() as session:
         latest_fill_date_query = select(func.max(PaperFill.trade_date))
         if account_id is not None:
