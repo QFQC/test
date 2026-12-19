@@ -38,7 +38,8 @@ def build_parser():
     parser.add_argument("--output", help="优化报告输出目录")
     parser.add_argument("--task-store", default=os.getenv("STOCK1_TASK_STORE_DIR"), help="JSON 实验/任务注册目录；默认读取 STOCK1_TASK_STORE_DIR")
     parser.add_argument("--experiment-id", default=(os.getenv("STOCK1_EXPERIMENT_ID", "default") if os.getenv("STOCK1_TASK_STORE_DIR") else None), help="将本次优化及其试验归入指定实验")
-    parser.add_argument("--batch-id", help="可选的优化批次标识")
+    parser.add_argument("--batch-id", help="优化批次标识；续算时必须复用原批次 ID")
+    parser.add_argument("--resume", action="store_true", help="从指定批次的持久化试验检查点续算（仅 grid_search）")
     parser.add_argument("--tags", help="逗号分隔的实验标签")
     parser.add_argument("--notes", default="", help="实验备注")
     return parser
@@ -49,7 +50,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if bool(args.task_store) != bool(args.experiment_id):
         parser.error("--task-store 与 --experiment-id 必须同时提供")
-    if not args.task_store and (args.batch_id or args.tags):
+    if args.resume and (not args.task_store or not args.batch_id):
+        parser.error("--resume 需要同时提供 --task-store、--experiment-id 和原 --batch-id")
+    if not args.task_store and (args.batch_id or args.tags or args.resume):
         parser.error("--batch-id/--tags 需要同时启用 --task-store 和 --experiment-id")
 
     try:
@@ -90,6 +93,7 @@ def main(argv=None):
                 config, space, task_store_dir=args.task_store,
                 experiment_id=args.experiment_id, method=method,
                 tags=tags, notes=args.notes, batch_id=args.batch_id,
+                resume_execution=args.resume,
                 **options,
             )
             result = registered["result"]
