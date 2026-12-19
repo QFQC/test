@@ -76,31 +76,47 @@ def target_quantities(
     if len(codes) != len(set(codes)):
         raise ValueError("买入信号存在重复证券代码，拒绝覆盖目标权重")
 
-    equal = min(max_single_weight, max_position / len(buys))
+    max_single_weight_decimal = Decimal(str(max_single_weight))
+    equal_weight = min(
+        max_single_weight_decimal,
+        Decimal(str(max_position)) / Decimal(len(buys)),
+    )
+    risk_budget_decimal = Decimal(str(risk_budget_per_position))
     raw_weights = {}
     for signal in buys:
         code = str(signal.code).strip()
         if sizing_mode == "risk_budget":
             volatility = volatility_by_code.get(code)
             if volatility is None:
-                weight = equal
+                weight = equal_weight
             else:
                 volatility = _finite_number(
                     volatility, f"{code} 年化波动率", minimum=0,
                 )
                 weight = (
-                    equal if volatility == 0
-                    else risk_budget_per_position / volatility
+                    equal_weight if volatility == 0
+                    else risk_budget_decimal / Decimal(str(volatility))
                 )
         else:
-            weight = signal.target_weight if signal.target_weight is not None else equal
-        weight = _finite_number(weight, f"{code} 目标权重", minimum=0)
-        raw_weights[code] = min(weight, max_single_weight)
+            raw_weight = (
+                signal.target_weight
+                if signal.target_weight is not None else equal_weight
+            )
+            if isinstance(raw_weight, Decimal):
+                weight = raw_weight
+            else:
+                weight = Decimal(str(_finite_number(
+                    raw_weight, f"{code} 目标权重", minimum=0,
+                )))
+        if not weight.is_finite() or weight < 0:
+            raise ValueError(f"{code} 目标权重必须是有限非负数")
+        raw_weights[code] = min(weight, max_single_weight_decimal)
 
     available_portfolio_weight = max(
-        0.0, max_position - current_portfolio_exposure
+        Decimal("0"),
+        Decimal(str(max_position)) - Decimal(str(current_portfolio_exposure)),
     )
-    total = sum(raw_weights.values())
+    total = sum(raw_weights.values(), Decimal("0"))
     if available_portfolio_weight <= 0 or total <= 0:
         return {}
     if total > available_portfolio_weight:
@@ -112,6 +128,7 @@ def target_quantities(
     result = {}
     equity_decimal = Decimal(str(equity))
     remaining_cash = Decimal(str(cash))
+    max_industry_weight_decimal = Decimal(str(max_industry_weight))
     industry_exposure = {
         industry: Decimal(str(exposure))
         for industry, exposure in current_industry_exposure.items()
@@ -126,16 +143,18 @@ def target_quantities(
         industry = industry_by_code.get(code, "未分类")
         sector_used = industry_exposure.get(industry, Decimal("0"))
         sector_room = max(
-            Decimal("0"), Decimal(str(max_industry_weight)) - sector_used
+            Decimal("0"), max_industry_weight_decimal - sector_used
         )
         budget = min(
-            equity_decimal * Decimal(str(weight)),
+            equity_decimal * weight,
             remaining_cash,
             equity_decimal * sector_room,
         )
         lot_cost = price_decimal * lot_size
         lots = int((budget / lot_cost).to_integral_value(rounding="ROUND_FLOOR"))
         quantity = lots * lot_size
+        if quantity > 2**63 - 1:
+            raise ValueError(f"{code} 可买数量超出整数存储范围")
         if quantity <= 0:
             continue
         amount = Decimal(quantity) * price_decimal

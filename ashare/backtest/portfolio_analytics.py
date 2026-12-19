@@ -98,12 +98,20 @@ def estimate_annualized_volatility(history, lookback=20):
         if ordered["trade_date"].duplicated().any():
             raise ValueError(f"{code} 波动率历史包含重复交易日期")
         raw_closes = ordered["close"]
-        non_finite_observed = raw_closes.map(
-            lambda value: (
-                isinstance(value, (float, np.floating))
-                and not math.isfinite(float(value))
-            )
-        )
+        # A float NaN in an object-typed input is an explicitly observed
+        # invalid value; pandas' inferred float NaN represents a missing close.
+        # Infinities are invalid regardless of dtype. None/NA remain missing.
+        object_typed = pd.api.types.is_object_dtype(raw_closes.dtype)
+
+        def is_invalid_non_finite(value):
+            if value is None or value is pd.NA:
+                return False
+            if isinstance(value, (float, np.floating)):
+                number = float(value)
+                return math.isinf(number) or (object_typed and math.isnan(number))
+            return False
+
+        non_finite_observed = raw_closes.map(is_invalid_non_finite)
         if non_finite_observed.any():
             raise ValueError(f"{code} 波动率历史包含非有限收盘价")
         boolean_mask = raw_closes.map(lambda value: isinstance(value, (bool, np.bool_)))
