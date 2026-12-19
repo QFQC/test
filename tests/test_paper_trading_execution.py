@@ -571,3 +571,43 @@ def test_paper_account_reconciliation_detects_fill_order_identity_drift():
         and item["order_id"] == order_id
         for item in report["discrepancies"]
     )
+
+
+def test_paper_account_reconciliation_detects_fill_amount_arithmetic_drift():
+    from ashare.database import PaperFill, PaperOrder, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-fill-arithmetic-reconcile", "100000")["account_id"]
+    order_id = "paper-fill-arithmetic-order"
+    with SessionLocal() as session:
+        with session.begin():
+            session.add(PaperOrder(
+                id=order_id, account_id=account_id,
+                client_order_id="arithmetic-check-001",
+                code="sh600000", side="buy", order_type="limit",
+                quantity=100, limit_price=Decimal("10.0000"),
+                status="filled", filled_quantity=100,
+                average_fill_price=Decimal("10.0000"),
+                cumulative_fees=Decimal("5.1000"),
+                reserved_amount=Decimal("0"), reason="",
+                version=2, created_at=datetime.now(), updated_at=datetime.now(),
+            ))
+            session.add(PaperFill(
+                id="paper-fill-arithmetic-drift", account_id=account_id,
+                order_id=order_id, idempotency_key="paper-fill-arithmetic-drift-key",
+                code="sh600000", side="buy", trade_date=date(2026, 12, 19),
+                quantity=100, price=Decimal("10.0000"),
+                gross_amount=Decimal("999.0000"),
+                commission=Decimal("5.0000"), stamp_duty=Decimal("0"),
+                transfer_fee=Decimal("0.1000"), slippage=Decimal("0"),
+                net_cash_change=Decimal("-1005.1000"),
+                market_snapshot_id=None, created_at=datetime.now(),
+            ))
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "fill_amount_arithmetic_mismatch"
+        and item["fill_id"] == "paper-fill-arithmetic-drift"
+        for item in report["discrepancies"]
+    )
