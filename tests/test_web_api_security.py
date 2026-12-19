@@ -599,7 +599,7 @@ def test_system_status_reports_latest_exported_backup_without_exposing_path(
     import hashlib
     manifest = backup.with_name(backup.name + ".sha256")
     manifest.write_text(
-        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\\n",
+        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\n",
         encoding="ascii",
     )
 
@@ -672,7 +672,7 @@ def test_latest_backup_status_classifies_freshness(
     if manifest_present:
         import hashlib
         backup.with_name(backup.name + ".sha256").write_text(
-            f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\\n",
+            f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\n",
             encoding="ascii",
         )
     timestamp = time.time() - age_hours * 3600
@@ -693,7 +693,7 @@ def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
     backup.write_bytes(b"metadata-only fixture")
     import hashlib
     backup.with_name(backup.name + ".sha256").write_text(
-        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\\n",
+        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\n",
         encoding="ascii",
     )
 
