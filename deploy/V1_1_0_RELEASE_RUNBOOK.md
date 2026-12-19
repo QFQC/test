@@ -14,8 +14,8 @@ Intermediate versions use the lightweight gates in `docs/V1_1_0_RELEASE_PLAN.md`
    Python test matrix is required.
 3. Resolve every blocking failure and repeat the affected checks. A prior green
    run for a different SHA is not evidence for this candidate.
-4. Merge into ``main` only after the release decision is GO. Record both
-   the candidate SHA and the resulting `development` merge SHA.
+4. Promote the final accepted candidate to `main` only after the project-wide
+   release decision is GO. Record both the candidate SHA and resulting `main` SHA.
 
 ## 2. Production preflight
 
