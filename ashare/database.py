@@ -744,7 +744,8 @@ def assert_schema_migrated(db_engine=None) -> dict:
     target_engine = db_engine or engine
     database_location = target_engine.url.database
     if (
-        database_location
+        target_engine.dialect.name == "sqlite"
+        and database_location
         and database_location != ":memory:"
         and not Path(database_location).is_file()
     ):
@@ -754,6 +755,8 @@ def assert_schema_migrated(db_engine=None) -> dict:
     with target_engine.connect() as connection:
         table_names = set(inspect(connection).get_table_names())
         required_tables = {"schema_migrations", "schema_migration_bootstrap"}
+        if target_engine.dialect.name == "mysql":
+            required_tables.update(Base.metadata.tables.keys())
         missing = sorted(required_tables - table_names)
         if missing:
             raise RuntimeError(
@@ -794,7 +797,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
             raise RuntimeError(
                 "Database migration registry is incomplete or lacks its bootstrap recovery point."
             )
-    if database_location and database_location != ":memory:":
+    if target_engine.dialect.name == "sqlite" and database_location and database_location != ":memory:":
         # The runner compares the recorded SHA-256 values with the migration
         # source files currently shipped with this application. A database
         # with drifted or unknown migrations must not enter service.
