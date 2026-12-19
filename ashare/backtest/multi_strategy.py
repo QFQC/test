@@ -933,7 +933,7 @@ class StrategySleeveLedger:
         allocated = 0.0
         names = sorted(quantities)
         for index, name in enumerate(names):
-            part = cash - allocated if index == len(names) - 1 else cash * quantities[name] / total
+            part = cash - allocated if index == len(names) - 1 else cash * (quantities[name] / total)
             allocated += part
             if part < -1e-12:
                 available = _require_ledger_real(
