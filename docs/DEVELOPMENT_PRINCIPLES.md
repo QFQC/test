@@ -106,10 +106,11 @@
 
 ## 12. Mainline branch and CI policy
 
-- `main` is the sole long-lived development, integration and release branch.
-- Use short-lived `feature/`, `fix/`, `docs/` and `ci/` branches; merge every completed branch back to `main` through a reviewed pull request.
-- Do not create or retain permanent `dev-<version>` branches. Preserve any legacy branch that still contains unintegrated commits until its code has been reviewed and integrated.
-- Do not trigger CI or full automated regression during active feature development. After all planned features are complete and frozen, manually trigger the consolidated CI/release gates against the exact candidate SHA.
+- `main` is the sole integration and release-source branch.
+- V1.1.0 uses the fixed reusable work-branch pool: `work/v1.1.0-market-data`, `work/v1.1.0-scheduler`, `work/v1.1.0-research-api` and `work/v1.1.0-ops-release`. Keep module ownership separate, synchronize with `main` before each work batch, and merge focused reviewed PRs into `main`.
+- Reuse the four work branches after merges; do not create one-off task branches or permanent `dev-<version>` branches. Keep legacy divergent branches as audit references until explicitly reviewed; do not merge their histories wholesale.
+- Do not force-push or rewrite shared work-branch history. Synchronize branches without losing unique unmerged changes.
+- Do not trigger CI or full automated regression during active feature development. After all planned V1.1.0 features are complete and frozen, manually trigger the consolidated CI/release gates against the exact candidate SHA.
 - Never report tests or CI as passed unless they were actually executed and the results were observed.
 
 ## 13. Revised two-version delivery strategy (authoritative)
