@@ -2265,13 +2265,28 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
         })
     cash = Decimal(account["cash_balance"])
     reserved = Decimal(account["reserved_cash"])
+    net_contributions = session_value = None
+    ledger_session = SessionLocal()
+    try:
+        net_contributions = Decimal(str(ledger_session.execute(text("""SELECT COALESCE(SUM(amount),0)
+            FROM paper_ledger_entries
+            WHERE account_id=:account_id AND event_type IN ('deposit','withdrawal')"""),
+            {"account_id": account_id}).scalar_one()))
+    finally:
+        ledger_session.close()
+    total_equity = cash + total_market_value if complete else None
+    return_amount = total_equity - net_contributions if total_equity is not None else None
+    return_pct = (return_amount / net_contributions * Decimal("100")) if return_amount is not None and net_contributions > 0 else None
     return {
         "account_id": account_id,
         "cash_balance": str(cash),
         "reserved_cash": str(reserved),
         "available_cash": str(cash - reserved),
         "market_value": str(total_market_value) if complete else None,
-        "total_equity": str(cash + total_market_value) if complete else None,
+        "total_equity": str(total_equity) if total_equity is not None else None,
+        "net_contributions": str(net_contributions),
+        "return_amount": str(return_amount) if return_amount is not None else None,
+        "return_pct": str(return_pct) if return_pct is not None else None,
         "valuation_complete": complete,
         "price_source": "baostock/qfq",
         "positions": valued,
