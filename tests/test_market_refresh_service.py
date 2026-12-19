@@ -732,3 +732,9 @@ def test_market_refresh_detail_redacts_error_messages(monkeypatch):
         "has_error": True,
     }
     assert secret not in repr(result)
+
+
+def test_market_refresh_stale_threshold_uses_shared_task_lease_constant():
+    from ashare.data.task_lease import TASK_LEASE_STALE_SECONDS
+
+    assert service.STALE_SECONDS == TASK_LEASE_STALE_SECONDS
