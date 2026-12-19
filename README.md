@@ -1,6 +1,6 @@
 # Stock1 A 股量化研究系统
 
-本仓库是 A 股量化研究与回测项目，开发主线为 `development`。系统将行情采集、数据质量、策略分析、历史回测、参数优化和任务登记分层实现。
+本仓库是 A 股量化研究与回测项目，开发主线为 `main`。系统将行情采集、数据质量、策略分析、历史回测、参数优化和任务登记分层实现。
 
 ## 敏捷首发策略
 
@@ -21,7 +21,7 @@
 | 自动化测试 | `tests/` | 隔离数据库回归测试 |
 | Web/API | `ashare/web.py` | 研究运维看板、健康检查、行情/数据源/任务/回测登记查询，以及无写入/无下单的因子计算和策略信号 API |
 | 定时调度 | `ashare/scheduler.py` | 交易日增量刷新与异常任务恢复（V1.0.0 首发关闭） |
-| CI | `.github/workflows/` | development 直接 Push 和手动触发的隔离验收工作流；常规开发不要求 PR。纯文档改动可直接提交，不必等待回归完成；CI 仍会在后台运行 |
+| CI | `.github/workflows/` | 仅允许手动触发、面向 `main` 冻结候选的 Docker 隔离验收工作流；功能可并行分支开发并通过审查后合并回 `main` |
 
 ## 环境
 
@@ -125,7 +125,7 @@ python migrate.py --database .\data\ashare.db apply
 
 迁移仅在隔离测试数据库上通过自动化验证；首次生产部署前，必须在生产数据库副本上完成迁移演练、校验数据行数和外键完整性，并制定恢复步骤。不要直接对唯一的数据副本运行迁移。
 
-当前 `development` 分支不跟踪 SQLite 数据库、备份或压缩补丁产物；`.gitignore` 与 CI 文件扫描会继续阻止这类运行数据进入后续提交。历史 Git 提交是否曾包含此类文件，需另行做历史敏感信息与仓库体积审计，不等同于当前分支仍跟踪这些文件。
+当前 `main` 分支不跟踪 SQLite 数据库、备份或压缩补丁产物；`.gitignore` 与 CI 文件扫描会继续阻止这类运行数据进入后续提交。历史 Git 提交是否曾包含此类文件，需另行做历史敏感信息与仓库体积审计，不等同于当前分支仍跟踪这些文件。
 
 ## 市场数据刷新
 
@@ -258,7 +258,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_dispatch`，并在提交直接 Push 到 `development` 后自动执行 V1.0.0 验收。当前工作流未配置文档路径过滤，因此文档提交也会触发该工作流；纯文档改动无需等待该回归完成即可继续后续文档工作，CI 在后台独立运行。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 仅支持手动 `workflow_dispatch`，并且只对 `main` 上已冻结的版本候选执行阻塞验收；开发期间的 Push 和 PR 不会自动触发完整 CI。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
@@ -268,11 +268,11 @@ GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_disp
 4. 回测数据库连接必须保持只读。
 5. 数据源、复权口径、历史状态、涨跌停规则和公司行为必须在报告中可追溯。
 6. 不把真实数据库、备份、日志、虚拟环境和构建产物提交到源码仓库。
-7. 所有改动直接提交到 `development`。代码改动应补充针对性隔离测试；纯文档改动可直接提交并继续后续工作，不必等待完整回归结束。最终统一做全项目回归和安全边界检查。
+7. `main` 是唯一长期开发与集成主线。允许 `feature/*`、`fix/*`、`docs/*`、`ci/*` 等中间分支并行开发；完成后审查并合并回 `main`。已合并分支列入清理清单，未合并或仍有依赖的分支不得删除。代码改动应补充针对性隔离测试；完整 CI 在版本功能冻结后统一手动执行。
 
 ## 当前版本边界
 
 系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
 
 
-最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。工作流会在提交 Push 到 development 后触发；文档变更目前也会触发，但纯文档工作不需要等待回归完成。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。
+最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。工作流只在版本功能冻结后由维护者手动对 main 候选触发。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。

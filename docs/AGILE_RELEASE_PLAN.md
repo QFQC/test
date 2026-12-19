@@ -63,7 +63,7 @@ SQLite is the current V1.0.0 storage engine. SQLite backup/export, checksum-base
 - Expanded corporate-action, T+1 and extreme numeric-boundary hardening.
 
 ## Release operating rules
-- Commit all V1.0.0 work directly to `development`; do not create routine feature/fix branches or require pull requests. Tag only an exact, validated commit.
+- `main` is the sole long-lived development and integration branch for V1.1.0 and all later versions. Parallel `feature/*`, `fix/*`, `docs/*` and `ci/*` branches are allowed; review and merge completed work back to `main`, then produce a branch-cleanup list. Do not force-push or delete unmerged/dependent branches.
 - Keep each iteration narrow and verifiable. Code changes receive focused tests; documentation-only changes may be committed directly and subsequent work may continue without waiting for the full regression workflow.
 - Do not run the scheduler or live data collection against a production database as part of CI.
 - A feature marked deferred is not advertised as available; a manual procedure is not described as automated.
