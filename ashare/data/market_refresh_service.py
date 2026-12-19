@@ -1085,7 +1085,7 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
         for event in events:
             safe_event = dict(event)
             payload = dict(event.get("payload") or {})
-            if event.get("event_type") == "stage_failed":
+            if "error" in payload:
                 payload.pop("error", None)
                 payload["has_error"] = True
             safe_event["payload"] = payload
