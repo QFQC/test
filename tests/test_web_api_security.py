@@ -900,7 +900,6 @@ def test_backtest_execution_api_validates_and_registers_run(
     assert captured["run_id"]
     assert str(captured["checkpoint_path"]).startswith(str(tmp_path / "checkpoints"))
     assert str(captured["output_dir"]).startswith(str(tmp_path / "reports"))
-    assert str(captured["output_dir"]).startswith(str(tmp_path / "reports"))
 
 
 def test_backtest_execution_api_rejects_invalid_ranges_and_duplicate_codes(
