@@ -225,8 +225,18 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         industry: str | None = Query(default=None, min_length=1, max_length=80),
     ):
         model = _read_model(horizon)
-        latest_date = date.today()
-        bars = _load_bars(latest_date - timedelta(days=240), latest_date, model.get("data_source", "baostock"), model.get("adjust_type", "qfq"))
+        source = model.get("data_source", "baostock")
+        adjust_type = model.get("adjust_type", "qfq")
+        session = SessionLocal()
+        try:
+            latest_date = session.query(DailyBar.trade_date).filter(
+                DailyBar.source == source, DailyBar.adjust_type == adjust_type
+            ).order_by(DailyBar.trade_date.desc()).limit(1).scalar()
+        finally:
+            session.close()
+        if latest_date is None:
+            raise HTTPException(status_code=422, detail="数据库中没有可用于预测的行情日期")
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type)
         if bars.empty:
             raise HTTPException(status_code=422, detail="近期行情数据不足，无法生成预测")
         try:
