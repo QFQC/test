@@ -896,6 +896,9 @@ def test_backtest_execution_api_validates_and_registers_run(
     assert captured["experiment_id"] == "exp-1"
     assert captured["config"].codes == ["sh600000"]
     assert captured["config"].initial_cash == 2_000_000
+    assert captured["checkpoint_every"] == 5
+    assert captured["run_id"]
+    assert str(captured["checkpoint_path"]).startswith(str(tmp_path / "checkpoints"))
 
 
 def test_backtest_execution_api_rejects_invalid_ranges_and_duplicate_codes(
@@ -991,6 +994,9 @@ def test_multi_strategy_backtest_api_executes_shared_account_run(
     assert captured["task_store_dir"] == str(tmp_path)
     assert captured["config"].strategy_name == "momentum"
     assert len(captured["multi_strategy_config"].strategies) == 2
+    assert captured["checkpoint_every"] == 5
+    assert captured["run_id"]
+    assert str(captured["checkpoint_path"]).startswith(str(tmp_path / "checkpoints"))
 
 
 def test_multi_strategy_backtest_api_rejects_single_strategy(
@@ -1011,3 +1017,14 @@ def test_multi_strategy_backtest_api_rejects_single_strategy(
         },
     )
     assert response.status_code == 422
+
+
+def test_backtest_checkpoint_allocator_rejects_symlink_directory(tmp_path):
+    task_store = tmp_path / "task-store"
+    task_store.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (task_store / "checkpoints").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="符号链接"):
+        web._allocate_backtest_checkpoint(str(task_store))
