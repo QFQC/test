@@ -62,7 +62,7 @@ Detailed scope and acceptance criteria: [V1.1.0 release plan](V1_1_0_RELEASE_PLA
 - `main` is the production primary branch. V1.1.0 work is isolated on `dev-1.1.0` and integrates into `main` through a reviewed pull request after lightweight acceptance.
 - Later version branches use the `dev-<version>` naming convention and also integrate into `main` after their version gates pass.
 - Intermediate versions do not create formal GitHub Releases, final production image tags, public release announcements or production deployments. These are consolidated into one project-wide release after all planned versions are complete.
-- Each iteration has a narrow scope, focused tests and a mergeable increment. Run the full in-scope regression suite at feature freeze/candidate acceptance, not after every small or documentation-only change.
+- Complete all planned functionality for a version before triggering its blocking CI. During active feature development, continue implementation and commits without waiting for CI runs; use focused local/relevant checks when useful, but do not use CI completion as a development hand-off gate. At feature freeze, trigger one consolidated blocking CI run against the exact candidate SHA; if it fails, fix the candidate and rerun the required gates. Apply this rule to every `dev-<version>` branch and future version.
 - Do not run the scheduler or live data collection against a production database as part of CI.
 - A deferred feature is not advertised as available.
 - Defer target-host NPM/DNS/HTTPS ingress checks, production rollback/soak/capacity checks and consolidated backup/recovery acceptance to the single final project-wide release.
