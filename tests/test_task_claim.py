@@ -70,7 +70,7 @@ def create_task(
 
 
 def test_stale_running_task_can_be_claimed(claim_db):
-    old_time = now_shanghai_naive() - timedelta(seconds=30)
+    old_time = now_shanghai_naive() - timedelta(seconds=180)
     task_id = create_task(claim_db, "running", old_time)
 
     result = collection_service._claim_resume_task(
