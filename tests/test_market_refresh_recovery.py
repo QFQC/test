@@ -108,6 +108,7 @@ def test_rebuild_state_tracks_latest_stage_status():
             source="baostock",
             status="running",
             worker_id="parent-worker",
+            heartbeat_at=now_shanghai_naive(),
             lease_version=1,
         )
         session.add(parent)
