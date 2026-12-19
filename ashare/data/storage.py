@@ -75,35 +75,61 @@ def _upsert_records(
 
     updated = len(records) - inserted
 
-    statement = sqlite_insert(DailyBar).values(records)
+    dialect_name = session.get_bind().dialect.name
+    if dialect_name == "sqlite":
+        statement = sqlite_insert(DailyBar).values(records)
+        statement = statement.on_conflict_do_update(
+            index_elements=[
+                "code",
+                "trade_date",
+                "adjust_type",
+                "source",
+            ],
+            set_={
+                "open": statement.excluded.open,
+                "high": statement.excluded.high,
+                "low": statement.excluded.low,
+                "close": statement.excluded.close,
+                "volume": statement.excluded.volume,
+                "amount": statement.excluded.amount,
+                "preclose": statement.excluded.preclose,
+                "turn": statement.excluded.turn,
+                "tradestatus": statement.excluded.tradestatus,
+                "pct_chg": statement.excluded.pct_chg,
+                "pe_ttm": statement.excluded.pe_ttm,
+                "pb_mrq": statement.excluded.pb_mrq,
+                "ps_ttm": statement.excluded.ps_ttm,
+                "pcf_ncf_ttm": statement.excluded.pcf_ncf_ttm,
+                "is_st": statement.excluded.is_st,
+                "collected_at": statement.excluded.collected_at,
+                "quality_status": "passed",
+            },
+        )
+    elif dialect_name in {"mysql", "mariadb"}:
+        from sqlalchemy.dialects.mysql import insert as mysql_insert
 
-    statement = statement.on_conflict_do_update(
-        index_elements=[
-            "code",
-            "trade_date",
-            "adjust_type",
-            "source",
-        ],
-        set_={
-            "open": statement.excluded.open,
-            "high": statement.excluded.high,
-            "low": statement.excluded.low,
-            "close": statement.excluded.close,
-            "volume": statement.excluded.volume,
-            "amount": statement.excluded.amount,
-            "preclose": statement.excluded.preclose,
-            "turn": statement.excluded.turn,
-            "tradestatus": statement.excluded.tradestatus,
-            "pct_chg": statement.excluded.pct_chg,
-            "pe_ttm": statement.excluded.pe_ttm,
-            "pb_mrq": statement.excluded.pb_mrq,
-            "ps_ttm": statement.excluded.ps_ttm,
-            "pcf_ncf_ttm": statement.excluded.pcf_ncf_ttm,
-            "is_st": statement.excluded.is_st,
-            "collected_at": statement.excluded.collected_at,
-            "quality_status": "passed",
-        },
-    )
+        statement = mysql_insert(DailyBar).values(records)
+        statement = statement.on_duplicate_key_update(
+            open=statement.inserted.open,
+            high=statement.inserted.high,
+            low=statement.inserted.low,
+            close=statement.inserted.close,
+            volume=statement.inserted.volume,
+            amount=statement.inserted.amount,
+            preclose=statement.inserted.preclose,
+            turn=statement.inserted.turn,
+            tradestatus=statement.inserted.tradestatus,
+            pct_chg=statement.inserted.pct_chg,
+            pe_ttm=statement.inserted.pe_ttm,
+            pb_mrq=statement.inserted.pb_mrq,
+            ps_ttm=statement.inserted.ps_ttm,
+            pcf_ncf_ttm=statement.inserted.pcf_ncf_ttm,
+            is_st=statement.inserted.is_st,
+            collected_at=statement.inserted.collected_at,
+            quality_status="passed",
+        )
+    else:
+        raise RuntimeError(f"Unsupported database dialect for daily-bar upsert: {dialect_name}")
 
     session.execute(statement)
 
