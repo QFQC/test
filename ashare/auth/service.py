@@ -78,7 +78,7 @@ def get_session_user(token: str) -> dict | None:
         row = session.execute(text("""SELECT u.id,u.email,u.username,u.role
             FROM app_sessions s JOIN app_users u ON u.id=s.user_id
             WHERE s.token_hash=:digest AND s.revoked_at IS NULL
-              AND s.expires_at > CURRENT_TIMESTAMP AND u.is_active=1"""),
+              AND s.expires_at > UTC_TIMESTAMP(6) AND u.is_active=1"""),
             {"digest":digest}).mappings().first()
         return dict(row) if row else None
     finally:
@@ -90,7 +90,7 @@ def revoke_session(token: str) -> None:
     digest = hashlib.sha256(token.encode()).hexdigest()
     session = SessionLocal()
     try:
-        session.execute(text("UPDATE app_sessions SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=:digest AND revoked_at IS NULL"), {"digest":digest})
+        session.execute(text("UPDATE app_sessions SET revoked_at=UTC_TIMESTAMP(6) WHERE token_hash=:digest AND revoked_at IS NULL"), {"digest":digest})
         session.commit()
     finally:
         session.close()
@@ -111,7 +111,7 @@ def change_user_password(*, user_id: str, current_password: str, new_password: s
         session.execute(text("UPDATE app_users SET password_hash=:password_hash, failed_login_count=0, locked_until=NULL WHERE id=:id"),
                         {"password_hash": new_hash, "id": user_id})
         current_digest = hashlib.sha256(current_token.encode()).hexdigest()
-        session.execute(text("""UPDATE app_sessions SET revoked_at=CURRENT_TIMESTAMP
+        session.execute(text("""UPDATE app_sessions SET revoked_at=UTC_TIMESTAMP(6)
             WHERE user_id=:user_id AND token_hash<>:current_digest AND revoked_at IS NULL"""),
                         {"user_id": user_id, "current_digest": current_digest})
         session.commit()
