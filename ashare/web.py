@@ -1312,7 +1312,7 @@ def dashboard():
     return HTMLResponse(DASHBOARD_HTML)
 
 
-@app.get("/api/v1/stocks", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/stocks", dependencies=[Depends(require_user_or_api_key)])
 def list_stocks(
     q: str | None = Query(default=None, max_length=80),
     market: str | None = Query(default=None, pattern="^(sh|sz|bj)$"),
@@ -1360,7 +1360,7 @@ def list_stocks(
         session.close()
 
 
-@app.get("/api/v1/market/valuation-coverage", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/market/valuation-coverage", dependencies=[Depends(require_user_or_api_key)])
 def valuation_snapshot_coverage(
     start_date: date | None = None,
     end_date: date | None = None,
@@ -1415,7 +1415,7 @@ def valuation_snapshot_coverage(
         session.close()
 
 
-@app.get("/api/v1/market/latest-date", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/market/latest-date", dependencies=[Depends(require_user_or_api_key)])
 def latest_market_date(
     source: str = Query(default="baostock", min_length=1, max_length=30),
     adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
@@ -1439,7 +1439,7 @@ def latest_market_date(
         session.close()
 
 
-@app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/market/daily-bars", dependencies=[Depends(require_user_or_api_key)])
 def daily_bars(
     code: str = Query(min_length=8, max_length=9),
     start_date: date = Query(),
@@ -1656,6 +1656,64 @@ def run_strategy_api(request: StrategyRunRequest):
             "The strategy signal endpoint is restricted to the latest available market date; use the backtest engine for historical strategy evaluation.",
         ],
     }
+
+
+@app.get("/api/v1/screener", dependencies=[Depends(require_user_or_api_key)], tags=["stock-analysis"])
+def screen_stocks(
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+    min_price: float | None = Query(default=None, gt=0),
+    max_price: float | None = Query(default=None, gt=0),
+    min_pct_chg: float | None = Query(default=None, ge=-100, le=1000),
+    max_pct_chg: float | None = Query(default=None, ge=-100, le=1000),
+    min_turnover: float | None = Query(default=None, ge=0),
+    max_turnover: float | None = Query(default=None, ge=0),
+    min_pe: float | None = Query(default=None, ge=0),
+    max_pe: float | None = Query(default=None, ge=0),
+    min_pb: float | None = Query(default=None, ge=0),
+    max_pb: float | None = Query(default=None, ge=0),
+    exclude_st: bool = Query(default=True),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    """Screen the latest available daily snapshot; missing valuation fields remain null."""
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(status_code=422, detail="min_price must not exceed max_price")
+    if min_pct_chg is not None and max_pct_chg is not None and min_pct_chg > max_pct_chg:
+        raise HTTPException(status_code=422, detail="min_pct_chg must not exceed max_pct_chg")
+    if min_turnover is not None and max_turnover is not None and min_turnover > max_turnover:
+        raise HTTPException(status_code=422, detail="min_turnover must not exceed max_turnover")
+    if min_pe is not None and max_pe is not None and min_pe > max_pe:
+        raise HTTPException(status_code=422, detail="min_pe must not exceed max_pe")
+    if min_pb is not None and max_pb is not None and min_pb > max_pb:
+        raise HTTPException(status_code=422, detail="min_pb must not exceed max_pb")
+    session = SessionLocal()
+    try:
+        latest = session.query(func.max(DailyBar.trade_date)).filter(
+            DailyBar.source == source, DailyBar.adjust_type == adjust_type
+        ).scalar()
+        if latest is None:
+            return {"trade_date": None, "items": []}
+        query = session.query(DailyBar, Stock.name).outerjoin(Stock, Stock.code == DailyBar.code).filter(
+            DailyBar.source == source, DailyBar.adjust_type == adjust_type, DailyBar.trade_date == latest
+        )
+        if min_price is not None: query = query.filter(DailyBar.close >= min_price)
+        if max_price is not None: query = query.filter(DailyBar.close <= max_price)
+        if min_pct_chg is not None: query = query.filter(DailyBar.pct_chg >= min_pct_chg)
+        if max_pct_chg is not None: query = query.filter(DailyBar.pct_chg <= max_pct_chg)
+        if min_turnover is not None: query = query.filter(DailyBar.turn >= min_turnover)
+        if max_turnover is not None: query = query.filter(DailyBar.turn <= max_turnover)
+        if min_pe is not None: query = query.filter(DailyBar.pe_ttm >= min_pe)
+        if max_pe is not None: query = query.filter(DailyBar.pe_ttm <= max_pe)
+        if min_pb is not None: query = query.filter(DailyBar.pb_mrq >= min_pb)
+        if max_pb is not None: query = query.filter(DailyBar.pb_mrq <= max_pb)
+        if exclude_st: query = query.filter((DailyBar.is_st.is_(None)) | (DailyBar.is_st == 0))
+        rows = query.order_by(DailyBar.pct_chg.desc().nullslast(), DailyBar.code.asc()).limit(limit).all()
+        return {"trade_date": latest.isoformat(), "source": source, "adjust_type": adjust_type,
+                "items": [{"code": bar.code, "name": name, "close": bar.close, "pct_chg": bar.pct_chg,
+                           "turnover": bar.turn, "pe_ttm": bar.pe_ttm, "pb_mrq": bar.pb_mrq,
+                           "volume": bar.volume, "amount": bar.amount, "is_st": bar.is_st} for bar, name in rows]}
+    finally:
+        session.close()
 
 
 @app.get("/api/v1/data-quality", dependencies=[Depends(require_api_key)])
@@ -1904,7 +1962,7 @@ def collect_task_detail(
     return detail
 
 
-@app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/strategies", dependencies=[Depends(require_user_or_api_key)])
 def list_strategies(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
@@ -1920,7 +1978,7 @@ def list_strategies(
     }
 
 
-@app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/factors", dependencies=[Depends(require_user_or_api_key)])
 def list_factors(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
