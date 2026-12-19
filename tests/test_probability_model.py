@@ -21,5 +21,15 @@ def test_feature_frame_defines_forward_positive_return():
 
 
 def test_training_rejects_insufficient_history():
+    rows = []
+    for day in range(90):
+        close = 10.0 + day * 0.02
+        rows.append({
+            "code": "000001",
+            "trade_date": pd.Timestamp("2024-01-01") + pd.Timedelta(days=day),
+            "open": close, "high": close * 1.01, "low": close * 0.99,
+            "close": close, "volume": 100000 + day * 100,
+            "turn": 1.2, "pe_ttm": 15.0, "pb_mrq": 1.5,
+        })
     with pytest.raises(ValueError, match="有效训练样本不足"):
-        train_probability_model(pd.DataFrame(), horizon=5)
+        train_probability_model(pd.DataFrame(rows), horizon=5, minimum_samples=1000)
