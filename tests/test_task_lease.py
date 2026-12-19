@@ -422,3 +422,29 @@ def test_heartbeat_context_exit_raises_if_lease_lost_during_final_operation(
     with pytest.raises(TaskLeaseLostError, match="任务租约已被其他执行器接管"):
         with heartbeat:
             assert heartbeat._lost_event.wait(timeout=2)
+
+
+def test_heartbeat_redacts_database_exception_details(monkeypatch):
+    import pytest
+    from ashare.data import task_lease
+
+    secret = "postgresql://operator:private-password@db.internal/stock"
+    monkeypatch.setattr(
+        task_lease,
+        "heartbeat_task",
+        lambda *args: (_ for _ in ()).throw(RuntimeError(secret)),
+    )
+    heartbeat = task_lease.TaskLeaseHeartbeat(
+        1, "worker", 1, interval=0.01, max_failures=1
+    )
+    heartbeat.start()
+    try:
+        assert heartbeat._lost_event.wait(timeout=2)
+        with pytest.raises(task_lease.TaskLeaseLostError) as error:
+            heartbeat.raise_if_lost()
+        assert "RuntimeError" in str(error.value)
+        assert secret not in str(error.value)
+        assert "private-password" not in str(error.value)
+        assert "db.internal" not in str(error.value)
+    finally:
+        heartbeat.stop()
