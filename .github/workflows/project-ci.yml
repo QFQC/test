@@ -57,10 +57,10 @@ jobs:
       - name: Build production container image with candidate identity
         run: |
           set -euo pipefail
-          docker build --pull \\
-            --build-arg VCS_REF="$GITHUB_SHA" \\
-            --build-arg VERSION=1.1.0 \\
-            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \\
+          docker build --pull \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VERSION=1.1.0 \
+            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -t stock1:ci .
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
           image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:ci)"
