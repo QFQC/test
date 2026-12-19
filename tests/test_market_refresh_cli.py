@@ -46,9 +46,11 @@ def test_create_cli_defaults_current_trade_day_option_to_false(monkeypatch):
     assert result == 0
     assert captured["options"]["include_current_trade_day"] is False
 
-def test_cli_prints_full_traceback_when_service_fails(monkeypatch, capsys):
+def test_cli_redacts_exception_details_when_service_fails(monkeypatch, capsys):
+    secret_detail = "postgresql://operator:super-secret@db.internal/private"
+
     def fail_create(_options):
-        raise RuntimeError("market refresh failed")
+        raise RuntimeError(secret_detail)
 
     monkeypatch.setattr(market_refresh_cli, "create_market_refresh", fail_create)
 
@@ -56,6 +58,9 @@ def test_cli_prints_full_traceback_when_service_fails(monkeypatch, capsys):
 
     captured = capsys.readouterr()
     assert result == 1
-    assert "执行失败：market refresh failed" in captured.err
-    assert "Traceback (most recent call last)" in captured.err
-    assert "RuntimeError: market refresh failed" in captured.err
+    assert "执行失败（RuntimeError）" in captured.err
+    assert "详细错误信息已隐藏" in captured.err
+    assert secret_detail not in captured.err
+    assert "super-secret" not in captured.err
+    assert "db.internal" not in captured.err
+    assert "Traceback (most recent call last)" not in captured.err
