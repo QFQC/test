@@ -193,3 +193,40 @@ def test_migration_lock_releases_after_exception(tmp_path):
 
     with migrate._migration_lock(database):
         pass
+
+
+def test_market_coverage_index_migration_is_registered_after_valuation():
+    versions = [migration.version for migration in migrate.MIGRATIONS]
+    assert versions[-2:] == [
+        "0007_daily_valuation_fields",
+        "0008_market_coverage_indexes",
+    ]
+
+
+def test_resolve_database_path_rejects_symlink_target(tmp_path):
+    target = tmp_path / "stock.db"
+    target.write_bytes(b"sqlite")
+    link = tmp_path / "stock-link.db"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+
+    with pytest.raises(RuntimeError, match="不能是符号链接"):
+        migrate.resolve_database_path(str(link))
+
+
+def test_migration_lock_rejects_symlink_lock_file(tmp_path):
+    database = tmp_path / "stock.db"
+    database.write_bytes(b"sqlite")
+    target = tmp_path / "outside.lock"
+    target.write_bytes(b"lock")
+    lock_path = database.with_name(database.name + ".migration.lock")
+    try:
+        lock_path.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this platform")
+
+    with pytest.raises(RuntimeError, match="迁移锁不能是符号链接"):
+        with migrate._migration_lock(database):
+            pass

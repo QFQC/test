@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import os
 import sqlite3
+import stat
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -32,6 +33,8 @@ def resolve_database_path(raw_path: str) -> Path:
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
         path = ROOT / path
+    if path.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     path = path.resolve()
     if not path.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{path}")
@@ -125,6 +128,12 @@ def _apply_daily_valuation_fields(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_market_coverage_indexes(database: Path) -> Path | None:
+    import upgrade_market_coverage_indexes as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -167,6 +176,12 @@ MIGRATIONS = (
         "日线估值指标与点时 ST 标记",
         ("upgrade_daily_valuation_fields.py",),
         _apply_daily_valuation_fields,
+    ),
+    Migration(
+        "0008_market_coverage_indexes",
+        "行情覆盖率与数据质量查询复合索引",
+        ("upgrade_market_coverage_indexes.py",),
+        _apply_market_coverage_indexes,
     ),
 )
 
@@ -232,6 +247,8 @@ def _ensure_registry(database: Path, bootstrap_backup: Path | None = None) -> No
 
 
 def migration_status(database: Path) -> list[dict]:
+    if database.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     connection = _connect(database)
@@ -304,9 +321,35 @@ def _migration_lock(database: Path):
     """Serialize migration runners across processes using an OS file lock."""
     lock_path = database.with_name(database.name + ".migration.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    stream = lock_path.open("a+b")
+    if lock_path.is_symlink():
+        raise RuntimeError("数据库迁移锁不能是符号链接")
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(str(lock_path), flags, 0o600)
+    stream = None
     acquired = False
     try:
+        lock_info = os.fstat(descriptor)
+        if not stat.S_ISREG(lock_info.st_mode):
+            raise RuntimeError("数据库迁移锁必须是普通文件")
+        path_info = os.lstat(lock_path)
+        if (
+            not stat.S_ISREG(path_info.st_mode)
+            or path_info.st_dev != lock_info.st_dev
+            or path_info.st_ino != lock_info.st_ino
+        ):
+            raise RuntimeError(
+                "数据库迁移锁在打开期间发生变化或不是普通文件"
+            )
+        if lock_info.st_nlink != 1:
+            raise RuntimeError(
+                "数据库迁移锁必须是仅有一个硬链接的普通文件"
+            )
+        stream = os.fdopen(descriptor, "a+b")
+        descriptor = None
+        if os.name != "nt":
+            os.fchmod(stream.fileno(), 0o600)
         if os.name == "nt":
             import msvcrt
 
@@ -335,7 +378,7 @@ def _migration_lock(database: Path):
         yield
     finally:
         try:
-            if not stream.closed and acquired:
+            if stream is not None and not stream.closed and acquired:
                 if os.name == "nt":
                     import msvcrt
 
@@ -346,10 +389,15 @@ def _migration_lock(database: Path):
 
                     fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
         finally:
-            stream.close()
+            if stream is not None:
+                stream.close()
+            elif descriptor is not None:
+                os.close(descriptor)
 
 
 def apply_migrations(database: Path) -> list[str]:
+    if database.is_symlink():
+        raise RuntimeError("数据库迁移目标不能是符号链接")
     if not database.is_file():
         raise FileNotFoundError(f"数据库不存在，拒绝自动创建：{database}")
     with _migration_lock(database):
