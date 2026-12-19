@@ -907,6 +907,7 @@ def test_expiring_multiple_orders_for_one_account_is_atomic_and_releases_all_res
         for index in range(2)
     ]
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
 
     assert result["expired_count"] == 2
