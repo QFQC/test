@@ -3,11 +3,12 @@ import math
 
 import pandas as pd
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ashare.database import (
     DailyBar,
+    DataQuality,
     get_session,
     now_shanghai_naive,
 )
@@ -105,6 +106,39 @@ def _upsert_records(
     )
 
     session.execute(statement)
+
+    # A passing audit describes the exact bar values that were checked. Any
+    # correction/re-import makes that audit stale, so invalidate every audit
+    # row for the changed identities in the same transaction. Backtests require
+    # an explicit passed audit and therefore fail closed until re-audited.
+    quality_keys = [
+        (
+            row["code"],
+            row["trade_date"],
+            row["source"],
+            row["adjust_type"],
+        )
+        for row in records
+    ]
+    for offset in range(0, len(quality_keys), 200):
+        key_chunk = quality_keys[offset:offset + 200]
+        session.execute(
+            update(DataQuality)
+            .where(
+                tuple_(
+                    DataQuality.code,
+                    DataQuality.trade_date,
+                    DataQuality.source,
+                    DataQuality.adjust_type,
+                ).in_(key_chunk)
+            )
+            .values(
+                quality_status="pending",
+                checks_json=None,
+                issues_json=None,
+                checked_at=None,
+            )
+        )
 
     return {
         "processed": len(records),

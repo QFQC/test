@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import inspect, select
 
 from ashare.data.storage import upsert_daily_bars
-from ashare.database import DailyBar, SessionLocal, engine
+from ashare.database import DataQuality, DailyBar, SessionLocal, engine
 
 
 def _frame(close=10.2):
@@ -70,6 +70,73 @@ def test_daily_bar_upsert_respects_callers_transaction_rollback():
         assert session.query(DailyBar).count() == 0
     finally:
         session.close()
+
+
+def test_daily_bar_revision_invalidates_matching_quality_audit_atomically():
+    session = SessionLocal()
+    identity = {
+        "code": "sh600000",
+        "trade_date": date(2026, 12, 16),
+        "source": "baostock",
+        "adjust_type": "qfq",
+    }
+    try:
+        with session.begin():
+            upsert_daily_bars(_frame(close=10.2), session=session)
+            session.add(DataQuality(
+                **identity,
+                quality_status="passed",
+                checks_json='{"ohlc_relationship": true}',
+                issues_json="[]",
+            ))
+        with session.begin():
+            upsert_daily_bars(_frame(close=10.8), session=session)
+
+        audit = session.query(DataQuality).filter_by(**identity).one()
+        assert audit.quality_status == "pending"
+        assert audit.checks_json is None
+        assert audit.issues_json is None
+        assert audit.checked_at is None
+    finally:
+        session.close()
+
+
+def test_daily_bar_revision_and_quality_invalidation_roll_back_together():
+    session = SessionLocal()
+    identity = {
+        "code": "sh600000",
+        "trade_date": date(2026, 12, 16),
+        "source": "baostock",
+        "adjust_type": "qfq",
+    }
+    try:
+        with session.begin():
+            upsert_daily_bars(_frame(close=10.2), session=session)
+            session.add(DataQuality(
+                **identity,
+                quality_status="passed",
+                checks_json='{"ohlc_relationship": true}',
+                issues_json="[]",
+            ))
+
+        with pytest.raises(RuntimeError, match="force rollback"):
+            with session.begin():
+                upsert_daily_bars(_frame(close=10.8), session=session)
+                raise RuntimeError("force rollback")
+
+        bar = session.query(DailyBar).filter_by(
+            code=identity["code"],
+            trade_date=identity["trade_date"],
+            source=identity["source"],
+            adjust_type=identity["adjust_type"],
+        ).one()
+        audit = session.query(DataQuality).filter_by(**identity).one()
+        assert bar.close == 10.2
+        assert audit.quality_status == "passed"
+        assert audit.checks_json == '{"ohlc_relationship": true}'
+    finally:
+        session.close()
+
 
 def _legacy_schema_engine(tmp_path):
     from sqlalchemy import create_engine, text
