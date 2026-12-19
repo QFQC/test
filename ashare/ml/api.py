@@ -1,0 +1,200 @@
+"""Minimal HTTP endpoints for technical indicators and ML stock ranking."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Callable
+
+import pandas as pd
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from ashare.analysis.indicator_service import calculate_indicators, list_indicators
+from ashare.database import DailyBar, SessionLocal, Stock, engine
+from ashare.ml.probability_model import predict_candidates, train_probability_model
+
+
+class ModelTrainRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    start_date: date = date(2020, 1, 1)
+    end_date: date = date.today()
+    horizon: int = Field(default=5, ge=1, le=60)
+    source: str = Field(default="baostock", min_length=1, max_length=30)
+    adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
+
+
+def _model_path() -> Path:
+    database_path = engine.url.database or "data/ashare.db"
+    return Path(database_path).expanduser().resolve().parent / "models" / "probability_latest.json"
+
+
+def _read_model() -> dict:
+    path = _model_path()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="尚未训练模型，请先提交训练任务")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="模型文件无法读取") from exc
+
+
+def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) -> pd.DataFrame:
+    session = SessionLocal()
+    try:
+        rows = session.execute(
+            select(
+                DailyBar.code, DailyBar.trade_date, DailyBar.open, DailyBar.high,
+                DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.turn,
+                DailyBar.pe_ttm, DailyBar.pb_mrq,
+            )
+            .where(
+                DailyBar.trade_date >= start_date,
+                DailyBar.trade_date <= end_date,
+                DailyBar.source == source,
+                DailyBar.adjust_type == adjust_type,
+                DailyBar.tradestatus != 0,
+            )
+            .order_by(DailyBar.trade_date, DailyBar.code)
+        ).mappings().all()
+        return pd.DataFrame([dict(row) for row in rows])
+    finally:
+        session.close()
+
+
+def build_router(require_api_key: Callable):
+    router = APIRouter(
+        prefix="/api/v1",
+        dependencies=[Depends(require_api_key)],
+        tags=["stock-analysis"],
+    )
+
+    @router.get("/indicators")
+    def indicators_catalog():
+        return {"items": list_indicators()}
+
+    @router.get("/stocks/{code}/indicators")
+    def stock_indicators(
+        code: str,
+        source: str = Query(default="baostock", min_length=1, max_length=30),
+        adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+        limit: int = Query(default=250, ge=60, le=1000),
+    ):
+        session = SessionLocal()
+        try:
+            rows = session.execute(
+                select(
+                    DailyBar.code, DailyBar.trade_date, DailyBar.open, DailyBar.high,
+                    DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.turn,
+                    DailyBar.pe_ttm, DailyBar.pb_mrq,
+                )
+                .where(
+                    DailyBar.code == code,
+                    DailyBar.source == source,
+                    DailyBar.adjust_type == adjust_type,
+                    DailyBar.tradestatus != 0,
+                )
+                .order_by(DailyBar.trade_date.desc())
+                .limit(limit)
+            ).mappings().all()
+        finally:
+            session.close()
+        if not rows:
+            raise HTTPException(status_code=404, detail="没有找到该股票的行情数据")
+        frame = pd.DataFrame([dict(row) for row in reversed(rows)])
+        try:
+            calculated = calculate_indicators(frame)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        latest = calculated.iloc[-1].to_dict()
+        return {
+            "code": code,
+            "trade_date": str(latest["trade_date"]),
+            "indicators": {
+                key: (None if pd.isna(value) else float(value))
+                for key, value in latest.items()
+                if key not in {"code", "trade_date", "source", "adjust_type", "quality_status"}
+                and isinstance(value, (int, float))
+            },
+            "history": calculated.tail(120).replace({float("nan"): None}).to_dict(orient="records"),
+        }
+
+    @router.post("/models/train")
+    def train_model(payload: ModelTrainRequest):
+        if payload.start_date >= payload.end_date:
+            raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
+        bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type)
+        if bars.empty:
+            raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
+        try:
+            model = train_probability_model(bars, horizon=payload.horizon)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        path = _model_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix="probability-", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(model, stream, ensure_ascii=False, allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        return {
+            "model_version": model["model_version"],
+            "algorithm": model["algorithm"],
+            "target": model["target"],
+            "trained_at": model["trained_at"],
+            "sample_counts": model["sample_counts"],
+            "validation_metrics": model["validation_metrics"],
+            "test_metrics": model["test_metrics"],
+            "model_file": path.name,
+        }
+
+    @router.get("/models/latest")
+    def latest_model():
+        model = _read_model()
+        return {
+            key: model[key]
+            for key in (
+                "model_version", "algorithm", "target", "horizon", "features",
+                "trained_at", "train_period", "validation_period", "test_period",
+                "sample_counts", "validation_metrics", "test_metrics", "probability_note",
+            )
+        }
+
+    @router.get("/predictions")
+    def stock_predictions(limit: int = Query(default=50, ge=1, le=500)):
+        model = _read_model()
+        latest_date = date.today()
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, "baostock", "qfq")
+        if bars.empty:
+            raise HTTPException(status_code=422, detail="近期行情数据不足，无法生成预测")
+        try:
+            candidates = predict_candidates(bars, model, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        session = SessionLocal()
+        try:
+            codes = [item["code"] for item in candidates]
+            names = {
+                row.code: row.name
+                for row in session.query(Stock).filter(Stock.code.in_(codes)).all()
+            } if codes else {}
+        finally:
+            session.close()
+        for item in candidates:
+            item["name"] = names.get(item["code"], "")
+        return {
+            "model_version": model["model_version"],
+            "target": model["target"],
+            "items": candidates,
+            "note": model["probability_note"],
+        }
+
+    return router
