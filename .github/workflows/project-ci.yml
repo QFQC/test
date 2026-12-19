@@ -182,3 +182,77 @@ jobs:
             dependency-check.txt
           if-no-files-found: warn
           retention-days: 30
+
+
+  publish-candidate:
+    name: Publish immutable V1.0.0 candidate to GHCR
+    needs: deployment-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout the exact validated source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push immutable candidate image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:v1.0.0-candidate-${{ github.sha }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            VERSION=1.0.0
+            CREATED=${{ github.event.head_commit.timestamp }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=1.0.0
+          provenance: mode=max
+          sbom: true
+
+      - name: Record registry digest and provenance
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_TAG: ghcr.io/${{ github.repository }}:v1.0.0-candidate-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cat > v1.0-ghcr-candidate.txt <<EOF
+          repository=${GITHUB_REPOSITORY}
+          git_sha=${GITHUB_SHA}
+          workflow_run_id=${GITHUB_RUN_ID}
+          image_tag=${IMAGE_TAG}
+          registry_digest=${IMAGE_DIGEST}
+          image_reference=ghcr.io/${GITHUB_REPOSITORY}@${IMAGE_DIGEST}
+          platform=linux/amd64
+          oci_version=1.0.0
+          sbom=enabled
+          provenance=enabled
+          EOF
+          cat v1.0-ghcr-candidate.txt
+
+      - name: Upload immutable registry candidate evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: v1.0-ghcr-candidate-${{ github.run_id }}
+          path: v1.0-ghcr-candidate.txt
+          if-no-files-found: error
+          retention-days: 90
