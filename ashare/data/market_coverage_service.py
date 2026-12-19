@@ -107,7 +107,7 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
                 func.max(case(
                     (DataQuality.quality_status == "failed", 3),
                     (DataQuality.quality_status != "passed", 2),
-                    else_=0,
+                    else_=1,
                 )),
             ).join(
                 Stock, Stock.code == DataQuality.code
