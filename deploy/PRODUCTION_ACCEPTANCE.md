@@ -6,11 +6,8 @@ evidence from the target Python 3.13 environment and deployment platform.
 
 ## Release decision
 
-- **GO** only when every mandatory software gate below passes, the exact release
-  commit is identified, the deployment artifact is reproducible, and the operator
-  has completed the target-host checks.
-- **NO-GO** when any mandatory test is failing, skipped without an approved
-  reason, not executed, or lacks evidence.
+- **GO for the V1.0.0 software release** when every mandatory software gate below passes, the exact release commit is identified, and the immutable image digest is recorded. This decision does not mean production deployment or target-host operational readiness has been accepted.
+- **NO-GO** when any mandatory software test is failing, skipped without an approved reason, not executed, or lacks evidence.
 - Do not mark a check as passed based on source inspection alone.
 
 ## V1.0.0 first-release mandatory gates
@@ -25,7 +22,6 @@ must have recorded evidence before the release is exposed to users:
 | SQLite | Fresh initialization and versioned migrations; database readiness and normal read/write operation |
 | API/dashboard | API-key enforcement, request-size limits including chunked bodies, security headers, readiness/liveness, no mutating or broker routes |
 | Container/deployment | Compose config validation, production image build, non-root runtime, read-only root, dropped capabilities, Nginx Proxy Manager Compose integration |
-| Target host | Persistent-volume ownership, secret handling, NPM/TLS/firewall, resource profile and rollback sign-off |
 | Regression | Full V1.0.0 in-scope suite executed inside the production Docker image with Python 3.13; deterministic baseline smoke retained; exact release commit and image digest recorded |
 
 The V1.0.0 release does not require the scheduler profile to be enabled. Keep
@@ -122,7 +118,7 @@ docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
 ## Automated V1.0 acceptance trigger
 
-The isolated V1.0 acceptance workflow runs automatically whenever a commit is pushed directly to `development`; it can also be started manually with `workflow_dispatch` on `development`. Direct commits to `development` are the standard V1.0.0 development workflow; routine feature/fix branches and pull requests are not required. The push run records evidence for the exact committed source; a successful CI run does not replace the separate 2 GB target-host soak or operator sign-off below.
+The isolated V1.0 acceptance workflow runs automatically whenever a commit is pushed directly to `development`; it can also be started manually with `workflow_dispatch` on `development`. Direct commits to `development` are the standard V1.0.0 development workflow; routine feature/fix branches and pull requests are not required. The push run records evidence for the exact committed source. The four deferred operational items are not part of the V1.0.0 software release gate.
 
 ## Latest automated V1.0.0 candidate evidence
 
@@ -141,13 +137,9 @@ as the immutable GHCR candidate:
 - Immutable reference: `ghcr.io/qfqc/test@sha256:a6fe74a5085fa6edd2cac67e198a223df0895dec06f732b91b9f03b95e35e95f`
 
 A subsequent documentation-only commit updates the operator evidence runbook and
-does not change this application image. These automated results are software
-candidate evidence only. They do not establish target-host volume permissions,
-external TCP/81 isolation, cloud security-group correctness, monitoring, rollback
-approval, or the deferred 2 GB isolated soak. Production GO remains blocked until
-all mandatory operator evidence and the deferred soak are completed and reviewed.
+does not change this application image. These automated results are software candidate evidence. They do not certify production-host readiness. The four operational items listed above are intentionally not V1.0.0 release blockers and are deferred to the consolidated post-version validation.
 
-## Target-host checks (must be completed by the deployment operator)
+## Deferred operational validation (after all planned versions)
 
 - Confirm persistent volume ownership and permissions for UID/GID 10001.
 - Confirm the candidate image uses conservative low-memory runtime defaults (MALLOC_ARENA_MAX=2 and single-threaded BLAS/OpenMP/NumExpr); measure actual resident memory on the target host rather than treating these defaults as a substitute for the required 2 GB historical-refresh soak.
@@ -180,7 +172,7 @@ environment and must be recorded separately from the isolated software suite.
 
 ## Evidence record
 
-For each run, record:
+For each software acceptance run, record:
 
 - Integrated `development` commit SHA.
 - Candidate Docker image digest, Python version inside the container, and dependency install/check output.
