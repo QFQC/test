@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import date
 
+import pandas as pd
 import pytest
 
 from ashare.backtest import data_loader
@@ -80,6 +81,10 @@ def test_backtest_loader_excludes_unverified_valuation_snapshot(monkeypatch):
     conn = _connection()
     _bar(conn, "sh600000", "qfq", 12.0)
     _bar(conn, "sh600000", "none", 10.0)
+    conn.execute(
+        "UPDATE daily_bars SET pe_ttm=NULL, pb_mrq=NULL, ps_ttm=NULL, "
+        "pcf_ncf_ttm=NULL, is_st=NULL WHERE adjust_type='qfq'"
+    )
     _quality(conn, "sh600000", "passed", "qfq")
     _quality(conn, "sh600000", "pending", "none")
     conn.commit()
@@ -91,5 +96,5 @@ def test_backtest_loader_excludes_unverified_valuation_snapshot(monkeypatch):
     )
     assert len(frame) == 1
     assert frame.loc[0, "close"] == 12.0
-    assert frame.loc[0, "pe_ttm"] == 8.0  # qfq row values take precedence
+    assert pd.isna(frame.loc[0, "pe_ttm"])
     conn.close()
