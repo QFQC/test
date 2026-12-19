@@ -62,7 +62,7 @@ A successful pull-request workflow validates the proposed change in CI; after me
 
 Record evidence for the exact release commit and image digest:
 
-1. **2 GB resource profile:** record baseline available RAM/swap, then perform a controlled historical-refresh soak against a disposable database copy or during an explicitly approved maintenance window. Record host/container peak RSS, elapsed time, and disk growth; confirm API responsiveness, healthy SQLite writes, and no OOM kill. Do not overlap refresh jobs or interrupt an already-running historical collection task.
+1. **2 GB resource profile (deferred):** by project decision, do not run this isolated historical-refresh soak until all planned project versions are complete. It remains a release-acceptance blocker. After that point, record baseline available RAM/swap, then perform the soak against a disposable database copy or during an explicitly approved maintenance window. Record host/container peak RSS, elapsed time, and disk growth; confirm API responsiveness, healthy SQLite writes, and no OOM kill. Do not overlap refresh jobs or interrupt an already-running historical collection task. Production activity and CI evidence are not substitutes.
 2. **Persistent storage:** verify volume ownership and permissions for UID/GID 10001.
 3. **Secrets and API security:** verify `.env` is outside source control; API key is unique, random, at least 32 bytes, and absent from logs/artifacts; verify unauthorized API requests are rejected.
 4. **Network/TLS:** verify DNS, firewall, real certificate chain/renewal, reverse-proxy reachability, and HTTPS from outside the host.
