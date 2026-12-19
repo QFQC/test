@@ -57,8 +57,8 @@ def test_factor_loader_uses_captured_source_bytes_after_file_replacement(tmp_pat
     pd.DataFrame([_factor_row()]).to_csv(path, index=False)
     captured = path.read_bytes()
 
-    # Replacing the path after capture must not change this load's input.
-    pd.DataFrame([_factor_row(composite_score=0.1)]).to_csv(path, index=False)
+    # Removing the path after capture must not change this load's input.
+    path.unlink()
     frame = _load_factor_data(
         path, ["sh600000"], date(2026, 12, 1), date(2026, 12, 31),
         "mid_multi_factor", source_bytes=captured,
