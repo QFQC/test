@@ -7,9 +7,10 @@ recoverable daily research platform. It improves repeatability of data
 maintenance and research without introducing brokerage connectivity, real
 orders, or production-account access.
 
-Development is isolated on `dev-1.1.0`. Do not commit V1.1.0 work directly to
-`development`; integrate only through a reviewed pull request after the
-version's release gates pass.
+Development is isolated on `dev-1.1.0`. V1.1.0 is an intermediate version:
+validate it with the lightweight version acceptance gates below, then integrate
+it into `main` through a reviewed pull request. Do not create a standalone
+formal GitHub Release or production image tag for this intermediate version.
 
 ## Scope
 
@@ -61,6 +62,52 @@ version's release gates pass.
 - No destructive database migration, history deletion or live restore as part
   of CI.
 
+## Intermediate-version acceptance and release policy
+
+V1.1.0 uses a lightweight acceptance process. Its purpose is to establish that
+the code is correct, secure, buildable and safe to integrate; it is not a
+standalone production launch.
+
+### Required gates for every intermediate version
+
+1. Run the blocking Docker-based compile, dependency and in-scope regression
+   suite on the exact version candidate commit.
+2. Validate Compose/NPM overlay syntax and build the production Docker image.
+3. Smoke-test isolated database initialization/migrations, readiness, the
+   authenticated read-only API and the unauthenticated 401 response.
+4. Verify non-root runtime defaults, hardened container settings, secret-safe
+   diagnostics and no production-data mutation in CI.
+5. Review the version diff, migration compatibility, configuration defaults,
+   documentation and known limitations.
+6. Merge the accepted candidate to `main` through a reviewed PR; retain the
+   version branch and commit evidence for traceability.
+
+The blocking gates above are sufficient for an intermediate-version merge.
+Focused tests may run during development, but the complete in-scope regression
+suite is required only at feature freeze / candidate acceptance, not after every
+small change or documentation-only commit. Deferred V2 regression remains
+non-blocking and is not a reason to expand V1.1.0 scope.
+
+### Deferred to one final project-wide release
+
+Do not repeat the following for V1.1.0 or other intermediate versions:
+
+- Create formal GitHub Releases, public release announcements or final release
+  notes for each intermediate version.
+- Publish version-specific production GHCR tags or perform final image-digest
+  and provenance recording.
+- Deploy to the production host or perform live NPM/DNS/HTTPS/public-ingress
+  acceptance.
+- Run production rollback rehearsals, soak/stability tests, resource/disk
+  capacity checks or production monitoring acceptance.
+- Perform the consolidated backup/checksum/isolated-recovery acceptance.
+
+After all planned versions are complete, perform these items once against the
+selected final release candidate, alongside the consolidated production
+readiness and operational acceptance. This deferral does not remove existing
+backup/recovery code, tests, data or maintenance utilities, and does not
+authorize production changes during intermediate acceptance.
+
 ## Delivery sequence
 
 1. Data-quality summary and exchange-calendar-based market coverage services/APIs,
@@ -69,8 +116,9 @@ version's release gates pass.
    cannot leak into factor/strategy calculations.
 3. Scheduler configuration, task recovery, refresh-task operational summaries and observability acceptance.
 4. Monitoring and alert integration, including secret-safe failure paths.
-5. End-to-end release acceptance, documentation, deployment and rollback
-   instructions.
+5. Lightweight V1.1.0 candidate acceptance, version evidence and merge to
+   `main`; final production release/deployment/rollback acceptance is deferred
+   to the single project-wide release after all planned versions are complete.
 
 ## Quality gates
 
@@ -81,14 +129,17 @@ version's release gates pass.
 - Scheduler tests use isolated temporary databases and mocked clocks/providers;
   CI must not contact Baostock or mutate production data.
 - API routes remain authenticated and read-only.
-- Deployment smoke, configuration validation, secret checks and rollback
-  rehearsal pass before a production rollout.
+- Deployment smoke, configuration validation and secret checks pass for each
+  intermediate candidate. Production deployment, rollback rehearsal and live
+  environment acceptance are reserved for the final project-wide release.
 
 ## Version acceptance record
 
-Each increment records its branch commit, focused tests, full CI result,
-remaining limitations and operational prerequisites. A feature is not called
-complete solely because its code or documentation exists.
+Each intermediate version records its candidate commit, blocking CI result,
+focused evidence, remaining limitations and merge result. Formal release
+artifacts, production rollout evidence and final image digests are recorded
+once in the project-wide final release record. A feature is not called complete
+solely because its code or documentation exists.
 
 ## Implementation progress (`dev-1.1.0` branch)
 
@@ -150,7 +201,7 @@ they are feature-development milestones, not release acceptance:
   an isolated temporary copy; this is code coverage, not a production restore
   rehearsal or measured recovery-time acceptance.
 - Market-refresh quality auditing now streams daily-bar rows in bounded keyset pages (2,000 rows / 500 codes by default) and bulk-loads existing quality identities in conservative 200-key chunks, avoiding a full-history in-memory materialization and per-row lookup queries.
-- V1.1.0 full regression remains deferred until feature freeze by request.
+- At the latest audited candidate commit `dbfd3be35897875d57506cc07e2526d6d837a6a3`, the blocking Docker CI completed with 879 passed, 11 deselected and 2 warnings; deployment-build and isolated API smoke checks passed. The non-blocking deferred V2 job is not an acceptance gate.
 
 
 ## Existing restore-rehearsal utility (not a V1.1.0 release gate)
