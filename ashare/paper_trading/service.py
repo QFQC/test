@@ -5,6 +5,7 @@ mutations use the application's SQLAlchemy transaction boundary.
 """
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from uuid import uuid4
@@ -169,6 +170,7 @@ def _order_dict(order: PaperOrder) -> dict:
         "order_type": order.order_type,
         "quantity": order.quantity,
         "limit_price": str(order.limit_price),
+        "expires_on": order.expires_on.isoformat() if order.expires_on is not None else None,
         "status": order.status,
         "filled_quantity": order.filled_quantity,
         "remaining_quantity": order.quantity - order.filled_quantity,
@@ -200,6 +202,7 @@ def submit_limit_order(
     quantity: int,
     limit_price,
     reason: str = "",
+    expires_on: date | None = None,
 ) -> dict:
     """Create a simulation-only limit order and reserve its buying power."""
     if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
@@ -213,6 +216,8 @@ def submit_limit_order(
         raise ValueError("limit_price 超出允许范围")
     if not isinstance(reason, str) or len(reason) > 2000:
         raise ValueError("reason 必须是字符串且不超过 2000 字符")
+    if expires_on is not None and type(expires_on) is not date:
+        raise ValueError("expires_on 必须是纯 date 或 None")
     try:
         normalized_code = normalize_stock_code(code)
     except (TypeError, ValueError) as exc:
@@ -236,10 +241,14 @@ def submit_limit_order(
                     and existing.limit_price == price
                     and existing.order_type == "limit"
                     and existing.reason == reason.strip()
+                    and existing.expires_on == expires_on
                 )
                 if not same:
                     raise ValueError("client_order_id 已用于不同订单参数")
                 return _order_dict(existing)
+
+            if expires_on is not None and expires_on <= now.date():
+                raise ValueError("expires_on 必须晚于订单提交日期")
 
             account = session.get(PaperAccount, account_id)
             if account is None:
@@ -297,6 +306,7 @@ def submit_limit_order(
                 order_type="limit",
                 quantity=quantity,
                 limit_price=price,
+                expires_on=expires_on,
                 status="pending",
                 filled_quantity=0,
                 average_fill_price=Decimal("0"),
@@ -588,6 +598,96 @@ def evaluate_daily_limit_fill(
 
 
 
+
+def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None) -> dict:
+    """Expire orders whose explicit validity date is before this execution date.
+
+    Orders are valid through expires_on (inclusive). A null expires_on means
+    good-till-cancelled. Disabled accounts are deliberately left untouched so
+    an operational freeze preserves the exact reservation state for review.
+    """
+    if type(trade_date) is not date:
+        raise ValueError("trade_date 必须是纯 date")
+    now = now_shanghai_naive()
+    expired = []
+    with SessionLocal() as session:
+        with session.begin():
+            query = select(PaperOrder).where(
+                PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+                PaperOrder.expires_on.is_not(None),
+                PaperOrder.expires_on < trade_date,
+            )
+            if account_id is not None:
+                query = query.where(PaperOrder.account_id == account_id)
+            orders = session.scalars(query.order_by(PaperOrder.id)).all()
+            for order in orders:
+                account = session.get(PaperAccount, order.account_id)
+                if account is None or account.status != "active":
+                    continue
+                if (
+                    account.last_execution_date is not None
+                    and trade_date < account.last_execution_date
+                ):
+                    raise ValueError(
+                        "模拟成交日期必须单调递增，拒绝旧日期处理订单到期状态"
+                    )
+                account_claim = session.execute(update(PaperAccount).where(
+                    PaperAccount.id == account.id,
+                    PaperAccount.version == account.version,
+                    PaperAccount.status == "active",
+                    (PaperAccount.last_execution_date.is_(None)
+                     | (PaperAccount.last_execution_date <= trade_date)),
+                ).values(
+                    last_execution_date=trade_date,
+                    version=PaperAccount.version + 1,
+                    updated_at=now,
+                ).execution_options(synchronize_session=False))
+                order_claim = session.execute(update(PaperOrder).where(
+                    PaperOrder.id == order.id,
+                    PaperOrder.version == order.version,
+                    PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+                    PaperOrder.expires_on < trade_date,
+                ).values(
+                    version=PaperOrder.version + 1,
+                    updated_at=now,
+                ).execution_options(synchronize_session=False))
+                if account_claim.rowcount != 1 or order_claim.rowcount != 1:
+                    raise ValueError("订单或账户状态已变化，拒绝重复执行到期处理")
+
+                release = order.reserved_amount if order.side == "buy" else Decimal("0")
+                if release < 0 or account.reserved_cash < release:
+                    raise ValueError("资金预留账务不一致，拒绝订单到期处理")
+                account.last_execution_date = trade_date
+                account.version += 1
+                account.updated_at = now
+                if release:
+                    account.reserved_cash -= release
+                    session.add(PaperLedgerEntry(
+                        id=str(uuid4()),
+                        account_id=account.id,
+                        idempotency_key=f"order-expire-release:{order.id}",
+                        event_type="reservation_release",
+                        reference_id=order.id,
+                        amount=release,
+                        balance_after=account.cash_balance,
+                        created_at=now,
+                    ))
+                order.reserved_amount = Decimal("0")
+                order.status = "expired"
+                order.reject_reason = (
+                    f"订单有效期已于 {order.expires_on.isoformat()} 结束"
+                )
+                order.version += 1
+                order.updated_at = now
+                session.flush()
+                expired.append(_order_dict(order))
+    return {
+        "trade_date": trade_date.isoformat(),
+        "expired_count": len(expired),
+        "orders": expired,
+    }
+
+
 def execute_paper_orders_for_day(
     trade_date,
     *,
@@ -623,6 +723,22 @@ def execute_paper_orders_for_day(
             or min_commission < 0):
         raise ValueError("成交参与率或费用参数无效")
 
+    # Preserve the fill-history guard even when an account has no active
+    # orders: a historical replay must not mutate expiry or T+1 state.
+    with SessionLocal() as session:
+        latest_fill_date_query = select(func.max(PaperFill.trade_date))
+        if account_id is not None:
+            latest_fill_date_query = latest_fill_date_query.where(
+                PaperFill.account_id == account_id
+            )
+        latest_fill_date = session.scalar(latest_fill_date_query)
+        if latest_fill_date is not None and trade_date < latest_fill_date:
+            raise ValueError(
+                "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
+            )
+
+    expiry_result = expire_paper_orders_for_day(trade_date, account_id=account_id)
+
     with SessionLocal() as session:
         query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
         if account_id is not None:
@@ -652,21 +768,6 @@ def execute_paper_orders_for_day(
             )).all() if execution_account_ids else []
             execution_account_ids = set(active_accounts)
         execution_account_ids = sorted(execution_account_ids)
-
-    # Preserve the fill-history guard for accounts with no active orders too;
-    # a replay must never reach the T+1 rollover merely because every order
-    # for that account is already terminal.
-    with SessionLocal() as session:
-        latest_fill_date_query = select(func.max(PaperFill.trade_date))
-        if account_id is not None:
-            latest_fill_date_query = latest_fill_date_query.where(
-                PaperFill.account_id == account_id
-            )
-        latest_fill_date = session.scalar(latest_fill_date_query)
-        if latest_fill_date is not None and trade_date < latest_fill_date:
-            raise ValueError(
-                "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
-            )
 
     # Persist a per-account execution watermark before touching T+1 inventory.
     # The conditional UPDATE is the serialization point: a later date may
@@ -924,7 +1025,13 @@ def execute_paper_orders_for_day(
                     "cash_change": str(cash_change),
                 })
 
-    return {"trade_date": trade_date.isoformat(), "processed": len(results), "orders": results}
+    return {
+        "trade_date": trade_date.isoformat(),
+        "processed": len(results),
+        "expired_count": expiry_result["expired_count"],
+        "expired_orders": expiry_result["orders"],
+        "orders": results,
+    }
 
 
 
