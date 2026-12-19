@@ -1,7 +1,7 @@
 # Production acceptance gate
 
 This checklist is the release gate for the first SQLite-based production candidate.
-A code merge is not a release approval. Every mandatory item must have recorded
+A code commit is not a release approval. Every mandatory item must have recorded
 evidence from the target Python 3.13 environment and deployment platform.
 
 ## Release decision
@@ -83,8 +83,8 @@ to ignore a discovered release-blocking defect.
 
 ## Final software validation commands
 
-Run only after feature work is complete and all accepted feature branches have
-been integrated into `development`:
+Run only after feature work is complete and all accepted changes have been
+committed directly to `development`:
 
 ```bash
 python -m pip install -r requirements-dev.txt
@@ -122,7 +122,7 @@ docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
 ## Automated V1.0 acceptance trigger
 
-The isolated V1.0 acceptance workflow runs automatically when a pull request targets `development` and is opened, updated, or reopened, and again when a commit is pushed to `development` after merge. It can also be started manually with `workflow_dispatch` on `development`. The post-merge push run records evidence for the exact integrated commit; a successful CI run does not replace the separate 2 GB target-host soak or operator sign-off below.
+The isolated V1.0 acceptance workflow runs automatically whenever a commit is pushed directly to `development`; it can also be started manually with `workflow_dispatch` on `development`. Direct commits to `development` are the standard V1.0.0 development workflow; routine feature/fix branches and pull requests are not required. The push run records evidence for the exact committed source; a successful CI run does not replace the separate 2 GB target-host soak or operator sign-off below.
 
 ## Target-host checks (must be completed by the deployment operator)
 
@@ -131,7 +131,10 @@ The isolated V1.0 acceptance workflow runs automatically when a pull request tar
 - Verify that factor-calculation and strategy-signal endpoints allow only one concurrent heavy compute request per API process; overlapping requests must fail fast with HTTP 503 and `Retry-After: 5` rather than accumulating pandas workloads in the request thread pool. This is a per-process guard, so keep the production API at one worker unless a separately measured memory budget justifies more.
 - On the 2 GB target host, record baseline available RAM and swap, then perform
   a controlled historical-refresh soak against a disposable database copy or
-  during an explicitly approved maintenance window. Observe host memory and
+  during an explicitly approved maintenance window. Per the current project decision,
+  defer this soak until all planned project versions are complete; retain it as a
+  release-acceptance blocker and do not substitute production activity for isolation.
+  Observe host memory and
   container/process peak RSS throughout; confirm the API remains responsive,
   the database remains healthy, and neither the container nor host is OOM-killed.
   Record peak memory, elapsed time, and disk growth. Do not start a second
