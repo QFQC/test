@@ -231,6 +231,8 @@ def train_probability_model(
         "train_period": [train.trade_date.min().date().isoformat(), train.trade_date.max().date().isoformat()],
         "validation_period": [validation_eval.trade_date.min().date().isoformat(), validation_eval.trade_date.max().date().isoformat()],
         "calibration_period": [calibration_fit.trade_date.min().date().isoformat(), calibration_fit.trade_date.max().date().isoformat()] if len(calibration_fit) >= 50 and len(validation_eval) >= 50 else None,
+        "calibration_target_end": calibration_fit["target_date"].max().date().isoformat() if len(calibration_fit) >= 50 and len(validation_eval) >= 50 else None,
+        "validation_evaluation_start": validation_eval.trade_date.min().date().isoformat(),
         "test_period": [test.trade_date.min().date().isoformat(), test.trade_date.max().date().isoformat()],
         "validation_metrics": validation_metrics,
         "test_metrics": test_metrics,
