@@ -187,7 +187,9 @@ jobs:
           )
           assert calendar_sync_update["processed"] == 1, calendar_sync_update
           with SessionLocal() as session:
-              calendar_row = session.get(TradeCalendar, ("cn", date(2026, 12, 18)))
+              calendar_row = session.query(TradeCalendar).filter_by(
+                  market="cn", trade_date=date(2026, 12, 18),
+              ).one_or_none()
               assert calendar_row is not None and calendar_row.is_open is False
 
           class LimitProvider:
