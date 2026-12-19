@@ -785,54 +785,68 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             }
             warnings.append("全市场估值与历史 ST 快照采集失败")
 
-    # Stage 5: non-destructive quality audit; persist its report for the API.
-    start("data_quality")
-    quality_scopes = _quality_scopes(plan)
-    quality = _persist_market_quality_audit(
-        task_id, worker_id, lease_version, quality_scopes, check_daily_bars
-    )
-    quality_result = {
-        "total": quality["total"],
-        "passed": quality["passed"],
-        "failed": quality["failed"],
-    }
-    finish("data_quality", quality_result)
-    if quality["failed"]:
+    # Stage 5: replay a completed quality audit from its durable summary.
+    if "data_quality" in state.get("finished_stages", []):
+        quality_result = state.get("stage_results", {}).get("data_quality", {})
+    else:
+        start("data_quality")
+        quality_scopes = _quality_scopes(plan)
+        quality = _persist_market_quality_audit(
+            task_id, worker_id, lease_version, quality_scopes, check_daily_bars
+        )
+        quality_result = {
+            "total": quality["total"],
+            "passed": quality["passed"],
+            "failed": quality["failed"],
+        }
+        finish("data_quality", quality_result)
+    if int(quality_result.get("failed", 0) or 0) > 0:
         warnings.append("日线数据质量检查发现异常")
 
-    # Stage 6: completeness check. Unverifiable is never treated as passed.
-    start("market_integrity")
-    integrity_results = []
-    integrity_errors = []
-    for group in plan["groups"]:
-        internal_codes = [code.replace(".", "") for code in group["codes"]]
-        try:
-            report = check_daily_bar_integrity(
-                internal_codes,
-                group["start_date"],
-                group["end_date"],
-                source=SOURCE,
-                adjust_type="qfq",
-                market="cn",
-                include_details=False,
-            )
-            integrity_results.append({
-                "total_count": report["total_count"],
-                "passed_count": report["passed_count"],
-                "warning_count": report["warning_count"],
-                "unverifiable_count": report["unverifiable_count"],
-            })
-            if report["warning_count"] or report["unverifiable_count"]:
-                warnings.append("行情完整性检查存在 warning 或 unverifiable")
-        except Exception as exc:
-            integrity_errors.append(str(exc))
-            warnings.append("行情完整性检查执行失败")
-    integrity_result = {
-        "groups_checked": len(integrity_results),
-        "results": integrity_results,
-        "errors": integrity_errors,
-    }
-    finish("market_integrity", integrity_result)
+    # Stage 6: replay completed integrity checks without rescanning history.
+    if "market_integrity" in state.get("finished_stages", []):
+        integrity_result = state.get("stage_results", {}).get(
+            "market_integrity", {}
+        )
+    else:
+        start("market_integrity")
+        integrity_results = []
+        integrity_errors = []
+        for group in plan["groups"]:
+            internal_codes = [code.replace(".", "") for code in group["codes"]]
+            try:
+                report = check_daily_bar_integrity(
+                    internal_codes,
+                    group["start_date"],
+                    group["end_date"],
+                    source=SOURCE,
+                    adjust_type="qfq",
+                    market="cn",
+                    include_details=False,
+                )
+                integrity_results.append({
+                    "total_count": report["total_count"],
+                    "passed_count": report["passed_count"],
+                    "warning_count": report["warning_count"],
+                    "unverifiable_count": report["unverifiable_count"],
+                })
+            except Exception as exc:
+                integrity_errors.append(type(exc).__name__)
+        integrity_result = {
+            "groups_checked": len(integrity_results),
+            "results": integrity_results,
+            "errors": integrity_errors,
+        }
+        finish("market_integrity", integrity_result)
+
+    if integrity_result.get("errors"):
+        warnings.append("行情完整性检查执行失败")
+    if any(
+        item.get("warning_count") or item.get("unverifiable_count")
+        for item in integrity_result.get("results", [])
+        if isinstance(item, dict)
+    ):
+        warnings.append("行情完整性检查存在 warning 或 unverifiable")
 
     # Stage 7: finalize.
     start("finalize")
