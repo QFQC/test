@@ -54,8 +54,18 @@ jobs:
           STOCK1_PROXY_NETWORK: ci-npm-network
         run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
-      - name: Build production container image
-        run: docker build --pull -t stock1:ci .
+      - name: Build production container image with candidate identity
+        run: |
+          set -euo pipefail
+          docker build --pull \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VERSION=1.1.0 \
+            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t stock1:ci .
+          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
+          image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:ci)"
+          test "$image_revision" = "$GITHUB_SHA"
+          test "$image_version" = "1.1.0"
 
       - name: Assert production image defaults to an unprivileged user
         run: |
