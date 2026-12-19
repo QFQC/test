@@ -1047,6 +1047,24 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "status": order.status,
                 })
 
+        # Rebuild cash from immutable cash-affecting ledger entries. Reservation
+        # events deliberately do not change cash_balance and are excluded.
+        cash_ledger_total = session.scalar(select(func.coalesce(
+            func.sum(PaperLedgerEntry.amount), Decimal("0")
+        )).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.event_type.in_(
+                ("deposit", "withdrawal", "buy_fill", "sell_fill")
+            ),
+        )) or Decimal("0")
+        expected_cash_balance = _money(cash_ledger_total)
+        if expected_cash_balance != _money(account.cash_balance):
+            discrepancies.append({
+                "code": "cash_ledger_balance_mismatch",
+                "account_balance": str(account.cash_balance),
+                "ledger_rebuilt_balance": str(expected_cash_balance),
+            })
+
         ledger = session.scalars(select(PaperLedgerEntry).where(
             PaperLedgerEntry.account_id == account_id
         ).order_by(PaperLedgerEntry.created_at.desc(), PaperLedgerEntry.id.desc()).limit(1)).first()
