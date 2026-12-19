@@ -5,16 +5,19 @@
 
 ## Release objective
 
-V1.1.0 turns the V1.0.0 read-only A-share research service into an observable,
-recoverable daily research platform. It improves repeatability of data
-maintenance and research without introducing brokerage connectivity, real
-orders, or production-account access.
+V1.1.0 is the consolidated functional delivery: it completes market-data
+automation, research and operations alongside end-to-end historical backtests,
+simulation-only order/fill lifecycles, multi-strategy cash/position ledgers,
+transaction costs, portfolio risk, corporate-action/T+1 handling and
+point-in-time/no-lookahead correctness. It exposes authenticated APIs needed
+to execute and inspect these workflows. It does not introduce brokerage
+connectivity, real accounts or live order execution.
 
 Development and integration use `main` as the sole integration branch. V1.1.0 parallel work uses a fixed, reusable branch pool; do not create a new branch for every task:
 
 - `work/v1.1.0-market-data`: market refresh, provider integration and data maintenance.
 - `work/v1.1.0-scheduler`: scheduler, leases, recovery, operations and alerting.
-- `work/v1.1.0-research-api`: data quality, market coverage, factors, strategies and read-only APIs.
+- `work/v1.1.0-research-api`: data quality, market coverage, factors, strategies, backtest and simulation APIs.
 - `work/v1.1.0-ops-release`: deployment configuration, Docker/CI definitions, documentation and release evidence.
 
 Keep these four work branches reusable across the V1.1.0 effort. Before each work batch, synchronize its base with the latest `main` using a normal fast-forward or a reviewed merge; never force-push or rewrite shared history. Keep changes within the module ownership above, avoid concurrent edits to the same files, and submit focused pull requests into `main`. After a pull request is merged, continue from the updated `main` on the same reusable branch. `main` remains the only integration/release source. Keep legacy `dev-1.1.0` as an audit reference only; do not merge its divergent history wholesale. Do not create a standalone formal GitHub Release or final production image tag for this intermediate version.
@@ -45,15 +48,29 @@ Keep these four work branches reusable across the V1.1.0 effort. Before each wor
    - Research endpoints must exclude failed-quality bars and disclose
      incomplete coverage rather than silently treating it as complete.
 
+5. **Historical backtest and reproducible research**
+   - Complete end-to-end execution, persisted run/experiment metadata, reports,
+     checkpoints/resume and deterministic input/version fingerprints.
+   - Enforce point-in-time data, signal-date boundaries and no-lookahead rules.
+   - Preserve A-share historical trading rules, price limits, T+1, suspensions,
+     delisting and corporate-action correctness.
+6. **Simulation trading and multi-strategy accounting**
+   - Complete simulated order/fill lifecycle, including partial fills,
+     cancellation, rejection, expiry, fees, slippage and cash reservation.
+   - Reconcile physical portfolio positions against per-strategy cash,
+     positions, cost basis, realized P&L, dividend receivables and fees.
+   - Provide authenticated execution and query APIs; never connect to brokers,
+     real accounts or live order endpoints.
+
 ### P1 — included when P0 gates are green
 
-5. **Quantitative research usability**
+7. **Quantitative research usability**
    - Improve factor/strategy catalog discoverability and response metadata.
    - Preserve point-in-time inputs, signal-date restrictions, deterministic
      ranking, and explicit excluded-symbol/coverage reporting.
    - Persisted research artifacts, if introduced, must be reproducible and
      must not imply an order was submitted.
-6. **Monitoring and alerts**
+8. **Monitoring and alerts**
    - Structured operational status for refresh, scheduler and quality.
    - HTTPS webhook alerts for failed/missed jobs, partial refreshes and recovery
      failures.
@@ -63,17 +80,16 @@ Keep these four work branches reusable across the V1.1.0 effort. Before each wor
 
 - No brokerage credentials, broker API connections, live orders or access to
   real trading accounts.
-- No expansion of deep backtest, order/fill lifecycle, multi-strategy ledger,
-  simulated brokerage or portfolio accounting hardening; these remain V2.0.0.
 - No automatic enabling of the scheduler on the production host.
 - No destructive database migration, history deletion or live restore as part
   of CI.
 
 ## Intermediate-version acceptance and release policy
 
-V1.1.0 uses a lightweight acceptance process. Its purpose is to establish that
-the code is correct, secure, buildable and safe to integrate; it is not a
-standalone production launch.
+V1.1.0 requires consolidated functional acceptance after the complete feature
+set is frozen on the exact main candidate SHA. It is not automatically approved
+for production deployment; the project-wide production rollout remains subject
+to its separate operational and release gates.
 
 ### Required gates for every intermediate version
 
@@ -81,7 +97,8 @@ standalone production launch.
    suite on the exact version candidate commit.
 2. Validate Compose/NPM overlay syntax and build the production Docker image.
 3. Smoke-test isolated database initialization/migrations, readiness, the
-   authenticated read-only API and the unauthenticated 401 response.
+   authenticated research and historical-simulation APIs, the unauthenticated
+   401 response, and confirm no broker/live-order capability is exposed.
 4. Verify non-root runtime defaults, hardened container settings, secret-safe
    diagnostics and no production-data mutation in CI.
 5. Review the version diff, migration compatibility, configuration defaults,
@@ -89,8 +106,14 @@ standalone production launch.
 6. Merge the accepted candidate to `main` through a reviewed PR; retain the
    version branch and commit evidence for traceability.
 
-The blocking gates above are sufficient for an intermediate-version merge.
-During active feature development, continue implementing and committing the remaining V1.1.0 scope without triggering CI or automated regression. Do not trigger CI after partial features or ordinary commits. Once all planned V1.1.0 functionality is complete and frozen on `main`, manually trigger the consolidated blocking CI against the exact candidate SHA; fix failures and rerun the required gates before final acceptance. Deferred V2 regression remains non-blocking and is not a reason to expand V1.1.0 scope.
+During active feature development, continue implementing and committing the
+remaining V1.1.0 scope without triggering CI or automated regression. Do not
+trigger CI after partial features or ordinary commits. Once all planned V1.1.0
+functionality is complete and frozen on `main`, manually trigger the complete
+Docker-based compile, dependency, API, backtest, simulation, multi-strategy
+accounting and regression gates against the exact candidate SHA. Fix failures
+and rerun the required gates before final acceptance. These backtest and
+accounting tests are part of V1.1.0 and are not deferred.
 
 ### Deferred to one final project-wide release
 
@@ -120,9 +143,15 @@ authorize production changes during intermediate acceptance.
    cannot leak into factor/strategy calculations.
 3. Scheduler configuration, task recovery, refresh-task operational summaries and observability acceptance.
 4. Monitoring and alert integration, including secret-safe failure paths.
-5. Lightweight V1.1.0 candidate acceptance, version evidence and merge to
-   `main`; final production release/deployment/rollback acceptance is deferred
-   to the single project-wide release after all planned versions are complete.
+5. Complete historical backtest execution, point-in-time/no-lookahead checks,
+   historical trading rules, fees, slippage and reproducibility.
+6. Complete simulation order/fill state transitions and multi-strategy cash,
+   position, ledger and portfolio-risk reconciliation.
+7. Integrate authenticated single- and multi-strategy execution/query APIs,
+   task persistence and result reporting.
+8. Freeze the complete V1.1.0 candidate and run consolidated Docker acceptance;
+   only then decide whether it is eligible for the project-wide production
+   release and deployment.
 
 ## Quality gates
 
@@ -132,7 +161,8 @@ authorize production changes during intermediate acceptance.
 - No-lookahead and point-in-time research tests pass.
 - Scheduler tests use isolated temporary databases and mocked clocks/providers;
   CI must not contact Baostock or mutate production data.
-- API routes remain authenticated and read-only.
+- All API routes remain authenticated; historical simulation may write only
+  task/result metadata and must never write market data or submit live orders.
 - Deployment smoke, configuration validation and secret checks pass for each
   intermediate candidate. Production deployment, rollback rehearsal and live
   environment acceptance are reserved for the final project-wide release.
@@ -178,8 +208,8 @@ they are feature-development milestones, not release acceptance:
 - The alert dedupe cooldown is wired through the scheduler Compose environment,
   documented in `.env.example`, and explicitly documented as process-local.
 - V1.1.0 scheduler-operations tests are part of the Docker-based blocking
-  regression suite; explicitly deferred V2 backtest/accounting tests remain
-  separate non-blocking evidence. Historical maintenance/restore utilities
+  regression suite; backtest, simulation and multi-strategy accounting coverage
+  is included in the consolidated V1.1.0 acceptance gate. Historical maintenance/restore utilities
   remain preserved but are not V1.1.0 release acceptance requirements.
 - System status reports whether the configured backup export directory is on a
   different filesystem device from the database volume when that comparison is
@@ -205,7 +235,7 @@ they are feature-development milestones, not release acceptance:
   an isolated temporary copy; this is code coverage, not a production restore
   rehearsal or measured recovery-time acceptance.
 - Market-refresh quality auditing now streams daily-bar rows in bounded keyset pages (2,000 rows / 500 codes by default) and bulk-loads existing quality identities in conservative 200-key chunks, avoiding a full-history in-memory materialization and per-row lookup queries.
-- At the latest audited candidate commit `dbfd3be35897875d57506cc07e2526d6d837a6a3`, the blocking Docker CI completed with 879 passed, 11 deselected and 2 warnings; deployment-build and isolated API smoke checks passed. The non-blocking deferred V2 job is not an acceptance gate.
+- Historical evidence only: commit `dbfd3be35897875d57506cc07e2526d6d837a6a3` recorded 879 passed, 11 deselected and 2 warnings, with deployment-build and isolated API smoke checks. This is not validation of the current consolidated V1.1.0 candidate; all backtest and accounting tests are now in-scope for its frozen acceptance run.
 
 
 ## Existing restore-rehearsal utility (not a V1.1.0 release gate)
@@ -270,6 +300,6 @@ application-level recovery exercise and measured recovery time objective.
 - Historical release candidate PR #225 was squash-merged into the legacy `dev-1.1.0` branch; this historical merge alone does not establish integration into current `main`.
 - Merge commit: `80e6f2479e669b0076c34763bf7f886c2849c5af`.
 - PR head `cfdf325462feb22a33fc14f85a5b29ac247e7282` passed CI workflow run #259: 879 passed, 11 deselected, 2 warnings; Docker production-image build and isolated deployment smoke checks passed.
-- The 11 deselected tests include explicitly deferred V2/backtest coverage and maintenance acceptance tests outside the agreed release scope. The separate deferred V2 evidence job is non-blocking by design.
+- This was a historical selection policy from the earlier release scope. Backtest and accounting tests are now mandatory V1.1.0 functional coverage and must be included in the consolidated frozen-candidate acceptance run.
 - CI #259 validated the PR head before merge. No post-merge workflow-dispatch run is recorded for the squash merge commit.
 - Target-host NPM/DNS/HTTPS/public-ingress acceptance and release image-digest recording remain operator-side evidence; they are not claimed complete by CI.
