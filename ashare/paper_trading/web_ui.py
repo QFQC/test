@@ -19,7 +19,7 @@ button.secondary{background:#e9eef7;color:#26364f}table{width:100%;border-collap
 @media(max-width:600px){header{padding:16px}main{margin:16px auto}table{font-size:12px}}
 </style></head>
 <body>
-<header><h1>Stock1 · 模拟交易</h1><button id="logout" class="secondary">退出登录</button></header>
+<header><h1>Stock1 · 模拟交易</h1><div class="row"><a href="/research" style="color:white">研究工作台</a><button id="logout" class="secondary">退出登录</button></div></header>
 <main>
 <section class="card"><div class="row"><h2>我的模拟账户</h2><select id="accounts" aria-label="选择模拟账户"></select></div><p class="muted">仅模拟撮合，不连接券商，不会产生真实交易。</p><div id="summary" class="row"></div><p id="message" class="error"></p></section>
 <div class="grid">
