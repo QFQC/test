@@ -222,7 +222,7 @@ def _stage_verified_backup(
     """Copy the pinned source descriptor into private staging and verify its digest."""
     if manifest_result is not None and (
         not isinstance(manifest_result, dict)
-        or manifest_result.get("valid") is not True
+        or manifest_result.get("verified") is not True
         or not isinstance(manifest_result.get("sha256"), str)
         or len(manifest_result["sha256"]) != 64
     ):
@@ -267,7 +267,7 @@ def verify_backup_snapshot(backup_path: str | Path) -> dict:
             "manifest_valid": False,
             "reason": "manifest_missing",
         }
-    if manifest_result.get("valid") is not True:
+    if manifest_result.get("verified") is not True:
         return {
             "manifest_valid": False,
             "reason": manifest_result.get("reason") or "manifest_invalid",
