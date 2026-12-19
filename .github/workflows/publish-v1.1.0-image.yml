@@ -1,7 +1,10 @@
 name: Publish Stock1 V1.1.0 image to GHCR
 
 on:
-  # Publishing is an explicit release action; this workflow never deploys to production.
+  # Validate changes to this workflow on PRs; publishing itself remains manual only.
+  pull_request:
+    paths:
+      - .github/workflows/publish-v1.1.0-image.yml
   workflow_dispatch:
 
 permissions:
@@ -11,16 +14,16 @@ permissions:
   attestations: write
 
 concurrency:
-  group: stock1-v1.1.0-ghcr-publish
+  group: stock1-v1.1.0-ghcr-publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   verify-candidate:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 70
     steps:
-      - name: Check out the exact main commit
+      - name: Check out the exact candidate commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
