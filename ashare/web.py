@@ -96,6 +96,12 @@ class PaperLimitOrderRequest(BaseModel):
     reason: str = Field(default="", max_length=2000)
 
 
+class PaperOrderRejectRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    reason: str = Field(min_length=1, max_length=2000)
+
+
 class FactorCalculationRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -1820,6 +1826,19 @@ def cancel_paper_order_api(order_id: str):
         raise HTTPException(status_code=404, detail="Paper order not found.")
     return order
 
+
+
+@app.post("/api/v1/paper/orders/{order_id}/reject", dependencies=[Depends(require_api_key)])
+def reject_paper_order_api(order_id: str, payload: PaperOrderRejectRequest):
+    from ashare.paper_trading.service import reject_order
+
+    try:
+        order = reject_order(order_id, payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if order is None:
+        raise HTTPException(status_code=404, detail="Paper order not found.")
+    return order
 
 
 @app.post("/api/v1/paper/executions/daily", dependencies=[Depends(require_api_key)])
