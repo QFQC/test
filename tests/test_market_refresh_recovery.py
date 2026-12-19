@@ -15,6 +15,7 @@ from ashare.data.market_refresh_events import (
     read_events,
     rebuild_state,
 )
+from ashare.data import market_refresh_service as service
 from ashare.data.market_refresh_service import _execute_daily_stage
 
 
