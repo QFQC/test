@@ -70,9 +70,9 @@ def test_liveness_and_dashboard_are_available_without_business_api_key(
     assert live.status_code == 200
     assert live.json() == {"status": "ok"}
     assert dashboard.status_code == 200
-    assert "A股量化研究控制台" in dashboard.text
-    assert "不提供券商连接或实盘交易" in dashboard.text
-    assert "运行环境 / 存储" in dashboard.text
+    assert "Stock1 账户登录" in dashboard.text
+    assert "/register" in dashboard.text
+    assert "/forgot-password" in dashboard.text
 
 
 def test_json_safe_normalizes_non_finite_values():
@@ -95,13 +95,14 @@ def test_json_safe_normalizes_non_finite_values():
 
 
 
-def test_application_startup_rejects_missing_api_key(monkeypatch):
+def test_application_startup_allows_browser_accounts_without_api_key(monkeypatch):
     monkeypatch.delenv("STOCK1_API_KEY", raising=False)
     monkeypatch.setattr(web, "assert_schema_migrated", lambda _engine: {})
 
-    with pytest.raises(RuntimeError, match="STOCK1_API_KEY"):
-        with TestClient(web.app):
-            pass
+    with TestClient(web.app) as client:
+        response = client.get("/health/ready")
+        assert response.status_code == 200
+        assert response.json()["status"] == "ready"
 
 
 def test_readiness_fails_closed_when_migrations_are_unavailable(monkeypatch):
@@ -450,10 +451,18 @@ def test_every_business_api_route_declares_api_key_dependency():
             calls.update(dependency_calls(dependency))
         return calls
 
+    public_account_routes = {
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/request-password-reset",
+        "/api/v1/auth/reset-password",
+    }
+    accepted_auth = {web.require_api_key, web.require_user_or_api_key, web._current_user}
     unprotected = [
         route.path
         for route in business_routes
-        if web.require_api_key not in dependency_calls(route.dependant)
+        if route.path not in public_account_routes
+        and not (accepted_auth & dependency_calls(route.dependant))
     ]
 
     assert unprotected == []
@@ -463,18 +472,24 @@ def test_only_explicit_health_and_dashboard_routes_are_public():
     """Keep public unauthenticated routes intentionally small and reviewable."""
     from fastapi.routing import APIRoute
 
+    protected_dependencies = {web.require_api_key, web.require_user_or_api_key, web._current_user}
     public_routes = {
         route.path
         for route in web.app.routes
         if isinstance(route, APIRoute)
         and route.path not in {"/api/docs", "/api/redoc", "/openapi.json"}
-        and web.require_api_key not in {
-            dependency.call
-            for dependency in route.dependant.dependencies
-        }
+        and not protected_dependencies.intersection(
+            dependency.call for dependency in route.dependant.dependencies
+        )
     }
 
-    assert public_routes == {"/health/live", "/health/ready", "/"}
+    assert public_routes == {
+        "/", "/health/live", "/health/ready",
+        "/login", "/register", "/forgot-password", "/reset-password",
+        "/research", "/paper",
+        "/api/v1/auth/register", "/api/v1/auth/login",
+        "/api/v1/auth/request-password-reset", "/api/v1/auth/reset-password",
+    }
 
 
 
