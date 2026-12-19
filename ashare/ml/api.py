@@ -28,7 +28,7 @@ class ModelTrainRequest(BaseModel):
     adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
 
 
-def _model_path() -> Path:
+def _model_path(horizon: int | None = None) -> Path:
     configured = os.getenv("STOCK1_MODEL_DIR", "").strip()
     if configured:
         root = Path(configured).expanduser()
@@ -39,11 +39,12 @@ def _model_path() -> Path:
         root = Path(database_path).expanduser().resolve().parent / "models"
     else:
         root = PROJECT_ROOT / "data" / "models"
-    return root / "probability_latest.json"
+    filename = "probability_latest.json" if horizon is None else f"probability_{horizon}d.json"
+    return root / filename
 
 
-def _read_model() -> dict:
-    path = _model_path()
+def _read_model(horizon: int | None = None) -> dict:
+    path = _model_path(horizon)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="尚未训练模型，请先提交训练任务")
     try:
@@ -163,18 +164,20 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        path = _model_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix="probability-", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(model, stream, ensure_ascii=False, allow_nan=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
+        paths = (_model_path(payload.horizon), _model_path())
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(prefix="probability-", suffix=".tmp", dir=path.parent)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                    stream.write(artifact)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
         return {
             "model_version": model["model_version"],
             "algorithm": model["algorithm"],
@@ -188,8 +191,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         }
 
     @router.get("/models/latest")
-    def latest_model():
-        model = _read_model()
+    def latest_model(horizon: int | None = Query(default=None, ge=1, le=60)):
+        model = _read_model(horizon)
         return {
             key: model[key]
             for key in (
@@ -200,8 +203,11 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         }
 
     @router.get("/predictions")
-    def stock_predictions(limit: int = Query(default=50, ge=1, le=500)):
-        model = _read_model()
+    def stock_predictions(
+        limit: int = Query(default=50, ge=1, le=500),
+        horizon: int | None = Query(default=None, ge=1, le=60),
+    ):
+        model = _read_model(horizon)
         latest_date = date.today()
         bars = _load_bars(latest_date - timedelta(days=240), latest_date, model.get("data_source", "baostock"), model.get("adjust_type", "qfq"))
         if bars.empty:
