@@ -1729,6 +1729,8 @@ def test_daily_price_limit_job_uses_latest_verified_qfq_bar_date(monkeypatch):
             return False
 
         def scalar(self, statement):
+            compiled = str(statement.compile(compile_kwargs={"literal_binds": True}))
+            assert "adjust_type = 'qfq'" in compiled
             return date(2026, 12, 18)
 
     monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
