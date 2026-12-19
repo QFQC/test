@@ -296,6 +296,34 @@ def test_paper_account_reconciliation_detects_position_quantity_drift():
     )
 
 
+def test_paper_account_reconciliation_rebuilds_cash_from_ledger_amounts():
+    from sqlalchemy import select
+
+    from ashare.database import PaperAccount, PaperLedgerEntry, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-cash-ledger-reconcile", "100000")["account_id"]
+    with SessionLocal() as session:
+        with session.begin():
+            account = session.get(PaperAccount, account_id)
+            account.cash_balance = Decimal("100001.00")
+            opening = session.scalar(
+                select(PaperLedgerEntry).where(
+                    PaperLedgerEntry.account_id == account_id,
+                    PaperLedgerEntry.event_type == "deposit",
+                )
+            )
+            opening.balance_after = Decimal("100001.00")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "cash_ledger_balance_mismatch"
+        and item["ledger_rebuilt_balance"] == "100000.0000"
+        for item in report["discrepancies"]
+    )
+
+
 def test_paper_account_cannot_resume_when_reconciliation_is_inconsistent():
     from ashare.database import PaperAccount, SessionLocal
     from ashare.paper_trading.service import (
