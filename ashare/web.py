@@ -2094,7 +2094,7 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest, use
         return submit_limit_order(
             account_id=account_id,
             client_order_id=payload.client_order_id,
-            code=payload.code,
+            code=_normalize_browser_stock_code(payload.code),
             side=payload.side,
             quantity=payload.quantity,
             limit_price=payload.limit_price,
