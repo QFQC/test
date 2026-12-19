@@ -26,7 +26,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Security
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 import pandas as pd
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.requests import Request
 from sqlalchemy import func, or_, text
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -183,22 +183,75 @@ MAX_API_CONTENT_LENGTH = 256 * 1024
 _COMPUTE_REQUEST_SLOTS = threading.BoundedSemaphore(value=1)
 
 
-def _allocate_backtest_checkpoint(task_store_dir: str):
-    """Allocate a private, run-scoped checkpoint path under the task store."""
+BACKTEST_ARTIFACT_NAMES = (
+    "summary.json",
+    "equity_curve.csv",
+    "trades.csv",
+    "orders.csv",
+    "daily_positions.csv",
+    "benchmark.json",
+    "daily_portfolio_risk.csv",
+    "trade_attribution_by_industry.csv",
+)
+
+
+def _allocate_backtest_artifacts(task_store_dir: str):
+    """Allocate private run-scoped checkpoint and report locations."""
     root = Path(task_store_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     checkpoint_dir = root / "checkpoints"
-    if checkpoint_dir.is_symlink():
-        raise ValueError("回测检查点目录不得是符号链接")
-    checkpoint_dir.mkdir(mode=0o700, exist_ok=True)
-    if checkpoint_dir.is_symlink() or not checkpoint_dir.is_dir():
-        raise ValueError("回测检查点目录必须是普通目录")
-    checkpoint_dir.chmod(0o700)
+    report_root = root / "reports"
+    for directory, label in (
+        (checkpoint_dir, "回测检查点"),
+        (report_root, "回测报告"),
+    ):
+        if directory.is_symlink():
+            raise ValueError(f"{label}目录不得是符号链接")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError(f"{label}目录必须是普通目录")
+        directory.chmod(0o700)
+
     run_id = uuid.uuid4().hex
     checkpoint_path = checkpoint_dir / f"{run_id}.json"
+    output_dir = report_root / run_id
     if checkpoint_path.exists() or checkpoint_path.is_symlink():
         raise ValueError("回测检查点目标已存在，拒绝覆盖")
-    return run_id, checkpoint_path
+    if output_dir.exists() or output_dir.is_symlink():
+        raise ValueError("回测报告目标已存在，拒绝覆盖")
+    output_dir.mkdir(mode=0o700)
+    return run_id, checkpoint_path, output_dir
+
+
+def _managed_report_directory(root: Path, run_id: str, stored_output_dir=None):
+    """Resolve a report directory only when it is the expected task-store child."""
+    report_root = root / "reports"
+    expected = report_root / run_id
+    if report_root.is_symlink() or expected.is_symlink():
+        return None
+    if stored_output_dir is not None:
+        if not isinstance(stored_output_dir, str):
+            return None
+        try:
+            if Path(stored_output_dir).expanduser().resolve() != expected.resolve():
+                return None
+        except (OSError, RuntimeError):
+            return None
+    try:
+        expected.resolve().relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return expected
+
+
+def _available_backtest_artifacts(root: Path, run_id: str, stored_output_dir=None):
+    directory = _managed_report_directory(root, run_id, stored_output_dir)
+    if directory is None or not directory.is_dir():
+        return []
+    return [
+        name for name in BACKTEST_ARTIFACT_NAMES
+        if not (directory / name).is_symlink() and (directory / name).is_file()
+    ]
 
 
 def require_compute_slot():
@@ -1477,7 +1530,7 @@ def execute_backtest_api(
         )
     try:
         config = payload.to_backtest_config()
-        run_id, checkpoint_path = _allocate_backtest_checkpoint(task_store_dir)
+        run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(task_store_dir)
         from ashare.backtest.service import run_backtest_service
 
         result = run_backtest_service(
@@ -1485,6 +1538,7 @@ def execute_backtest_api(
             task_store_dir=task_store_dir,
             run_id=run_id,
             checkpoint_path=checkpoint_path,
+            output_dir=output_dir,
             checkpoint_every=payload.checkpoint_every,
             experiment_id=payload.experiment_id,
             tags=payload.tags,
@@ -1517,6 +1571,7 @@ def execute_backtest_api(
         "win_rate": result.win_rate,
         "trade_count": len(result.trades),
         "warnings": result.warnings,
+        "artifacts": _available_backtest_artifacts(Path(task_store_dir).expanduser().resolve(), run_id, str(output_dir)),
     })
 
 
@@ -1534,7 +1589,7 @@ def execute_multi_strategy_backtest_api(
         )
     try:
         config, multi_config = payload.to_configs()
-        run_id, checkpoint_path = _allocate_backtest_checkpoint(task_store_dir)
+        run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(task_store_dir)
         from ashare.backtest.service import run_multi_strategy_backtest_service
 
         result = run_multi_strategy_backtest_service(
@@ -1543,6 +1598,7 @@ def execute_multi_strategy_backtest_api(
             task_store_dir=task_store_dir,
             run_id=run_id,
             checkpoint_path=checkpoint_path,
+            output_dir=output_dir,
             checkpoint_every=payload.backtest.checkpoint_every,
             experiment_id=payload.experiment_id,
             tags=payload.tags,
@@ -1575,6 +1631,7 @@ def execute_multi_strategy_backtest_api(
         "win_rate": result.win_rate,
         "trade_count": len(result.trades),
         "warnings": result.warnings,
+        "artifacts": _available_backtest_artifacts(Path(task_store_dir).expanduser().resolve(), run_id, str(output_dir)),
     })
 
 
@@ -1619,6 +1676,18 @@ def resume_backtest_api(
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(status_code=409, detail="Checkpoint path is outside the task store.")
 
+    output_dir = _managed_report_directory(root, run_id, record.get("output_dir"))
+    if output_dir is None:
+        raise HTTPException(status_code=409, detail="A safe report directory is unavailable.")
+    if output_dir.parent.is_symlink():
+        raise HTTPException(status_code=409, detail="Report directory must not be a symlink.")
+    output_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    output_dir.parent.chmod(0o700)
+    if output_dir.is_symlink():
+        raise HTTPException(status_code=409, detail="Report directory must not be a symlink.")
+    output_dir.mkdir(mode=0o700, exist_ok=True)
+    output_dir.chmod(0o700)
+
     saved_config = record.get("config")
     if not isinstance(saved_config, dict):
         raise HTTPException(status_code=409, detail="Saved backtest configuration is invalid.")
@@ -1644,6 +1713,7 @@ def resume_backtest_api(
                 multi_strategy_config=multi_config,
                 resume_from=expected_checkpoint,
                 checkpoint_path=expected_checkpoint,
+                output_dir=output_dir,
                 checkpoint_every=5,
                 run_id=run_id,
                 task_store_dir=root,
@@ -1661,6 +1731,7 @@ def resume_backtest_api(
                 config=config,
                 resume_from=expected_checkpoint,
                 checkpoint_path=expected_checkpoint,
+                output_dir=output_dir,
                 checkpoint_every=5,
                 run_id=run_id,
                 task_store_dir=root,
@@ -1698,6 +1769,7 @@ def resume_backtest_api(
         "win_rate": result.win_rate,
         "trade_count": len(result.trades),
         "warnings": result.warnings,
+        "artifacts": _available_backtest_artifacts(root, run_id, str(output_dir)),
     }
     if strategy_names is not None:
         response["strategies"] = strategy_names
@@ -1805,7 +1877,42 @@ def get_backtest_run_detail(run_id: str):
         "metrics": _json_safe(metrics),
         "error": row.get("error"),
         "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
+        "artifacts": _available_backtest_artifacts(root, run_id, row.get("output_dir")),
     }
+
+
+@app.get("/api/v1/backtests/runs/{run_id}/artifacts/{artifact_name}", dependencies=[Depends(require_api_key)])
+def download_backtest_artifact(run_id: str, artifact_name: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    if artifact_name not in BACKTEST_ARTIFACT_NAMES:
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        raise HTTPException(status_code=404, detail="Backtest task storage is not configured.")
+    root = Path(configured_dir).expanduser().resolve()
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    try:
+        record = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    directory = _managed_report_directory(root, run_id, record.get("output_dir"))
+    if directory is None or directory.is_symlink():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    target = directory / artifact_name
+    if target.is_symlink() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    try:
+        target.resolve(strict=True).relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    return FileResponse(target, filename=artifact_name)
 
 
 @app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
