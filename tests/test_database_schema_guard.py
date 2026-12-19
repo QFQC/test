@@ -70,6 +70,31 @@ def test_schema_guard_checks_current_migration_checksums(monkeypatch, tmp_path):
         engine.dispose()
 
 
+def test_schema_guard_rejects_missing_paper_execution_watermark(monkeypatch, tmp_path):
+    database = tmp_path / "guard-missing-watermark.db"
+    engine = _create_migrated_database(database)
+    monkeypatch.setattr(
+        migrate,
+        "migration_status",
+        lambda path: [
+            {"version": version, "status": "applied"}
+            for version in REQUIRED_VERSIONS
+        ],
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM schema_migrations WHERE version = '0011_paper_execution_watermark'")
+            )
+        with pytest.raises(
+            RuntimeError,
+            match="0011_paper_execution_watermark",
+        ):
+            assert_schema_migrated(engine)
+    finally:
+        engine.dispose()
+
+
 def test_schema_guard_rejects_migration_checksum_drift(monkeypatch, tmp_path):
     database = tmp_path / "guard-drift.db"
     engine = _create_migrated_database(database)
