@@ -186,3 +186,23 @@ def test_fundamental_factor_rejects_invalid_security_identity(bad_code):
     })
     with pytest.raises(ValueError, match="code"):
         calculate_factors(frame, factors=["roe"], normalize=False)
+
+
+def test_composite_score_counts_valid_zero_weight_factors_in_coverage():
+    from ashare.analysis.factor_service import calculate_composite_score
+
+    frame = pd.DataFrame({
+        "code": ["A", "B"],
+        "trade_date": [date(2026, 12, 16)] * 2,
+        "report_publish_date": [date(2026, 12, 15)] * 2,
+        "roe": [10.0, 20.0],
+        "profit_growth": [5.0, 15.0],
+    })
+
+    result = calculate_composite_score(
+        frame,
+        weights={"roe": 1.0, "profit_growth": 0.0},
+    )
+
+    assert result["factor_count"].tolist() == [2, 2]
+    assert result["factor_coverage"].tolist() == [1.0, 1.0]

@@ -337,8 +337,10 @@ def calculate_composite_score(
         available_weights.sum(axis=1)
     )
 
+    # Count valid observations independently of configured weights: a valid
+    # zero-weight factor still contributes to data coverage.
     factor_data["factor_count"] = (
-        available_weights.gt(0).sum(axis=1)
+        factor_data[factor_names].notna().sum(axis=1)
     )
 
     factor_data["score_rank"] = (
