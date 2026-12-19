@@ -157,11 +157,34 @@ def test_paper_execution_service_is_exposed_and_requires_explicit_data_sources()
         execute_paper_orders_for_day(date(2026, 12, 19), bar_source="", limit_source="limits")
 
 
+def _seed_paper_execution_calendar(day, is_open=True):
+    from ashare.database import SessionLocal, TradeCalendar
+    from sqlalchemy import select
+
+    with SessionLocal() as session, session.begin():
+        record = session.scalar(select(TradeCalendar).where(
+            TradeCalendar.market == "cn",
+            TradeCalendar.trade_date == day,
+        ))
+        if record is None:
+            session.add(TradeCalendar(
+                market="cn", trade_date=day, is_open=int(bool(is_open)),
+                source="paper_test_calendar",
+            ))
+        else:
+            record.is_open = int(bool(is_open))
+            record.source = "paper_test_calendar"
+
+
 def _seed_paper_execution_market(day):
-    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock
+    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock, TradeCalendar
     with SessionLocal() as session, session.begin():
         if session.get(Stock, "sh600000") is None:
             session.add(Stock(code="sh600000", name="浦发银行", market="sh", listing_status="listed", source="test"))
+        session.add(TradeCalendar(
+            market="cn", trade_date=day, is_open=1,
+            source="paper_test_calendar",
+        ))
         session.add(DailyBar(
             code="sh600000", trade_date=day,
             open=9.90, high=10.20, low=9.80, close=10.00,
@@ -227,6 +250,7 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
     assert list_positions(account_id)[0]["sellable_quantity"] == 0
 
     next_day = date(2026, 12, 21)
+    _seed_paper_execution_calendar(next_day)
     execute_paper_orders_for_day(
         next_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
         account_id=account_id,
@@ -391,6 +415,7 @@ def test_paper_execution_watermark_rejects_older_date_with_active_orders():
         account_id=account_id,
     )
     next_day = date(2026, 12, 21)
+    _seed_paper_execution_calendar(next_day)
     execute_paper_orders_for_day(
         next_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
         account_id=account_id,
@@ -420,6 +445,7 @@ def test_paper_sell_execution_uses_only_t1_sellable_shares():
     assert buy_result["orders"][0]["status"] == "filled"
 
     sell_day = date(2026, 12, 21)
+    _seed_paper_execution_calendar(sell_day)
     execute_paper_orders_for_day(
         sell_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
         account_id=account_id,
@@ -634,6 +660,7 @@ def test_paper_order_expiry_releases_buy_reservation_and_is_idempotent(monkeypat
     assert submitted["expires_on"] == expires_on.isoformat()
     assert Decimal(get_account(account_id)["reserved_cash"]) > 0
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     first = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
     second = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
 
@@ -705,8 +732,10 @@ def test_partial_paper_order_expires_after_valid_through_date_and_keeps_fills(mo
     assert before_expiry["filled_quantity"] == 100
     assert Decimal(get_account(account_id)["reserved_cash"]) > 0
 
+    next_day = date(2026, 12, 21)
+    _seed_paper_execution_calendar(next_day)
     next_day = execute_paper_orders_for_day(
-        date(2026, 12, 21), bar_source="paper_test_bars",
+        next_day, bar_source="paper_test_bars",
         limit_source="paper_test_limits", account_id=account_id,
     )
     after_expiry = get_order(submitted["order_id"])
@@ -742,6 +771,7 @@ def test_paper_order_expiry_releases_sell_share_reservation(monkeypatch):
         account_id, "expiry-sell-001", "sh600000", "sell", 500, "10.00",
         expires_on=expires_on,
     )
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
     second = submit_limit_order(
         account_id, "expiry-sell-002", "sh600000", "sell", 500, "10.00",
@@ -774,6 +804,7 @@ def test_stale_paper_execution_cannot_expire_orders_or_release_reservations(monk
         account = session.get(PaperAccount, account_id)
         account.last_execution_date = date(2026, 12, 22)
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     with pytest.raises(ValueError, match="拒绝旧日期处理订单到期状态"):
         execute_paper_orders_for_day(
             date(2026, 12, 20), bar_source="paper_test_bars",
@@ -804,6 +835,7 @@ def test_disabled_paper_account_preserves_expired_order_reservations(monkeypatch
     reserved = Decimal(get_account(account_id)["reserved_cash"])
     set_account_enabled(account_id, False)
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
 
     assert result["expired_count"] == 0
@@ -828,6 +860,7 @@ def test_good_till_cancelled_paper_order_has_no_implicit_expiry(monkeypatch):
         account_id, "expiry-gtc-001", "sh600000", "buy", 100, "10.00"
     )
 
+    _seed_paper_execution_calendar(date(2030, 1, 1))
     result = expire_paper_orders_for_day(date(2030, 1, 1), account_id=account_id)
 
     assert result["expired_count"] == 0
@@ -874,6 +907,7 @@ def test_expiring_multiple_orders_for_one_account_is_atomic_and_releases_all_res
         for index in range(2)
     ]
 
+    _seed_paper_execution_calendar(date(2026, 12, 20))
     result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
 
     assert result["expired_count"] == 2
@@ -991,3 +1025,41 @@ def test_paper_order_rejection_releases_sell_share_reservation(monkeypatch):
 
     assert get_order(first["order_id"])["status"] == "rejected"
     assert second["status"] == "pending"
+
+
+def test_paper_execution_requires_open_calendar_before_expiry_mutation(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account, get_order,
+        submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-calendar-guard", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "calendar-guard-001", "sh600000", "buy", 100, "10.00",
+        expires_on=date(2026, 12, 19),
+    )
+    trade_day = date(2026, 12, 20)
+
+    with pytest.raises(ValueError, match="交易日历缺失"):
+        execute_paper_orders_for_day(
+            trade_day, bar_source="paper_test_bars",
+            limit_source="paper_test_limits", account_id=account_id,
+        )
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    reserved = Decimal(get_account(account_id)["reserved_cash"])
+    assert reserved > 0
+
+    _seed_paper_execution_calendar(trade_day, is_open=False)
+    with pytest.raises(ValueError, match="不是 A 股交易日"):
+        execute_paper_orders_for_day(
+            trade_day, bar_source="paper_test_bars",
+            limit_source="paper_test_limits", account_id=account_id,
+        )
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) == reserved
