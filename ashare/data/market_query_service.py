@@ -122,7 +122,14 @@ def get_daily_bars(
                 DataQuality.adjust_type == DailyBar.adjust_type,
                 DataQuality.quality_status == "passed",
             ).exists()
-            query = query.filter(passed_quality)
+            non_passing_quality = session.query(DataQuality.id).filter(
+                DataQuality.code == DailyBar.code,
+                DataQuality.trade_date == DailyBar.trade_date,
+                DataQuality.source == DailyBar.source,
+                DataQuality.adjust_type == DailyBar.adjust_type,
+                DataQuality.quality_status != "passed",
+            ).exists()
+            query = query.filter(passed_quality, ~non_passing_quality)
 
         rows = query.order_by(
             DailyBar.code.asc(),
@@ -148,7 +155,16 @@ def get_daily_bars(
                     DataQuality.adjust_type == DailyBar.adjust_type,
                     DataQuality.quality_status == "passed",
                 ).exists()
-                valuation_query = valuation_query.filter(passed_valuation)
+                non_passing_valuation = session.query(DataQuality.id).filter(
+                    DataQuality.code == DailyBar.code,
+                    DataQuality.trade_date == DailyBar.trade_date,
+                    DataQuality.source == DailyBar.source,
+                    DataQuality.adjust_type == DailyBar.adjust_type,
+                    DataQuality.quality_status != "passed",
+                ).exists()
+                valuation_query = valuation_query.filter(
+                    passed_valuation, ~non_passing_valuation
+                )
             valuation_rows = valuation_query.all()
             valuation_map = {
                 (row.code, row.trade_date): row
