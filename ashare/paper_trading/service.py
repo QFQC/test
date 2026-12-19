@@ -629,7 +629,29 @@ def execute_paper_orders_for_day(
             query = query.where(PaperOrder.account_id == account_id)
         orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
         order_ids = [row.id for row in orders]
-        execution_account_ids = sorted({row.account_id for row in orders})
+        execution_account_ids = {row.account_id for row in orders}
+        position_accounts_query = select(PaperPosition.account_id).distinct()
+        if account_id is not None:
+            position_accounts_query = position_accounts_query.where(
+                PaperPosition.account_id == account_id
+            )
+        execution_account_ids.update(
+            session.scalars(position_accounts_query).all()
+        )
+        if account_id is not None:
+            account_exists = session.scalar(select(PaperAccount.id).where(
+                PaperAccount.id == account_id,
+                PaperAccount.status == "active",
+            ))
+            if account_exists is not None:
+                execution_account_ids.add(account_id)
+        else:
+            active_accounts = session.scalars(select(PaperAccount.id).where(
+                PaperAccount.id.in_(execution_account_ids),
+                PaperAccount.status == "active",
+            )).all() if execution_account_ids else []
+            execution_account_ids = set(active_accounts)
+        execution_account_ids = sorted(execution_account_ids)
 
     # Preserve the fill-history guard for accounts with no active orders too;
     # a replay must never reach the T+1 rollover merely because every order
