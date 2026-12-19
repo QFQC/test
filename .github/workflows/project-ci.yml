@@ -77,6 +77,7 @@ jobs:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
         run: |
           set -euo pipefail
+          trap 'rc=$?; echo "smoke_failure_exit=$rc line=${BASH_LINENO[0]}"; docker ps -a --filter name=stock1-ci-smoke || true; docker logs --timestamps stock1-ci-smoke || true; for f in /tmp/stock1-ready.json /tmp/stock1-status.json /tmp/stock1-strategies.json /tmp/stock1-factors.json /tmp/stock1-quality-summary.json /tmp/stock1-market-coverage.json /tmp/stock1-paper-accounts.json /tmp/stock1-backtest-validation.json; do if [ -f "$f" ]; then echo "---- $f"; cat "$f"; fi; done; exit "$rc"' ERR
           docker volume create stock1-ci-data >/dev/null
           cleanup() {
             docker rm -f stock1-ci-smoke >/dev/null 2>&1 || true
@@ -134,6 +135,8 @@ jobs:
             fi
             exit 1
           fi
+          echo "readiness_response:"
+          cat /tmp/stock1-ready.json
           grep -q '"status":"ready"' /tmp/stock1-ready.json
 
           curl --fail --silent \
