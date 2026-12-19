@@ -1080,3 +1080,21 @@ def test_reconcile_position_distributes_all_sellable_shares_by_largest_remainder
     assert sum(position.sellable_quantity for position in sleeves.values()) == 2
     assert sleeves["alpha"].sellable_quantity == 1
     assert sleeves["beta"].sellable_quantity == 1
+
+
+def test_dividend_receivable_settlement_returns_amount_credited_once():
+    ledger = StrategySleeveLedger(1000.0, {"alpha": 1.0, "beta": 1.0})
+    before_cash = sum(ledger.cash_by_strategy.values())
+    allocations = ledger.register_cash_receivable(
+        "dividend-1", 100.0, {"alpha": 1, "beta": 3}, date(2025, 1, 5),
+    )
+
+    settled = ledger.settle_cash_receivable(
+        "dividend-1", date(2025, 1, 5),
+    )
+
+    assert sum(allocations.values()) == pytest.approx(100.0)
+    assert settled == pytest.approx(100.0)
+    assert sum(ledger.cash_by_strategy.values()) - before_cash == pytest.approx(100.0)
+    assert sum(row["net_proceeds"] for row in ledger.realized) == pytest.approx(100.0)
+    assert ledger.total_dividend_receivables() == 0.0
