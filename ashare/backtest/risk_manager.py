@@ -64,6 +64,7 @@ class RiskManager:
         Orders are not filled at today's close; caller schedules next-session orders.
         """
         exits = {}
+        pending_watermarks = {}
         holding_sessions = holding_sessions or {}
         for code, pos in positions.items():
             price = close_prices.get(code)
@@ -90,7 +91,7 @@ class RiskManager:
             ratio = price / average_cost
             if not isfinite(ratio):
                 raise ValueError(f"{code} 风控收益率计算超出有限数值范围")
-            self.high_watermarks[code] = high
+            pending_watermarks[code] = high
             ret = ratio - 1
             reason = None
 
@@ -112,6 +113,9 @@ class RiskManager:
             if reason:
                 exits[code] = reason
 
+        # Commit state only after every supplied position has passed validation;
+        # one corrupt later row must not leave earlier watermarks partially advanced.
+        self.high_watermarks.update(pending_watermarks)
         held_codes = set(positions)
         for code in list(self.high_watermarks):
             if code not in held_codes:
