@@ -686,18 +686,23 @@ class StrategySleeveLedger:
 
 
 
-    def register_rights_payment(self, amount: float,
-                                entitlement_quantities: Mapping[str, int]) -> None:
-        """Debit rights-subscription cash atomically across entitled sleeves."""
+    def register_rights_payment(
+        self, amount: float, entitlement_quantities: Mapping[str, int],
+        share_quantity: int | None = None,
+    ) -> None:
+        """Debit rights cash in the same sleeve proportions as credited whole shares."""
         staged = deepcopy(self)
-        staged._register_rights_payment_inplace(amount, entitlement_quantities)
+        staged._register_rights_payment_inplace(
+            amount, entitlement_quantities, share_quantity
+        )
         self.__dict__.clear()
         self.__dict__.update(staged.__dict__)
 
     def _register_rights_payment_inplace(
-        self, amount: float, entitlement_quantities: Mapping[str, int]
+        self, amount: float, entitlement_quantities: Mapping[str, int],
+        share_quantity: int | None = None,
     ) -> None:
-        """Debit subscription cash from record-date strategy sleeves."""
+        """Debit subscription cash from sleeves receiving whole rights shares."""
         cash = _require_ledger_real(amount, "配股缴款金额")
         quantities = _normalize_entitlement_quantities(entitlement_quantities)
         self._require_known_strategies(quantities, "配股缴款")
@@ -706,11 +711,31 @@ class StrategySleeveLedger:
             return
         if total <= 0:
             raise BacktestError("配股缴款没有对应的策略记录日权益")
+        if share_quantity is None:
+            weights = quantities
+        else:
+            if (isinstance(share_quantity, bool) or not isinstance(share_quantity, int)
+                    or share_quantity < 0 or share_quantity > 2**63 - 1):
+                raise ValueError("配股缴款股份数量必须是非负 int64 整数")
+            raw = {name: share_quantity * value / total for name, value in quantities.items()}
+            assigned = {name: int(value) for name, value in raw.items()}
+            remainder = share_quantity - sum(assigned.values())
+            order = sorted(
+                raw, key=lambda name: (
+                    raw[name] - assigned[name], quantities[name], name
+                ), reverse=True,
+            )
+            for name in order[:remainder]:
+                assigned[name] += 1
+            weights = assigned
+        weight_total = sum(weights.values())
+        if weight_total <= 0:
+            raise BacktestError("配股缴款没有获得整数股份的策略归属")
         allocated = 0.0
-        names = sorted(quantities)
+        names = [name for name in sorted(weights) if weights[name] > 0]
         debits = {}
         for index, name in enumerate(names):
-            part = cash - allocated if index == len(names) - 1 else cash * (quantities[name] / total)
+            part = cash - allocated if index == len(names) - 1 else cash * (weights[name] / weight_total)
             allocated += part
             available = _require_ledger_real(
                 self.cash_by_strategy.get(name, 0.0),
@@ -761,7 +786,7 @@ class StrategySleeveLedger:
         for name in order[:remainder]:
             assigned[name] += 1
         recipients = [name for name in sorted(quantities) if assigned.get(name, 0) > 0]
-        recipient_weight = sum(quantities[name] for name in recipients)
+        recipient_weight = sum(assigned[name] for name in recipients)
         if not recipients or recipient_weight <= 0:
             raise BacktestError(f"{code} 配股数量无法分配到策略虚拟持仓")
         book = self._positions.setdefault(key, {})
@@ -769,7 +794,7 @@ class StrategySleeveLedger:
         for index, name in enumerate(recipients):
             part_cost = (
                 cost - allocated_cost if index == len(recipients) - 1
-                else cost * (quantities[name] / recipient_weight)
+                else cost * (assigned[name] / recipient_weight)
             )
             allocated_cost += part_cost
             pos = book.setdefault(name, _SleevePosition())

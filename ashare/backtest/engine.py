@@ -1176,6 +1176,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         lambda ledger, outcome, staged: ledger.register_rights_payment(
                             float(outcome["cash_paid"]),
                             entitlement.get("sleeve_quantities", {}),
+                            int(outcome["quantity"]),
                         ),
                     )
                     entitlement["rights_paid"] = True
