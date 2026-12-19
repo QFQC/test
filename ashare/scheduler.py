@@ -249,7 +249,12 @@ def run_market_refresh_job() -> dict:
 
 
 def run_daily_price_limit_refresh_job() -> dict:
-    """Refresh historical price limits for the latest completed sourced bar date."""
+    """Refresh price limits for the latest completed qfq bar date.
+
+    The price-limit service fetches and persists the corresponding unadjusted
+    Baostock market snapshot; requiring an existing unadjusted bar here would
+    prevent first-time bootstrap on a fresh database.
+    """
     assert_schema_migrated()
     from sqlalchemy import func, select
 
@@ -262,14 +267,14 @@ def run_daily_price_limit_refresh_job() -> dict:
     with SessionLocal() as session:
         trade_date = session.scalar(select(func.max(DailyBar.trade_date)).where(
             DailyBar.source == bar_source,
-            DailyBar.adjust_type == "none",
+            DailyBar.adjust_type == "qfq",
             DailyBar.trade_date <= today,
             DailyBar.quality_status == "passed",
         ))
     if trade_date is None:
         logger.warning(
             "daily_price_limit_refresh_skipped",
-            extra={"reason": "no_verified_unadjusted_bars", "bar_source": bar_source},
+            extra={"reason": "no_verified_qfq_bars", "bar_source": bar_source},
         )
         return {"status": "skipped", "reason": "no_verified_unadjusted_bars"}
 
