@@ -13,6 +13,8 @@ from sqlalchemy import (
     Date,
     DateTime,
     Text,
+    Numeric,
+    CheckConstraint,
     UniqueConstraint,
     Index,
     ForeignKey,
@@ -40,6 +42,130 @@ def now_shanghai_naive():
     ).replace(tzinfo=None)
 
 # 1. 股票基础信息
+from decimal import Decimal
+
+
+class PaperAccount(Base):
+    __tablename__ = "paper_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="CNY", server_default="CNY")
+    initial_cash: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    cash_balance: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    reserved_cash: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
+
+    __table_args__ = (
+        CheckConstraint("initial_cash > 0", name="ck_paper_account_initial_cash"),
+        CheckConstraint("cash_balance >= reserved_cash AND reserved_cash >= 0", name="ck_paper_account_available_cash"),
+        CheckConstraint("status IN ('active', 'disabled')", name="ck_paper_account_status"),
+    )
+
+
+class PaperOrder(Base):
+    __tablename__ = "paper_orders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    client_order_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    limit_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    filled_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    average_fill_price: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
+    cumulative_fees: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
+    reserved_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    market_snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "client_order_id", name="uq_paper_order_client_id"),
+        CheckConstraint("side IN ('buy', 'sell')", name="ck_paper_order_side"),
+        CheckConstraint("order_type IN ('limit', 'market')", name="ck_paper_order_type"),
+        CheckConstraint("quantity > 0 AND filled_quantity >= 0 AND filled_quantity <= quantity", name="ck_paper_order_quantity"),
+        CheckConstraint("status IN ('pending', 'partially_filled', 'filled', 'cancelled', 'rejected', 'expired')", name="ck_paper_order_status"),
+        CheckConstraint("(order_type = 'limit' AND limit_price > 0) OR (order_type = 'market' AND limit_price IS NULL)", name="ck_paper_order_limit_price"),
+        Index("idx_paper_orders_account_created", "account_id", "created_at"),
+        Index("idx_paper_orders_account_status", "account_id", "status"),
+    )
+
+
+class PaperFill(Base):
+    __tablename__ = "paper_fills"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    order_id: Mapped[str] = mapped_column(ForeignKey("paper_orders.id", ondelete="RESTRICT"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    trade_date: Mapped[date] = mapped_column(Date, nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    gross_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    commission: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    stamp_duty: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    transfer_fee: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    slippage: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    net_cash_change: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    market_snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        CheckConstraint("side IN ('buy', 'sell')", name="ck_paper_fill_side"),
+        CheckConstraint("quantity > 0 AND price > 0 AND gross_amount > 0", name="ck_paper_fill_amounts"),
+        Index("idx_paper_fills_account_date", "account_id", "trade_date"),
+        Index("idx_paper_fills_order", "order_id", "created_at"),
+    )
+
+
+class PaperLedgerEntry(Base):
+    __tablename__ = "paper_ledger_entries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    reference_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    balance_after: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        CheckConstraint("amount != 0 AND balance_after >= 0", name="ck_paper_ledger_amount"),
+        CheckConstraint("event_type IN ('deposit', 'withdrawal', 'buy_fill', 'sell_fill', 'buy_reservation', 'reservation_release', 'fee_adjustment', 'corporate_action')", name="ck_paper_ledger_event"),
+        Index("idx_paper_ledger_account_created", "account_id", "created_at"),
+    )
+
+
+class PaperPosition(Base):
+    __tablename__ = "paper_positions"
+
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), primary_key=True)
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sellable_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    average_cost: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False, default=Decimal("0"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
+
+    __table_args__ = (
+        CheckConstraint("quantity >= 0 AND sellable_quantity >= 0 AND sellable_quantity <= quantity", name="ck_paper_position_quantity"),
+        CheckConstraint("average_cost >= 0", name="ck_paper_position_cost"),
+    )
+
+
 class Stock(Base):
     __tablename__ = "stocks"
 
