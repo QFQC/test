@@ -7,7 +7,7 @@ from ashare.ml.probability_model import predict_candidates, train_probability_mo
 def test_calibration_and_validation_metrics_use_separate_chronological_windows():
     rng = np.random.default_rng(17)
     rows = []
-    dates = pd.bdate_range("2023-01-02", periods=140)
+    dates = pd.bdate_range("2023-01-02", periods=180)
     for index in range(12):
         returns = rng.normal(0.0005, 0.02, size=len(dates))
         close = 12 * np.cumprod(1 + returns)
