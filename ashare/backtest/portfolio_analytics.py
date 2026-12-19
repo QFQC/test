@@ -87,6 +87,8 @@ def industry_on_day(frame, code, day):
 
 def estimate_annualized_volatility(history, lookback=20):
     """Estimate annualized close-to-close volatility using only supplied history."""
+    if isinstance(lookback, bool) or not isinstance(lookback, int) or lookback <= 0:
+        raise ValueError("lookback 必须是正整数")
     result = {}
     if history is None or history.empty:
         return result
