@@ -1,6 +1,7 @@
 """Close-based portfolio risk exits. Signals are scheduled for next session."""
 from dataclasses import dataclass
 from math import isfinite
+from numbers import Real
 
 
 @dataclass
@@ -80,9 +81,16 @@ class RiskManager:
             if (isinstance(held, bool) or not isinstance(held, int) or held < 0):
                 raise ValueError(f"{code} 持有交易日数必须是非负整数")
 
-            high = max(self.high_watermarks.get(code, average_cost), price)
+            previous_high = self.high_watermarks.get(code, average_cost)
+            if (isinstance(previous_high, bool) or not isinstance(previous_high, Real)
+                    or not isfinite(float(previous_high)) or float(previous_high) <= 0):
+                raise ValueError(f"{code} 风控高水位必须是有限正数")
+            high = max(float(previous_high), price)
+            ratio = price / average_cost
+            if not isfinite(ratio):
+                raise ValueError(f"{code} 风控收益率计算超出有限数值范围")
             self.high_watermarks[code] = high
-            ret = price / average_cost - 1
+            ret = ratio - 1
             reason = None
 
             if self.policy.stop_loss_pct is not None and ret <= -self.policy.stop_loss_pct:
