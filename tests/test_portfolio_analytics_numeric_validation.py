@@ -1,5 +1,6 @@
 from datetime import date
 
+import numpy as np
 import pytest
 
 from ashare.backtest.portfolio_analytics import (
@@ -118,7 +119,7 @@ def test_annualized_volatility_accepts_positive_integer_lookback():
     assert "sh600000" in result
 
 
-@pytest.mark.parametrize("bad_close", [True, False, 0.0, -1.0, float("nan"), float("inf"), "bad"])
+@pytest.mark.parametrize("bad_close", [True, False, np.bool_(True), np.bool_(False), 0.0, -1.0, float("nan"), float("inf"), "bad"])
 def test_annualized_volatility_rejects_invalid_observed_closes(bad_close):
     import pandas as pd
 
