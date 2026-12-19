@@ -681,6 +681,17 @@ def logout_account(response: Response, stock1_session: str | None = Cookie(defau
 def current_account(user: dict = Depends(_current_user)):
     return {"user": user}
 
+
+def _normalize_browser_stock_code(value: str) -> str:
+    from ashare.data.stock_service import normalize_stock_code
+    code = value.strip().lower() if isinstance(value, str) else value
+    if isinstance(code, str) and len(code) == 6 and code.isdigit():
+        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        if prefix:
+            code = prefix + code
+    return normalize_stock_code(code)
+
+
 @app.get("/api/v1/watchlists", tags=["watchlists"])
 def list_user_watchlists(user: dict = Depends(_current_user)):
     session = SessionLocal()
@@ -738,9 +749,8 @@ def list_user_watchlist_stocks(watchlist_id: int, user: dict = Depends(_current_
 @app.post("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
 def add_user_watchlist_stock(watchlist_id: int, payload: WatchlistStockRequest, user: dict = Depends(_current_user)):
     from sqlalchemy.exc import IntegrityError
-    from ashare.data.stock_service import normalize_stock_code
     try:
-        code = normalize_stock_code(payload.code)
+        code = _normalize_browser_stock_code(payload.code)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
     session = SessionLocal()
@@ -768,9 +778,8 @@ def add_user_watchlist_stock(watchlist_id: int, payload: WatchlistStockRequest, 
 
 @app.delete("/api/v1/watchlists/{watchlist_id}/stocks/{code}", tags=["watchlists"])
 def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depends(_current_user)):
-    from ashare.data.stock_service import normalize_stock_code
     try:
-        normalized = normalize_stock_code(code)
+        normalized = _normalize_browser_stock_code(code)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
     session = SessionLocal()
