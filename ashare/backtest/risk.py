@@ -144,7 +144,7 @@ def target_quantities(
                 or (
                     amount > budget
                     and not math.isclose(
-                        amount, budget, rel_tol=1e-12, abs_tol=1e-8
+                        amount, budget, rel_tol=0.0, abs_tol=1e-8
                     )
                 )
             ):
