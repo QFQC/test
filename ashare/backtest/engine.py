@@ -679,6 +679,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                     config.start_date, config.end_date, [config.benchmark_code],
                     config.source, config.signal_adjust_type,
                 )
+                if benchmark_data.empty:
+                    benchmark_data = None
             except (ValueError, FileNotFoundError):
                 benchmark_data = None
     # Master listing/delisting dates bound signal and execution observations.
