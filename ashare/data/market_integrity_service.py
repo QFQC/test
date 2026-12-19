@@ -195,12 +195,20 @@ def check_daily_bar_integrity(
         warning = 0
         unverifiable = 0
 
-        # Do not materialize the whole market's historical bars in one ORM
-        # list. A history refresh may span thousands of securities and years
-        # of data; process one security at a time to cap peak memory.
+        # Do not materialize historical ORM objects. Stream a narrow column
+        # projection for one security at a time; compact mode keeps only date
+        # counters and never accumulates per-row error detail.
         for code in normalized_codes:
             stock_rows = (
-                session.query(DailyBar)
+                session.query(
+                    DailyBar.trade_date,
+                    DailyBar.open,
+                    DailyBar.high,
+                    DailyBar.low,
+                    DailyBar.close,
+                    DailyBar.volume,
+                    DailyBar.amount,
+                )
                 .filter(
                     DailyBar.code == code,
                     DailyBar.trade_date >= start,
@@ -209,13 +217,15 @@ def check_daily_bar_integrity(
                     DailyBar.adjust_type == adjust_type,
                 )
                 .order_by(DailyBar.trade_date, DailyBar.id)
-                .all()
+                .yield_per(1000)
             )
             date_counts = {}
             value_errors = []
             value_error_count = 0
+            bar_count = 0
 
             for row in stock_rows:
+                bar_count += 1
                 trade_date = _to_date(row.trade_date)
                 if trade_date:
                     date_counts[trade_date] = date_counts.get(trade_date, 0) + 1
@@ -306,7 +316,7 @@ def check_daily_bar_integrity(
                 results.append({
                     "code": code,
                     "status": status,
-                    "bar_count": len(stock_rows),
+                    "bar_count": bar_count,
                     "first_date": first_date,
                     "latest_date": latest_date,
                     "listing_date": listing_date,
@@ -325,9 +335,7 @@ def check_daily_bar_integrity(
                     "value_error_count": value_error_count,
                 })
 
-            # Release ORM instances and the row list before querying the
-            # next security; do not let two securities' histories overlap.
-            session.expunge_all()
+            # The projection is fully consumed before the next security query.
             del stock_rows
 
         return {
@@ -358,6 +366,7 @@ def check_stock_pool_integrity(
     source=DEFAULT_SOURCE,
     adjust_type=DEFAULT_ADJUST_TYPE,
     market="cn",
+    include_details=True,
 ):
     """检查指定股票池全部成员的行情完整性。"""
     pool = get_stock_pool(pool_id)
@@ -385,6 +394,7 @@ def check_stock_pool_integrity(
         source=source,
         adjust_type=adjust_type,
         market=market,
+        include_details=include_details,
     )
     result["pool_id"] = pool_id
     result["pool_name"] = pool.get("name")
