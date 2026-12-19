@@ -16,9 +16,22 @@
 5. Validate configuration and build the image. The following commands are examples for a planned, explicitly approved deployment; they are not instructions to run against a live service without authorization:
 
 ```bash
+export STOCK1_VCS_REF="$(git rev-parse HEAD)"
+export STOCK1_VERSION=1.1.0
+export STOCK1_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 docker compose -f compose.yaml -f compose.npm.yaml build
 ```
+
+The build records the checked-out Git commit, application version and UTC build
+time in OCI image labels. Build from the exact reviewed candidate checkout;
+do not leave `STOCK1_VCS_REF=unknown` for a release candidate. Verify the labels
+before deployment:
+
+```bash
+docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }} {{ index .Config.Labels "org.opencontainers.image.version" }} {{ index .Config.Labels "org.opencontainers.image.created" }}' "${STOCK1_IMAGE:-stock1:local}"
+```
+
 
 Database initialization and migrations are explicit maintenance operations. Before running them against an existing database, review the exact target and migration plan and obtain approval for the maintenance window. Do not run them against the production database during read-only inspection.
 
