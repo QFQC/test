@@ -818,3 +818,193 @@ def test_dashboard_runtime_panel_includes_backup_freshness_and_capacity():
     assert "system.backup.latest_export" in web.DASHBOARD_HTML
     assert "local_backup_capacity_status" in web.DASHBOARD_HTML
     assert "export_capacity_status" in web.DASHBOARD_HTML
+
+
+def test_backtest_execution_api_requires_authentication_and_task_store(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.delenv("STOCK1_TASK_STORE_DIR", raising=False)
+    client = TestClient(web.app)
+    payload = {
+        "start_date": "2024-01-01",
+        "end_date": "2024-12-31",
+        "strategy_name": "momentum",
+    }
+
+    assert client.post("/api/v1/backtests/runs", json=payload).status_code == 401
+    unavailable = client.post(
+        "/api/v1/backtests/runs",
+        headers={"X-API-Key": API_KEY},
+        json=payload,
+    )
+    assert unavailable.status_code == 503
+
+
+def test_backtest_execution_api_validates_and_registers_run(
+    monkeypatch, tmp_path,
+):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    captured = {}
+
+    def fake_run_backtest_service(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            metadata={"run_id": "run-123"},
+            strategy_name=kwargs["config"].strategy_name,
+            start_date=kwargs["config"].start_date,
+            end_date=kwargs["config"].end_date,
+            initial_cash=kwargs["config"].initial_cash,
+            final_equity=1_050_000.0,
+            total_return=0.05,
+            annualized_return=0.05,
+            max_drawdown=-0.02,
+            sharpe_ratio=1.2,
+            win_rate=0.6,
+            trades=[{}, {}, {}],
+            warnings=[],
+        )
+
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_backtest_service",
+        fake_run_backtest_service,
+        raising=False,
+    )
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/backtests/runs",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "start_date": "2024-01-01",
+            "end_date": "2024-12-31",
+            "strategy_name": "momentum",
+            "codes": ["sh600000"],
+            "initial_cash": 2_000_000,
+            "experiment_id": "exp-1",
+            "tags": ["smoke"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == "run-123"
+    assert response.json()["status"] == "completed"
+    assert captured["task_store_dir"] == str(tmp_path)
+    assert captured["experiment_id"] == "exp-1"
+    assert captured["config"].codes == ["sh600000"]
+    assert captured["config"].initial_cash == 2_000_000
+
+
+def test_backtest_execution_api_rejects_invalid_ranges_and_duplicate_codes(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    client = TestClient(web.app)
+    headers = {"X-API-Key": API_KEY}
+
+    invalid_range = client.post(
+        "/api/v1/backtests/runs",
+        headers=headers,
+        json={
+            "start_date": "2025-01-01",
+            "end_date": "2024-01-01",
+            "strategy_name": "momentum",
+        },
+    )
+    duplicate_codes = client.post(
+        "/api/v1/backtests/runs",
+        headers=headers,
+        json={
+            "start_date": "2024-01-01",
+            "end_date": "2024-12-31",
+            "strategy_name": "momentum",
+            "codes": ["sh600000", "sh600000"],
+        },
+    )
+
+    assert invalid_range.status_code == 422
+    assert duplicate_codes.status_code == 422
+
+
+
+def test_multi_strategy_backtest_api_executes_shared_account_run(
+    monkeypatch, tmp_path,
+):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    captured = {}
+
+    def fake_multi_service(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            metadata={"run_id": "multi-run-1"},
+            start_date=kwargs["config"].start_date,
+            end_date=kwargs["config"].end_date,
+            initial_cash=kwargs["config"].initial_cash,
+            final_equity=1_080_000.0,
+            total_return=0.08,
+            annualized_return=0.08,
+            max_drawdown=-0.03,
+            sharpe_ratio=1.4,
+            win_rate=0.62,
+            trades=[{}, {}, {}, {}],
+            warnings=[],
+        )
+
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_multi_strategy_backtest_service",
+        fake_multi_service,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/multi-strategy-runs",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "backtest": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "strategy_name": "ignored-base-name",
+                "initial_cash": 3_000_000,
+            },
+            "strategies": [
+                {"name": "momentum", "weight": 0.6},
+                {"name": "value", "weight": 0.4, "stock_pool": ["sh600000"]},
+            ],
+            "conflict_policy": "sell_wins",
+            "allocation_mode": "fixed_weight",
+            "experiment_id": "multi-exp",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == "multi-run-1"
+    assert response.json()["strategies"] == ["momentum", "value"]
+    assert response.json()["trade_count"] == 4
+    assert captured["task_store_dir"] == str(tmp_path)
+    assert captured["config"].strategy_name == "momentum"
+    assert len(captured["multi_strategy_config"].strategies) == 2
+
+
+def test_multi_strategy_backtest_api_rejects_single_strategy(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/multi-strategy-runs",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "backtest": {
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "strategy_name": "momentum",
+            },
+            "strategies": [{"name": "momentum"}],
+        },
+    )
+    assert response.status_code == 422
