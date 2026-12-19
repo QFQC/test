@@ -1,7 +1,9 @@
-"""Read-only HTTP API and lightweight operations dashboard for Stock1.
+"""Authenticated research and operations API plus the Stock1 dashboard.
 
-The API intentionally exposes no mutating or live-trading endpoints. All data
-routes require STOCK1_API_KEY; liveness/readiness probes remain unauthenticated.
+Business routes require STOCK1_API_KEY. Historical backtest submission writes
+only task/result metadata to the configured task registry; it never writes
+market data, connects to a broker, or submits live orders. Liveness/readiness
+probes remain unauthenticated.
 """
 from __future__ import annotations
 
@@ -71,6 +73,65 @@ class StrategyRunRequest(BaseModel):
     max_position: float = Field(default=1.0, gt=0, le=1)
     max_single_weight: float = Field(default=0.10, gt=0, le=1)
 
+class BacktestExecutionRequest(BaseModel):
+    """Bounded, authenticated request for a historical simulation run."""
+
+    model_config = {"extra": "forbid"}
+
+    start_date: date
+    end_date: date
+    strategy_name: str = Field(min_length=1, max_length=80)
+    strategy_params: dict[str, Any] = Field(default_factory=dict)
+    codes: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
+    source: str = Field(default="baostock", min_length=1, max_length=30)
+    signal_adjust_type: Literal["qfq", "hfq", "none"] = "qfq"
+    execution_adjust_type: Literal["qfq", "hfq", "none"] = "none"
+    commission_rate: float = Field(default=0.0003, ge=0, le=0.1)
+    min_commission: float = Field(default=5.0, ge=0, le=100_000)
+    stamp_duty_rate: float = Field(default=0.0005, ge=0, le=0.1)
+    transfer_fee_rate: float = Field(default=0.00001, ge=0, le=0.1)
+    slippage_rate: float = Field(default=0.001, ge=0, le=0.1)
+    max_participation_rate: float = Field(default=0.10, gt=0, le=1)
+    max_position: float = Field(default=0.95, gt=0, le=1)
+    max_single_weight: float = Field(default=0.10, gt=0, le=1)
+    lot_size: int = Field(default=100, ge=1, le=100_000)
+    experiment_id: str | None = Field(default=None, max_length=80)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    notes: str = Field(default="", max_length=2000)
+
+    def to_backtest_config(self):
+        from ashare.backtest.models import BacktestConfig
+
+        if self.start_date > self.end_date:
+            raise ValueError("start_date 不能晚于 end_date")
+        if (self.end_date - self.start_date).days > 365 * 30:
+            raise ValueError("回测日期范围不得超过 30 年")
+        if self.codes is not None:
+            normalized = [code.strip() for code in self.codes]
+            if any(not code for code in normalized) or len(normalized) != len(set(normalized)):
+                raise ValueError("codes 必须是非空且不重复的证券代码")
+        return BacktestConfig(
+            start_date=self.start_date,
+            end_date=self.end_date,
+            strategy_name=self.strategy_name.strip(),
+            strategy_params=self.strategy_params,
+            codes=[code.strip() for code in self.codes] if self.codes else None,
+            initial_cash=self.initial_cash,
+            source=self.source,
+            signal_adjust_type=self.signal_adjust_type,
+            execution_adjust_type=self.execution_adjust_type,
+            commission_rate=self.commission_rate,
+            min_commission=self.min_commission,
+            stamp_duty_rate=self.stamp_duty_rate,
+            transfer_fee_rate=self.transfer_fee_rate,
+            slippage_rate=self.slippage_rate,
+            max_participation_rate=self.max_participation_rate,
+            max_position=self.max_position,
+            max_single_weight=self.max_single_weight,
+            lot_size=self.lot_size,
+        )
+
 
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -125,7 +186,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Stock1 A股量化研究系统 API",
     version="1.0.0",
-    description="Research and operations API; compute-only endpoints never write market data or submit orders.",
+    description="Authenticated research and operations API with historical simulation; no broker connectivity or live orders.",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     lifespan=lifespan,
@@ -1341,6 +1402,59 @@ def list_factors():
             "requires": list(definition.requires),
         })
     return {"items": items}
+
+
+@app.post("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
+def execute_backtest_api(
+    payload: BacktestExecutionRequest,
+    _compute_slot: None = Depends(require_compute_slot),
+):
+    """Execute a historical simulation; never connects to a broker or live account."""
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(
+            status_code=503,
+            detail="Backtest task storage is not configured.",
+        )
+    try:
+        config = payload.to_backtest_config()
+        from ashare.backtest.service import run_backtest_service
+
+        result = run_backtest_service(
+            config=config,
+            task_store_dir=task_store_dir,
+            experiment_id=payload.experiment_id,
+            tags=payload.tags,
+            notes=payload.notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "backtest_api_execution_failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Backtest execution failed; inspect the protected task diagnostics.",
+        ) from exc
+
+    return _json_safe({
+        "run_id": result.metadata.get("run_id"),
+        "status": "completed",
+        "strategy_name": result.strategy_name,
+        "start_date": result.start_date,
+        "end_date": result.end_date,
+        "initial_cash": result.initial_cash,
+        "final_equity": result.final_equity,
+        "total_return": result.total_return,
+        "annualized_return": result.annualized_return,
+        "max_drawdown": result.max_drawdown,
+        "sharpe_ratio": result.sharpe_ratio,
+        "win_rate": result.win_rate,
+        "trade_count": len(result.trades),
+        "warnings": result.warnings,
+    })
 
 
 @app.get("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
