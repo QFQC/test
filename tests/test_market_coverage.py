@@ -411,3 +411,19 @@ def test_market_coverage_filters_both_calendar_and_security_universe_by_market()
     assert hk_result["universe"]["known_listing_date_symbols"] == 1
     assert hk_result["daily"][0]["expected_symbols"] == 1
     assert hk_result["daily"][0]["bar_symbols"] == 1
+
+
+
+@pytest.mark.parametrize("market", ["", "CNX", "us", "cn-mainland", "unknown"])
+def test_market_coverage_rejects_unsupported_market(market):
+    session = SessionLocal()
+    try:
+        with pytest.raises(ValueError, match="market must be cn or hk"):
+            summarize_market_coverage(
+                session,
+                start_date=date(2026, 1, 1),
+                end_date=date(2026, 1, 2),
+                market=market,
+            )
+    finally:
+        session.close()
