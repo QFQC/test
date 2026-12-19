@@ -151,6 +151,12 @@ def _apply_paper_execution_watermark(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_paper_order_expiry(database: Path) -> Path | None:
+    import upgrade_paper_order_expiry as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -217,6 +223,12 @@ MIGRATIONS = (
         "模拟账户成交执行日期单调水位与并发防倒序保护",
         ("upgrade_paper_execution_watermark.py",),
         _apply_paper_execution_watermark,
+    ),
+    Migration(
+        "0012_paper_order_expiry",
+        "模拟订单显式有效日期与到期释放预留",
+        ("upgrade_paper_order_expiry.py",),
+        _apply_paper_order_expiry,
     ),
 )
 
