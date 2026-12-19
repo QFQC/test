@@ -609,10 +609,6 @@ def require_api_key(
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 
-from ashare.paper_trading.web_ui import build_router as build_paper_dashboard_router
-
-app.include_router(build_paper_dashboard_router())
-
 from ashare.ml.api import build_router as build_stock_analysis_router
 
 app.include_router(build_stock_analysis_router(require_api_key))
