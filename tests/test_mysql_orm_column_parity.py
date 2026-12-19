@@ -6,7 +6,7 @@ from ashare.database import Base, PROJECT_ROOT
 
 def _table_body(sql: str, table_name: str) -> str:
     match = re.search(
-        rf"CREATE TABLE IF NOT EXISTS\\s+{re.escape(table_name)}\\s*\\(",
+        rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table_name)}\s*\(",
         sql,
         flags=re.IGNORECASE,
     )
