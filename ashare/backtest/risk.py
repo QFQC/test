@@ -5,6 +5,8 @@ import math
 
 
 def _finite_number(value, name, *, minimum=None, maximum=None, strict_minimum=False):
+    if isinstance(value, bool):
+        raise ValueError(f"{name} 必须是有限数值")
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
