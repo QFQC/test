@@ -8,18 +8,19 @@ from __future__ import annotations
 import math
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from io import BytesIO
 
 import pandas as pd
 
 from .models import BacktestError
 
 
-def _read_csv(path: str, label: str) -> pd.DataFrame:
+def _read_csv(path: str, label: str, source_bytes: bytes | None = None) -> pd.DataFrame:
     file_path = Path(path).expanduser()
     if not file_path.is_file():
         raise BacktestError(f"找不到{label}文件：{file_path}")
     try:
-        return pd.read_csv(file_path, dtype={"code": "string", "board": "string"})
+        return pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else file_path, dtype={"code": "string", "board": "string"})
     except Exception as exc:
         raise BacktestError(f"读取{label} CSV 失败：{exc}") from exc
 
@@ -57,11 +58,11 @@ def _bool_or_wildcard(series: pd.Series, label: str) -> pd.Series:
     })
 
 
-def load_historical_price_limits(path, codes, start_date, end_date):
+def load_historical_price_limits(path, codes, start_date, end_date, *, source_bytes=None):
     """Load exact per-security, per-session upper/lower prices."""
     if not path:
         return None
-    frame = _read_csv(path, "逐日历史涨跌停价")
+    frame = _read_csv(path, "逐日历史涨跌停价", source_bytes=source_bytes)
     required = {"code", "trade_date", "upper_limit", "lower_limit"}
     missing = required - set(frame.columns)
     if missing:
@@ -88,7 +89,7 @@ def load_historical_price_limits(path, codes, start_date, end_date):
     return frame.sort_values(["code", "trade_date"]).reset_index(drop=True)
 
 
-def load_historical_limit_rules(path, start_date, end_date):
+def load_historical_limit_rules(path, start_date, end_date, *, source_bytes=None):
     """Load effective-dated board/ST limit rules.
 
     CSV columns:
@@ -98,7 +99,7 @@ def load_historical_limit_rules(path, start_date, end_date):
     """
     if not path:
         return None
-    frame = _read_csv(path, "历史涨跌幅规则")
+    frame = _read_csv(path, "历史涨跌幅规则", source_bytes=source_bytes)
     required = {
         "board", "effective_from", "effective_to", "is_st", "limit_rate",
     }

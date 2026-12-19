@@ -1,18 +1,19 @@
 """Validated, point-in-time share-only security reorganization events."""
 from pathlib import Path
+from io import BytesIO
 import math
 import pandas as pd
 from .models import BacktestError
 
 
-def load_security_reorganizations(path, codes, start_date, end_date):
+def load_security_reorganizations(path, codes, start_date, end_date, *, source_bytes=None):
     if not path:
         return None
     source = Path(path).expanduser()
     if not source.is_file():
         raise BacktestError(f"找不到证券变更文件：{source}")
     try:
-        frame = pd.read_csv(source, dtype={"source_code": "string", "target_code": "string", "event_id": "string"})
+        frame = pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else source, dtype={"source_code": "string", "target_code": "string", "event_id": "string"})
     except Exception as exc:
         raise BacktestError(f"读取证券变更 CSV 失败：{exc}") from exc
     required = {"event_id", "event_type", "source_code", "target_code", "effective_date", "exchange_ratio", "fractional_cash_price"}
