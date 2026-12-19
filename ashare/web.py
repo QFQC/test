@@ -957,7 +957,10 @@ def list_collect_tasks(
                     "last_code": row.last_code,
                     "started_at": row.started_at,
                     "finished_at": row.finished_at,
-                    "error_message": (row.error_message or "")[:500],
+                    "has_error": bool(row.error_message),
+                    "error_message": (
+                        "error details redacted" if row.error_message else None
+                    ),
                 }
                 for row in rows
             ]
