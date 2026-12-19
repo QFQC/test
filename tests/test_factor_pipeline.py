@@ -207,3 +207,14 @@ def test_composite_score_counts_valid_zero_weight_factors_in_coverage():
 
     assert result["factor_count"].tolist() == [2, 2]
     assert result["factor_coverage"].tolist() == pytest.approx([1.0, 1.0])
+
+
+@pytest.mark.parametrize(
+    "bad_n",
+    [0, -1, True, False, float("nan"), float("inf"), float("-inf"), "3"],
+)
+def test_mad_winsorization_rejects_invalid_threshold(bad_n):
+    from ashare.analysis.factor_normalizer import winsorize_mad
+
+    with pytest.raises(ValueError, match="有限正数"):
+        winsorize_mad(pd.Series([1.0, 2.0, 3.0]), n=bad_n)
