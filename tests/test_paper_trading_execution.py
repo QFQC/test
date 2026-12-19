@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -197,10 +197,28 @@ def _seed_paper_execution_calendar(day, is_open=True):
 
 
 def _seed_paper_execution_market(day):
-    from ashare.database import DailyBar, DailyPriceLimit, SessionLocal, Stock, TradeCalendar
+    from ashare.database import (
+        DailyBar, DailyPriceLimit, PaperOrder, SessionLocal, Stock, TradeCalendar,
+    )
     with SessionLocal() as session, session.begin():
         if session.get(Stock, "sh600000") is None:
             session.add(Stock(code="sh600000", name="浦发银行", market="sh", listing_status="listed", source="test"))
+
+        # Keep execution fixtures deterministic when CI runs on the same date
+        # as the hard-coded synthetic market day. A limit order must predate
+        # its execution bar (T+1); orders created by this test before seeding
+        # are therefore normalized to the previous day only when necessary.
+        execution_day_start = datetime.combine(day, datetime.min.time())
+        session.query(PaperOrder).filter(
+            PaperOrder.status.in_(("pending", "partially_filled")),
+            PaperOrder.created_at >= execution_day_start,
+        ).update(
+            {
+                PaperOrder.created_at: execution_day_start - timedelta(seconds=1),
+            },
+            synchronize_session=False,
+        )
+
         session.add(TradeCalendar(
             market="cn", trade_date=day, is_open=1,
             source="paper_test_calendar",
