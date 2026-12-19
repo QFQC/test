@@ -15,6 +15,7 @@ from sqlalchemy import or_, select
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
 from ashare.database import DailyBar, SessionLocal, Stock, engine
+from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
 
 
@@ -28,8 +29,17 @@ class ModelTrainRequest(BaseModel):
 
 
 def _model_path() -> Path:
-    database_path = engine.url.database or "data/ashare.db"
-    return Path(database_path).expanduser().resolve().parent / "models" / "probability_latest.json"
+    configured = os.getenv("STOCK1_MODEL_DIR", "").strip()
+    if configured:
+        root = Path(configured).expanduser()
+        if not root.is_absolute():
+            root = PROJECT_ROOT / root
+    elif engine.dialect.name == "sqlite":
+        database_path = engine.url.database or "data/ashare.db"
+        root = Path(database_path).expanduser().resolve().parent / "models"
+    else:
+        root = PROJECT_ROOT / "data" / "models"
+    return root / "probability_latest.json"
 
 
 def _read_model() -> dict:
@@ -156,6 +166,7 @@ def build_router(require_api_key: Callable):
             "sample_counts": model["sample_counts"],
             "validation_metrics": model["validation_metrics"],
             "test_metrics": model["test_metrics"],
+            "calibration": model.get("calibration", {"method": "none"}),
             "model_file": path.name,
         }
 
@@ -167,7 +178,7 @@ def build_router(require_api_key: Callable):
             for key in (
                 "model_version", "algorithm", "target", "horizon", "features", "data_source", "adjust_type", "requested_period",
                 "trained_at", "train_period", "validation_period", "test_period",
-                "sample_counts", "validation_metrics", "test_metrics", "probability_note",
+                "sample_counts", "validation_metrics", "test_metrics", "calibration", "probability_note",
             )
         }
 
