@@ -63,3 +63,47 @@ def test_tushare_price_limit_provider_fails_closed_on_wrong_date_or_duplicate_co
     ]))
     with pytest.raises(ValueError, match="重复"):
         TusharePriceLimitProvider(client=duplicate).fetch_trade_date(day)
+
+
+def test_tushare_import_uses_unadjusted_bar_for_security_status_and_fails_closed():
+    from ashare.data.tushare_price_limit_provider import fetch_and_store_daily_price_limits
+    from ashare.database import (
+        DailyBar, DailyPriceLimit, SessionLocal, Stock,
+    )
+
+    day = date(2026, 12, 18)
+    with SessionLocal() as session, session.begin():
+        session.add_all([
+            Stock(code="sh600000", name="浦发银行", market="sh", listing_status="listed", source="test"),
+            Stock(code="sz000001", name="平安银行", market="sz", listing_status="listed", source="test"),
+        ])
+        session.add(DailyBar(
+            code="sh600000", trade_date=day,
+            open=10, high=10, low=10, close=10, volume=1000, amount=10000,
+            tradestatus=1, source="verified_bars", adjust_type="none",
+            quality_status="passed",
+        ))
+
+    class Provider:
+        source = "tushare_stk_limit"
+
+        def fetch_trade_date(self, requested_day):
+            assert requested_day == day
+            return [
+                {"code": "sh600000", "trade_date": day, "source": self.source,
+                 "upper_limit": Decimal("11"), "lower_limit": Decimal("9")},
+                {"code": "sz000001", "trade_date": day, "source": self.source,
+                 "upper_limit": Decimal("11"), "lower_limit": Decimal("9")},
+            ]
+
+    result = fetch_and_store_daily_price_limits(
+        day, bar_source="verified_bars", provider=Provider(),
+    )
+    assert result["saved"] == 2
+    assert result["unknown_status"] == 1
+
+    with SessionLocal() as session:
+        active = session.get(DailyPriceLimit, ("sh600000", day, "tushare_stk_limit"))
+        unknown = session.get(DailyPriceLimit, ("sz000001", day, "tushare_stk_limit"))
+        assert active.security_status == "active"
+        assert unknown.security_status == "unknown"
