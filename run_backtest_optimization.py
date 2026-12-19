@@ -40,7 +40,7 @@ def build_parser():
     parser.add_argument("--task-store", default=os.getenv("STOCK1_TASK_STORE_DIR"), help="JSON 实验/任务注册目录；默认读取 STOCK1_TASK_STORE_DIR")
     parser.add_argument("--experiment-id", default=(os.getenv("STOCK1_EXPERIMENT_ID", "default") if os.getenv("STOCK1_TASK_STORE_DIR") else None), help="将本次优化及其试验归入指定实验")
     parser.add_argument("--batch-id", help="优化批次标识；续算时必须复用原批次 ID")
-    parser.add_argument("--resume", action="store_true", help="从指定批次的持久化检查点续算（grid_search/holdout）")
+    parser.add_argument("--resume", action="store_true", help="从指定批次的持久化检查点续算（grid_search/holdout/walk_forward）")
     parser.add_argument("--tags", help="逗号分隔的实验标签")
     parser.add_argument("--notes", default="", help="实验备注")
     return parser
@@ -78,7 +78,7 @@ def main(argv=None):
             "max_combinations": args.max_combinations,
             "min_closed_trades": args.min_closed_trades,
         }
-        if method in {"grid_search", "holdout"}:
+        if method in {"grid_search", "holdout", "walk_forward"}:
             options["checkpoint_every"] = args.checkpoint_every
         if method == "walk_forward":
             options.update({
