@@ -128,6 +128,8 @@ def _persist_grid_state(path, identity, total_combinations, rows, data_fingerpri
         except OSError:
             pass
         raise
+
+
 def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequence[Any]],
               *, objective: str, max_combinations: int,
               min_closed_trades: int, checkpoint_dir=None,
