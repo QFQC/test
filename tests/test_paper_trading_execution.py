@@ -10,14 +10,18 @@ def _seed_default_paper_security(reset_global_test_database):
     from ashare.database import SessionLocal, Stock
 
     with SessionLocal() as session, session.begin():
-        stock = session.get(Stock, "sh600000")
-        if stock is None:
-            session.add(Stock(
-                code="sh600000", name="浦发银行", market="sh",
-                listing_status="listed", source="test",
-            ))
-        else:
-            stock.listing_status = "listed"
+        for code, name, market in (
+            ("sh600000", "浦发银行", "sh"),
+            ("sz000001", "平安银行", "sz"),
+        ):
+            stock = session.get(Stock, code)
+            if stock is None:
+                session.add(Stock(
+                    code=code, name=name, market=market,
+                    listing_status="listed", source="test",
+                ))
+            else:
+                stock.listing_status = "listed"
 
 from ashare.paper_trading.service import evaluate_daily_limit_fill
 
