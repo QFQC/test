@@ -988,6 +988,30 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         order_by_id = {order.id: order for order in orders}
         for fill in fills:
             fills_by_order[fill.order_id].append(fill)
+            expected_gross = _money(Decimal(fill.quantity) * fill.price)
+            expected_net_cash = _money(
+                -(fill.gross_amount + fill.commission + fill.transfer_fee + fill.slippage)
+                if fill.side == "buy"
+                else fill.gross_amount - fill.commission - fill.stamp_duty
+                - fill.transfer_fee + fill.slippage
+            )
+            if (
+                fill.quantity <= 0
+                or fill.price <= 0
+                or fill.gross_amount != expected_gross
+                or any(value < 0 for value in (
+                    fill.commission, fill.stamp_duty, fill.transfer_fee, fill.slippage
+                ))
+                or _money(fill.net_cash_change) != expected_net_cash
+            ):
+                discrepancies.append({
+                    "code": "fill_amount_arithmetic_mismatch",
+                    "fill_id": fill.id,
+                    "expected_gross_amount": str(expected_gross),
+                    "stored_gross_amount": str(fill.gross_amount),
+                    "expected_net_cash_change": str(expected_net_cash),
+                    "stored_net_cash_change": str(fill.net_cash_change),
+                })
             linked_order = order_by_id.get(fill.order_id)
             if linked_order is None:
                 discrepancies.append({
