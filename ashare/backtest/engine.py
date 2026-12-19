@@ -302,6 +302,20 @@ def _resize_pending_sell_orders_after_bonus(pending, code, position, sleeve_ledg
     return updated
 
 
+def _unresolved_rights_before_share_ratio_change(corporate_actions, action_entitlements, code, trade_date):
+    """Find uncredited rights whose share quantity basis crosses a split date."""
+    unresolved = []
+    for action_idx, action in corporate_actions.iterrows():
+        entitlement = action_entitlements.get(int(action_idx))
+        credit_date = action.rights_credit_date.date() if pd.notna(action.rights_credit_date) else None
+        if (str(action.code) == code and entitlement is not None
+                and float(action.rights_ratio) > 0 and bool(action.rights_subscribe)
+                and not entitlement.get("rights_credited", False)
+                and credit_date is not None and trade_date < credit_date):
+            unresolved.append(str(action.event_id))
+    return unresolved
+
+
 def _cancel_pending_orders_for_share_ratio_change(pending, code):
     """Cancel unfilled orders whose share quantities predate a split/consolidation."""
     retained = []
@@ -1229,6 +1243,14 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         raise BacktestError(
                             f"{code} 拆并股与未到账送转权益重叠：{unresolved_bonus}；"
                             "请提供合并后的公司行为序列，系统拒绝猜测股份比例。"
+                        )
+                    unresolved_rights = _unresolved_rights_before_share_ratio_change(
+                        corporate_actions, action_entitlements, code, day
+                    )
+                    if unresolved_rights:
+                        raise BacktestError(
+                            f"{code} 拆并股与未到账配股权益重叠：{unresolved_rights}；"
+                            "请提供拆并股调整后的配股权益序列，系统拒绝按旧股数补记股份。"
                         )
                     def _apply_split_to_ledger(ledger, outcome, staged):
                         if code in staged.positions:
