@@ -1061,3 +1061,22 @@ def test_equity_snapshot_rejects_total_equity_overflow():
 
     with pytest.raises(BacktestError, match="总权益无效/溢出"):
         ledger.equity_snapshot({}, date(2025, 1, 2))
+
+
+
+def test_reconcile_position_distributes_all_sellable_shares_by_largest_remainder():
+    ledger = StrategySleeveLedger(1000, {"alpha": 1, "beta": 1})
+    ledger._positions["sh600000"] = {
+        "alpha": _SleevePosition(quantity=2, sellable_quantity=0, cost_basis=200.0),
+        "beta": _SleevePosition(quantity=1, sellable_quantity=0, cost_basis=100.0),
+    }
+
+    ledger.reconcile_position(
+        "sh600000", 3, 300.0, date(2025, 1, 3), sellable_quantity=2,
+    )
+
+    sleeves = ledger._positions["sh600000"]
+    assert sum(position.quantity for position in sleeves.values()) == 3
+    assert sum(position.sellable_quantity for position in sleeves.values()) == 2
+    assert sleeves["alpha"].sellable_quantity == 1
+    assert sleeves["beta"].sellable_quantity == 1
