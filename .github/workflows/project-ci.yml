@@ -39,7 +39,7 @@ jobs:
               python -m pip install -r requirements-dev.txt &&
               python -m pip check &&
               python -m compileall -q ashare &&
-              # All V1.1.0 functional suites, including backtest and multi-strategy accounting, are blocking.
+              # Full V1.2.0 functional suites, including account, MySQL schema, ML and paper-trading coverage, are blocking.
               pytest -q tests \
             '
 
