@@ -45,8 +45,21 @@ jobs:
 
   deployment-build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
-    timeout-minutes: 35
+    timeout-minutes: 45
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0.36
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: stock1
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci-root-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - name: Checkout selected branch
         uses: actions/checkout@v4
@@ -75,6 +88,53 @@ jobs:
         run: |
           image_user="$(docker image inspect --format '{{.Config.User}}' stock1:ci)"
           test "$image_user" = "stock1"
+
+      - name: Validate MySQL 8 bootstrap and account lifecycle against the real schema
+        env:
+          STOCK1_DATABASE_URL: mysql+pymysql://root:ci-root-password@127.0.0.1:3306/stock1?charset=utf8mb4
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y default-mysql-client
+          for attempt in $(seq 1 30); do
+            if mysqladmin --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password ping --silent; then
+              break
+            fi
+            sleep 2
+          done
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.0_init_mysql.sql
+          docker run --rm -i --network host \
+            -e STOCK1_DATABASE_URL="$STOCK1_DATABASE_URL" \
+            -e STOCK1_DATABASE_AUTO_INIT=false \
+            stock1:ci python - <<'PY'
+          from ashare.database import assert_schema_migrated
+          from ashare.auth.service import (
+              assert_paper_account_access, claim_paper_account, get_session_user,
+              list_user_paper_account_ids, login_user, register_user,
+              request_password_reset, reset_user_password,
+          )
+          from ashare.paper_trading.service import create_account
+
+          report = assert_schema_migrated()
+          assert report["migration_count"] >= 12, report
+          user = register_user(
+              email="ci-v120@example.test",
+              username="ci_v120",
+              password="ci-initial-password-123",
+          )
+          logged_in = login_user(account="ci_v120", password="ci-initial-password-123")
+          assert logged_in and get_session_user(logged_in[1])["id"] == user["id"]
+          reset = request_password_reset(email=user["email"])
+          assert reset and reset[0] == user["email"]
+          assert reset_user_password(token=reset[1], new_password="ci-reset-password-456")
+          assert get_session_user(logged_in[1]) is None
+          assert login_user(account="ci_v120", password="ci-reset-password-456")
+          account = create_account("CI simulation account", 10000)
+          claim_paper_account(account_id=account["account_id"], user_id=user["id"])
+          assert assert_paper_account_access(account_id=account["account_id"], user_id=user["id"])
+          assert account["account_id"] in list_user_paper_account_ids(user_id=user["id"])
+          print("mysql_bootstrap_and_account_lifecycle=passed")
+          PY
 
       - name: Smoke-test isolated database initialization and hardened API runtime
         env:
