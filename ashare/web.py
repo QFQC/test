@@ -55,7 +55,14 @@ class PaperAccountCreateRequest(BaseModel):
     initial_cash: Decimal = Field(gt=0, le=9999999999999999)
 
 
-class PaperLimitOrderRequest(BaseModel):
+
+
+class PaperCashMovementRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    client_transaction_id: str = Field(min_length=1, max_length=128)
+    amount: Decimal = Field(gt=0, le=9999999999999999)
+\n\nclass PaperLimitOrderRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     client_order_id: str = Field(min_length=1, max_length=128)
@@ -1610,6 +1617,35 @@ def create_paper_account_api(payload: PaperAccountCreateRequest):
         return create_account(payload.name, payload.initial_cash)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+@app.post("/api/v1/paper/accounts/{account_id}/cash/deposit", dependencies=[Depends(require_api_key)])
+def deposit_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
+    from ashare.paper_trading.service import apply_cash_movement
+
+    try:
+        return apply_cash_movement(
+            account_id, payload.client_transaction_id, "deposit", payload.amount
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/paper/accounts/{account_id}/cash/withdrawal", dependencies=[Depends(require_api_key)])
+def withdraw_paper_cash_api(account_id: str, payload: PaperCashMovementRequest):
+    from ashare.paper_trading.service import apply_cash_movement
+
+    try:
+        return apply_cash_movement(
+            account_id, payload.client_transaction_id, "withdrawal", payload.amount
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
