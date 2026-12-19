@@ -82,10 +82,10 @@ def test_strict_coverage_manifest_is_mandatory(tmp_path):
 
 def test_strict_coverage_manifest_rejects_changed_csv_bytes(tmp_path):
     csv_path = tmp_path / "corporate_actions.csv"
-    csv_path.write_text("code,record_date\\nsh600000,2026-12-14\\n", encoding="utf-8")
+    csv_path.write_text("code,record_date\nsh600000,2026-12-14\n", encoding="utf-8")
     _write_manifest(csv_path)
     csv_path.write_text(
-        "code,record_date\\nsh600000,2026-12-14\\nsh000001,2026-12-15\\n",
+        "code,record_date\nsh600000,2026-12-14\nsh000001,2026-12-15\n",
         encoding="utf-8",
     )
 
@@ -95,26 +95,23 @@ def test_strict_coverage_manifest_rejects_changed_csv_bytes(tmp_path):
             date(2026, 2, 1), date(2026, 11, 30),
         )
 
-
-
 def test_corporate_action_csv_read_rejects_bytes_changed_after_manifest_validation(tmp_path):
     csv_path = tmp_path / "corporate_actions.csv"
-    csv_path.write_text("code,record_date\\nsh600000,2026-12-14\\n", encoding="utf-8")
+    csv_path.write_text("code,record_date\nsh600000,2026-12-14\n", encoding="utf-8")
     expected_sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
 
     # Simulate replacement between coverage-manifest validation and parsing.
     csv_path.write_text(
-        "code,record_date\\nsh600000,2026-12-14\\nsz000001,2026-12-15\\n",
+        "code,record_date\nsh600000,2026-12-14\nsz000001,2026-12-15\n",
         encoding="utf-8",
     )
 
     with pytest.raises(BacktestError, match="覆盖校验后发生变化"):
         _read_csv(csv_path, "公司行为", expected_sha256=expected_sha256)
 
-
 def test_corporate_action_csv_read_parses_the_attested_bytes(tmp_path):
     csv_path = tmp_path / "corporate_actions.csv"
-    csv_path.write_text("code,record_date\\nsh600000,2026-12-14\\n", encoding="utf-8")
+    csv_path.write_text("code,record_date\nsh600000,2026-12-14\n", encoding="utf-8")
     expected_sha256 = hashlib.sha256(csv_path.read_bytes()).hexdigest()
 
     frame = _read_csv(csv_path, "公司行为", expected_sha256=expected_sha256)
