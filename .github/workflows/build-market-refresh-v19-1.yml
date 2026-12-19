@@ -9,18 +9,18 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout mainline source
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Build patch archive
-        run: python build_market_refresh_v19_1.py
+      - name: Build patch archive inside Docker
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace" -w /workspace \
+            python:3.13-slim \
+            python build_market_refresh_v19_1.py
 
       - name: Upload patch artifact
         uses: actions/upload-artifact@v4

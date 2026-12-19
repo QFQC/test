@@ -9,29 +9,26 @@ permissions:
 
 jobs:
   tests:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout development source
+      - name: Checkout mainline source
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install test dependencies
+      - name: Run focused market-refresh regression suite inside Docker
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
-
-      - name: Run focused market-refresh regression suite
-        run: |
-          pytest -q \
-            tests/test_market_refresh_recovery.py \
-            tests/test_market_integrity_listing_window.py \
-            tests/test_data_quality_identity.py \
-            tests/test_collection_service.py \
-            tests/test_task_claim.py \
-            tests/test_task_lease.py \
-            tests/test_task_resume.py \
-            tests/test_source_state_lease.py
+          docker run --rm \
+            -v "$PWD:/workspace" -w /workspace \
+            python:3.13-slim bash -lc '
+              python -m pip install --upgrade pip &&
+              python -m pip install -r requirements-dev.txt &&
+              pytest -q \
+                tests/test_market_refresh_recovery.py \
+                tests/test_market_integrity_listing_window.py \
+                tests/test_data_quality_identity.py \
+                tests/test_collection_service.py \
+                tests/test_task_claim.py \
+                tests/test_task_lease.py \
+                tests/test_task_resume.py \
+                tests/test_source_state_lease.py
+            '
