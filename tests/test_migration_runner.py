@@ -99,6 +99,57 @@ def test_registry_records_applied_migration_and_detects_checksum_drift(tmp_path,
         migrate.apply_migrations(database)
 
 
+def test_verified_legacy_checksum_is_accepted_without_reapplying(tmp_path, monkeypatch):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    calls = {"apply": 0}
+
+    def should_not_apply(_):
+        calls["apply"] += 1
+        raise AssertionError("already-applied legacy migration must not rerun")
+
+    monkeypatch.setattr(
+        migrate,
+        "MIGRATIONS",
+        (
+            migrate.Migration(
+                "legacy_0001",
+                "verified legacy migration",
+                ("migrate.py",),
+                should_not_apply,
+                legacy_checksums=("verified-legacy-checksum",),
+            ),
+        ),
+    )
+    migrate._ensure_registry(database)
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO schema_migration_bootstrap(id, backup_path, created_at) "
+            "VALUES (1, ?, ?)",
+            ("existing-backup.db", "2026-01-01T00:00:00+00:00"),
+        )
+        connection.execute(
+            "INSERT INTO schema_migrations "
+            "(version, description, checksum, applied_at, backup_path) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                "legacy_0001",
+                "verified legacy migration",
+                "verified-legacy-checksum",
+                "2026-01-01T00:00:00+00:00",
+                "existing-backup.db",
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert migrate.migration_status(database)[0]["status"] == "applied_legacy_checksum"
+    assert migrate._apply_migrations_locked(database) == []
+    assert calls["apply"] == 0
+
+
 def test_registry_rejects_unknown_migration_versions(tmp_path):
     database = tmp_path / "market.db"
     sqlite3.connect(database).close()
