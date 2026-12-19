@@ -1179,18 +1179,35 @@ class StrategySleeveLedger:
             if source_sellable > 0 else 0.0
             for name, pos in source_book.items()
         }
-        sellable_assigned = {name: int(value) for name, value in sellable_raw.items()}
+        # A sleeve cannot receive sellable target shares when the largest-
+        # remainder allocation assigned it no target shares. Cap the initial
+        # floors and distribute the residual only into each sleeve's capacity.
+        sellable_assigned = {
+            name: min(assigned.get(name, 0), int(value))
+            for name, value in sellable_raw.items()
+        }
         sellable_remainder = target_sellable - sum(sellable_assigned.values())
         sellable_order = sorted(
             sellable_raw,
             key=lambda name: (
-                sellable_raw[name] - sellable_assigned[name],
-                source_book[name].sellable_quantity, name
+                sellable_raw[name] - int(sellable_raw[name]),
+                assigned.get(name, 0),
+                source_book[name].sellable_quantity,
+                name,
             ),
             reverse=True,
         )
-        for name in sellable_order[:sellable_remainder]:
-            sellable_assigned[name] += 1
+        for name in sellable_order:
+            if sellable_remainder <= 0:
+                break
+            capacity = assigned.get(name, 0) - sellable_assigned[name]
+            grant = min(capacity, sellable_remainder)
+            sellable_assigned[name] += grant
+            sellable_remainder -= grant
+        if sellable_remainder:
+            raise BacktestError(
+                f"{source_key} 换股后策略可卖数量无法按目标持仓容量完整分配"
+            )
         total_cost = sum(p.cost_basis for p in source_book.values())
         fractional = max(0.0, exact_total - target_qty)
         fractional_cost_total = total_cost * fractional / exact_total if exact_total > 0 else 0.0
