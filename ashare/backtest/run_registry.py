@@ -851,7 +851,7 @@ class BacktestRunRegistry:
 
                 trial_status = trial.get("status")
                 run_status = run.get("status")
-                if trial_status == "failed" and run_status != "failed":
+                if trial_status in {"failed", "interrupted"} and run_status != "failed":
                     issue("error", "trial_run_status_mismatch",
                           batch_id=bid, run_id=rid,
                           trial_status=trial_status, run_status=run_status)
@@ -859,7 +859,7 @@ class BacktestRunRegistry:
                     issue("error", "trial_run_status_mismatch",
                           batch_id=bid, run_id=rid,
                           trial_status=trial_status, run_status=run_status)
-                elif trial_status not in {"ok", "completed", "filtered_min_trades", "invalid_objective", "failed"}:
+                elif trial_status not in {"ok", "completed", "filtered_min_trades", "invalid_objective", "failed", "interrupted"}:
                     issue("error", "invalid_batch_trial_status",
                           batch_id=bid, run_id=rid, trial_status=trial_status)
 
