@@ -250,9 +250,15 @@ class BacktestOptimizationRequest(BaseModel):
     step_days: int | None = Field(default=None, ge=5, le=1000)
     tags: list[str] = Field(default_factory=list, max_length=20)
     notes: str = Field(default="", max_length=2000)
+    batch_id: str | None = Field(default=None, min_length=1, max_length=80)
+    resume_execution: bool = False
 
     def to_execution(self):
         config = self.backtest.to_backtest_config()
+        if self.resume_execution and (self.method != "grid_search" or not self.batch_id):
+            raise ValueError("resume_execution 仅支持指定原 batch_id 的 grid_search")
+        if self.batch_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", self.batch_id):
+            raise ValueError("batch_id 格式无效")
         normalized_space = {}
         for name, values in self.parameter_space.items():
             key = name.strip() if isinstance(name, str) else ""
@@ -2299,6 +2305,8 @@ def execute_backtest_optimization_api(
             method=payload.method,
             tags=payload.tags,
             notes=payload.notes,
+            batch_id=payload.batch_id,
+            resume_execution=payload.resume_execution,
             **options,
         )
     except ValueError as exc:
