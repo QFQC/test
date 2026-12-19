@@ -61,6 +61,9 @@ Keep these four work branches reusable across the V1.1.0 effort. Before each wor
      positions, cost basis, realized P&L, dividend receivables and fees.
    - Provide authenticated execution and query APIs; never connect to brokers,
      real accounts or live order endpoints.
+   - Standalone paper accounts are fill-driven and do not apply corporate-
+     action entitlements; dividend receivables and corporate-action accounting
+     are handled by the historical backtest multi-strategy ledger.
 
 ### P1 — included when P0 gates are green
 

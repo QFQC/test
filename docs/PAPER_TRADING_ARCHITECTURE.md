@@ -31,8 +31,8 @@ Use separate persistent records with stable opaque identifiers:
   timestamp, and unique idempotency identity.
 - **PaperPosition**: account/security aggregate with total quantity,
   sellable quantity, average cost, and version. It is a rebuildable projection
-  of accepted fills and corporate-action ledger events, not the sole source
-  of truth.
+  of accepted paper fills, not the sole source of truth. Standalone paper
+  accounts do not receive corporate-action adjustments in this release.
 
 Account cash, reserved cash, fills, ledger entries, order state, and position
 projection must be updated in one database transaction. A transaction must
@@ -70,8 +70,10 @@ either commit the entire fill/state transition or none of it.
   ledger movement.
 - Use optimistic version checks or row-level locking for concurrent mutations.
   Concurrent duplicate fills and oversells must be impossible.
-- Reconcile cash against ledger entries and positions against fills plus
-  corporate actions. Any mismatch must fail closed and be observable.
+- Reconcile cash against ledger entries and positions against immutable paper
+  fills. Any mismatch must fail closed and be observable. Corporate-action
+  entitlements and dividend receivables are reconciled by the backtest
+  `StrategyLedger`, not by standalone paper accounts.
 - Persist a market-data/rule snapshot identity on each accepted order/fill so
   execution decisions can be reproduced.
 
@@ -114,8 +116,9 @@ creation as a production migration substitute.
 3. Reuse validated backtest execution/rule primitives through a paper-specific
    adapter; do not couple paper account state to a backtest run registry.
 4. Add authenticated account/order/fill/ledger APIs and API security tests.
-5. Add lifecycle, partial-fill, cancel, reject, expiry, T+1, corporate-action,
-   concurrency and restart/reconciliation regression coverage.
+5. Add lifecycle, partial-fill, cancel, reject, expiry, T+1, concurrency and
+   restart/reconciliation regression coverage. Corporate-action coverage is
+   maintained in the backtest and multi-strategy ledger suites.
    Expiry is explicit and deterministic: orders remain valid through their
    configured date, then expire on the first later execution date; no implicit
    market-calendar date is guessed for orders without an expiry.
