@@ -899,3 +899,37 @@ def test_rights_credit_rejects_invalid_existing_position_atomically(field, value
         )
 
     assert portfolio.export_state() == before
+
+
+@pytest.mark.parametrize(
+    ("eligible_quantity", "ratio", "method"),
+    [
+        (3, 0.5, "bonus"),
+        (3, 0.5, "rights"),
+    ],
+)
+def test_corporate_action_fractional_share_entitlement_is_not_truncated(
+    eligible_quantity, ratio, method,
+):
+    from datetime import date
+    from ashare.backtest.models import Position
+
+    portfolio = Portfolio(1_000.0)
+    portfolio.positions["sh600000"] = Position(
+        code="sh600000", quantity=eligible_quantity,
+        sellable_quantity=eligible_quantity, average_cost=10.0,
+        last_price=10.0, market_value=eligible_quantity * 10.0,
+    )
+    before = portfolio.export_state()
+
+    with pytest.raises(ValueError, match="零碎权益"):
+        if method == "bonus":
+            portfolio.apply_bonus_shares(
+                "sh600000", eligible_quantity, ratio, date(2026, 1, 7),
+            )
+        else:
+            portfolio.apply_rights_subscription(
+                "sh600000", eligible_quantity, ratio, 5.0, date(2026, 1, 7),
+            )
+
+    assert portfolio.export_state() == before
