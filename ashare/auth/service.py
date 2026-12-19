@@ -174,6 +174,11 @@ def request_password_reset(*, email: str) -> tuple[str, str, datetime] | None:
         ).scalar_one_or_none()
         if row is None:
             return None
+        recent = session.execute(text("""SELECT 1 FROM password_reset_tokens
+            WHERE user_id=:user_id AND created_at > UTC_TIMESTAMP(6) - INTERVAL 60 SECOND
+            LIMIT 1"""), {"user_id": row}).first()
+        if recent is not None:
+            return None
         session.execute(
             text("DELETE FROM password_reset_tokens WHERE user_id=:user_id OR expires_at < UTC_TIMESTAMP(6) OR used_at IS NOT NULL"),
             {"user_id": row},
@@ -218,5 +223,16 @@ def reset_user_password(*, token: str, new_password: str) -> bool:
     except Exception:
         session.rollback()
         raise
+    finally:
+        session.close()
+
+
+
+def revoke_password_reset_token(*, token: str) -> None:
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    session = SessionLocal()
+    try:
+        session.execute(text("DELETE FROM password_reset_tokens WHERE token_hash=:digest"), {"digest": digest})
+        session.commit()
     finally:
         session.close()
