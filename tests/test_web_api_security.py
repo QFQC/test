@@ -1384,3 +1384,129 @@ def test_paper_account_status_api_requires_authentication(monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["status"] == "disabled"
+
+
+def test_factor_catalog_is_authenticated_and_deduplicates_aliases(monkeypatch):
+    from types import SimpleNamespace
+    from ashare.analysis.factor_registry import factor_registry
+
+    momentum = SimpleNamespace(
+        name="momentum_20",
+        category="technical",
+        direction=1,
+        description="20-session momentum",
+        requires=("close",),
+    )
+    roe = SimpleNamespace(
+        name="roe",
+        category="fundamental",
+        direction=1,
+        description="Return on equity",
+        requires=("roe",),
+    )
+    monkeypatch.setattr(
+        factor_registry,
+        "definitions",
+        lambda: {
+            "momentum_20": momentum,
+            "mom20": momentum,
+            "roe": roe,
+        },
+    )
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+
+    assert client.get("/api/v1/factors").status_code == 401
+    response = client.get(
+        "/api/v1/factors?category=technical",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 1
+    assert payload["category"] == "technical"
+    assert payload["items"] == [{
+        "name": "momentum_20",
+        "category": "technical",
+        "direction": 1,
+        "description": "20-session momentum",
+        "requires": ["close"],
+    }]
+
+
+def test_strategy_catalog_is_authenticated_and_returns_sorted_metadata(monkeypatch):
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+
+    monkeypatch.setattr(
+        strategy_registry,
+        "list_strategies",
+        lambda category=None: [
+            {
+                "name": "z_strategy",
+                "description": "Z strategy",
+                "category": "short",
+                "default_params": {},
+            },
+            {
+                "name": "a_strategy",
+                "description": "A strategy",
+                "category": "short",
+                "default_params": {"window": 20},
+            },
+        ],
+    )
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+
+    assert client.get("/api/v1/strategies").status_code == 401
+    response = client.get(
+        "/api/v1/strategies?category=short",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 2
+    assert payload["category"] == "short"
+    assert [item["name"] for item in payload["items"]] == [
+        "a_strategy", "z_strategy"
+    ]
+
+
+def test_paper_order_api_accepts_and_forwards_expiry_date(monkeypatch):
+    from datetime import date
+    import ashare.paper_trading.service as service
+
+    captured = {}
+
+    def fake_submit(**kwargs):
+        captured.update(kwargs)
+        return {"order_id": "paper-order-expiry-api", "expires_on": kwargs["expires_on"].isoformat()}
+
+    monkeypatch.setattr(service, "submit_limit_order", fake_submit)
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    payload = {
+        "client_order_id": "expiry-api-001",
+        "code": "sh600000",
+        "side": "buy",
+        "quantity": 100,
+        "limit_price": "10.00",
+        "expires_on": "2026-12-31",
+    }
+
+    unauthorized = client.post(
+        "/api/v1/paper/accounts/account-123/orders", json=payload,
+    )
+    response = client.post(
+        "/api/v1/paper/accounts/account-123/orders",
+        headers={"X-API-Key": API_KEY},
+        json=payload,
+    )
+
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200
+    assert captured["expires_on"] == date(2026, 12, 31)
+    assert response.json()["expires_on"] == "2026-12-31"

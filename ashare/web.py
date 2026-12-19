@@ -92,6 +92,7 @@ class PaperLimitOrderRequest(BaseModel):
     side: Literal["buy", "sell"]
     quantity: int = Field(gt=0, le=2**31 - 1)
     limit_price: Decimal = Field(gt=0, le=9999999.9999)
+    expires_on: date | None = None
     reason: str = Field(default="", max_length=2000)
 
 
@@ -1598,15 +1599,25 @@ def collect_task_detail(
 
 
 @app.get("/api/v1/strategies", dependencies=[Depends(require_api_key)])
-def list_strategies():
+def list_strategies(
+    category: str | None = Query(default=None, min_length=1, max_length=40),
+):
     import ashare.strategies  # noqa: F401
     from ashare.strategies.strategy_service import list_strategies as service_list
 
-    return {"items": service_list()}
+    items = service_list(category=category)
+    items.sort(key=lambda item: item["name"])
+    return {
+        "count": len(items),
+        "category": category,
+        "items": items,
+    }
 
 
 @app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
-def list_factors():
+def list_factors(
+    category: str | None = Query(default=None, min_length=1, max_length=40),
+):
     from ashare.analysis.factor_registry import factor_registry
     import ashare.analysis.fundamental_factors  # noqa: F401
     import ashare.analysis.technical_factors  # noqa: F401
@@ -1615,11 +1626,13 @@ def list_factors():
     definitions = factor_registry.definitions()
     items = []
     seen = set()
-    for name, definition in sorted(definitions.items()):
+    for _name, definition in sorted(definitions.items()):
         canonical = definition.name
         if canonical in seen:
             continue
         seen.add(canonical)
+        if category is not None and definition.category != category:
+            continue
         items.append({
             "name": canonical,
             "category": definition.category,
@@ -1627,7 +1640,11 @@ def list_factors():
             "description": definition.description,
             "requires": list(definition.requires),
         })
-    return {"items": items}
+    return {
+        "count": len(items),
+        "category": category,
+        "items": items,
+    }
 
 
 @app.post("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
@@ -1746,6 +1763,7 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
             quantity=payload.quantity,
             limit_price=payload.limit_price,
             reason=payload.reason,
+            expires_on=payload.expires_on,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -611,3 +611,271 @@ def test_paper_account_reconciliation_detects_fill_amount_arithmetic_drift():
         and item["fill_id"] == "paper-fill-arithmetic-drift"
         for item in report["discrepancies"]
     )
+
+
+def test_paper_order_expiry_releases_buy_reservation_and_is_idempotent(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_account, get_order,
+        list_ledger, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-buy", "100000")["account_id"]
+    expires_on = date(2026, 12, 19)
+    submitted = submit_limit_order(
+        account_id, "expiry-buy-001", "sh600000", "buy", 500, "10.00",
+        expires_on=expires_on,
+    )
+    assert submitted["expires_on"] == expires_on.isoformat()
+    assert Decimal(get_account(account_id)["reserved_cash"]) > 0
+
+    first = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+    second = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+
+    expired = get_order(submitted["order_id"])
+    assert first["expired_count"] == 1
+    assert second["expired_count"] == 0
+    assert expired["status"] == "expired"
+    assert expired["filled_quantity"] == 0
+    assert Decimal(expired["reserved_amount"]) == 0
+    assert Decimal(get_account(account_id)["reserved_cash"]) == 0
+    releases = [
+        item for item in list_ledger(account_id)
+        if item["event_type"] == "reservation_release"
+    ]
+    assert len(releases) == 1
+
+    # Retrying the original idempotency key after its expiry returns the
+    # original terminal order instead of rejecting the stale expires_on date.
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 22, 10, 0),
+    )
+    retry = submit_limit_order(
+        account_id, "expiry-buy-001", "sh600000", "buy", 500, "10.00",
+        expires_on=expires_on,
+    )
+    assert retry["order_id"] == submitted["order_id"]
+    assert retry["status"] == "expired"
+
+
+def test_partial_paper_order_expires_after_valid_through_date_and_keeps_fills(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account, get_order,
+        submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+    from ashare.database import DailyBar, SessionLocal
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-partial", "100000")["account_id"]
+    expires_on = date(2026, 12, 20)
+    submitted = submit_limit_order(
+        account_id, "expiry-partial-001", "sh600000", "buy", 500, "10.00",
+        expires_on=expires_on,
+    )
+    _seed_paper_execution_market(expires_on)
+    with SessionLocal() as session, session.begin():
+        bar = session.scalar(
+            __import__("sqlalchemy").select(DailyBar).where(
+                DailyBar.code == "sh600000",
+                DailyBar.trade_date == expires_on,
+                DailyBar.source == "paper_test_bars",
+                DailyBar.adjust_type == "none",
+            )
+        )
+        bar.volume = 2500
+
+    valid_day = execute_paper_orders_for_day(
+        expires_on, bar_source="paper_test_bars",
+        limit_source="paper_test_limits", account_id=account_id,
+    )
+    assert valid_day["expired_count"] == 0
+    assert valid_day["orders"][0]["status"] == "partially_filled"
+    before_expiry = get_order(submitted["order_id"])
+    assert before_expiry["filled_quantity"] == 100
+    assert Decimal(get_account(account_id)["reserved_cash"]) > 0
+
+    next_day = execute_paper_orders_for_day(
+        date(2026, 12, 21), bar_source="paper_test_bars",
+        limit_source="paper_test_limits", account_id=account_id,
+    )
+    after_expiry = get_order(submitted["order_id"])
+    assert next_day["expired_count"] == 1
+    assert after_expiry["status"] == "expired"
+    assert after_expiry["filled_quantity"] == 100
+    assert Decimal(after_expiry["reserved_amount"]) == 0
+    assert Decimal(get_account(account_id)["reserved_cash"]) == 0
+
+
+def test_paper_order_expiry_releases_sell_share_reservation(monkeypatch):
+    from datetime import datetime
+    from ashare.database import PaperPosition, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_order,
+        submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-sell", "100000")["account_id"]
+    with SessionLocal() as session, session.begin():
+        session.add(PaperPosition(
+            account_id=account_id, code="sh600000",
+            quantity=500, sellable_quantity=500,
+            average_cost=Decimal("10.00"), version=1,
+        ))
+    expires_on = date(2026, 12, 19)
+    first = submit_limit_order(
+        account_id, "expiry-sell-001", "sh600000", "sell", 500, "10.00",
+        expires_on=expires_on,
+    )
+    expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+    second = submit_limit_order(
+        account_id, "expiry-sell-002", "sh600000", "sell", 500, "10.00",
+        expires_on=date(2026, 12, 21),
+    )
+
+    assert get_order(first["order_id"])["status"] == "expired"
+    assert second["status"] == "pending"
+
+
+def test_stale_paper_execution_cannot_expire_orders_or_release_reservations(monkeypatch):
+    from datetime import datetime
+    from ashare.database import PaperAccount, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account, get_order,
+        submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-stale-worker", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "expiry-stale-001", "sh600000", "buy", 100, "10.00",
+        expires_on=date(2026, 12, 19),
+    )
+    with SessionLocal() as session, session.begin():
+        account = session.get(PaperAccount, account_id)
+        account.last_execution_date = date(2026, 12, 22)
+
+    with pytest.raises(ValueError, match="拒绝旧日期处理订单到期状态"):
+        execute_paper_orders_for_day(
+            date(2026, 12, 20), bar_source="paper_test_bars",
+            limit_source="paper_test_limits", account_id=account_id,
+        )
+
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) > 0
+
+
+def test_disabled_paper_account_preserves_expired_order_reservations(monkeypatch):
+    from datetime import datetime
+    import ashare.paper_trading.service as service
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_account,
+        get_order, set_account_enabled, submit_limit_order,
+    )
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-frozen", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "expiry-frozen-001", "sh600000", "buy", 100, "10.00",
+        expires_on=date(2026, 12, 19),
+    )
+    reserved = Decimal(get_account(account_id)["reserved_cash"])
+    set_account_enabled(account_id, False)
+
+    result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+
+    assert result["expired_count"] == 0
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) == reserved
+
+
+def test_good_till_cancelled_paper_order_has_no_implicit_expiry(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_order,
+        submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-gtc", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "expiry-gtc-001", "sh600000", "buy", 100, "10.00"
+    )
+
+    result = expire_paper_orders_for_day(date(2030, 1, 1), account_id=account_id)
+
+    assert result["expired_count"] == 0
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert get_order(submitted["order_id"])["expires_on"] is None
+
+
+def test_new_paper_order_rejects_expiry_on_or_before_submission_date(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import create_account, submit_limit_order
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-invalid", "100000")["account_id"]
+
+    with pytest.raises(ValueError, match="必须晚于订单提交日期"):
+        submit_limit_order(
+            account_id, "expiry-invalid-001", "sh600000", "buy", 100, "10.00",
+            expires_on=date(2026, 12, 18),
+        )
+
+
+def test_expiring_multiple_orders_for_one_account_is_atomic_and_releases_all_reserves(monkeypatch):
+    from datetime import datetime
+    from ashare.paper_trading.service import (
+        create_account, expire_paper_orders_for_day, get_account,
+        get_order, submit_limit_order,
+    )
+    import ashare.paper_trading.service as service
+
+    monkeypatch.setattr(
+        service, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 18, 15, 0),
+    )
+    account_id = create_account("paper-expiry-multiple", "100000")["account_id"]
+    orders = [
+        submit_limit_order(
+            account_id, f"expiry-multiple-{index}", "sh600000",
+            "buy", 100, "10.00", expires_on=date(2026, 12, 19),
+        )
+        for index in range(2)
+    ]
+
+    result = expire_paper_orders_for_day(date(2026, 12, 20), account_id=account_id)
+
+    assert result["expired_count"] == 2
+    assert all(get_order(item["order_id"])["status"] == "expired" for item in orders)
+    assert Decimal(get_account(account_id)["reserved_cash"]) == 0
