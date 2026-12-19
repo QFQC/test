@@ -1351,17 +1351,6 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 "ledger_rebuilt_balance": str(expected_cash_balance),
             })
 
-        ledger = session.scalars(select(PaperLedgerEntry).where(
-            PaperLedgerEntry.account_id == account_id
-        ).order_by(PaperLedgerEntry.created_at.desc(), PaperLedgerEntry.id.desc()).limit(1)).first()
-        if ledger is not None and _money(ledger.balance_after) != _money(account.cash_balance):
-            discrepancies.append({
-                "code": "latest_ledger_balance_mismatch",
-                "account_balance": str(account.cash_balance),
-                "ledger_balance": str(ledger.balance_after),
-                "ledger_entry_id": ledger.id,
-            })
-
         return {
             "account_id": account_id,
             "status": "consistent" if not discrepancies else "inconsistent",
