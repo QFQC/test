@@ -77,12 +77,19 @@ def test_missing_or_zero_volatility_falls_back_to_equal_weight():
     [
         {"equity": float("nan")},
         {"equity": float("inf")},
+        {"equity": True},
         {"cash": float("nan")},
+        {"cash": True},
         {"max_position": float("inf")},
+        {"max_position": True},
         {"max_single_weight": -0.1},
+        {"max_single_weight": True},
         {"max_industry_weight": 1.1},
+        {"max_industry_weight": True},
         {"current_portfolio_exposure": float("nan")},
+        {"current_portfolio_exposure": True},
         {"risk_budget_per_position": 0},
+        {"risk_budget_per_position": True},
         {"lot_size": True},
     ],
 )
@@ -108,10 +115,17 @@ def test_position_sizing_rejects_duplicate_codes_and_invalid_market_inputs():
         )
     with pytest.raises(ValueError, match="价格"):
         target_quantities([signal("A")], 100_000, {"A": float("nan")}, 100_000)
+    with pytest.raises(ValueError, match="价格"):
+        target_quantities([signal("A")], 100_000, {"A": True}, 100_000)
     with pytest.raises(ValueError, match="波动率"):
         target_quantities(
             [signal("A")], 100_000, {"A": 10}, 100_000,
             sizing_mode="risk_budget", volatility_by_code={"A": float("inf")},
+        )
+    with pytest.raises(ValueError, match="波动率"):
+        target_quantities(
+            [signal("A")], 100_000, {"A": 10}, 100_000,
+            sizing_mode="risk_budget", volatility_by_code={"A": True},
         )
 
 

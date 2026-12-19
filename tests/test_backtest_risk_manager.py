@@ -53,3 +53,13 @@ def test_risk_manager_updates_watermark_and_triggers_close_based_exit():
     )
     assert exits == {"A": "trailing_stop"}
     assert manager.high_watermarks == {"A": 12.0}
+
+
+def test_risk_manager_rejects_boolean_price_scale():
+    manager = RiskManager(RiskPolicy(trailing_stop_pct=0.1))
+    manager.high_watermarks["A"] = 12.0
+
+    with pytest.raises(ValueError, match="缩放比例"):
+        manager.adjust_price_scale("A", True)
+
+    assert manager.high_watermarks == {"A": 12.0}
