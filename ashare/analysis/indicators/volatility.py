@@ -1,4 +1,8 @@
-﻿import pandas as pd
+﻿import math
+from numbers import Real
+
+import numpy as np
+import pandas as pd
 
 from ashare.analysis.indicator_base import (
     validate_ohlcv,
@@ -18,8 +22,14 @@ def calculate_bollinger(
 
     period = validate_period(period)
 
-    if num_std <= 0:
-        raise ValueError("num_std 必须大于 0")
+    if (
+        isinstance(num_std, (bool, np.bool_))
+        or not isinstance(num_std, Real)
+        or not math.isfinite(float(num_std))
+        or num_std <= 0
+    ):
+        raise ValueError("num_std 必须是有限正数")
+    num_std = float(num_std)
 
     middle = df["close"].rolling(
         window=period,
