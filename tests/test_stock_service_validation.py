@@ -94,3 +94,22 @@ def test_sync_stock_basic_upserts_stock_and_industry_fields():
         assert stock.name == "浦发银行股份有限公司"
         assert stock.industry == "股份制银行"
         assert stock.industry_classification == "金融"
+
+
+
+def test_stock_master_cli_registers_default_sources_before_refresh(monkeypatch):
+    import ashare.data.stock_master_cli as cli
+    import ashare.source_manager as source_manager
+
+    calls = []
+    monkeypatch.setattr(
+        source_manager, "register_default_sources",
+        lambda: calls.append("register_sources") or ["baostock"],
+    )
+    monkeypatch.setattr(
+        cli, "refresh_stock_basic",
+        lambda: calls.append("refresh_stock_master") or {"processed": 1},
+    )
+
+    assert cli.main(["refresh"]) == 0
+    assert calls == ["register_sources", "refresh_stock_master"]

@@ -11,6 +11,11 @@ def main(argv=None):
     parser.add_argument("command", choices=("refresh",))
     args = parser.parse_args(argv)
     try:
+        from ashare.source_manager import register_default_sources
+
+        # A fresh MySQL schema has no source registry rows; enable Baostock
+        # before the first historical market refresh is run.
+        register_default_sources()
         result = refresh_stock_basic()
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0
