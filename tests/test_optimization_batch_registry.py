@@ -160,13 +160,56 @@ def test_interrupted_optimization_registration_remains_visible_as_incomplete(tmp
             batch_id="batch-interrupted",
         )
 
-    batch = registry.get_optimization_batch("batch-interrupted")["batch"]
-    assert batch["registration_status"] == "registering"
-    assert len(batch["trial_records"]) == 1
+    incomplete = registry.get_optimization_batch("batch-interrupted")["batch"]
+    assert incomplete["registration_status"] == "registering"
+    assert len(incomplete["trial_records"]) == 1
+
+    resumed = registry.register_optimization_result(
+        result=result, base_config=_config(), experiment_id="exp-interrupted",
+        batch_id="batch-interrupted",
+    )
+    assert resumed["registration_status"] == "completed"
+    assert len(resumed["trial_records"]) == 2
+    assert registry.register_optimization_result(
+        result=result, base_config=_config(), experiment_id="exp-interrupted",
+        batch_id="batch-interrupted",
+    ) == resumed
+
     audit = registry.audit_registry(strict=True)
     assert audit["ok"] is True
-    assert audit["strict_ok"] is False
-    assert any(
-        item["code"] == "incomplete_batch_registration"
-        for item in audit["issues"]
-    )
+    assert audit["strict_ok"] is True
+    assert audit["summary"]["runs"] == 2
+
+
+
+def test_interrupted_batch_recovery_rejects_changed_input(tmp_path, monkeypatch):
+    registry = BacktestRunRegistry(tmp_path)
+    original_create_run = registry.create_run
+
+    def interrupt(*args, **kwargs):
+        original_create_run(*args, **kwargs)
+        raise RuntimeError("stop after durable run creation")
+
+    monkeypatch.setattr(registry, "create_run", interrupt)
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1)],
+    }
+    with pytest.raises(RuntimeError, match="stop after durable run creation"):
+        registry.register_optimization_result(
+            result=result, base_config=_config(), experiment_id="exp-recovery",
+            batch_id="batch-recovery",
+        )
+
+    monkeypatch.setattr(registry, "create_run", original_create_run)
+    changed = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1, score=9.0)],
+    }
+    with pytest.raises(BacktestError, match="内容与历史记录不一致"):
+        registry.register_optimization_result(
+            result=changed, base_config=_config(), experiment_id="exp-recovery",
+            batch_id="batch-recovery",
+        )
