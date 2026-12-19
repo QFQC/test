@@ -273,7 +273,7 @@ def predict_candidates(
         "log_pe_ttm": "市盈率",
         "log_pb_mrq": "市净率",
     }
-    contributions = feature_matrix * weights[1:]
+    contributions = feature_matrix * weights[1:] * slope
     drivers = []
     for values in contributions:
         indexes = np.argsort(np.abs(values))[::-1][:3]
