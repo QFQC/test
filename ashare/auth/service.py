@@ -17,7 +17,7 @@ from ashare.auth.security import hash_password, verify_password, issue_session_t
 def register_user(*, email: str, username: str, password: str) -> dict:
     email = email.strip().lower()
     username = username.strip().lower()
-    if len(email) > 254 or not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise ValueError("请输入有效邮箱")
     if not username or len(username) > 64:
         raise ValueError("用户名长度必须为 1–64 个字符")
