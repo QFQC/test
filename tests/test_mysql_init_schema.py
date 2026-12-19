@@ -1,0 +1,50 @@
+from pathlib import Path
+import re
+
+from ashare.database import Base, PROJECT_ROOT
+
+
+def test_mysql_init_script_covers_every_orm_table():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+([a-zA-Z0-9_]+)", sql, re.IGNORECASE))
+    assert set(Base.metadata.tables).issubset(created)
+
+
+def test_mysql_init_script_contains_bootstrap_and_all_legacy_migration_versions():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS schema_migrations" in sql
+    assert "CREATE TABLE IF NOT EXISTS schema_migration_bootstrap" in sql
+    for version in (
+        "0001_stock_master", "0002_market_data_base", "0003_collect_task_items",
+        "0004_collect_task_lease", "0005_collect_log_lookup", "0006_daily_bar_market_fields",
+        "0007_daily_valuation_fields", "0008_market_coverage_indexes", "0009_paper_trading",
+        "0010_daily_price_limits", "0011_paper_execution_watermark", "0012_paper_order_expiry",
+    ):
+        assert version in sql
+
+
+def test_mysql_init_script_has_user_account_ownership_constraints():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS app_users" in sql
+    assert "CREATE TABLE IF NOT EXISTS app_sessions" in sql
+    assert "CREATE TABLE IF NOT EXISTS password_reset_tokens" in sql
+    assert "password_reset_tokens" in sql
+    assert "CREATE TABLE IF NOT EXISTS app_user_paper_accounts" in sql
+    assert "REFERENCES app_users(id)" in sql
+    assert "REFERENCES paper_accounts(id)" in sql
+
+def test_mysql_init_script_covers_every_orm_column():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+    for table_name, table in Base.metadata.tables.items():
+        match = re.search(
+            rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table_name)}\s*\((.*?)\)\s*ENGINE=",
+            sql,
+            re.IGNORECASE | re.DOTALL,
+        )
+        assert match is not None, f"missing DDL for {table_name}"
+        definition = match.group(1)
+        for column in table.columns:
+            column_pattern = rf"^\s*{re.escape(column.name)}\s+[A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?"
+            assert re.search(column_pattern, definition, re.IGNORECASE | re.MULTILINE), (
+                f"missing column {table_name}.{column.name} in MySQL bootstrap"
+            )

@@ -51,6 +51,7 @@ jobs:
       - name: Validate Docker Compose and NPM overlay configuration
         env:
           STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
+          STOCK1_DATABASE_URL: sqlite:////app/data/ashare.db
           STOCK1_PROXY_NETWORK: ci-npm-network
         run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
@@ -59,13 +60,13 @@ jobs:
           set -euo pipefail
           docker build --pull \
             --build-arg VCS_REF="$GITHUB_SHA" \
-            --build-arg VERSION=1.1.0 \
+            --build-arg VERSION=1.2.0 \
             --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -t stock1:ci .
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
           image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:ci)"
           test "$image_revision" = "$GITHUB_SHA"
-          test "$image_version" = "1.1.0"
+          test "$image_version" = "1.2.0"
 
       - name: Assert production image defaults to an unprivileged user
         run: |
