@@ -17,7 +17,7 @@ from .models import BacktestError
 
 def _read_csv(path: str, label: str, source_bytes: bytes | None = None) -> pd.DataFrame:
     file_path = Path(path).expanduser()
-    if not file_path.is_file():
+    if source_bytes is None and not file_path.is_file():
         raise BacktestError(f"找不到{label}文件：{file_path}")
     try:
         return pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else file_path, dtype={"code": "string", "board": "string"})

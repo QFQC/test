@@ -10,7 +10,7 @@ def load_security_reorganizations(path, codes, start_date, end_date, *, source_b
     if not path:
         return None
     source = Path(path).expanduser()
-    if not source.is_file():
+    if source_bytes is None and not source.is_file():
         raise BacktestError(f"找不到证券变更文件：{source}")
     try:
         frame = pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else source, dtype={"source_code": "string", "target_code": "string", "event_id": "string"})

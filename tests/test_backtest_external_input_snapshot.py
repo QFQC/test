@@ -7,6 +7,9 @@ import pytest
 
 from ashare.backtest.engine import _capture_external_csv_inputs
 from ashare.backtest.historical_rules import load_historical_price_limits
+from ashare.backtest.security_reorganizations import load_security_reorganizations
+from ashare.backtest.commission import load_historical_fee_schedules
+from ashare.backtest.market_events import load_security_status
 from ashare.backtest.models import BacktestError
 
 
@@ -46,3 +49,41 @@ def test_external_csv_snapshot_rejects_missing_configured_file(tmp_path: Path):
 
     with pytest.raises(BacktestError, match="找不到回测输入文件"):
         _capture_external_csv_inputs(config)
+
+
+@pytest.mark.parametrize(
+    "loader, expected_error",
+    [
+        ("historical_rules", "读取逐日历史涨跌停价 CSV 失败"),
+        ("security_reorganizations", "读取证券变更 CSV 失败"),
+        ("commission", "读取历史费率 CSV 失败"),
+        ("market_events", "读取历史证券状态文件失败"),
+    ],
+)
+def test_captured_external_csv_bytes_do_not_require_source_path(
+    tmp_path: Path, loader: str, expected_error: str
+):
+    missing_path = tmp_path / f"{loader}.csv"
+    # Empty bytes intentionally fail CSV parsing after the source-path guard;
+    # the failure must be a parse error, never a missing-file error.
+    with pytest.raises(BacktestError, match=expected_error):
+        if loader == "historical_rules":
+            load_historical_price_limits(
+                str(missing_path), ["600000"], date(2024, 1, 2), date(2024, 1, 2),
+                source_bytes=b"",
+            )
+        elif loader == "security_reorganizations":
+            load_security_reorganizations(
+                str(missing_path), ["600000"], date(2024, 1, 2), date(2024, 1, 2),
+                source_bytes=b"",
+            )
+        elif loader == "commission":
+            load_historical_fee_schedules(
+                str(missing_path), date(2024, 1, 2), date(2024, 1, 2),
+                source_bytes=b"",
+            )
+        else:
+            load_security_status(
+                str(missing_path), ["600000"], date(2024, 1, 2), date(2024, 1, 2),
+                source_bytes=b"",
+            )
