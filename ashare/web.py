@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -245,10 +245,17 @@ async def request_logging_middleware(request: Request, call_next):
         if request.url.path in {"/", "/metrics"} or request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
         return response
-    except Exception:
-        logger.exception(
+    except Exception as exc:
+        # Tracebacks can embed database URLs, SQL parameters, provider payloads
+        # or local paths. Keep request logs useful without serializing them.
+        logger.error(
             "request_failed",
-            extra={"request_id": request_id, "method": request.method, "path": request.url.path},
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "exception_type": type(exc).__name__,
+            },
         )
         raise
     finally:
@@ -449,6 +456,76 @@ def readiness():
     }
 
 
+def _latest_backup_export_status(
+    export_dir: Path | None,
+    database_stem: str | None,
+    max_age_hours: int | None = 36,
+) -> dict:
+    """Expose safe backup freshness metadata without reading database contents."""
+    if export_dir is None or not database_stem or not export_dir.is_dir():
+        return {
+            "available": False,
+            "filename": None,
+            "age_seconds": None,
+            "manifest_present": False,
+            "freshness_status": "missing",
+            "max_age_hours": max_age_hours,
+        }
+
+    candidates = []
+    for candidate in export_dir.glob(f"{database_stem}_backup_*.db"):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            stat = candidate.stat()
+        except OSError:
+            continue
+        candidates.append((stat.st_mtime, candidate))
+    if not candidates:
+        return {
+            "available": False,
+            "filename": None,
+            "age_seconds": None,
+            "manifest_present": False,
+            "freshness_status": "missing",
+            "max_age_hours": max_age_hours,
+        }
+
+    modified_at, latest = max(candidates, key=lambda item: item[0])
+    age_seconds = max(
+        0, int(datetime.now(timezone.utc).timestamp() - modified_at)
+    )
+    manifest = latest.with_name(latest.name + ".sha256")
+    manifest_present = (
+        manifest.is_file() and not manifest.is_symlink()
+    )
+    if max_age_hours is None:
+        freshness_status = "invalid_threshold"
+        manifest_valid = False
+    elif not manifest_present:
+        freshness_status = "manifest_missing"
+        manifest_valid = False
+    else:
+        from ashare.data.backup_manifest import verify_backup_manifest
+        manifest_check = verify_backup_manifest(latest, manifest)
+        manifest_valid = manifest_check["valid"]
+        if not manifest_valid:
+            freshness_status = "corrupt"
+        elif age_seconds > max_age_hours * 3600:
+            freshness_status = "stale"
+        else:
+            freshness_status = "fresh"
+    return {
+        "available": True,
+        "filename": latest.name,
+        "age_seconds": age_seconds,
+        "manifest_present": manifest_present,
+        "manifest_valid": manifest_valid,
+        "freshness_status": freshness_status,
+        "max_age_hours": max_age_hours,
+    }
+
+
 @app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
 def system_status():
     database_value = engine.url.database
@@ -467,9 +544,132 @@ def system_status():
     except OSError:
         free_disk = None
 
+    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+    export_dir = (
+        Path(export_dir_value).expanduser().resolve()
+        if export_dir_value else None
+    )
+    raw_backup_age = os.getenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36").strip()
+    try:
+        backup_max_age_hours = int(raw_backup_age)
+        if not 1 <= backup_max_age_hours <= 168:
+            backup_max_age_hours = None
+    except ValueError:
+        backup_max_age_hours = None
+    latest_backup = _latest_backup_export_status(
+        export_dir,
+        database_path.stem if database_path else None,
+        max_age_hours=backup_max_age_hours,
+    )
+    export_free_disk = None
+    export_capacity_status = "unconfigured" if not export_dir_value else "unknown"
+    backup_min_free_bytes = None
+    backup_required_free_bytes = None
+    try:
+        raw_min_free = int(os.getenv(
+            "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
+        ).strip())
+        if 0 <= raw_min_free <= 1099511627776:
+            backup_min_free_bytes = raw_min_free
+    except (TypeError, ValueError):
+        backup_min_free_bytes = None
+    if export_dir_value:
+        export_probe = export_dir
+        while not export_probe.exists() and export_probe != export_probe.parent:
+            export_probe = export_probe.parent
+        try:
+            if export_probe.is_dir():
+                export_free_disk = shutil.disk_usage(export_probe).free
+        except OSError:
+            export_free_disk = None
+        if database_size is not None and backup_min_free_bytes is not None:
+            backup_required_free_bytes = (
+                database_size + max(database_size // 4, 16777216)
+                + backup_min_free_bytes
+            )
+        if export_free_disk is not None and backup_required_free_bytes is not None:
+            export_capacity_status = (
+                "sufficient" if export_free_disk >= backup_required_free_bytes
+                else "insufficient"
+            )
+        elif backup_min_free_bytes is None:
+            export_capacity_status = "invalid_threshold"
+
+    # Report local backup capacity independently from the optional export
+    # destination. Both destinations are preflighted by the scheduler; exposing
+    # both here prevents a healthy export disk from masking a full local disk.
+    local_backup_value = os.getenv(
+        "STOCK1_BACKUP_DIR",
+        str(database_path.parent / "backups") if database_path else "backups",
+    ).strip()
+    local_backup_dir = Path(local_backup_value).expanduser().resolve()
+    local_probe = local_backup_dir
+    while not local_probe.exists() and local_probe != local_probe.parent:
+        local_probe = local_probe.parent
+    local_backup_free_disk = None
+    local_backup_capacity_status = "unknown"
+    local_backup_required_free_bytes = None
+    if backup_min_free_bytes is None:
+        local_backup_capacity_status = "invalid_threshold"
+    elif database_size is not None:
+        local_backup_required_free_bytes = (
+            database_size + max(database_size // 4, 16777216)
+            + backup_min_free_bytes
+        )
+        try:
+            if local_probe.is_dir():
+                local_backup_free_disk = shutil.disk_usage(local_probe).free
+        except OSError:
+            local_backup_free_disk = None
+        if local_backup_free_disk is not None:
+            local_backup_capacity_status = (
+                "sufficient"
+                if local_backup_free_disk >= local_backup_required_free_bytes
+                else "insufficient"
+            )
+
+    export_filesystem_differs = None
+    if export_dir and database_path and export_dir.is_dir():
+        try:
+            export_filesystem_differs = (
+                export_dir.stat().st_dev != database_path.parent.stat().st_dev
+            )
+        except OSError:
+            export_filesystem_differs = None
 
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
+
+    from ashare.data.operations_status_service import summarize_refresh_operations
+    session = SessionLocal()
+    try:
+        refresh_operations = summarize_refresh_operations(session, recent_limit=10)
+    finally:
+        session.close()
+
+    def _schedule_value(name, default, minimum, maximum):
+        raw = os.getenv(name, str(default)).strip()
+        try:
+            parsed = int(raw)
+        except ValueError:
+            return {"value": None, "valid": False}
+        return {"value": parsed, "valid": minimum <= parsed <= maximum}
+
+    schedule = {
+        "timezone": "Asia/Shanghai",
+        "market_refresh": {
+            "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
+            "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
+            "days": "mon-fri",
+        },
+        "database_backup": {
+            "hour": _schedule_value("STOCK1_BACKUP_HOUR", 2, 0, 23),
+            "minute": _schedule_value("STOCK1_BACKUP_MINUTE", 30, 0, 59),
+        },
+        "recovery_interval_seconds": _schedule_value(
+            "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
+        ),
+    }
 
     return {
         "service": {"name": "stock1", "version": app.version},
@@ -489,6 +689,21 @@ def system_status():
             "configured": os.getenv(
                 "STOCK1_SCHEDULER_ENABLED", "false"
             ).strip().lower() in {"1", "true", "yes", "on"},
+            "backup_export_configured": bool(export_dir_value),
+            "schedule": schedule,
+            "refresh_operations": refresh_operations,
+        },
+        "backup": {
+            "export_configured": bool(export_dir_value),
+            "storage_filesystem_differs_from_database": export_filesystem_differs,
+            "export_free_disk_bytes": export_free_disk,
+            "minimum_free_disk_bytes": backup_min_free_bytes,
+            "required_free_disk_bytes": backup_required_free_bytes,
+            "export_capacity_status": export_capacity_status,
+            "local_backup_free_disk_bytes": local_backup_free_disk,
+            "local_backup_required_free_bytes": local_backup_required_free_bytes,
+            "local_backup_capacity_status": local_backup_capacity_status,
+            "latest_export": latest_backup,
         },
     }
 
@@ -702,6 +917,15 @@ def calculate_factor_api(request: FactorCalculationRequest):
         "factors": request.factors,
         "normalized": False,
         "data_coverage": _market_coverage(market_data, eligible_codes),
+        "data_coverage_summary": {
+            "requested_symbols": len(normalized),
+            "included_symbols": len(eligible_codes),
+            "excluded_symbols": len(stale_codes),
+            "coverage_rate": (
+                len(eligible_codes) / len(normalized) if normalized else None
+            ),
+            "excluded_codes": stale_codes,
+        },
         "excluded_stale_codes": stale_codes,
         "items": items,
     }
@@ -778,9 +1002,11 @@ def run_strategy_api(request: StrategyRunRequest):
                     "missing_codes": missing_st_status,
                 },
             )
+        known_master_codes = set(
+            market_data.loc[market_data["listing_status"].notna(), "code"]
+        )
         missing_master = [
-            code for code in normalized
-            if code not in set(market_data.loc[market_data["listing_status"].notna(), "code"])
+            code for code in normalized if code not in known_master_codes
         ]
         if missing_master:
             raise HTTPException(
@@ -817,6 +1043,16 @@ def run_strategy_api(request: StrategyRunRequest):
     return {
         "result": _json_safe(result.to_dict()),
         "data_coverage": _market_coverage(market_data, normalized),
+        "data_coverage_summary": {
+            "requested_symbols": len(normalized) + len(excluded_stale_codes),
+            "included_symbols": len(normalized),
+            "excluded_symbols": len(excluded_stale_codes),
+            "coverage_rate": (
+                len(normalized) / (len(normalized) + len(excluded_stale_codes))
+                if (normalized or excluded_stale_codes) else None
+            ),
+            "excluded_codes": excluded_stale_codes,
+        },
         "excluded_stale_codes": excluded_stale_codes,
         "execution_notice": "Research signal output only. No orders are submitted.",
         "risk_filter_limitations": [
