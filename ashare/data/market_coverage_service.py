@@ -26,6 +26,8 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
         if not isinstance(market, str) or not market.strip() or len(market.strip()) > 10:
             raise ValueError("market must contain 1 to 10 characters")
         market = market.strip().lower()
+        if market not in ("cn", "hk"):
+            raise ValueError("market must be cn or hk")
 
     calendar_query = session.query(TradeCalendar.trade_date).filter(
         TradeCalendar.is_open == 1, TradeCalendar.trade_date >= start_date,
