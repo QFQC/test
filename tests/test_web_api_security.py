@@ -1362,3 +1362,25 @@ def test_paper_account_reconciliation_api_requires_authentication(monkeypatch):
     )
     assert response.status_code == 200
     assert response.json()["status"] == "consistent"
+
+
+
+def test_paper_account_status_api_requires_authentication(monkeypatch):
+    from fastapi.testclient import TestClient
+    import ashare.web as web
+
+    monkeypatch.setenv("STOCK1_API_KEY", "x" * 40)
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.set_account_enabled",
+        lambda account_id, enabled: {
+            "id": account_id, "status": "active" if enabled else "disabled",
+        },
+    )
+    client = TestClient(web.app)
+    path = "/api/v1/paper/accounts/account-123/status"
+    assert client.post(path, json={"enabled": False}).status_code == 401
+    response = client.post(
+        path, headers={"X-API-Key": "x" * 40}, json={"enabled": False},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "disabled"
