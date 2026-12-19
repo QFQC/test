@@ -94,3 +94,35 @@ def revoke_session(token: str) -> None:
         session.commit()
     finally:
         session.close()
+
+
+def claim_paper_account(*, account_id: str, user_id: str) -> None:
+    session = SessionLocal()
+    try:
+        session.execute(text("""INSERT INTO app_user_paper_accounts(user_id,account_id)
+            VALUES (:user_id,:account_id)"""), {"user_id":user_id,"account_id":account_id})
+        session.commit()
+    finally:
+        session.close()
+
+
+def assert_paper_account_access(*, account_id: str, user_id: str) -> bool:
+    session = SessionLocal()
+    try:
+        found = session.execute(text("""SELECT 1 FROM app_user_paper_accounts
+            WHERE user_id=:user_id AND account_id=:account_id LIMIT 1"""),
+            {"user_id":user_id,"account_id":account_id}).first()
+        return found is not None
+    finally:
+        session.close()
+
+
+def list_user_paper_account_ids(*, user_id: str, limit: int = 100) -> list[str]:
+    session = SessionLocal()
+    try:
+        rows = session.execute(text("""SELECT account_id FROM app_user_paper_accounts
+            WHERE user_id=:user_id ORDER BY created_at DESC LIMIT :limit"""),
+            {"user_id":user_id,"limit":limit}).scalars().all()
+        return list(rows)
+    finally:
+        session.close()
