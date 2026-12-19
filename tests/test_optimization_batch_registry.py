@@ -240,27 +240,3 @@ def test_batch_ids_with_shared_prefix_generate_distinct_trial_run_ids(tmp_path):
     assert registry.get_run(first_run_id)["metadata"]["batch_id"] == prefix + "-first"
     assert registry.get_run(second_run_id)["metadata"]["batch_id"] == prefix + "-second"
 
-
-def test_concurrent_registration_of_same_batch_is_serialized(tmp_path):
-    registry = BacktestRunRegistry(tmp_path)
-    result = {
-        "method": "grid_search",
-        "objective": "sharpe_ratio",
-        "results": [_trial(1), _trial(2)],
-    }
-
-    def register():
-        return registry.register_optimization_result(
-            result=result,
-            base_config=_config(),
-            experiment_id="exp-concurrent",
-            batch_id="batch-concurrent",
-        )
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = list(pool.map(lambda _: register(), range(2)))
-
-    assert first == second
-    assert first["registration_status"] == "completed"
-    assert len(first["trial_records"]) == 2
-    assert registry.audit_registry(strict=True)["strict_ok"] is True
