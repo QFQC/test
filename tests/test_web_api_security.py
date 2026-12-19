@@ -1174,6 +1174,103 @@ def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
 
 
 
+def test_backtest_resume_api_reconstructs_saved_multi_strategy_config(
+    monkeypatch, tmp_path,
+):
+    from datetime import date
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    checkpoint = checkpoint_dir / "resume-multi-123.json"
+    checkpoint.write_text('{"run_id":"resume-multi-123"}', encoding="utf-8")
+    captured = {}
+
+    class FakeRegistry:
+        def __init__(self, root):
+            assert root == tmp_path.resolve()
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "failed",
+                "checkpoint_path": str(checkpoint),
+                "config": {
+                    "backtest": {
+                        "start_date": "2024-01-01",
+                        "end_date": "2024-12-31",
+                        "strategy_name": "momentum",
+                        "codes": ["sh600000"],
+                    },
+                    "multi_strategy": {
+                        "allocation_mode": "equal_weight",
+                        "conflict_policy": "weighted_vote",
+                        "strategies": [
+                            {"name": "momentum", "weight": 2.0,
+                             "params": {"lookback": 20},
+                             "stock_pool": ["sh600000"]},
+                            {"name": "value", "weight": 1.0,
+                             "params": {"period": 60},
+                             "stock_pool": None},
+                        ],
+                    },
+                },
+                "experiment_id": "exp-multi-resume",
+                "tags": ["multi", "retry"],
+                "notes": "resume shared-account run",
+            }
+
+    def fake_run_multi_strategy_service(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            metadata={"run_id": "resume-multi-123"},
+            strategy_name="multi_strategy",
+            start_date=kwargs["config"].start_date,
+            end_date=kwargs["config"].end_date,
+            initial_cash=kwargs["config"].initial_cash,
+            final_equity=1_020_000.0,
+            total_return=0.02,
+            annualized_return=0.02,
+            max_drawdown=-0.01,
+            sharpe_ratio=1.1,
+            win_rate=0.6,
+            trades=[{}, {}],
+            warnings=[],
+        )
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_multi_strategy_backtest_service",
+        fake_run_multi_strategy_service,
+        raising=False,
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/backtests/runs/resume-multi-123/resume",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == "resume-multi-123"
+    assert response.json()["strategies"] == ["momentum", "value"]
+    assert captured["config"].start_date == date(2024, 1, 1)
+    assert captured["resume_from"] == checkpoint
+    assert captured["resume_expected_status"] == "failed"
+    assert captured["experiment_id"] == "exp-multi-resume"
+    assert captured["tags"] == ["multi", "retry"]
+    multi_config = captured["multi_strategy_config"]
+    assert multi_config.allocation_mode == "equal_weight"
+    assert multi_config.conflict_policy == "weighted_vote"
+    assert [item.name for item in multi_config.strategies] == ["momentum", "value"]
+    assert multi_config.strategies[0].params == {"lookback": 20}
+    assert multi_config.strategies[0].stock_pool == ("sh600000",)
+
+
 def test_backtest_optimization_api_registers_bounded_grid_search(
     monkeypatch, tmp_path,
 ):
