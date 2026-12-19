@@ -97,7 +97,7 @@ def test_json_safe_normalizes_non_finite_values():
 
 def test_application_startup_allows_browser_accounts_without_api_key(monkeypatch):
     monkeypatch.delenv("STOCK1_API_KEY", raising=False)
-    monkeypatch.setattr(web, "assert_schema_migrated", lambda _engine: {})
+    monkeypatch.setattr(web, "assert_schema_migrated", lambda _engine: {"migration_count": 0})
 
     with TestClient(web.app) as client:
         response = client.get("/health/ready")
