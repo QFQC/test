@@ -935,6 +935,44 @@ def data_quality_summary(
 
 
 
+@app.get("/api/v1/market-data/coverage", dependencies=[Depends(require_api_key)])
+def market_data_coverage(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    source: str = Query(default="baostock", min_length=1, max_length=30),
+    adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+    sample_limit: int = Query(default=100, ge=1, le=500),
+    market: str = Query(default="cn", min_length=1, max_length=10),
+):
+    """Return exchange-calendar-based market data coverage."""
+    from ashare.database import now_shanghai_naive
+    from ashare.data.market_coverage_service import summarize_market_coverage
+    today = now_shanghai_naive().date()
+    resolved_end = end_date or today
+    resolved_start = start_date or (resolved_end - timedelta(days=29))
+    if resolved_start > resolved_end or resolved_end > today or (resolved_end - resolved_start).days > 365:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid date range; maximum range is 366 days and future dates are not allowed.",
+        )
+    session = SessionLocal()
+    try:
+        try:
+            return summarize_market_coverage(
+                session,
+                start_date=resolved_start,
+                end_date=resolved_end,
+                source=source,
+                adjust_type=adjust_type,
+                sample_limit=sample_limit,
+                market=market,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        session.close()
+
+
 @app.get("/api/v1/data-sources", dependencies=[Depends(require_api_key)])
 def list_data_sources():
     session = SessionLocal()
