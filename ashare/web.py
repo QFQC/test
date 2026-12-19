@@ -73,48 +73,6 @@ class StrategyRunRequest(BaseModel):
     max_position: float = Field(default=1.0, gt=0, le=1)
     max_single_weight: float = Field(default=0.10, gt=0, le=1)
 
-class StrategySpecRequest(BaseModel):
-    model_config = {"extra": "forbid"}
-
-    name: str = Field(min_length=1, max_length=80)
-    weight: float = Field(default=1.0, gt=0, le=1_000_000)
-    params: dict[str, Any] = Field(default_factory=dict)
-    stock_pool: list[str] | None = Field(default=None, min_length=1, max_length=100)
-
-
-class MultiStrategyExecutionRequest(BaseModel):
-    model_config = {"extra": "forbid"}
-
-    backtest: BacktestExecutionRequest
-    strategies: list[StrategySpecRequest] = Field(min_length=2, max_length=20)
-    conflict_policy: Literal["sell_wins", "buy_wins", "weighted_vote"] = "sell_wins"
-    allocation_mode: Literal["fixed_weight", "equal_weight"] = "fixed_weight"
-    experiment_id: str | None = Field(default=None, max_length=80)
-    tags: list[str] = Field(default_factory=list, max_length=20)
-    notes: str = Field(default="", max_length=2000)
-
-    def to_configs(self):
-        from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
-
-        first_name = self.strategies[0].name
-        base = self.backtest.model_copy(update={"strategy_name": first_name})
-        config = base.to_backtest_config()
-        specs = [
-            StrategySpec(
-                name=item.name,
-                weight=item.weight,
-                params=item.params,
-                stock_pool=tuple(item.stock_pool) if item.stock_pool else None,
-            )
-            for item in self.strategies
-        ]
-        return config, MultiStrategyConfig(
-            specs,
-            conflict_policy=self.conflict_policy,
-            allocation_mode=self.allocation_mode,
-        )
-
-
 class BacktestExecutionRequest(BaseModel):
     """Bounded, authenticated request for a historical simulation run."""
 
@@ -174,6 +132,47 @@ class BacktestExecutionRequest(BaseModel):
             lot_size=self.lot_size,
         )
 
+
+class StrategySpecRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(min_length=1, max_length=80)
+    weight: float = Field(default=1.0, gt=0, le=1_000_000)
+    params: dict[str, Any] = Field(default_factory=dict)
+    stock_pool: list[str] | None = Field(default=None, min_length=1, max_length=100)
+
+
+class MultiStrategyExecutionRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    backtest: BacktestExecutionRequest
+    strategies: list[StrategySpecRequest] = Field(min_length=2, max_length=20)
+    conflict_policy: Literal["sell_wins", "buy_wins", "weighted_vote"] = "sell_wins"
+    allocation_mode: Literal["fixed_weight", "equal_weight"] = "fixed_weight"
+    experiment_id: str | None = Field(default=None, max_length=80)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    notes: str = Field(default="", max_length=2000)
+
+    def to_configs(self):
+        from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+
+        first_name = self.strategies[0].name
+        base = self.backtest.model_copy(update={"strategy_name": first_name})
+        config = base.to_backtest_config()
+        specs = [
+            StrategySpec(
+                name=item.name,
+                weight=item.weight,
+                params=item.params,
+                stock_pool=tuple(item.stock_pool) if item.stock_pool else None,
+            )
+            for item in self.strategies
+        ]
+        return config, MultiStrategyConfig(
+            specs,
+            conflict_policy=self.conflict_policy,
+            allocation_mode=self.allocation_mode,
+        )
 
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
