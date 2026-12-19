@@ -19,3 +19,12 @@ def test_password_length_validation():
         pass
     else:
         raise AssertionError("short password should be rejected")
+
+
+
+def test_password_verifier_rejects_unbounded_iteration_metadata():
+    import base64
+    salt = base64.urlsafe_b64encode(b"0123456789abcdef").decode()
+    digest = base64.urlsafe_b64encode(b"x" * 32).decode()
+    encoded = "pbkdf2_sha256$999999999999$" + salt + "$" + digest
+    assert not verify_password("correct horse battery staple", encoded)
