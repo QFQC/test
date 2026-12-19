@@ -132,19 +132,31 @@ def sync_trade_calendar(
 
     try:
         def write_records():
-            statement = sqlite_insert(TradeCalendar).values(rows)
+            dialect_name = session.get_bind().dialect.name
+            if dialect_name == "sqlite":
+                statement = sqlite_insert(TradeCalendar).values(rows)
+                statement = statement.on_conflict_do_update(
+                    index_elements=[
+                        TradeCalendar.market,
+                        TradeCalendar.trade_date,
+                    ],
+                    set_={
+                        "is_open": statement.excluded.is_open,
+                        "source": statement.excluded.source,
+                        "updated_at": statement.excluded.updated_at,
+                    },
+                )
+            elif dialect_name in {"mysql", "mariadb"}:
+                from sqlalchemy.dialects.mysql import insert as mysql_insert
 
-            statement = statement.on_conflict_do_update(
-                index_elements=[
-                    TradeCalendar.market,
-                    TradeCalendar.trade_date,
-                ],
-                set_={
-                    "is_open": statement.excluded.is_open,
-                    "source": statement.excluded.source,
-                    "updated_at": statement.excluded.updated_at,
-                },
-            )
+                statement = mysql_insert(TradeCalendar).values(rows)
+                statement = statement.on_duplicate_key_update(
+                    is_open=statement.inserted.is_open,
+                    source=statement.inserted.source,
+                    updated_at=statement.inserted.updated_at,
+                )
+            else:
+                raise RuntimeError(f"Unsupported database dialect for trade calendar upsert: {dialect_name}")
 
             session.execute(statement)
 
