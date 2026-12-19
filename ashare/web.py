@@ -1812,6 +1812,8 @@ def screen_stocks(
             return {"trade_date": None, "items": []}
         financial = session.query(
             FinancialStatementSnapshot.code.label("code"),
+            FinancialStatementSnapshot.report_period.label("report_period"),
+            FinancialStatementSnapshot.ann_date.label("ann_date"),
             FinancialStatementSnapshot.roe.label("roe"),
             FinancialStatementSnapshot.revenue_growth.label("revenue_growth"),
             FinancialStatementSnapshot.profit_growth.label("profit_growth"),
@@ -1826,6 +1828,7 @@ def screen_stocks(
         ).subquery()
         query = session.query(
             DailyBar, Stock.name,
+            financial.c.report_period, financial.c.ann_date,
             financial.c.roe, financial.c.revenue_growth,
             financial.c.profit_growth, financial.c.debt_to_assets,
         ).outerjoin(Stock, Stock.code == DailyBar.code).outerjoin(
@@ -1855,10 +1858,12 @@ def screen_stocks(
         return {"trade_date": latest.isoformat(), "source": source, "adjust_type": adjust_type,
                 "items": [{"code": bar.code, "name": name, "close": bar.close, "pct_chg": bar.pct_chg,
                            "turnover": bar.turn, "pe_ttm": bar.pe_ttm, "pb_mrq": bar.pb_mrq,
+                           "fundamental_report_period": report_period.isoformat() if report_period else None,
+                           "fundamental_ann_date": ann_date.isoformat() if ann_date else None,
                            "roe": roe, "revenue_growth": revenue_growth, "profit_growth": profit_growth,
                            "debt_to_assets": debt_to_assets,
                            "volume": bar.volume, "amount": bar.amount, "is_st": bar.is_st}
-                          for bar, name, roe, revenue_growth, profit_growth, debt_to_assets in rows]}
+                          for bar, name, report_period, ann_date, roe, revenue_growth, profit_growth, debt_to_assets in rows]}
     finally:
         session.close()
 
