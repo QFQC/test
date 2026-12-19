@@ -1,8 +1,8 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
-from ashare.database import DataQuality, SessionLocal
+from ashare.database import DataQuality, SessionLocal, now_shanghai_naive
 from ashare.data.data_quality_service import summarize_data_quality
 
 
@@ -214,9 +214,13 @@ def test_quality_summary_api_rejects_future_and_oversized_date_ranges(monkeypatc
     client = TestClient(web.app)
     headers = {"X-API-Key": api_key}
 
+    future_date = now_shanghai_naive().date() + timedelta(days=1)
     future = client.get(
         "/api/v1/data-quality/summary",
-        params={"start_date": "2026-12-19", "end_date": "2026-12-19"},
+        params={
+            "start_date": future_date.isoformat(),
+            "end_date": future_date.isoformat(),
+        },
         headers=headers,
     )
     oversized = client.get(
