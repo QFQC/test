@@ -158,7 +158,7 @@ def train_probability_model(
             f"至少需要 {minimum_samples} 条和 30 个交易日"
         )
     validation_index = max(1, int(len(dates) * 0.70))
-    test_index = max(validation_index + 1, int(len(dates) * 0.85))
+    test_index = max(validation_index + 1, int(len(dates) * 0.90))
     if test_index >= len(dates):
         raise ValueError("历史交易日不足以划分训练、验证和测试集")
     validation_start = pd.Timestamp(dates[validation_index])
@@ -187,7 +187,7 @@ def train_probability_model(
     # window. This prevents cross-sectional rows from the same date or
     # overlapping N-day targets leaking across the calibration boundary.
     validation_dates = np.array(sorted(validation["trade_date"].unique()))
-    calibration_cut = max(1, int(len(validation_dates) * 0.60))
+    calibration_cut = max(1, int(len(validation_dates) * 0.55))
     calibration_eval_start = pd.Timestamp(validation_dates[calibration_cut])
     calibration_fit = validation[
         (validation["trade_date"] < calibration_eval_start)
