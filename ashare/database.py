@@ -745,6 +745,8 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0005_collect_log_lookup",
             "0006_daily_bar_market_fields",
             "0007_daily_valuation_fields",
+            "0008_market_coverage_indexes",
+            "0009_paper_trading",
         }
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
