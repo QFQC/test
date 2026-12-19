@@ -55,6 +55,17 @@ class PaperAccountCreateRequest(BaseModel):
     initial_cash: Decimal = Field(gt=0, le=9999999999999999)
 
 
+class PaperLimitOrderRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    client_order_id: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=1, max_length=20)
+    side: Literal["buy", "sell"]
+    quantity: int = Field(gt=0, le=2**31 - 1)
+    limit_price: Decimal = Field(gt=0, le=9999999.9999)
+    reason: str = Field(default="", max_length=2000)
+
+
 class FactorCalculationRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -1639,6 +1650,62 @@ def list_paper_ledger_api(
     if items is None:
         raise HTTPException(status_code=404, detail="Paper account not found.")
     return {"items": items}
+
+
+@app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_api_key)])
+def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest):
+    from ashare.paper_trading.service import submit_limit_order
+
+    try:
+        return submit_limit_order(
+            account_id=account_id,
+            client_order_id=payload.client_order_id,
+            code=payload.code,
+            side=payload.side,
+            quantity=payload.quantity,
+            limit_price=payload.limit_price,
+            reason=payload.reason,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_api_key)])
+def list_paper_orders_api(
+    account_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    from ashare.paper_trading.service import list_orders
+
+    items = list_orders(account_id, limit=limit)
+    if items is None:
+        raise HTTPException(status_code=404, detail="Paper account not found.")
+    return {"items": items}
+
+
+@app.get("/api/v1/paper/orders/{order_id}", dependencies=[Depends(require_api_key)])
+def get_paper_order_api(order_id: str):
+    from ashare.paper_trading.service import get_order
+
+    order = get_order(order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Paper order not found.")
+    return order
+
+
+@app.post("/api/v1/paper/orders/{order_id}/cancel", dependencies=[Depends(require_api_key)])
+def cancel_paper_order_api(order_id: str):
+    from ashare.paper_trading.service import cancel_order
+
+    try:
+        order = cancel_order(order_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if order is None:
+        raise HTTPException(status_code=404, detail="Paper order not found.")
+    return order
 
 
 @app.post("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
