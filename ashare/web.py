@@ -850,7 +850,7 @@ def request_account_password_reset(payload: PasswordResetRequest):
     public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
     smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
     sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
-    if not public_url or not smtp_host or not sender:
+    if not public_url.startswith("https://") or not smtp_host or not sender:
         revoke_password_reset_token(token=token)
         raise HTTPException(status_code=503, detail="密码重置邮件服务尚未配置")
     link = public_url + "/reset-password?token=" + token
