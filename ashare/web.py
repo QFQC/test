@@ -1643,7 +1643,7 @@ def list_factors(
     category: str | None = Query(default=None, min_length=1, max_length=40),
 ):
     from ashare.analysis import factor_registry as registry_module
-    from ashare.analysis.factor_registry import factor_registry, register_factor
+    from ashare.analysis.factor_registry import factor_registry
     from importlib import import_module, reload
 
     factor_modules = (
