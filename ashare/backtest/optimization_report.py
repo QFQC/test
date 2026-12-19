@@ -41,6 +41,10 @@ def export_optimization_report(result: dict, directory: str | Path) -> Path:
             writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(flattened)
+    else:
+        # Re-exporting into an existing directory must not leave a stale trial
+        # CSV that appears to belong to the newly written summary.
+        (target / "optimization_trials.csv").unlink(missing_ok=True)
 
     if folds:
         rows = []
@@ -66,4 +70,8 @@ def export_optimization_report(result: dict, directory: str | Path) -> Path:
             writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
+    else:
+        # Likewise, remove a previous walk-forward artifact when the current
+        # report has no folds.
+        (target / "walk_forward_folds.csv").unlink(missing_ok=True)
     return target
