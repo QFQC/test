@@ -145,6 +145,12 @@ def _apply_paper_trading(database: Path) -> Path | None:
     return migration.upgrade(database)
 
 
+def _apply_paper_execution_watermark(database: Path) -> Path | None:
+    import upgrade_paper_execution_watermark as migration
+
+    return migration.upgrade(database)
+
+
 MIGRATIONS = (
     Migration(
         "0001_stock_master",
@@ -205,6 +211,12 @@ MIGRATIONS = (
         "点时历史涨跌停价格与证券状态快照",
         ("upgrade_daily_price_limits.py",),
         _apply_daily_price_limits,
+    ),
+    Migration(
+        "0011_paper_execution_watermark",
+        "模拟账户成交执行日期单调水位与并发防倒序保护",
+        ("upgrade_paper_execution_watermark.py",),
+        _apply_paper_execution_watermark,
     ),
 )
 

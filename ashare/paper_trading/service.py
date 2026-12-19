@@ -629,22 +629,30 @@ def execute_paper_orders_for_day(
             query = query.where(PaperOrder.account_id == account_id)
         orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
         order_ids = [row.id for row in orders]
+        execution_account_ids = sorted({row.account_id for row in orders})
 
-    # Executions must be monotonic per selected account scope. Replaying an
-    # older date after later fills would recompute sellable_quantity from the
-    # older day's buys and could incorrectly unlock or relock newer inventory.
-    # Refuse the replay before changing any position or order state.
+    # Persist a per-account execution watermark before touching T+1 inventory.
+    # The conditional UPDATE is the serialization point: a later date may
+    # advance the watermark, but an older concurrent worker cannot move it
+    # backwards. Every fill transaction checks the watermark again, so an
+    # earlier worker that was already in flight stops after a later date wins.
     with SessionLocal() as session:
-        latest_fill_date_query = select(func.max(PaperFill.trade_date))
-        if account_id is not None:
-            latest_fill_date_query = latest_fill_date_query.where(
-                PaperFill.account_id == account_id
-            )
-        latest_fill_date = session.scalar(latest_fill_date_query)
-        if latest_fill_date is not None and trade_date < latest_fill_date:
-            raise ValueError(
-                "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
-            )
+        with session.begin():
+            for execution_account_id in execution_account_ids:
+                claimed = session.execute(update(PaperAccount).where(
+                    PaperAccount.id == execution_account_id,
+                    PaperAccount.status == "active",
+                    (PaperAccount.last_execution_date.is_(None)
+                     | (PaperAccount.last_execution_date <= trade_date)),
+                ).values(
+                    last_execution_date=trade_date,
+                    version=PaperAccount.version + 1,
+                    updated_at=now_shanghai_naive(),
+                ).execution_options(synchronize_session=False))
+                if claimed.rowcount != 1:
+                    raise ValueError(
+                        "模拟成交日期必须单调递增；账户已有较晚执行日期或状态不可用"
+                    )
 
     # Promote shares bought on earlier dates before evaluating today's sells.
     # Subtract today's already-recorded buys so replaying a date never unlocks
@@ -685,6 +693,10 @@ def execute_paper_orders_for_day(
                 if account is None or account.status != "active":
                     results.append({"order_id": order.id, "status": "account_unavailable"})
                     continue
+                if account.last_execution_date != trade_date:
+                    raise ValueError(
+                        "账户执行日期已被更新的任务推进，拒绝旧日期继续入账"
+                    )
                 bar = session.scalar(select(DailyBar).where(
                     DailyBar.code == order.code,
                     DailyBar.trade_date == trade_date,
