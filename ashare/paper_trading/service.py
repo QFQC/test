@@ -711,7 +711,6 @@ def execute_paper_orders_for_day(
                 quantity = int(decision["quantity"])
                 price = _money(decision["price"])
                 gross = _money(price * quantity)
-                prior_commission = _money(order.cumulative_fees)
                 cumulative_gross = gross
                 if order.filled_quantity:
                     previous_fills = session.scalars(select(PaperFill).where(

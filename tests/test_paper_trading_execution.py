@@ -232,3 +232,36 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
         account_id=account_id,
     )
     assert list_positions(account_id)[0]["sellable_quantity"] == 500
+
+
+def test_paper_sell_execution_uses_only_t1_sellable_shares():
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_order,
+        list_positions, submit_limit_order,
+    )
+
+    account_id = create_account("paper-execution-sell", "100000")["account_id"]
+    submit_limit_order(account_id, "buy-for-sell", "sh600000", "buy", 500, "10.00")
+    buy_day = date(2026, 12, 20)
+    _seed_paper_execution_market(buy_day)
+    buy_result = execute_paper_orders_for_day(
+        buy_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert buy_result["orders"][0]["status"] == "filled"
+
+    sell_day = date(2026, 12, 21)
+    execute_paper_orders_for_day(
+        sell_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    submit_limit_order(account_id, "sell-next-day", "sh600000", "sell", 500, "9.50")
+    fill_day = date(2026, 12, 22)
+    _seed_paper_execution_market(fill_day)
+    sell_result = execute_paper_orders_for_day(
+        fill_day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id,
+    )
+    assert sell_result["orders"][0]["status"] == "filled"
+    assert list_positions(account_id)[0]["quantity"] == 0
+    assert get_order(sell_result["orders"][0]["order_id"])["filled_quantity"] == 500
