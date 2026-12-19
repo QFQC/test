@@ -120,6 +120,16 @@ def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp_name, path)
+        # The file fsync protects JSON contents; syncing the parent directory
+        # makes the atomic rename durable across a sudden power loss.
+        directory_fd = os.open(
+            str(path.parent),
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+        )
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     except Exception:
         try:
             os.unlink(temp_name)
