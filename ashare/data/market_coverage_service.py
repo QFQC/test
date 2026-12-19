@@ -57,55 +57,83 @@ def summarize_market_coverage(session, *, start_date: date, end_date: date,
     totals = dict(expected_observations=0, bar_observations=0,
                   failed_quality_observations=0, unverified_quality_observations=0,
                   researchable_observations=0, missing_observations=0)
-    for day in days:
-        expected = {
-            code for code, listing_date, delisting_date in stock_rows
-            if listing_date is not None
-            and listing_date <= day
-            and (delisting_date is None or delisting_date >= day)
+
+    # Batch a bounded number of sessions at a time. The prior per-session
+    # implementation issued two aggregate queries for every open day; this
+    # keeps memory bounded while reducing database round trips substantially.
+    session_batch_size = 20
+    for offset in range(0, len(days), session_batch_size):
+        day_batch = days[offset:offset + session_batch_size]
+        expected_by_day = {
+            day: {
+                code for code, listing_date, delisting_date in stock_rows
+                if listing_date is not None
+                and listing_date <= day
+                and (delisting_date is None or delisting_date >= day)
+            }
+            for day in day_batch
         }
-        present = {r[0] for r in session.query(DailyBar.code).filter(
-            DailyBar.trade_date == day, DailyBar.source == source,
-            DailyBar.adjust_type == adjust_type,
-            DailyBar.code.in_(expected) if expected else False).distinct().all()}
-        # Quality failures are independent observations: retain failures
-        # even when the corresponding bar is absent. This lets operators see
-        # both missing data and a failed quality record for the same symbol-day.
-        quality_rows = session.query(
-            DataQuality.code,
-            func.max(case((DataQuality.quality_status == "failed", 1), else_=0)),
-        ).filter(
-            DataQuality.trade_date == day,
-            DataQuality.source == source,
-            DataQuality.adjust_type == adjust_type,
-            DataQuality.code.in_(expected) if expected else False,
-        ).group_by(DataQuality.code).all()
-        quality_observed = {code for code, _ in quality_rows}
-        # Multiple audit rows can exist for one symbol-day. Any failed row
-        # keeps that observation failed; a passing row must not mask it.
-        failed = {code for code, has_failure in quality_rows if has_failure}
-        missing, failed = expected - present, expected & failed
-        unverified = present - quality_observed
-        researchable = present - failed
-        row = dict(trade_date=day.isoformat(), expected_symbols=len(expected),
-                   bar_symbols=len(present), failed_quality_symbols=len(failed),
-                   unverified_quality_symbols=len(unverified),
-                   researchable_symbols=len(researchable), missing_symbols=len(missing),
-                   bar_coverage_rate=len(present)/len(expected) if expected else None,
-                   researchable_coverage_rate=len(researchable)/len(expected) if expected else None)
-        daily.append(row)
-        totals["expected_observations"] += len(expected)
-        totals["bar_observations"] += len(present)
-        totals["failed_quality_observations"] += len(failed)
-        totals["unverified_quality_observations"] += len(unverified)
-        totals["researchable_observations"] += len(researchable)
-        totals["missing_observations"] += len(missing)
-        missing_samples.extend({"trade_date": day.isoformat(), "code": c}
-                               for c in sorted(missing)[:max(0, sample_limit-len(missing_samples))])
-        failed_samples.extend({"trade_date": day.isoformat(), "code": c}
-                              for c in sorted(failed)[:max(0, sample_limit-len(failed_samples))])
-        unverified_samples.extend({"trade_date": day.isoformat(), "code": c}
-                                  for c in sorted(unverified)[:max(0, sample_limit-len(unverified_samples))])
+        bars_by_day = {day: set() for day in day_batch}
+        quality_by_day = {day: {} for day in day_batch}
+        if any(expected_by_day.values()):
+            bar_rows = session.query(
+                DailyBar.trade_date, DailyBar.code
+            ).filter(
+                DailyBar.trade_date.in_(day_batch),
+                DailyBar.source == source,
+                DailyBar.adjust_type == adjust_type,
+            ).distinct().all()
+            for trade_date, code in bar_rows:
+                if code in expected_by_day.get(trade_date, set()):
+                    bars_by_day[trade_date].add(code)
+
+            quality_rows = session.query(
+                DataQuality.trade_date,
+                DataQuality.code,
+                func.max(case(
+                    (DataQuality.quality_status == "failed", 1), else_=0
+                )),
+            ).filter(
+                DataQuality.trade_date.in_(day_batch),
+                DataQuality.source == source,
+                DataQuality.adjust_type == adjust_type,
+            ).group_by(DataQuality.trade_date, DataQuality.code).all()
+            for trade_date, code, has_failure in quality_rows:
+                if code in expected_by_day.get(trade_date, set()):
+                    quality_by_day[trade_date][code] = bool(has_failure)
+
+        for day in day_batch:
+            expected = expected_by_day[day]
+            present = bars_by_day[day]
+            quality_observed = set(quality_by_day[day])
+            # Multiple audit rows can exist for one symbol-day. Any failed row
+            # keeps that observation failed; a passing row must not mask it.
+            failed = {
+                code for code, has_failure in quality_by_day[day].items()
+                if has_failure
+            }
+            missing, failed = expected - present, expected & failed
+            unverified = present - quality_observed
+            researchable = present - failed
+            row = dict(trade_date=day.isoformat(), expected_symbols=len(expected),
+                       bar_symbols=len(present), failed_quality_symbols=len(failed),
+                       unverified_quality_symbols=len(unverified),
+                       researchable_symbols=len(researchable), missing_symbols=len(missing),
+                       bar_coverage_rate=len(present)/len(expected) if expected else None,
+                       researchable_coverage_rate=len(researchable)/len(expected) if expected else None)
+            daily.append(row)
+            totals["expected_observations"] += len(expected)
+            totals["bar_observations"] += len(present)
+            totals["failed_quality_observations"] += len(failed)
+            totals["unverified_quality_observations"] += len(unverified)
+            totals["researchable_observations"] += len(researchable)
+            totals["missing_observations"] += len(missing)
+            missing_samples.extend({"trade_date": day.isoformat(), "code": c}
+                                   for c in sorted(missing)[:max(0, sample_limit-len(missing_samples))])
+            failed_samples.extend({"trade_date": day.isoformat(), "code": c}
+                                  for c in sorted(failed)[:max(0, sample_limit-len(failed_samples))])
+            unverified_samples.extend({"trade_date": day.isoformat(), "code": c}
+                                      for c in sorted(unverified)[:max(0, sample_limit-len(unverified_samples))])
     denom = totals["expected_observations"]
     totals["bar_coverage_rate"] = totals["bar_observations"]/denom if denom else None
     totals["researchable_coverage_rate"] = totals["researchable_observations"]/denom if denom else None
