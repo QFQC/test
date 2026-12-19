@@ -1035,7 +1035,7 @@ def test_backtest_checkpoint_allocator_rejects_symlink_directory(tmp_path):
     (task_store / "checkpoints").symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(ValueError, match="符号链接"):
-        web._allocate_backtest_checkpoint(str(task_store))
+        web._allocate_backtest_artifacts(str(task_store))
 
 
 
