@@ -1158,35 +1158,6 @@ def daily_bars(
     return {"code": code, "count": len(rows), "items": rows}
 
 
-@app.get(
-    "/api/v1/analysis/factors",
-    dependencies=[Depends(require_api_key)],
-)
-def list_factor_catalog(
-    category: str | None = Query(default=None, min_length=1, max_length=40),
-):
-    """Return canonical factor definitions for research-client discovery."""
-    from ashare.analysis.factor_service import get_factor_definitions
-
-    definitions = get_factor_definitions()
-    # The registry also exposes aliases for calculation. Keep one catalog row
-    # per canonical definition so aliases do not inflate the discoverable count.
-    canonical = {
-        definition["name"]: definition
-        for definition in definitions.values()
-    }
-    items = [
-        canonical[name]
-        for name in sorted(canonical)
-        if category is None or canonical[name]["category"] == category
-    ]
-    return {
-        "count": len(items),
-        "category": category,
-        "items": items,
-    }
-
-
 @app.post(
     "/api/v1/analysis/factors/calculate",
     dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
@@ -1643,7 +1614,9 @@ def list_strategies(
 
 
 @app.get("/api/v1/factors", dependencies=[Depends(require_api_key)])
-def list_factors():
+def list_factors(
+    category: str | None = Query(default=None, min_length=1, max_length=40),
+):
     from ashare.analysis.factor_registry import factor_registry
     import ashare.analysis.fundamental_factors  # noqa: F401
     import ashare.analysis.technical_factors  # noqa: F401
@@ -1652,11 +1625,13 @@ def list_factors():
     definitions = factor_registry.definitions()
     items = []
     seen = set()
-    for name, definition in sorted(definitions.items()):
+    for _name, definition in sorted(definitions.items()):
         canonical = definition.name
         if canonical in seen:
             continue
         seen.add(canonical)
+        if category is not None and definition.category != category:
+            continue
         items.append({
             "name": canonical,
             "category": definition.category,
@@ -1664,7 +1639,11 @@ def list_factors():
             "description": definition.description,
             "requires": list(definition.requires),
         })
-    return {"items": items}
+    return {
+        "count": len(items),
+        "category": category,
+        "items": items,
+    }
 
 
 @app.post("/api/v1/paper/accounts", dependencies=[Depends(require_api_key)])
