@@ -383,15 +383,24 @@ def cancel_order(order_id: str) -> dict | None:
             if order.status not in _ACTIVE_ORDER_STATUSES:
                 return _order_dict(order)
             account = session.get(PaperAccount, order.account_id)
+            order_changed = session.execute(update(PaperOrder).where(
+                PaperOrder.id == order.id,
+                PaperOrder.version == order.version,
+                PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
+            ).values(
+                version=PaperOrder.version + 1,
+                updated_at=now,
+            ).execution_options(synchronize_session=False))
             changed = session.execute(update(PaperAccount).where(
                 PaperAccount.id == account.id,
                 PaperAccount.version == account.version,
+                PaperAccount.status == "active",
             ).values(
                 version=PaperAccount.version + 1,
                 updated_at=now,
             ).execution_options(synchronize_session=False))
-            if changed.rowcount != 1:
-                raise ValueError("账户状态已变化，请重试撤单")
+            if order_changed.rowcount != 1 or changed.rowcount != 1:
+                raise ValueError("订单或账户状态已变化，请重试撤单")
             account.version += 1
             account.updated_at = now
 
@@ -413,7 +422,7 @@ def cancel_order(order_id: str) -> dict | None:
                     ))
             order.reserved_amount = Decimal("0")
             order.status = "cancelled"
-            order.reject_reason = "用户撤单"
+            order.reject_reason = None
             order.version += 1
             order.updated_at = now
             session.flush()
