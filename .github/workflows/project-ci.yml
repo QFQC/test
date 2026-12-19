@@ -113,6 +113,11 @@ jobs:
               list_user_paper_account_ids, login_user, register_user,
               request_password_reset, reset_user_password,
           )
+          from datetime import date
+          import pandas as pd
+          from sqlalchemy import select
+          from ashare.database import DailyBar, SessionLocal
+          from ashare.data.storage import upsert_daily_bars
           from ashare.paper_trading.service import create_account
 
           report = assert_schema_migrated()
@@ -133,7 +138,26 @@ jobs:
           claim_paper_account(account_id=account["account_id"], user_id=user["id"])
           assert assert_paper_account_access(account_id=account["account_id"], user_id=user["id"])
           assert account["account_id"] in list_user_paper_account_ids(user_id=user["id"])
-          print("mysql_bootstrap_and_account_lifecycle=passed")
+          daily = pd.DataFrame([{
+              "code": "sh600000", "trade_date": date(2026, 12, 18),
+              "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.2,
+              "volume": 100000.0, "amount": 1020000.0,
+              "source": "baostock", "adjust_type": "qfq",
+              "tradestatus": 1,
+          }])
+          first_upsert = upsert_daily_bars(daily)
+          second_upsert = upsert_daily_bars(daily.assign(close=10.3))
+          assert first_upsert["inserted"] == 1, first_upsert
+          assert second_upsert["updated"] == 1, second_upsert
+          with SessionLocal() as session:
+              saved_bar = session.scalar(select(DailyBar).where(
+                  DailyBar.code == "sh600000",
+                  DailyBar.trade_date == date(2026, 12, 18),
+                  DailyBar.source == "baostock",
+                  DailyBar.adjust_type == "qfq",
+              ))
+              assert saved_bar is not None and saved_bar.close == 10.3
+          print("mysql_bootstrap_account_and_market_upsert=passed")
           PY
 
       - name: Smoke-test isolated database initialization and hardened API runtime
