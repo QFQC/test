@@ -625,7 +625,7 @@ class TradeCalendar(Base):
 
 # 数据库连接工厂与兼容初始化入口
 def _resolve_database_path(database_path: str | Path) -> Path:
-    """Resolve relative database paths against the project root."""
+    """Resolve relative SQLite database paths against the project root."""
     path = Path(database_path).expanduser()
     if not path.is_absolute():
         path = PROJECT_ROOT / path
@@ -639,34 +639,44 @@ def create_database_engine(
     timeout: float = 30.0,
     create_parent: bool = False,
 ):
-    """Create an isolated SQLite engine without creating or migrating tables.
+    """Create a SQLAlchemy engine for SQLite paths or explicit database URLs.
 
-    Relative paths are resolved from PROJECT_ROOT. Schema initialization remains
-    an explicit caller responsibility, which lets maintenance tools target a
-    database other than the application's configured default database.
+    Set STOCK1_DATABASE_URL to a SQLAlchemy URL such as
+    mysql+pymysql://user:password@host:3306/database. When no URL scheme is
+    supplied, the legacy SQLite file-path behavior is retained.
     """
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
 
-    full_path = _resolve_database_path(database_path)
-    if create_parent:
-        full_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_value = str(database_path).strip()
+    if not raw_value:
+        raise ValueError("database_path must not be empty")
 
-    db_engine = create_engine(
-        f"sqlite:///{full_path.as_posix()}",
-        echo=echo,
-        connect_args={"timeout": timeout},
-    )
+    if "://" in raw_value:
+        db_url = raw_value
+        if db_url.startswith("sqlite:///"):
+            sqlite_path = db_url[len("sqlite:///"):]
+            if sqlite_path and sqlite_path != ":memory:" and create_parent:
+                _resolve_database_path(sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+    else:
+        full_path = _resolve_database_path(raw_value)
+        if create_parent:
+            full_path.parent.mkdir(parents=True, exist_ok=True)
+        db_url = f"sqlite:///{full_path.as_posix()}"
 
-    @event.listens_for(db_engine, "connect")
-    def configure_sqlite_connection(dbapi_connection, connection_record):
-        """Enable SQLite constraints and bounded lock waiting on every connection."""
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
-        finally:
-            cursor.close()
+    connect_args = {"timeout": timeout} if db_url.startswith("sqlite:") else {}
+    db_engine = create_engine(db_url, echo=echo, connect_args=connect_args, pool_pre_ping=True)
+
+    if db_engine.dialect.name == "sqlite":
+        @event.listens_for(db_engine, "connect")
+        def configure_sqlite_connection(dbapi_connection, connection_record):
+            """Enable SQLite constraints and bounded lock waiting."""
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")
+            finally:
+                cursor.close()
 
     return db_engine
 
