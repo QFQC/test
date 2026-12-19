@@ -47,6 +47,15 @@ def verify_backup_manifest(backup_path, manifest_path=None):
     """Verify exact manifest syntax, filename binding and file digest."""
     backup = Path(backup_path)
     manifest = Path(manifest_path) if manifest_path is not None else Path(str(backup) + ".sha256")
+    # Reject an unsafe backup path before inspecting its sidecar. Otherwise
+    # a symlinked backup with a missing manifest is misreported as merely a
+    # missing manifest, hiding the unsafe artifact condition.
+    try:
+        with _open_private_regular_file(backup):
+            pass
+    except (OSError, ValueError):
+        return {"valid": False, "reason": "backup_missing_or_unsafe", "sha256": None}
+
     try:
         with _open_private_regular_file(manifest) as stream:
             try:
