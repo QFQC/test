@@ -713,7 +713,7 @@ def _ensure_paper_order_access(order_id: str, user: dict | None) -> None:
 
 from ashare.ml.api import build_router as build_stock_analysis_router
 
-app.include_router(build_stock_analysis_router(require_api_key))
+app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key))
 
 
 def _json_safe(value):
