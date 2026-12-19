@@ -79,54 +79,107 @@ CREATE TABLE IF NOT EXISTS ml_stock_predictions (
 
 CREATE TABLE IF NOT EXISTS paper_accounts (
  id CHAR(36) NOT NULL PRIMARY KEY,
- user_id CHAR(36) NOT NULL,
  name VARCHAR(100) NOT NULL,
+ currency CHAR(3) NOT NULL DEFAULT 'CNY',
  initial_cash DECIMAL(20,4) NOT NULL,
- available_cash DECIMAL(20,4) NOT NULL,
- frozen_cash DECIMAL(20,4) NOT NULL DEFAULT 0,
+ cash_balance DECIMAL(20,4) NOT NULL,
+ reserved_cash DECIMAL(20,4) NOT NULL DEFAULT 0,
  status VARCHAR(20) NOT NULL DEFAULT 'active',
- created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
- KEY ix_paper_accounts_user(user_id),
- CONSTRAINT fk_paper_account_user FOREIGN KEY(user_id) REFERENCES app_users(id) ON DELETE CASCADE
+ last_execution_date DATE NULL,
+ version INT NOT NULL DEFAULT 1,
+ created_at DATETIME(6) NOT NULL,
+ updated_at DATETIME(6) NOT NULL,
+ CONSTRAINT ck_paper_account_initial_cash CHECK(initial_cash > 0),
+ CONSTRAINT ck_paper_account_available_cash CHECK(cash_balance >= reserved_cash AND reserved_cash >= 0),
+ CONSTRAINT ck_paper_account_status CHECK(status IN ('active','disabled'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS paper_orders (
  id CHAR(36) NOT NULL PRIMARY KEY,
  account_id CHAR(36) NOT NULL,
  client_order_id VARCHAR(128) NOT NULL,
- stock_code VARCHAR(20) NOT NULL,
- side VARCHAR(4) NOT NULL,
- quantity BIGINT UNSIGNED NOT NULL,
- limit_price DECIMAL(20,4) NOT NULL,
- filled_quantity BIGINT UNSIGNED NOT NULL DEFAULT 0,
- status VARCHAR(20) NOT NULL DEFAULT 'pending',
- created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
- UNIQUE KEY uq_paper_order_client(account_id,client_order_id),
- KEY ix_paper_order_status(account_id,status),
- CONSTRAINT fk_paper_order_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE CASCADE
+ code VARCHAR(10) NOT NULL,
+ side VARCHAR(8) NOT NULL,
+ order_type VARCHAR(8) NOT NULL,
+ quantity INT NOT NULL,
+ limit_price DECIMAL(20,4) NULL,
+ expires_on DATE NULL,
+ status VARCHAR(20) NOT NULL,
+ filled_quantity INT NOT NULL DEFAULT 0,
+ average_fill_price DECIMAL(20,4) NOT NULL DEFAULT 0,
+ cumulative_fees DECIMAL(20,4) NOT NULL DEFAULT 0,
+ reserved_amount DECIMAL(20,4) NOT NULL DEFAULT 0,
+ reason TEXT NOT NULL,
+ reject_reason TEXT NULL,
+ market_snapshot_id VARCHAR(128) NULL,
+ version INT NOT NULL DEFAULT 1,
+ created_at DATETIME(6) NOT NULL,
+ updated_at DATETIME(6) NOT NULL,
+ UNIQUE KEY uq_paper_order_client_id(account_id,client_order_id),
+ KEY idx_paper_orders_account_created(account_id,created_at),
+ KEY idx_paper_orders_account_status(account_id,status),
+ KEY idx_paper_orders_status_expiry(status,expires_on),
+ CONSTRAINT fk_paper_order_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_paper_order_side CHECK(side IN ('buy','sell')),
+ CONSTRAINT ck_paper_order_type CHECK(order_type IN ('limit','market')),
+ CONSTRAINT ck_paper_order_quantity CHECK(quantity > 0 AND filled_quantity >= 0 AND filled_quantity <= quantity),
+ CONSTRAINT ck_paper_order_status CHECK(status IN ('pending','partially_filled','filled','cancelled','rejected','expired')),
+ CONSTRAINT ck_paper_order_limit_price CHECK((order_type='limit' AND limit_price > 0) OR (order_type='market' AND limit_price IS NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-CREATE TABLE IF NOT EXISTS paper_trades (
- id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS paper_fills (
+ id CHAR(36) NOT NULL PRIMARY KEY,
+ account_id CHAR(36) NOT NULL,
  order_id CHAR(36) NOT NULL,
- trade_price DECIMAL(20,4) NOT NULL,
- trade_quantity BIGINT UNSIGNED NOT NULL,
- commission DECIMAL(20,4) NOT NULL DEFAULT 0,
- stamp_duty DECIMAL(20,4) NOT NULL DEFAULT 0,
- traded_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
- KEY ix_paper_trade_order(order_id),
- CONSTRAINT fk_paper_trade_order FOREIGN KEY(order_id) REFERENCES paper_orders(id) ON DELETE CASCADE
+ idempotency_key VARCHAR(128) NOT NULL UNIQUE,
+ code VARCHAR(10) NOT NULL,
+ side VARCHAR(8) NOT NULL,
+ trade_date DATE NOT NULL,
+ quantity INT NOT NULL,
+ price DECIMAL(20,4) NOT NULL,
+ gross_amount DECIMAL(20,4) NOT NULL,
+ commission DECIMAL(20,4) NOT NULL,
+ stamp_duty DECIMAL(20,4) NOT NULL,
+ transfer_fee DECIMAL(20,4) NOT NULL,
+ slippage DECIMAL(20,4) NOT NULL,
+ net_cash_change DECIMAL(20,4) NOT NULL,
+ market_snapshot_id VARCHAR(128) NULL,
+ created_at DATETIME(6) NOT NULL,
+ KEY idx_paper_fills_account_date(account_id,trade_date),
+ KEY idx_paper_fills_order(order_id,created_at),
+ CONSTRAINT fk_paper_fill_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_paper_fill_order FOREIGN KEY(order_id) REFERENCES paper_orders(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_paper_fill_side CHECK(side IN ('buy','sell')),
+ CONSTRAINT ck_paper_fill_amounts CHECK(quantity > 0 AND price > 0 AND gross_amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS paper_ledger_entries (
+ id CHAR(36) NOT NULL PRIMARY KEY,
+ account_id CHAR(36) NOT NULL,
+ idempotency_key VARCHAR(128) NOT NULL UNIQUE,
+ event_type VARCHAR(32) NOT NULL,
+ reference_id CHAR(36) NULL,
+ amount DECIMAL(20,4) NOT NULL,
+ balance_after DECIMAL(20,4) NOT NULL,
+ created_at DATETIME(6) NOT NULL,
+ KEY idx_paper_ledger_account_created(account_id,created_at),
+ CONSTRAINT fk_paper_ledger_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_paper_ledger_amount CHECK(amount <> 0 AND balance_after >= 0),
+ CONSTRAINT ck_paper_ledger_event CHECK(event_type IN ('deposit','withdrawal','buy_fill','sell_fill','buy_reservation','reservation_release','fee_adjustment','corporate_action'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS paper_positions (
  account_id CHAR(36) NOT NULL,
- stock_code VARCHAR(20) NOT NULL,
- quantity BIGINT UNSIGNED NOT NULL DEFAULT 0,
- available_quantity BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ code VARCHAR(10) NOT NULL,
+ quantity INT NOT NULL DEFAULT 0,
+ sellable_quantity INT NOT NULL DEFAULT 0,
  average_cost DECIMAL(20,4) NOT NULL DEFAULT 0,
- updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
- PRIMARY KEY(account_id,stock_code),
- CONSTRAINT fk_paper_position_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE CASCADE
+ version INT NOT NULL DEFAULT 1,
+ updated_at DATETIME(6) NOT NULL,
+ PRIMARY KEY(account_id,code),
+ CONSTRAINT fk_paper_position_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_paper_position_quantity CHECK(quantity >= 0 AND sellable_quantity >= 0 AND sellable_quantity <= quantity),
+ CONSTRAINT ck_paper_position_cost CHECK(average_cost >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS app_user_paper_accounts (
