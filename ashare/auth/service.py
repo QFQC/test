@@ -1,6 +1,6 @@
 """Database-backed account and session operations.
 
-Requires the V1.2.0 app_users and app_sessions tables from the MySQL init SQL.
+Requires the V1.2.0 app_users, app_sessions and password_reset_tokens tables from the MySQL init SQL.
 Session tokens are stored only as SHA-256 digests.
 """
 from __future__ import annotations
