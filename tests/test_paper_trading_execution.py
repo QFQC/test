@@ -341,11 +341,15 @@ def test_paper_account_reconciliation_detects_sellable_quantity_out_of_range():
     # schema constraint for all application writes.
     with engine.begin() as connection:
         connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
-        connection.exec_driver_sql(
-            "UPDATE paper_positions SET sellable_quantity = 150 "
-            "WHERE account_id = ? AND code = ?",
-            (account_id, "sh600000"),
-        )
+        try:
+            connection.exec_driver_sql(
+                "UPDATE paper_positions SET sellable_quantity = 150 "
+                "WHERE account_id = ? AND code = ?",
+                (account_id, "sh600000"),
+            )
+        finally:
+            # Restore pooled connection state for subsequent tests.
+            connection.exec_driver_sql("PRAGMA ignore_check_constraints=OFF")
 
     report = reconcile_paper_account(account_id)
     assert report["status"] == "inconsistent"
