@@ -19,6 +19,7 @@ REQUIRED_VERSIONS = (
     "0007_daily_valuation_fields",
     "0008_market_coverage_indexes",
     "0009_paper_trading",
+    "0010_daily_price_limits",
 )
 
 
