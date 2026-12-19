@@ -15,7 +15,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-candidate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Check out the exact main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Compile, check dependencies and run the complete test suite
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD:/workspace" -w /workspace \
+            python:3.13-slim bash -lc '
+              python -m pip install --upgrade pip &&
+              python -m pip install -r requirements-dev.txt &&
+              python -m pip check &&
+              python -m compileall -q ashare &&
+              pytest -q tests
+            '
+
+      - name: Validate Compose and NPM overlay
+        env:
+          STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
+          STOCK1_PROXY_NETWORK: ci-npm-network
+        run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
+
+      - name: Build and verify exact candidate image metadata
+        run: |
+          set -euo pipefail
+          docker build --pull \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VERSION=1.1.0 \
+            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t stock1:release-verify .
+          revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:release-verify)"
+          version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:release-verify)"
+          image_user="$(docker image inspect --format '{{.Config.User}}' stock1:release-verify)"
+          test "$revision" = "$GITHUB_SHA"
+          test "$version" = "1.1.0"
+          test "$image_user" = "stock1"
+          echo "verified_revision=$revision"
+          echo "verified_version=$version"
+          echo "verified_image_user=$image_user"
+
   publish:
+    needs: verify-candidate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
