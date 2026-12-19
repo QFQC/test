@@ -109,6 +109,16 @@ def _finite_metric(metrics: Mapping[str, Any], objective: str):
     return value if math.isfinite(value) else None
 
 
+def _fsync_parent_directory(path):
+    """Make an atomic state-file rename durable across power loss."""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(str(path.parent), flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _persist_grid_state(path, identity, total_combinations, rows, data_fingerprint):
     if path is None:
         return
@@ -122,6 +132,7 @@ def _persist_grid_state(path, identity, total_combinations, rows, data_fingerpri
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        _fsync_parent_directory(path)
     except Exception:
         try:
             os.unlink(temporary)
