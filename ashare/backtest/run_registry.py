@@ -301,11 +301,11 @@ class BacktestRunRegistry:
             raise ValueError(f"不支持的任务状态：{status}")
         record = self.get_run(run_id)
         old_status = record.get("status")
+        if old_status != "running":
+            raise BacktestError(
+                f"任务当前状态为 {old_status}，终态记录不可修改；必须先通过 start_resume 显式恢复"
+            )
         if status is not None:
-            if old_status != "running":
-                raise BacktestError(f"任务当前状态为 {old_status}，必须先通过 start_resume 显式恢复后才能变更状态")
-            if status not in {"running", "completed", "failed", "cancelled"}:
-                raise ValueError(f"不支持的任务状态：{status}")
             record["status"] = status
         if result is not None:
             record["result"] = dict(result)
