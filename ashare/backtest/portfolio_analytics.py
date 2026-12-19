@@ -7,6 +7,7 @@ from pathlib import Path
 from io import BytesIO
 from numbers import Real
 
+import numpy as np
 import pandas as pd
 
 from .models import BacktestError
@@ -97,7 +98,7 @@ def estimate_annualized_volatility(history, lookback=20):
         if ordered["trade_date"].duplicated().any():
             raise ValueError(f"{code} 波动率历史包含重复交易日期")
         raw_closes = ordered["close"]
-        boolean_mask = raw_closes.map(lambda value: isinstance(value, bool))
+        boolean_mask = raw_closes.map(lambda value: isinstance(value, (bool, np.bool_)))
         if boolean_mask.any():
             raise ValueError(f"{code} 波动率收盘价不能是布尔值")
         closes = pd.to_numeric(raw_closes, errors="coerce")
