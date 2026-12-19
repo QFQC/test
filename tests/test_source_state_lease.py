@@ -62,6 +62,7 @@ def state_db(monkeypatch):
             success_count=0,
             failed_count=0,
             worker_id="worker-A",
+            heartbeat_at=collection_service.now_shanghai_naive(),
             lease_version=1,
         )
 
