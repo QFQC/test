@@ -51,7 +51,7 @@ def load_historical_fee_schedules(path, start_date: date, end_date: date, *, sou
     if not path:
         return None
     source = Path(path).expanduser()
-    if not source.is_file():
+    if source_bytes is None and not source.is_file():
         raise BacktestError(f"找不到历史费率文件：{source}")
     try:
         frame = pd.read_csv(BytesIO(source_bytes) if source_bytes is not None else source)
