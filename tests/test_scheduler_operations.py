@@ -1185,7 +1185,7 @@ def test_backup_job_logs_filenames_without_absolute_storage_paths(
 
     record = next(
         record for record in caplog.records
-        if record.message == "database_backup_finished"
+        if record.getMessage() == "database_backup_finished"
     )
     assert record.backup_filename == backup.name
     assert str(backup_dir) not in repr(record.__dict__)
