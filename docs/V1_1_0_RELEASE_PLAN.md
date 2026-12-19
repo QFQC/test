@@ -1,4 +1,7 @@
-# V1.1.0 — Automation and research operations
+# V1.1.0 — Consolidated functional delivery
+> **Authoritative scope update (2026-12-19):** The project has adopted a two-version strategy. V1.1.0 is the single consolidated functional-delivery version and absorbs the remaining functional scope previously assigned to V2.0.0, including complete backtest, simulation-only order/fill lifecycle, multi-strategy accounting, transaction costs, portfolio/risk functions, corporate-action/T+1 and point-in-time correctness. V1.2.0 is reserved for non-functional optimization: broad performance tuning, concurrency capacity/scaling, advanced security hardening, long-duration stability/soak, capacity checks, comprehensive backup/recovery acceptance and production rollback rehearsal. This update supersedes the older scope/exclusion/sequence statements below wherever they conflict; historical implementation and validation notes remain historical evidence only.
+>
+> Baseline authentication, secret handling, safe network exposure, container defaults, data/migration integrity, idempotency, race-free concurrency/state transitions, bounded resource use and deterministic/no-lookahead correctness remain mandatory in V1.1.0. Concurrency correctness is not deferred. Preserve existing backup Manifest, backup/restore code, maintenance jobs, configuration and tests; defer only comprehensive recovery acceptance and production rehearsal. No broker integration, real accounts or live orders are included. Do not run CI/full regression until the complete V1.1.0 functional candidate is frozen.
 
 ## Release objective
 
