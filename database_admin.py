@@ -377,7 +377,7 @@ def restore_database(
             "备份缺少 SHA-256 校验清单；如确需恢复旧版备份，"
             "必须显式启用 allow_legacy_unverified。"
         )
-    if manifest_result is not None and manifest_result.get("valid") is not True:
+    if manifest_result is not None and manifest_result.get("verified") is not True:
         raise RuntimeError(
             "备份 SHA-256 校验失败："
             + str(manifest_result.get("reason") or "manifest_invalid")
@@ -453,7 +453,7 @@ def rehearse_restore(
     manifest_result = verify_backup_manifest(backup)
     if manifest_result is None:
         raise RuntimeError("恢复演练要求备份具有 SHA-256 校验清单")
-    if manifest_result.get("valid") is not True:
+    if manifest_result.get("verified") is not True:
         raise RuntimeError(
             "恢复演练备份 SHA-256 校验失败："
             + str(manifest_result.get("reason") or "manifest_invalid")
