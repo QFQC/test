@@ -1578,6 +1578,132 @@ def execute_multi_strategy_backtest_api(
     })
 
 
+@app.post("/api/v1/backtests/runs/{run_id}/resume", dependencies=[Depends(require_api_key)])
+def resume_backtest_api(
+    run_id: str,
+    _compute_slot: None = Depends(require_compute_slot),
+):
+    """Resume a failed managed backtest from its server-owned checkpoint."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
+
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    root = Path(task_store_dir).expanduser().resolve()
+    registry = BacktestRunRegistry(root)
+    try:
+        record = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    if record.get("status") != "failed":
+        raise HTTPException(
+            status_code=409,
+            detail="Only failed backtest runs can be resumed through the API.",
+        )
+    stored_checkpoint = record.get("checkpoint_path")
+    expected_checkpoint = root / "checkpoints" / f"{run_id}.json"
+    if (
+        not isinstance(stored_checkpoint, str)
+        or expected_checkpoint.parent.is_symlink()
+        or expected_checkpoint.is_symlink()
+        or not expected_checkpoint.is_file()
+    ):
+        raise HTTPException(status_code=409, detail="A safe resumable checkpoint is unavailable.")
+    try:
+        if Path(stored_checkpoint).expanduser().resolve(strict=True) != expected_checkpoint.resolve(strict=True):
+            raise HTTPException(status_code=409, detail="Checkpoint path does not match the managed run.")
+        expected_checkpoint.resolve(strict=True).relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(status_code=409, detail="Checkpoint path is outside the task store.")
+
+    saved_config = record.get("config")
+    if not isinstance(saved_config, dict):
+        raise HTTPException(status_code=409, detail="Saved backtest configuration is invalid.")
+    try:
+        from ashare.backtest.models import BacktestConfig
+        from ashare.backtest.service import run_backtest_service, run_multi_strategy_backtest_service
+
+        if isinstance(saved_config.get("backtest"), dict) and isinstance(saved_config.get("multi_strategy"), dict):
+            base_data = dict(saved_config["backtest"])
+            base_data["start_date"] = date.fromisoformat(str(base_data["start_date"]))
+            base_data["end_date"] = date.fromisoformat(str(base_data["end_date"]))
+            config = BacktestConfig(**base_data)
+            multi_data = saved_config["multi_strategy"]
+            from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+            specs = [StrategySpec(**item) for item in multi_data.get("strategies", [])]
+            multi_config = MultiStrategyConfig(
+                specs,
+                conflict_policy=multi_data.get("conflict_policy", "sell_wins"),
+                allocation_mode=multi_data.get("allocation_mode", "fixed_weight"),
+            )
+            result = run_multi_strategy_backtest_service(
+                config=config,
+                multi_strategy_config=multi_config,
+                resume_from=expected_checkpoint,
+                checkpoint_path=expected_checkpoint,
+                checkpoint_every=5,
+                run_id=run_id,
+                task_store_dir=root,
+                experiment_id=record.get("experiment_id"),
+                tags=record.get("tags", []),
+                notes=record.get("notes", ""),
+            )
+            strategy_names = [item.name for item in multi_config.strategies]
+        else:
+            config_data = dict(saved_config)
+            config_data["start_date"] = date.fromisoformat(str(config_data["start_date"]))
+            config_data["end_date"] = date.fromisoformat(str(config_data["end_date"]))
+            config = BacktestConfig(**config_data)
+            result = run_backtest_service(
+                config=config,
+                resume_from=expected_checkpoint,
+                checkpoint_path=expected_checkpoint,
+                checkpoint_every=5,
+                run_id=run_id,
+                task_store_dir=root,
+                experiment_id=record.get("experiment_id"),
+                tags=record.get("tags", []),
+                notes=record.get("notes", ""),
+            )
+            strategy_names = None
+    except HTTPException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Saved backtest configuration cannot be resumed.") from exc
+    except Exception as exc:
+        logger.exception(
+            "backtest_api_resume_failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Backtest resume failed; inspect protected task diagnostics.",
+        ) from exc
+
+    response = {
+        "run_id": result.metadata.get("run_id"),
+        "status": "completed",
+        "strategy_name": result.strategy_name,
+        "start_date": result.start_date,
+        "end_date": result.end_date,
+        "initial_cash": result.initial_cash,
+        "final_equity": result.final_equity,
+        "total_return": result.total_return,
+        "annualized_return": result.annualized_return,
+        "max_drawdown": result.max_drawdown,
+        "sharpe_ratio": result.sharpe_ratio,
+        "win_rate": result.win_rate,
+        "trade_count": len(result.trades),
+        "warnings": result.warnings,
+    }
+    if strategy_names is not None:
+        response["strategies"] = strategy_names
+    return _json_safe(response)
+
+
 @app.get("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
 def list_backtest_runs(
     status: str | None = Query(default=None, max_length=20),
