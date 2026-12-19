@@ -43,3 +43,11 @@ def test_platt_calibration_returns_finite_parameters():
     assert pd.notna(slope)
     assert abs(intercept) < 20
     assert abs(slope) < 20
+
+def test_model_artifacts_are_separated_by_horizon(monkeypatch, tmp_path):
+    from ashare.ml.api import _model_path
+
+    monkeypatch.setenv("STOCK1_MODEL_DIR", str(tmp_path))
+    assert _model_path(5) == tmp_path / "probability_5d.json"
+    assert _model_path(20) == tmp_path / "probability_20d.json"
+    assert _model_path() == tmp_path / "probability_latest.json"
