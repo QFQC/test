@@ -302,6 +302,21 @@ def _resize_pending_sell_orders_after_bonus(pending, code, position, sleeve_ledg
     return updated
 
 
+def _cancel_pending_orders_for_share_ratio_change(pending, code):
+    """Cancel unfilled orders whose share quantities predate a split/consolidation."""
+    retained = []
+    cancelled = 0
+    for order in pending:
+        if order.code == code and order.remaining_quantity > 0:
+            order.status = "cancelled"
+            order.reject_reason = "证券发生拆并股，未成交订单因股份数量口径变化而取消"
+            cancelled += 1
+        else:
+            retained.append(order)
+    pending[:] = retained
+    return cancelled
+
+
 def _assert_multi_strategy_reconciliation(portfolio, sleeve_ledger, trade_date):
     """Fail closed if virtual sleeve holdings diverge from the physical account."""
     sleeve_by_code = {}
@@ -1239,8 +1254,16 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                             else staged_risk.high_watermarks.pop(code, None)
                         ),
                     )
+                    cancelled_orders = _cancel_pending_orders_for_share_ratio_change(
+                        pending, code
+                    )
                     entitlement["split_applied"] = True
-                    action_log.append({"code": code, "date": day.isoformat(), "type": "split_or_consolidation", **adjusted})
+                    action_log.append({
+                        "code": code, "date": day.isoformat(),
+                        "type": "split_or_consolidation",
+                        "cancelled_pending_orders": cancelled_orders,
+                        **adjusted,
+                    })
 
         todays = [o for o in pending if o.execute_date == day]
         pending = [o for o in pending if o.execute_date != day]
