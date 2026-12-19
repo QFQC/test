@@ -21,7 +21,7 @@
 | 自动化测试 | `tests/` | 隔离数据库回归测试 |
 | Web/API | `ashare/web.py` | 研究运维看板、健康检查、行情/数据源/任务/回测登记查询，以及无写入/无下单的因子计算和策略信号 API |
 | 定时调度 | `ashare/scheduler.py` | 交易日增量刷新与异常任务恢复（V1.0.0 首发关闭） |
-| CI | `.github/workflows/` | 面向 development PR、合并后 Push 和手动触发的隔离验收工作流；当前未配置文档路径排除规则，文档变更也会触发工作流 |
+| CI | `.github/workflows/` | development 直接 Push 和手动触发的隔离验收工作流；常规开发不要求 PR。纯文档改动可直接提交，不必等待回归完成；CI 仍会在后台运行 |
 
 ## 环境
 
@@ -258,7 +258,7 @@ python -m compileall -q ashare
 pytest -q tests
 ```
 
-GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_dispatch`，并在面向 `development` 的 Pull Request 打开、更新或重新打开时，以及合并提交 Push 到 `development` 后自动执行 V1.0.0 验收。当前工作流未配置文档路径过滤，因此文档 PR/合并也会触发该工作流。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
+GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_dispatch`，并在提交直接 Push 到 `development` 后自动执行 V1.0.0 验收。当前工作流未配置文档路径过滤，因此文档提交也会触发该工作流；纯文档改动无需等待该回归完成即可继续后续文档工作，CI 在后台独立运行。CI 在 Linux Docker host 上构建生产镜像，并在镜像内使用 Python 3.13 执行 V1.0.0 范围回归；不运行真实行情采集、生产数据库迁移或真实数据回测。只读运行状态接口 `GET /api/v1/system/status` 可查看 Python 版本、数据库文件/WAL 大小、磁盘可用空间和调度器配置状态；`GET /api/v1/market/valuation-coverage` 可按交易日查看点时估值快照覆盖。控制台在连接 API 后展示这些诊断信息。
 
 ## 重要维护约定
 
@@ -268,11 +268,11 @@ GitHub Actions 的 `Stock1 project-wide isolated CI` 支持手动 `workflow_disp
 4. 回测数据库连接必须保持只读。
 5. 数据源、复权口径、历史状态、涨跌停规则和公司行为必须在报告中可追溯。
 6. 不把真实数据库、备份、日志、虚拟环境和构建产物提交到源码仓库。
-7. 新功能先补隔离测试，再合并到 `development`；最终统一做全项目回归和安全边界检查。
+7. 所有改动直接提交到 `development`。代码改动应补充针对性隔离测试；纯文档改动可直接提交并继续后续工作，不必等待完整回归结束。最终统一做全项目回归和安全边界检查。
 
 ## 当前版本边界
 
 系统的日线撮合是基于日线数据的模拟执行，不是交易所逐笔撮合；历史规则和公司行为的准确性取决于外部 CSV 的来源、完整性与时点质量。回测结果仅用于研究，不能视为实盘收益承诺。
 
 
-最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。工作流会在 development PR 阶段及合并后的 Push 阶段触发；文档变更目前也会触发。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。
+最终统一回归与上线验收门禁见 `docs/validation-plan.md`。项目 CI 在 Linux Docker host 上构建生产镜像，并在该镜像内使用 Python 3.13 执行 V1.0.0 范围回归；同时验证 Compose 与 Nginx Proxy Manager 网络集成、生产镜像和 API smoke。工作流会在提交 Push 到 development 后触发；文档变更目前也会触发，但纯文档工作不需要等待回归完成。NPM 证书与 TLS 由目标主机验收，不运行项目自带 Nginx。CI 未实际运行前，不视为验收通过。
