@@ -1158,6 +1158,55 @@ def daily_bars(
     return {"code": code, "count": len(rows), "items": rows}
 
 
+@app.get(
+    "/api/v1/analysis/factors",
+    dependencies=[Depends(require_api_key)],
+)
+def list_factor_catalog(
+    category: str | None = Query(default=None, min_length=1, max_length=40),
+):
+    """Return canonical factor definitions for research-client discovery."""
+    from ashare.analysis.factor_service import get_factor_definitions
+
+    definitions = get_factor_definitions()
+    # The registry also exposes aliases for calculation. Keep one catalog row
+    # per canonical definition so aliases do not inflate the discoverable count.
+    canonical = {
+        definition["name"]: definition
+        for definition in definitions.values()
+    }
+    items = [
+        canonical[name]
+        for name in sorted(canonical)
+        if category is None or canonical[name]["category"] == category
+    ]
+    return {
+        "count": len(items),
+        "category": category,
+        "items": items,
+    }
+
+
+@app.get(
+    "/api/v1/strategies",
+    dependencies=[Depends(require_api_key)],
+)
+def list_strategy_catalog(
+    category: str | None = Query(default=None, min_length=1, max_length=40),
+):
+    """Return registered strategy descriptions and default parameters."""
+    import ashare.strategies  # noqa: F401
+    from ashare.strategies.strategy_registry import strategy_registry
+
+    items = strategy_registry.list_strategies(category=category)
+    items.sort(key=lambda item: item["name"])
+    return {
+        "count": len(items),
+        "category": category,
+        "items": items,
+    }
+
+
 @app.post(
     "/api/v1/analysis/factors/calculate",
     dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
