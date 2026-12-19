@@ -128,3 +128,13 @@ CREATE TABLE IF NOT EXISTS paper_positions (
  PRIMARY KEY(account_id,stock_code),
  CONSTRAINT fk_paper_position_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS app_user_paper_accounts (
+ user_id CHAR(36) NOT NULL,
+ account_id CHAR(36) NOT NULL,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ PRIMARY KEY(user_id,account_id),
+ UNIQUE KEY uq_app_user_paper_account(account_id),
+ CONSTRAINT fk_user_paper_owner FOREIGN KEY(user_id) REFERENCES app_users(id) ON DELETE CASCADE,
+ CONSTRAINT fk_user_paper_account FOREIGN KEY(account_id) REFERENCES paper_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
