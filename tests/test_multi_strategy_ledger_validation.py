@@ -370,6 +370,30 @@ def test_rights_payment_failure_rolls_back_sleeve_cash(monkeypatch):
     assert ledger.export_state() == before
 
 
+def test_rights_payment_and_credit_cost_follow_whole_share_allocation():
+    ledger = StrategySleeveLedger(1000.0, {"alpha": 1.0, "beta": 1.0})
+    ledger.cash_by_strategy["alpha"] = 100.0
+    ledger.cash_by_strategy["beta"] = 100.0
+
+    # Three record-date shares split 1:2 produce one whole rights share.
+    # Largest remainder assigns that share to beta; alpha receives no whole
+    # share and therefore must not bear subscription cost.
+    ledger.register_rights_payment(
+        30.0, {"alpha": 1, "beta": 2}, share_quantity=1,
+    )
+    assert ledger.cash_by_strategy["alpha"] == pytest.approx(100.0)
+    assert ledger.cash_by_strategy["beta"] == pytest.approx(70.0)
+
+    ledger.apply_rights_credit(
+        "sh600000", 1, 30.0, {"alpha": 1, "beta": 2},
+    )
+    book = ledger._positions["sh600000"]
+    assert "alpha" not in book
+    assert book["beta"].quantity == 1
+    assert book["beta"].cost_basis == pytest.approx(30.0)
+    assert sum(pos.cost_basis for pos in book.values()) == pytest.approx(30.0)
+
+
 def test_rights_credit_failure_rolls_back_positions(monkeypatch):
     ledger = _ledger()
     before = ledger.export_state()
