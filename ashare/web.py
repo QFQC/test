@@ -2265,7 +2265,7 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
         })
     cash = Decimal(account["cash_balance"])
     reserved = Decimal(account["reserved_cash"])
-    net_contributions = session_value = None
+    net_contributions = None
     ledger_session = SessionLocal()
     try:
         net_contributions = Decimal(str(ledger_session.execute(text("""SELECT COALESCE(SUM(amount),0)
