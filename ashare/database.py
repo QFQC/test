@@ -344,6 +344,36 @@ class DailyPriceLimit(Base):
     )
 
 
+class FinancialStatementSnapshot(Base):
+    """Point-in-time financial indicators keyed by their actual announcement date."""
+    __tablename__ = "financial_statement_snapshots"
+
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)
+    report_period: Mapped[date] = mapped_column(Date, primary_key=True)
+    ann_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    source: Mapped[str] = mapped_column(String(30), primary_key=True)
+    roe: Mapped[float | None] = mapped_column(Float, nullable=True)
+    debt_to_assets: Mapped[float | None] = mapped_column(Float, nullable=True)
+    revenue_growth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    profit_growth: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gross_margin: Mapped[float | None] = mapped_column(Float, nullable=True)
+    current_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    quick_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    operating_cashflow_to_revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
+    eps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bps: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
+    net_profit_parent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_assets: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_liabilities: Mapped[float | None] = mapped_column(Float, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        Index("idx_financial_snapshot_asof", "code", "ann_date", "report_period"),
+        Index("idx_financial_snapshot_period", "report_period", "source", "code"),
+    )
+
+
 # 3. 数据源登记
 class DataSource(Base):
     __tablename__ = "data_sources"
