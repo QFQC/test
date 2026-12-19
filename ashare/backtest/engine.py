@@ -4,6 +4,7 @@ from copy import copy, deepcopy
 from dataclasses import asdict
 from pathlib import Path
 import pandas as pd
+from io import BytesIO
 
 from ashare.strategies.strategy_context import StrategyContext
 from ashare.strategies.strategy_service import run_strategy
@@ -519,7 +520,7 @@ def _assert_multi_strategy_cash_reconciliation(portfolio, sleeve_ledger, trade_d
         )
 
 
-def _load_factor_data(path, codes, start_date, end_date, strategy_name):
+def _load_factor_data(path, codes, start_date, end_date, strategy_name, *, source_bytes=None):
     "Load precomputed, date-stamped factor snapshots from CSV; never writes to DB."
     if not path:
         if strategy_name in ("mid_multi_factor", "mid_fundamental_trend"):
@@ -531,11 +532,14 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name):
     from pathlib import Path
 
     factor_path = Path(path).expanduser()
-    if not factor_path.is_file():
+    if source_bytes is None and not factor_path.is_file():
         raise BacktestError(f"找不到历史因子文件：{factor_path}")
 
     try:
-        frame = pd.read_csv(factor_path, dtype={"code": "string"})
+        frame = pd.read_csv(
+            BytesIO(source_bytes) if source_bytes is not None else factor_path,
+            dtype={"code": "string"},
+        )
     except Exception as exc:
         raise BacktestError(f"读取历史因子 CSV 失败：{exc}") from exc
 
@@ -737,13 +741,25 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         delisting_settlements=delisting_settlements,
         security_reorganizations=security_reorganizations,
     )
+    # Capture the factor CSV once so every strategy in a multi-strategy run
+    # parses identical source bytes even if the configured file is replaced.
+    factor_source_bytes = None
+    if config.factor_data_path:
+        factor_source_path = Path(config.factor_data_path).expanduser()
+        if not factor_source_path.is_file():
+            raise BacktestError(f"找不到历史因子文件：{factor_source_path}")
+        try:
+            factor_source_bytes = factor_source_path.read_bytes()
+        except OSError as exc:
+            raise BacktestError(f"读取历史因子文件失败：{exc}") from exc
+
     if multi_strategy_config is not None:
         if not isinstance(multi_strategy_config, MultiStrategyConfig):
             raise TypeError("multi_strategy_config 必须是 MultiStrategyConfig")
         factor_data_by_strategy = {
             spec.name: _load_factor_data(
                 config.factor_data_path, codes, history_start,
-                config.end_date, spec.name,
+                config.end_date, spec.name, source_bytes=factor_source_bytes,
             )
             for spec in multi_strategy_config.strategies
         }
@@ -756,6 +772,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         factor_data = _load_factor_data(
             config.factor_data_path, codes, history_start,
             config.end_date, config.strategy_name,
+            source_bytes=factor_source_bytes,
         )
     industry_data = load_industry_map(
         config.industry_data_path, codes, history_start, config.end_date
