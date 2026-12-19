@@ -175,33 +175,44 @@ def _snapshot_options(options):
     return value
 
 
-def _persist_market_quality_audit(
-    task_id, worker_id, lease_version, quality_scopes, check_daily_bars
-):
-    """Audit and persist historical bars one security at a time.
+QUALITY_AUDIT_ROW_BATCH_SIZE = 2000
+QUALITY_AUDIT_CODE_BATCH_SIZE = 500
 
-    A full-market history refresh can cover millions of DailyBar rows. Building
-    one Python list of dictionaries and one DataFrame for the entire universe
-    multiplies the raw data size in memory and can exhaust a small production
-    host. Keep the working set bounded to one security's requested date range,
-    and commit its quality rows before moving to the next security.
-    """
-    totals = {"total": 0, "passed": 0, "failed": 0}
-    session = SessionLocal()
-    try:
-        for codes, quality_start, quality_end in quality_scopes:
-            for code in codes:
-                with session.begin():
-                    rows = session.query(DailyBar).filter(
-                        DailyBar.code == code,
-                        DailyBar.trade_date >= quality_start,
-                        DailyBar.trade_date <= quality_end,
-                        DailyBar.source == SOURCE,
-                        DailyBar.adjust_type == "qfq",
-                    ).order_by(
-                        DailyBar.trade_date, DailyBar.id
-                    ).all()
-                    frame = pd.DataFrame([{
+
+def _iter_market_quality_audit_batches(
+    quality_scopes,
+    *,
+    batch_size=QUALITY_AUDIT_ROW_BATCH_SIZE,
+    code_batch_size=QUALITY_AUDIT_CODE_BATCH_SIZE,
+):
+    """Yield bounded quality-audit batches using keyset pagination."""
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    if isinstance(code_batch_size, bool) or not isinstance(code_batch_size, int) or code_batch_size < 1:
+        raise ValueError("code_batch_size must be a positive integer")
+
+    for codes, start_date, end_date in quality_scopes:
+        for offset in range(0, len(codes), code_batch_size):
+            code_batch = codes[offset:offset + code_batch_size]
+            after_id = 0
+            while True:
+                session = SessionLocal()
+                try:
+                    rows = (
+                        session.query(DailyBar)
+                        .filter(
+                            DailyBar.id > after_id,
+                            DailyBar.code.in_(code_batch),
+                            DailyBar.trade_date >= start_date,
+                            DailyBar.trade_date <= end_date,
+                            DailyBar.source == SOURCE,
+                            DailyBar.adjust_type == "qfq",
+                        )
+                        .order_by(DailyBar.id.asc())
+                        .limit(batch_size)
+                        .all()
+                    )
+                    batch = [{
                         "code": row.code,
                         "trade_date": row.trade_date,
                         "open": row.open,
@@ -216,22 +227,37 @@ def _persist_market_quality_audit(
                         "pct_chg": row.pct_chg,
                         "source": row.source,
                         "adjust_type": row.adjust_type,
-                    } for row in rows])
-                    report = check_daily_bars(
-                        frame,
-                        persist=True,
-                        session=session,
-                        before_persist=lambda: validate_task_lease(
-                            session, task_id, worker_id, lease_version
-                        ),
-                    )
-                    for key in totals:
-                        totals[key] += report[key]
-                # Drop ORM identities and pandas objects after each security;
-                # neither the Session identity map nor Python locals should
-                # retain earlier securities during a market-wide backfill.
-                session.expunge_all()
-                del rows, frame, report
+                    } for row in rows]
+                    if rows:
+                        after_id = rows[-1].id
+                finally:
+                    session.close()
+                if not batch:
+                    break
+                yield batch
+
+
+def _persist_market_quality_audit(
+    task_id, worker_id, lease_version, quality_scopes, check_daily_bars
+):
+    """Persist bounded quality batches only while the parent lease is owned."""
+    totals = {"total": 0, "passed": 0, "failed": 0}
+    session = SessionLocal()
+    try:
+        for quality_batch in _iter_market_quality_audit_batches(quality_scopes):
+            with session.begin():
+                report = check_daily_bars(
+                    pd.DataFrame(quality_batch),
+                    persist=True,
+                    session=session,
+                    before_persist=lambda: validate_task_lease(
+                        session, task_id, worker_id, lease_version
+                    ),
+                )
+                for key in totals:
+                    totals[key] += int(report.get(key, 0))
+            session.expunge_all()
+            del quality_batch, report
     finally:
         session.close()
     return totals
