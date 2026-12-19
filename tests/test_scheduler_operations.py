@@ -298,7 +298,6 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
     built = scheduler.build_scheduler()
     expected = {
         "daily_market_refresh",
-        "daily_price_limit_refresh",
         "recover_stale_market_refreshes",
         "check_backup_freshness",
         "daily_database_backup",
@@ -309,6 +308,20 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
         assert job.max_instances == 1
         assert job.coalesce is True
         assert job.misfire_grace_time is not None and job.misfire_grace_time > 0
+
+
+def test_price_limit_refresh_is_separately_opt_in(monkeypatch):
+    monkeypatch.delenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", raising=False)
+    assert "daily_price_limit_refresh" not in {
+        job.id for job in scheduler.build_scheduler().get_jobs()
+    }
+
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    enabled = scheduler.build_scheduler()
+    job = enabled.get_job("daily_price_limit_refresh")
+    assert job is not None
+    assert job.max_instances == 1
+    assert job.coalesce is True
 
 
 def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
