@@ -159,3 +159,40 @@ def test_robustness_rejects_integer_too_large_for_float_conversion():
 
     with pytest.raises(ValueError, match="有限数值"):
         _finite_number(10 ** 10000, "test_value")
+
+
+
+def test_walk_forward_report_preserves_train_and_test_data_fingerprints(tmp_path):
+    import csv
+
+    result = {
+        "method": "walk_forward",
+        "folds": [{
+            "fold": 1,
+            "status": "ok",
+            "train_period": ["2025-01-01", "2025-03-31"],
+            "test_period": ["2025-04-01", "2025-04-30"],
+            "optimization": {
+                "data_fingerprint": "a" * 64,
+                "best_metrics": {"input_fingerprint": "b" * 64},
+                "results": [],
+            },
+            "selected_params": {"fast": 5},
+            "test_metrics": {
+                "data_fingerprint": "c" * 64,
+                "input_fingerprint": "d" * 64,
+                "total_return": 0.1,
+            },
+        }],
+    }
+
+    directory = export_optimization_report(result, tmp_path / "walk-forward")
+    with (directory / "walk_forward_folds.csv").open(
+        encoding="utf-8-sig", newline=""
+    ) as stream:
+        row = next(csv.DictReader(stream))
+
+    assert row["train_data_fingerprint"] == "a" * 64
+    assert row["train_input_fingerprint"] == "b" * 64
+    assert row["test_data_fingerprint"] == "c" * 64
+    assert row["test_input_fingerprint"] == "d" * 64

@@ -54,6 +54,8 @@ def export_optimization_report(result: dict, directory: str | Path) -> Path:
                 "test_start": (fold.get("test_period") or [None, None])[0],
                 "test_end": (fold.get("test_period") or [None, None])[1],
                 "selected_params": json.dumps(fold.get("selected_params", {}), ensure_ascii=False),
+                "train_data_fingerprint": (fold.get("optimization") or {}).get("data_fingerprint"),
+                "train_input_fingerprint": ((fold.get("optimization") or {}).get("best_metrics") or {}).get("input_fingerprint"),
                 **{f"test_{key}": value for key, value in metrics.items()},
                 "error": fold.get("error"),
             })
