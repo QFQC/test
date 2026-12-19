@@ -191,3 +191,17 @@ def test_v1_1_app_and_docker_image_report_candidate_version_and_revision():
     assert '--build-arg VERSION=1.1.0' in workflow
     assert 'test "$image_revision" = "$GITHUB_SHA"' in workflow
     assert 'test "$image_version" = "1.1.0"' in workflow
+
+
+
+def test_ci_smoke_covers_authenticated_research_and_simulation_api_surfaces():
+    workflow = (
+        ROOT / ".github" / "workflows" / "project-ci.yml"
+    ).read_text(encoding="utf-8")
+
+    assert "/api/v1/strategies" in workflow
+    assert "/api/v1/factors" in workflow
+    assert "/api/v1/paper/accounts" in workflow
+    assert "/api/v1/backtests/runs" in workflow
+    assert 'test "$backtest_validation_status" = "422"' in workflow
+    assert 'test "$unauthorized_status" = "401"' in workflow
