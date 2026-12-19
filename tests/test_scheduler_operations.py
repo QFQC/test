@@ -1439,32 +1439,43 @@ def test_scheduler_lock_refuses_symlink_without_touching_target(monkeypatch, tmp
 
 
 
-def test_scheduler_lock_rejects_symlink_swapped_during_open(monkeypatch, tmp_path):
-    lock_path = tmp_path / "scheduler.lock"
-    external = tmp_path / "external.lock"
-    external.write_bytes(b"external lock target")
-    original_open = os.open
-    # Simulate a platform without O_NOFOLLOW so the descriptor/path identity
-    # check, rather than the POSIX open flag, must reject the raced symlink.
-    monkeypatch.delattr(scheduler.os, "O_NOFOLLOW", raising=False)
+def test_scheduler_lock_rejects_parent_symlink_swap_during_open(
+    monkeypatch, tmp_path
+):
+    if os.name == "nt" or not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("POSIX no-follow directory traversal is required")
 
-    def raced_open(path, flags, mode=0o777):
-        if Path(path) == lock_path:
-            lock_path.symlink_to(external)
-        return original_open(path, flags, mode)
+    parent = tmp_path / "lock-parent"
+    parent.mkdir()
+    moved_parent = tmp_path / "lock-parent-original"
+    external = tmp_path / "external-directory"
+    external.mkdir()
+    lock_path = parent / "scheduler.lock"
+    original_open = os.open
+    swapped = False
+
+    def raced_open(path, flags, mode=0o777, **kwargs):
+        nonlocal swapped
+        if (
+            not swapped
+            and kwargs.get("dir_fd") is not None
+            and path == parent.name
+        ):
+            parent.rename(moved_parent)
+            parent.symlink_to(external, target_is_directory=True)
+            swapped = True
+        return original_open(path, flags, mode, **kwargs)
 
     monkeypatch.setenv("STOCK1_SCHEDULER_LOCK_FILE", str(lock_path))
     monkeypatch.setattr(scheduler.os, "open", raced_open)
 
-    try:
-        with pytest.raises(RuntimeError, match="changed during open"):
-            scheduler._acquire_scheduler_lock()
-    except (OSError, NotImplementedError) as exc:
-        pytest.skip(f"symlink race simulation unavailable: {exc}")
+    with pytest.raises(RuntimeError, match="parent directories"):
+        scheduler._acquire_scheduler_lock()
 
-    assert lock_path.is_symlink()
-    assert external.read_bytes() == b"external lock target"
-    assert external.stat().st_mode & 0o777 == 0o644
+    assert swapped
+    assert parent.is_symlink()
+    assert not (external / "scheduler.lock").exists()
+    assert not (moved_parent / "scheduler.lock").exists()
 
 
 @pytest.mark.parametrize("fail_on", [1, 2])

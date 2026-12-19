@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import logging
@@ -742,9 +743,22 @@ def _open_scheduler_lock_parent(lock_path: Path):
                     os.mkdir(component, mode=0o700, dir_fd=parent_fd)
                 except FileExistsError:
                     pass
-                next_fd = os.open(
-                    component, directory_flags, dir_fd=parent_fd
-                )
+                try:
+                    next_fd = os.open(
+                        component, directory_flags, dir_fd=parent_fd
+                    )
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise RuntimeError(
+                            "Scheduler lock parent directories must not be symbolic links"
+                        ) from exc
+                    raise
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise RuntimeError(
+                        "Scheduler lock parent directories must not be symbolic links"
+                    ) from exc
+                raise
             opened = os.fstat(next_fd)
             entry = os.stat(
                 component, dir_fd=parent_fd, follow_symlinks=False
@@ -827,6 +841,10 @@ def _acquire_scheduler_lock():
         except OSError as exc:
             if descriptor is not None:
                 os.close(descriptor)
+            if exc.errno == errno.ELOOP:
+                raise RuntimeError(
+                    "Scheduler lock path must not be a symbolic link"
+                ) from exc
             raise RuntimeError(
                 "Scheduler lock could not be safely opened or is already held"
             ) from exc
