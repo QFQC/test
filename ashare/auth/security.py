@@ -16,9 +16,12 @@ def verify_password(password: str, encoded: str) -> bool:
     try:
         algorithm, iterations, salt_text, digest_text = encoded.split("$", 3)
         if algorithm != "pbkdf2_sha256": return False
+        rounds = int(iterations)
         salt = base64.urlsafe_b64decode(salt_text.encode())
         expected = base64.urlsafe_b64decode(digest_text.encode())
-        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations))
+        if not 100_000 <= rounds <= 1_000_000 or len(salt) < 16 or len(expected) != 32:
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
         return hmac.compare_digest(actual, expected)
     except (AttributeError, TypeError, ValueError):
         return False
