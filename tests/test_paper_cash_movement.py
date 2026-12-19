@@ -73,7 +73,7 @@ def test_reconciliation_does_not_infer_latest_ledger_row_from_uuid_order():
 
     account = create_account("cash-equal-timestamp-audit", "1000")
     account_id = account["account_id"]
-    timestamp = datetime(2026, 12, 18, 15, 0)
+    timestamp = datetime.fromisoformat(account["created_at"])
 
     # Both entries share a timestamp. UUID lexical order is deliberately the
     # reverse of posting order, so it cannot identify the latest balance_after.
