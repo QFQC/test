@@ -39,6 +39,8 @@ def test_trade_calendar_sync_upserts_existing_market_date():
     )
     assert first["processed"] == second["processed"] == 1
     with SessionLocal() as session:
-        row = session.get(TradeCalendar, ("cn", date(2026, 12, 18)))
+        row = session.query(TradeCalendar).filter_by(
+            market="cn", trade_date=date(2026, 12, 18),
+        ).one()
         assert row.is_open is False
         assert row.source == "manual"
