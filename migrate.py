@@ -207,6 +207,7 @@ MIGRATIONS = (
         "日线估值指标与点时 ST 标记",
         ("upgrade_daily_valuation_fields.py",),
         _apply_daily_valuation_fields,
+        legacy_checksums=("2f98ee0ac9bf5a933b9f0b1cde8cf622f7b21bd90d1e9fcb62890e7a91e65614",),
     ),
     Migration(
         "0008_market_coverage_indexes",

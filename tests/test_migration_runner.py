@@ -593,3 +593,51 @@ def test_explicit_database_initializer_disables_implicit_default_database_creati
 
     assert top_level_database_imports == []
     assert auto_init_assignment < database_import
+
+
+def test_daily_valuation_migration_accepts_verified_deployed_checksum(tmp_path, monkeypatch):
+    database = tmp_path / "market.db"
+    sqlite3.connect(database).close()
+    migration = next(
+        item for item in migrate.MIGRATIONS
+        if item.version == "0007_daily_valuation_fields"
+    )
+    calls = {"apply": 0}
+
+    def should_not_apply(_):
+        calls["apply"] += 1
+        raise AssertionError("deployed migration must not be applied again")
+
+    monkeypatch.setattr(
+        migrate,
+        "MIGRATIONS",
+        (migrate.Migration(
+            migration.version,
+            migration.description,
+            migration.checksum_files,
+            should_not_apply,
+            legacy_checksums=migration.legacy_checksums,
+        ),),
+    )
+    migrate._ensure_registry(database)
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO schema_migrations "
+            "(version, description, checksum, applied_at, backup_path) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                "0007_daily_valuation_fields",
+                migration.description,
+                "2f98ee0ac9bf5a933b9f0b1cde8cf622f7b21bd90d1e9fcb62890e7a91e65614",
+                "2026-12-18T02:36:46.817639+00:00",
+                "existing-backup.db",
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert migrate.migration_status(database)[0]["status"] == "applied_legacy_checksum"
+    assert migrate._apply_migrations_locked(database) == []
+    assert calls["apply"] == 0
