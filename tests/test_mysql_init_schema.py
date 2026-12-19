@@ -28,6 +28,7 @@ def test_mysql_init_script_has_user_account_ownership_constraints():
     assert "CREATE TABLE IF NOT EXISTS app_users" in sql
     assert "CREATE TABLE IF NOT EXISTS app_sessions" in sql
     assert "CREATE TABLE IF NOT EXISTS password_reset_tokens" in sql
+    assert "password_reset_tokens" in sql
     assert "CREATE TABLE IF NOT EXISTS app_user_paper_accounts" in sql
     assert "REFERENCES app_users(id)" in sql
     assert "REFERENCES paper_accounts(id)" in sql
