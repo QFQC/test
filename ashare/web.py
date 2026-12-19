@@ -1601,7 +1601,11 @@ async function refresh(){
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   el("latestDate").textContent=latest.latest_trade_date||"无数据";
   el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
-  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
+  const backup=system.backup.latest_export;
+  const backupState={fresh:"正常",stale:"已过期",manifest_missing:"缺少SHA256清单",corrupt:"校验失败",missing:"未发现导出备份",invalid_threshold:"新鲜度阈值配置无效"}[backup.freshness_status]||"状态未知";
+  const backupAge=backup.available?("备份 "+Math.floor(backup.age_seconds/3600)+" 小时前 · "+backupState):backupState;
+  const capacity="备份空间 "+(system.backup.local_backup_capacity_status||"未知")+"/"+(system.backup.export_capacity_status||"未配置");
+  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · "+backupAge+" · "+capacity+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
   el("valuationCoverage").textContent=valuation.days_available.toLocaleString()+" 个交易日";
   el("valuationDetail").textContent="最新 "+(valuation.latest_returned_date||"尚未回填")+" · 展示 "+valuation.days_returned+" 日"+(valuation.truncated?"（结果已截断）":"");
   if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}
