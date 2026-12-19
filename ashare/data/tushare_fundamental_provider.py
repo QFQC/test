@@ -143,7 +143,7 @@ def upsert_financial_snapshots(rows: list[dict], *, session=None) -> int:
     for row in rows:
         if not isinstance(row, dict) or required - set(row):
             raise ValueError("财务指标记录字段不完整")
-        code = normalize_stock_code(row["code"])
+        code = _normalize_code(row["code"])
         report_period = row["report_period"]
         ann_date = row["ann_date"]
         if type(report_period) is not date or type(ann_date) is not date or ann_date < report_period:
@@ -211,7 +211,7 @@ def refresh_stock_financial_indicators(
 def get_fundamental_snapshot(code: str, as_of_date: date, *, source: str = SOURCE) -> dict | None:
     if type(as_of_date) is not date:
         raise ValueError("as_of_date 必须是纯 date")
-    normalized = normalize_stock_code(code)
+    normalized = _normalize_code(code)
     with SessionLocal() as session:
         row = session.scalar(
             select(FinancialStatementSnapshot)
