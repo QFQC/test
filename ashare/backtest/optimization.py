@@ -211,9 +211,9 @@ def _run_grid(base_config: BacktestConfig, parameter_space: Mapping[str, Sequenc
         params = dict(base_config.strategy_params or {})
         params.update(dict(zip(names, values)))
         row: dict[str, Any] = {"trial": index, "params": dict(zip(names, values)), "status": "failed"}
+        trial_checkpoint = checkpoint_root / f"trial-{index:05d}.checkpoint.json" if checkpoint_root else None
         try:
             trial_config = replace(base_config, strategy_params=params)
-            trial_checkpoint = checkpoint_root / f"trial-{index:05d}.checkpoint.json" if checkpoint_root else None
             trial_run_id = ("opt-" + hashlib.sha256(f"{identity}:{index}".encode("utf-8")).hexdigest()[:24]) if checkpoint_root else None
             if checkpoint_root:
                 result = run_backtest(
