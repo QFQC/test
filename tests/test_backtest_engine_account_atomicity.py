@@ -7,6 +7,7 @@ from ashare.backtest.engine import (
     _execute_order_transactionally,
     _publish_staged_account_state,
     _assert_multi_strategy_cash_reconciliation,
+    _cancel_pending_orders_for_share_ratio_change,
 )
 
 
@@ -338,3 +339,35 @@ def test_daily_sleeve_cash_reconciliation_rejects_non_finite_cash():
         _assert_multi_strategy_cash_reconciliation(
             portfolio, sleeves, "2026-01-06"
         )
+
+
+
+def test_split_cancels_pending_orders_for_affected_security_only():
+    from types import SimpleNamespace
+
+    partial = SimpleNamespace(
+        code="sh600000", side="sell", quantity=100, filled_quantity=40,
+        remaining_quantity=60, status="partially_filled", reject_reason=None,
+    )
+    pending_buy = SimpleNamespace(
+        code="sh600000", side="buy", quantity=200, filled_quantity=0,
+        remaining_quantity=200, status="pending", reject_reason=None,
+    )
+    unrelated = SimpleNamespace(
+        code="sz000001", side="buy", quantity=100, filled_quantity=0,
+        remaining_quantity=100, status="pending", reject_reason=None,
+    )
+    pending = [partial, pending_buy, unrelated]
+
+    cancelled = _cancel_pending_orders_for_share_ratio_change(
+        pending, "sh600000"
+    )
+
+    assert cancelled == 2
+    assert pending == [unrelated]
+    assert partial.status == "cancelled"
+    assert partial.filled_quantity == 40
+    assert partial.quantity == 100
+    assert "拆并股" in partial.reject_reason
+    assert pending_buy.status == "cancelled"
+    assert unrelated.status == "pending"
