@@ -1,4 +1,4 @@
-# Final Validation Plan
+# Validation Plan — Intermediate Versions and Final Project Release
 
 ## Development policy
 
@@ -13,7 +13,13 @@ V1 prioritizes market data, data quality, factor/strategy research, SQLite lifec
 
 V2 owns advanced order/fill lifecycle, multi-strategy ledger reconciliation, expanded corporate-action accounting and extreme numeric-boundary hardening. The six deferred V2 test modules remain in the repository and may run in a separate non-blocking evidence job. A failure exposing shared data-integrity or system-safety defects must still be triaged.
 
-## Final validation sequence
+## Lightweight intermediate-version acceptance
+
+For each intermediate version, run the exact-candidate Docker compile/dependency/in-scope regression suite, production image build, Compose/NPM overlay syntax validation, isolated database initialization/migration smoke, readiness and authenticated/unauthenticated API checks, non-root/container security checks, and secret-safe diagnostics. Review the diff, migration compatibility, configuration and known limitations, then merge to `main` through a reviewed PR. Do not run target-host NPM/DNS/HTTPS checks, production deployment, rollback drills, soak tests, capacity checks or consolidated backup/recovery acceptance for each intermediate version.
+
+Run the full in-scope suite once at feature freeze/candidate acceptance, not after every incremental or documentation-only commit. Keep V2 regression in a separate non-blocking evidence job unless a shared safety/data-integrity defect requires triage.
+
+## Final project-wide release validation sequence
 
 1. **Docker and packaging**
    - Validate Dockerfile and Compose configuration.
@@ -61,6 +67,10 @@ V2 owns advanced order/fill lifecycle, multi-strategy ledger reconciliation, exp
 
 Database backup, checksums, restore drills and isolated recovery are not release acceptance requirements. This does not authorize deleting existing maintenance code, data, database volumes or production mounts.
 
-## Release gate
+## Intermediate-version merge gate
 
-A V1.1.0 candidate is accepted only when all blocking Docker-based tests, image/Compose checks, API smoke checks and target NPM ingress checks pass for the exact frozen candidate SHA. Any shared safety/data-integrity defect exposed by deferred tests must be triaged. Live provider connectivity and long-running host stability remain separately approved environment checks.
+An intermediate candidate is accepted for merge only when all blocking Docker-based tests, image/Compose checks, isolated database/API smoke checks and security checks pass for the exact frozen candidate SHA. Target-host ingress and production operational checks are deferred to the final project-wide release. Any shared safety/data-integrity defect exposed by deferred tests must be triaged.
+
+## Final project-wide release gate
+
+After all planned versions are complete, the selected final candidate must pass the consolidated production acceptance, target NPM/DNS/HTTPS ingress checks, image digest/provenance recording, rollback rehearsal, soak/capacity checks and backup/recovery acceptance. These are performed once for the project-wide release, with separately approved live-provider and production-environment checks.
