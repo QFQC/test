@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import pytest
 from ashare.database import DailyBar, DataQuality, SessionLocal, Stock, TradeCalendar
 from ashare.data.market_coverage_service import summarize_market_coverage
@@ -384,3 +384,72 @@ def test_market_coverage_rejects_unsupported_market(market):
             )
     finally:
         session.close()
+
+
+
+def test_market_coverage_batches_sessions_without_cross_day_universe_leaks():
+    session = SessionLocal()
+    first_day = date(2026, 1, 5)
+    days = [first_day + timedelta(days=index) for index in range(21)]
+    code = "v110015"
+    try:
+        session.add_all([
+            Stock(
+                code=code, name="Late listing", market="SH",
+                listing_date=days[-1],
+            ),
+            *[
+                TradeCalendar(market="V110", trade_date=day, is_open=1)
+                for day in days
+            ],
+            DailyBar(
+                code=code, trade_date=days[0], open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110",
+                adjust_type="qfq",
+            ),
+            DailyBar(
+                code=code, trade_date=days[-1], open=10, high=10, low=10,
+                close=10, volume=1, amount=10, source="v110",
+                adjust_type="qfq",
+            ),
+            DataQuality(
+                code=code, trade_date=days[0], source="v110",
+                adjust_type="qfq", quality_status="failed",
+                issues_json='["before listing"]',
+            ),
+            DataQuality(
+                code=code, trade_date=days[-1], source="v110",
+                adjust_type="qfq", quality_status="failed",
+                issues_json='["failed at listing"]',
+            ),
+        ])
+        session.commit()
+        result = summarize_market_coverage(
+            session, start_date=days[0], end_date=days[-1], source="v110"
+        )
+    finally:
+        session.rollback()
+        session.query(DataQuality).filter(DataQuality.code == code).delete(
+            synchronize_session=False
+        )
+        session.query(DailyBar).filter(DailyBar.code == code).delete(
+            synchronize_session=False
+        )
+        session.query(Stock).filter(Stock.code == code).delete(
+            synchronize_session=False
+        )
+        session.query(TradeCalendar).filter(
+            TradeCalendar.market == "V110",
+            TradeCalendar.trade_date.in_(days),
+        ).delete(synchronize_session=False)
+        session.commit()
+        session.close()
+
+    assert len(result["daily"]) == 21
+    assert result["daily"][0]["expected_symbols"] == 0
+    assert result["daily"][0]["bar_symbols"] == 0
+    assert result["daily"][-1]["expected_symbols"] == 1
+    assert result["daily"][-1]["bar_symbols"] == 1
+    assert result["daily"][-1]["failed_quality_symbols"] == 1
+    assert result["totals"]["expected_observations"] == 1
+    assert result["totals"]["failed_quality_observations"] == 1
