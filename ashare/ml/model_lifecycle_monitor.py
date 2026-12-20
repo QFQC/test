@@ -276,7 +276,9 @@ def monitor_model_rollouts() -> dict:
                         horizon_days=horizon_days, candidate_version_id=int(candidate_id),
                         account_id=account_id, trade_date=trade_date,
                         source=rollout["market_source"],
-                        adjust_type=rollout["adjust_type"],
+                        # NAV is always marked using raw, unadjusted close prices.
+                        # The candidate's signal adjustment is stored separately.
+                        adjust_type="none",
                     )
                 nav_count = session.execute(text("""
                     SELECT COUNT(*) FROM ml_stock_pool_rollout_nav_snapshots

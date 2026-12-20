@@ -123,7 +123,7 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
 
 
 def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
-                          source: str = "baostock", adjust_type: str = "qfq") -> dict:
+                          source: str = "baostock", adjust_type: str = "none") -> dict:
     """Rebuild one day's cash and long-only holdings using point-in-time rows."""
     account = session.execute(text("""
         SELECT id,status,cash_balance FROM paper_accounts WHERE id=:account
@@ -262,7 +262,7 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
 def persist_rollout_nav(session, *, owner_id: str, pool_id: str, horizon_days: int,
                         candidate_version_id: int, account_id: str, trade_date: date,
                         source: str = "baostock",
-                        adjust_type: str = "qfq") -> dict:
+                        adjust_type: str = "none") -> dict:
     binding = session.execute(text("""
         SELECT account_id FROM ml_stock_pool_rollout_accounts
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon

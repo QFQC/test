@@ -103,8 +103,8 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             balance_after=Decimal("7995"), created_at=datetime(2026, 12, 19),
         ))
         session.add(DailyBar(
-            code="sh600000", trade_date=trade_day, open=10, high=10.2,
-            low=9.8, close=10, volume=10000, amount=100000,
+            code="sh600000", trade_date=trade_day, open=8, high=8.16,
+            low=7.84, close=8, volume=10000, amount=100000,
             source="baostock", adjust_type="qfq", quality_status="passed",
         ))
         session.add(DailyBar(
