@@ -95,7 +95,14 @@ class MLStockPoolStrategy(BaseStrategy):
             self.params["minimum_samples"],
         )
         walk_forward_model = _WALK_FORWARD_MODEL_CACHE.get(cache_key)
-        if walk_forward_model is None:
+        cached_asof = (
+            walk_forward_model.get("_asof_date")
+            if isinstance(walk_forward_model, dict) else None
+        )
+        current_asof = context.signal_date.isoformat()
+        # A model cached by a later-starting backtest must never leak into an
+        # earlier historical run sharing the same pool/month cache key.
+        if not isinstance(cached_asof, str) or cached_asof > current_asof:
             try:
                 walk_forward_model = train_stock_pool_model(
                     history,
@@ -106,6 +113,7 @@ class MLStockPoolStrategy(BaseStrategy):
                 )
             except ValueError:
                 return []
+            walk_forward_model["_asof_date"] = current_asof
             _WALK_FORWARD_MODEL_CACHE[cache_key] = walk_forward_model
             if len(_WALK_FORWARD_MODEL_CACHE) > 128:
                 _WALK_FORWARD_MODEL_CACHE.pop(next(iter(_WALK_FORWARD_MODEL_CACHE)))
