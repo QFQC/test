@@ -252,6 +252,14 @@ def persist_rollout_nav(session, *, owner_id: str, pool_id: str, horizon_days: i
                         candidate_version_id: int, account_id: str, trade_date: date,
                         source: str = "baostock",
                         adjust_type: str = "qfq") -> dict:
+    binding = session.execute(text("""
+        SELECT account_id FROM ml_stock_pool_rollout_accounts
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate
+    """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
+           "candidate": candidate_version_id}).scalar_one_or_none()
+    if binding != account_id:
+        raise ModelLifecycleError("净值账户与候选版本绑定关系不匹配")
     result = reconstruct_daily_nav(
         session, account_id=account_id, trade_date=trade_date,
         source=source, adjust_type=adjust_type,

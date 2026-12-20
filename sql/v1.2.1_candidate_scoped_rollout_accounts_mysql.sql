@@ -26,7 +26,12 @@ UPDATE ml_stock_pool_rollout_accounts b
 JOIN ml_stock_pool_model_lifecycle l
   ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id AND l.horizon_days=b.horizon_days
 SET b.candidate_version_id=COALESCE(
-  b.candidate_version_id,l.candidate_version_id,l.champion_version_id,l.previous_version_id
+  b.candidate_version_id,
+  (SELECT MAX(n.candidate_version_id)
+   FROM ml_stock_pool_rollout_nav_snapshots n
+   WHERE n.owner_id=b.owner_id AND n.pool_id=b.pool_id
+     AND n.horizon_days=b.horizon_days AND n.account_id=b.account_id),
+  l.candidate_version_id,l.champion_version_id,l.previous_version_id
 )
 WHERE b.candidate_version_id IS NULL;
 
@@ -63,6 +68,17 @@ PREPARE stock1_add_model_version_identity_stmt FROM @stock1_add_model_version_id
 EXECUTE stock1_add_model_version_identity_stmt;
 DEALLOCATE PREPARE stock1_add_model_version_identity_stmt;
 
+SET @stock1_add_candidate_account_unique = IF(
+  (SELECT COUNT(*) FROM information_schema.statistics
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND index_name='uq_pool_rollout_candidate_account') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD UNIQUE KEY uq_pool_rollout_candidate_account(owner_id,pool_id,horizon_days,candidate_version_id,account_id)',
+  'SELECT 1'
+);
+PREPARE stock1_add_candidate_account_unique_stmt FROM @stock1_add_candidate_account_unique;
+EXECUTE stock1_add_candidate_account_unique_stmt;
+DEALLOCATE PREPARE stock1_add_candidate_account_unique_stmt;
+
 SET @stock1_add_candidate_fk = IF(
   (SELECT COUNT(*) FROM information_schema.referential_constraints
    WHERE constraint_schema=DATABASE() AND constraint_name='fk_pool_rollout_candidate') = 0,
@@ -72,6 +88,16 @@ SET @stock1_add_candidate_fk = IF(
 PREPARE stock1_add_candidate_fk_stmt FROM @stock1_add_candidate_fk;
 EXECUTE stock1_add_candidate_fk_stmt;
 DEALLOCATE PREPARE stock1_add_candidate_fk_stmt;
+
+SET @stock1_add_nav_binding_fk = IF(
+  (SELECT COUNT(*) FROM information_schema.referential_constraints
+   WHERE constraint_schema=DATABASE() AND constraint_name='fk_pool_rollout_nav_binding') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_nav_snapshots ADD CONSTRAINT fk_pool_rollout_nav_binding FOREIGN KEY(owner_id,pool_id,horizon_days,candidate_version_id,account_id) REFERENCES ml_stock_pool_rollout_accounts(owner_id,pool_id,horizon_days,candidate_version_id,account_id) ON DELETE RESTRICT',
+  'SELECT 1'
+);
+PREPARE stock1_add_nav_binding_fk_stmt FROM @stock1_add_nav_binding_fk;
+EXECUTE stock1_add_nav_binding_fk_stmt;
+DEALLOCATE PREPARE stock1_add_nav_binding_fk_stmt;
 
 INSERT IGNORE INTO schema_migrations(version,checksum)
 VALUES ('0018_v1_2_1_candidate_scoped_rollout_accounts', REPEAT('0',64));
