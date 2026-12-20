@@ -822,9 +822,12 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0010_daily_price_limits",
             "0011_paper_execution_watermark",
             "0012_paper_order_expiry",
-            "0013_v1_2_0_accounts_and_ml",
-            "0014_v1_2_1_model_lifecycle",
         }
+        if target_engine.dialect.name == "mysql":
+            required_versions.update({
+                "0013_v1_2_0_accounts_and_ml",
+                "0014_v1_2_1_model_lifecycle",
+            })
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
             raise RuntimeError(
