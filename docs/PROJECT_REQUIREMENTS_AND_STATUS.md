@@ -286,7 +286,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | main SHA | `b3c453b38b909e1cd3f485bebc6b77cca4c5a904`（PR #485 合并后） |
 | 辅助并行分支 | `parallel/v121-lifecycle-status-audit`（V1.2.1 状态/审计 API 与工作台补齐中）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
 | 分支数量 | 当前 6 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`；1 条旧类型分支待清理 |
-| 开放 PR | 0；V1.2.1 生命周期状态/审计补齐 PR 准备中 |
+| 开放 PR | #486：V1.2.1 生命周期状态/审计 API 与工作台展示，open；尚未合并 |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
@@ -300,7 +300,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | TODO-003 | V1.2.1 集成回归与正式验收 | 待执行 | 覆盖模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、MySQL 迁移和核心 API。 |
 | TODO-004 | V1.2.1 GHCR 镜像发布 | 待执行 | 发布 workflow 已合并；必须在 main 完整验证通过后手动触发，并记录 SHA、镜像 digest 和发布结果。 |
 | TODO-005 | V1.2.1 生产数据库/配置/版本更新 | 未确认/未执行 | 仅按用户授权进行数据库升级、配置更新和版本更新；不安排用户明确排除的上线演练或备份工作。 |
-| TODO-006 | Issue #467 状态整理 | 生命周期状态/审计查询补齐中 | 主要模型晋级、shadow、NAV、回滚和迁移功能已合并；当前辅助分支补齐用户级状态/版本/审计/模拟账户查询 API 和工作台展示。待 PR 合并、CI 与集成验收后再更新 Issue。 |
+| TODO-006 | Issue #467 状态整理 | PR #486 open，待审查/测试 | 主要模型晋级、shadow、NAV、回滚和迁移功能已合并；PR #486 补齐用户级状态/版本/审计/模拟账户查询 API 和工作台展示。测试尚未执行；待 PR 合并、CI 与集成验收后再更新 Issue。 |
 | TODO-007 | 历史文档口径一致性 | 待整理 | `AGILE_RELEASE_PLAN.md`、`BRANCHING_STRATEGY.md` 等历史文件含有与当前版本、分支规则不一致的旧说明；需逐步标注过时内容并统一引用最新规范。 |
 
 ### 6.3 CI 证据与限制
@@ -322,8 +322,8 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ## 7. 下一步执行顺序
 
-1. 完成 `parallel/v121-lifecycle-status-audit` 的 API、工作台、测试和文档审查，创建 PR 合并 V1.2.1 状态/审计缺口修复。
-2. 在 main 对 PR #485 和生命周期状态/审计变更做正式代码审查；发现问题回辅助分支修复。
+1. 对 PR #486 的生命周期状态/审计 API、工作台、测试和文档做最终审查；若发现问题，在 `parallel/v121-lifecycle-status-audit` 修复。
+2. 将 PR #486 合并到 main，并完成合并后的正式代码审查；PR #485 已合并，仍需和新接口一起做集成审查。
 3. 核对 V1.2.0/V1.2.1 全部功能范围和必要测试准备；当前新增测试尚未执行。
 4. 全部功能、审查和测试准备完成后，同步台账并集中触发 main-only 完整 CI；失败先定位根因并在辅助分支修复。
 5. 完成 MySQL 迁移验证和模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、生命周期状态 API、核心 API 的集成回归。
@@ -368,3 +368,5 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 2026-12-20 | PR #485 合并：跨账户股票池模型回测访问隔离；包含运行读取/恢复、优化批次、实验摘要、工件下载保护，补充测试和用户指南。测试尚未执行，未触发 CI。 | PR #485；merge SHA `b3c453b38b909e1cd3f485bebc6b77cca4c5a904`。 |
 
 | 2026-12-20 | 正式审查发现 V1.2.1 缺少用户级生命周期状态/审计查询 API 和工作台状态刷新；新增 owner-scoped lifecycle endpoint、模型版本/审计/专用模拟账户数据、研究工作台刷新控件、API 测试和用户指南。 | 辅助分支 `parallel/v121-lifecycle-status-audit`；PR 准备中，测试尚未执行。 |
+
+| 2026-12-20 | PR #486 创建：V1.2.1 用户级生命周期状态/版本/审计/候选模拟账户查询 API、研究工作台刷新展示、用户指南和 API 安全测试。PR 尚未合并，测试尚未执行，未触发 CI。 | PR #486；初始 head `1609663f3fc5f6371d42dff88e3da639e70078fa`。 |
