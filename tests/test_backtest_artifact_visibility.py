@@ -218,6 +218,7 @@ def test_completed_backtest_artifacts_remain_downloadable(
     assert response.status_code == 200
     assert response.json() == {"complete": True}
 
+
 def test_persisted_run_ownership_checks_normalize_strategy_names(monkeypatch):
     checks = []
     monkeypatch.setattr(
