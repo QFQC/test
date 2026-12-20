@@ -757,6 +757,23 @@ def run_model_rollout_paper_execution_job() -> dict:
     return result
 
 
+def recover_model_lifecycle_at_startup() -> dict:
+    """Reconcile shadow rollouts and retry stale-order cancellation before jobs start."""
+    try:
+        return run_model_lifecycle_monitor_job()
+    except Exception as exc:
+        logger.error(
+            "model_lifecycle_recovery_startup_failed",
+            extra={"exception_type": type(exc).__name__},
+        )
+        _send_alert(
+            "model_lifecycle_recovery_startup_failed",
+            "调度器启动时恢复模型灰度生命周期失败",
+            {"exception_type": type(exc).__name__},
+        )
+        return {"status": "failed", "exception_type": type(exc).__name__}
+
+
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
@@ -956,6 +973,14 @@ def main(argv=None) -> int:
                 "market_refresh_recovery_startup_failed",
                 "调度器启动时恢复中断任务失败",
                 {"exception_type": type(exc).__name__},
+            )
+        try:
+            recover_model_lifecycle_at_startup()
+        except Exception as exc:
+            # Keep startup resilient even if alert delivery itself raises.
+            logger.error(
+                "model_lifecycle_recovery_startup_unhandled",
+                extra={"exception_type": type(exc).__name__},
             )
         # Scheduler construction and startup logging are inside the lock's
         # finally scope too: invalid environment settings must not leak a

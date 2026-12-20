@@ -1038,6 +1038,34 @@ def test_rollout_auto_execution_is_scheduled_after_price_limit_refresh(monkeypat
     assert job.coalesce is True
 
 
+def test_model_lifecycle_startup_recovery_runs_monitor_before_scheduler_jobs(monkeypatch):
+    from unittest.mock import Mock
+
+    monitor = Mock(return_value={"monitored": 2, "rolled_back": 1, "promoted": 0})
+    monkeypatch.setattr(scheduler, "run_model_lifecycle_monitor_job", monitor)
+
+    result = scheduler.recover_model_lifecycle_at_startup()
+
+    assert result == {"monitored": 2, "rolled_back": 1, "promoted": 0}
+    monitor.assert_called_once_with()
+
+
+def test_model_lifecycle_startup_recovery_alerts_and_returns_failure(monkeypatch):
+    from unittest.mock import Mock
+
+    monitor = Mock(side_effect=RuntimeError("db unavailable"))
+    alert = Mock()
+    monkeypatch.setattr(scheduler, "run_model_lifecycle_monitor_job", monitor)
+    monkeypatch.setattr(scheduler, "_send_alert", alert)
+
+    result = scheduler.recover_model_lifecycle_at_startup()
+
+    assert result == {"status": "failed", "exception_type": "RuntimeError"}
+    alert.assert_called_once()
+    assert alert.call_args.args[0] == "model_lifecycle_recovery_startup_failed"
+    assert alert.call_args.args[2] == {"exception_type": "RuntimeError"}
+
+
 def test_model_lifecycle_monitor_job_alerts_on_promotion(monkeypatch):
     from unittest.mock import Mock
     monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
