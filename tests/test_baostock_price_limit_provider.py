@@ -25,6 +25,8 @@ class _Session:
 
     def execute(self, statement):
         return _Rows([type("StockRow", (), {"code": "sh600000", "listing_date": self.listing_date, "delisting_date": None, "listing_status": "listed"})()])
+    def scalars(self, statement):
+        return _Rows([self.listing_date])
 
 
 class _Provider:
@@ -135,3 +137,28 @@ def test_free_provider_skips_legacy_ipo_special_first_session(monkeypatch):
     assert result["saved"] == 0
     assert saved == []
     assert result["skipped"]["ipo_legacy_special_first_session"] == 1
+
+
+
+def test_historical_range_backfill_reuses_provider_and_aggregates_daily_results(monkeypatch):
+    start = date(2026, 12, 16)
+    end = date(2026, 12, 18)
+    monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    import ashare.data.storage as storage
+    monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
+    saved_days = []
+
+    def save(rows):
+        saved_days.append(rows[0]["trade_date"])
+        return {"saved": len(rows), "source": rows[0]["source"]}
+
+    monkeypatch.setattr(provider_module, "save_daily_price_limits", save)
+    result = provider_module.refresh_baostock_daily_price_limits(
+        start, end, provider=_Provider(sessions=6),
+    )
+
+    assert result["trading_days"] == 3
+    assert result["completed_days"] == 3
+    assert result["failed_count"] == 0
+    assert result["saved"] == 3
+    assert saved_days == [date(2026, 12, 16), date(2026, 12, 17), date(2026, 12, 18)]
