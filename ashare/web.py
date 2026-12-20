@@ -29,7 +29,7 @@ import pandas as pd
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import Request
 from sqlalchemy import and_, func, or_, text
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 
 from ashare.database import (
     CollectTask,
@@ -409,15 +409,18 @@ def require_compute_slot():
         _COMPUTE_REQUEST_SLOTS.release()
 
 
+_METRICS_REGISTRY = CollectorRegistry()
 HTTP_REQUESTS = Counter(
     "stock1_http_requests_total",
     "Total HTTP requests handled by Stock1.",
     ("method", "route", "status_code"),
+    registry=_METRICS_REGISTRY,
 )
 HTTP_REQUEST_DURATION = Histogram(
     "stock1_http_request_duration_seconds",
     "HTTP request duration in seconds.",
     ("method", "route"),
+    registry=_METRICS_REGISTRY,
 )
 
 @asynccontextmanager
@@ -975,7 +978,7 @@ app.include_router(build_paper_dashboard_router())
 
 from ashare.ml.api import build_router as build_stock_analysis_router
 
-app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key))
+app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key, _current_user))
 
 
 def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
@@ -1278,7 +1281,7 @@ def system_status():
 
 @app.get("/metrics", dependencies=[Depends(require_api_key)], include_in_schema=False)
 def metrics():
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return Response(generate_latest(_METRICS_REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/", include_in_schema=False)
