@@ -17,7 +17,7 @@
 
 ```bash
 export STOCK1_VCS_REF="$(git rev-parse HEAD)"
-export STOCK1_VERSION=1.2.0
+export STOCK1_VERSION=1.2.1
 export STOCK1_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 docker compose -f compose.yaml -f compose.npm.yaml build
@@ -33,9 +33,9 @@ docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image
 ```
 
 
-V1.2.0 uses the existing MySQL database; it does not create a MySQL container, database, user, or migrate old SQLite business data. Before upgrading, execute `sql/v1.2.0_init_mysql.sql` against the designated empty application database on MySQL 8.0.16 or newer. The script creates the application tables and migration bootstrap registry only. Configure the same `STOCK1_DATABASE_URL` for the app and scheduler, keep `STOCK1_DATABASE_AUTO_INIT=false`, then upgrade the application image. The SQL script and service upgrade are explicit deployment operations; never run them during read-only inspection or against a live database without the approved release window.
+V1.2.1 uses the existing MySQL 8 database and does not create a MySQL container, database or user, nor migrate old SQLite business data. For a fresh empty application database, run `sql/v1.2.0_init_mysql.sql` once, then apply the V1.2.1 lifecycle migrations in order: `sql/v1.2.1_model_lifecycle_mysql.sql`, `sql/v1.2.1_rollout_nav_mysql.sql`, `sql/v1.2.1_rollout_account_source_mysql.sql`, and `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`. For an existing V1.2.0 database, apply only the V1.2.1 migrations not already recorded. Configure the same `STOCK1_DATABASE_URL` for the app and scheduler and keep `STOCK1_DATABASE_AUTO_INIT=false`. These are explicit deployment operations; never run them during read-only inspection or against a live database without approved authorization.
 
-Because V1.2.0 does not migrate the old SQLite business data, the newly initialized MySQL database contains schema only. After the upgraded service is running, refresh the security master and industry classification first:
+Because V1.2.1 does not migrate old SQLite business data, the newly initialized MySQL database contains schema only. After the upgraded service is running, refresh the security master and industry classification first:
 
 ```bash
 docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \\
@@ -102,7 +102,7 @@ Production acceptance must verify:
 
 The scheduler is opt-in and must remain disabled by default. Production activation requires separate explicit approval after final project-wide release acceptance. Read-only status/log inspection is permitted; do not start, stop or restart the scheduler or trigger market refreshes as part of deployment verification.
 
-Market refresh commands can write the configured MySQL database and contact Baostock. Paper daily matching requires a Tushare token and previously refreshed `tushare_stk_limit` snapshots; the browser matching action uses those historical limits. Execute them only as an explicitly approved data operation after verifying the target database, requested date range and impact. Never use production collection as an automated CI test.
+Market refresh commands can write the configured MySQL database and contact Baostock. Paper daily matching uses free Baostock historical price-limit snapshots by default; Tushare is optional and requires an appropriately permitted token. Execute data refresh only as an explicitly approved data operation after verifying the target database, requested date range and impact. Never use production collection as an automated CI test.
 
 ## Alerts
 
@@ -113,7 +113,7 @@ Historical price-limit collection is separately opt-in through `STOCK1_PRICE_LIM
 ## Security boundaries
 
 - The API is read-only for market data and supports stateless factor/strategy research; it does not connect to brokers or place live orders.
-- Business API endpoints require `X-API-Key`; use a unique secret of at least 32 bytes.
+- Ordinary browser users authenticate with secure session cookies. `X-API-Key` is optional legacy/admin automation access and does not replace a signed-in user identity for owner-scoped endpoints.
 - Keep `.env`, database files and task data out of source control.
 - Do not expose the API directly to the public internet. NPM is the sole public ingress.
 - Do not change production containers, Compose projects, networks, volumes or running collection tasks without explicit authorization.

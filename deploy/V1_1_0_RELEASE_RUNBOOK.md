@@ -1,5 +1,8 @@
 # Final project-wide production release and rollback runbook
 
+> **已废弃的历史运维手册（2026-12-21）**：本文件包含旧 SQLite 备份/恢复流程及已取消的独立数据库备份交付要求，不适用于当前 MySQL-only 项目。不要执行本文件中的备份、恢复、停止服务或回滚命令。当前部署边界以 `docs/DEVELOPMENT_RULES.md`、`deploy/README.md` 和 `deploy/PRODUCTION_ACCEPTANCE.md` 为准；生产变更仍需单独授权。
+
+
 This runbook is reserved for the single final project-wide production release after all planned versions are complete. It is not part of V1.1.0 or other intermediate-version acceptance and does not authorize production deployment or scheduler activation by itself.
 
 Intermediate versions use the lightweight gates in `docs/V1_1_0_RELEASE_PLAN.md`: blocking Docker CI, isolated deployment smoke checks, security/configuration review and a reviewed merge to `main`. Do not execute this production runbook for each intermediate version.

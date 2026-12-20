@@ -1,5 +1,8 @@
 # Validation Plan — Intermediate Versions and Final Project Release
 
+> **历史验证计划，已被当前项目规则取代（2026-12-21）**：下文 V1/V2 功能边界、main 直接开发和旧版 CI 叙述已过时。当前分支、测试和 CI 时机以 `docs/DEVELOPMENT_RULES.md` 为准；当前版本验收进度以 `docs/PROJECT_REQUIREMENTS_AND_STATUS.md` 为准。
+
+
 ## Development policy
 
 - Complete all planned functionality on the `main` integration line before manually triggering blocking CI.
