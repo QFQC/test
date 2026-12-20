@@ -5,6 +5,7 @@ from ashare.ml.stock_pool_pipeline import (
     filter_stock_pool_bars,
     normalize_stock_pool,
     stock_pool_id,
+    stock_pool_pipeline_fingerprint,
 )
 
 
@@ -73,3 +74,11 @@ def test_pool_recommendations_exclude_stale_last_bars(monkeypatch):
     ])
     result = pipeline.recommend_stock_pool(bars, model, limit=10)
     assert [item["code"] for item in result] == ["sh600000"]
+
+
+def test_pipeline_fingerprint_is_deterministic_and_parameter_scoped():
+    baseline = stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1000)
+    assert len(baseline) == 64
+    assert baseline == stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1000)
+    assert baseline != stock_pool_pipeline_fingerprint(horizon=10, minimum_samples=1000)
+    assert baseline != stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1200)
