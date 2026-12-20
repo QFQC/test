@@ -1460,7 +1460,7 @@ def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
 
 def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
     from types import SimpleNamespace
-    from ashare.paper_trading.service import _assert_rollout_order_scope
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
 
     class Result:
         def scalar_one_or_none(self):
@@ -1474,15 +1474,15 @@ def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
             return Result()
 
     with pytest.raises(ValueError, match="禁止手动"):
-        _assert_rollout_order_scope(Session(), "paper-1", None)
-    _assert_rollout_order_scope(Session(), "paper-1", 123)
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
+    _assert_rollout_manual_mutation_scope(Session(), "paper-1", 123)
     with pytest.raises(ValueError, match="不匹配"):
-        _assert_rollout_order_scope(Session(), "paper-1", 124)
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", 124)
 
 
 def test_rollout_order_scope_rejects_candidate_without_active_binding():
     from types import SimpleNamespace
-    from ashare.paper_trading.service import _assert_rollout_order_scope
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
 
     class Result:
         def scalar_one_or_none(self):
@@ -1495,15 +1495,15 @@ def test_rollout_order_scope_rejects_candidate_without_active_binding():
             return Result()
 
     with pytest.raises(ValueError, match="不匹配"):
-        _assert_rollout_order_scope(Session(), "paper-1", 123)
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", 123)
 
 
 def test_rollout_order_scope_allows_ordinary_unbound_sqlite_account():
     from types import SimpleNamespace
-    from ashare.paper_trading.service import _assert_rollout_order_scope
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
 
     class Session:
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
 
-    _assert_rollout_order_scope(Session(), "paper-1", None)
+    _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)

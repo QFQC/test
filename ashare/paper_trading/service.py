@@ -209,7 +209,7 @@ def _buy_reservation(quantity: int, price: Decimal, slippage_rate=Decimal("0")) 
     )
 
 
-def _assert_rollout_order_scope(session, account_id: str,
+def _assert_rollout_manual_mutation_scope(session, account_id: str,
                                 rollout_candidate_version_id: int | None) -> None:
     """Only the active candidate executor may place orders in a bound shadow account."""
     if rollout_candidate_version_id is not None and (
@@ -304,7 +304,7 @@ def submit_limit_order(
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
-            _assert_rollout_order_scope(
+            _assert_rollout_manual_mutation_scope(
                 session, account_id, rollout_candidate_version_id,
             )
 
@@ -1572,7 +1572,7 @@ def apply_cash_movement(
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
-            _assert_rollout_order_scope(session, account_id, None)
+            _assert_rollout_manual_mutation_scope(session, account_id, None)
             if event_type == "withdrawal" and account.cash_balance - account.reserved_cash < value:
                 raise ValueError("可用资金不足，不能提取已预留资金")
 
