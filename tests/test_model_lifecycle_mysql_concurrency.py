@@ -258,3 +258,150 @@ def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transi
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
             """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days})
         engine.dispose()
+
+
+
+@pytest.mark.skipif(
+    not os.getenv("STOCK1_TEST_MYSQL_URL"),
+    reason="STOCK1_TEST_MYSQL_URL is not configured",
+)
+def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_transition(
+    tmp_path: Path,
+):
+    """Concurrent promotion of one shadow candidate must create one transition."""
+    url = os.environ["STOCK1_TEST_MYSQL_URL"]
+    engine = create_engine(
+        url,
+        isolation_level="REPEATABLE READ",
+        pool_pre_ping=True,
+        pool_size=4,
+        max_overflow=0,
+    )
+    if engine.dialect.name != "mysql":
+        engine.dispose()
+        pytest.skip("the lifecycle concurrency regression requires MySQL")
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    owner_id = str(uuid.uuid4())
+    pool_id = uuid.uuid4().hex[:16]
+    horizon_days = 5
+    artifact = tmp_path / "promotion-model.json"
+    artifact.write_text('{"candidate":"mysql-promotion-concurrency-test"}', encoding="utf-8")
+    artifact_hash = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    start_barrier = threading.Barrier(2)
+
+    with factory.begin() as session:
+        version_ids = []
+        for model_version, state in (
+            ("mysql-promotion-champion-" + uuid.uuid4().hex[:8], "champion"),
+            ("mysql-promotion-candidate-" + uuid.uuid4().hex[:8], "candidate"),
+        ):
+            session.execute(text("""
+                INSERT INTO ml_stock_pool_model_versions
+                  (owner_id,pool_id,horizon_days,model_version,artifact_path,
+                   artifact_sha256,evaluation_json,closed_trades,state)
+                VALUES
+                  (:owner,:pool,:horizon,:version,:path,:sha,:evaluation,:trades,:state)
+            """), {
+                "owner": owner_id,
+                "pool": pool_id,
+                "horizon": horizon_days,
+                "version": model_version,
+                "path": str(artifact),
+                "sha": artifact_hash,
+                "evaluation": "{}",
+                "trades": 35,
+                "state": state,
+            })
+            version_ids.append(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
+        old_champion_id, candidate_id = version_ids
+        session.execute(text("""
+            INSERT INTO ml_stock_pool_model_lifecycle
+              (owner_id,pool_id,horizon_days,champion_version_id,
+               candidate_version_id,rollout_state)
+            VALUES (:owner,:pool,:horizon,:champion,:candidate,'shadow')
+        """), {
+            "owner": owner_id,
+            "pool": pool_id,
+            "horizon": horizon_days,
+            "champion": old_champion_id,
+            "candidate": candidate_id,
+        })
+
+    observation = {
+        "data_quality_passed": True,
+        "execution_healthy": True,
+        "observation_days": 20,
+        "mark_to_market": True,
+        "source": "verified_paper_ledger_and_daily_bars",
+        "closed_trades": 35,
+        "sharpe_ratio": 1.1,
+        "net_return": 0.08,
+        "max_drawdown": 0.12,
+    }
+
+    def promote():
+        start_barrier.wait(timeout=20)
+        with factory() as session:
+            result = model_lifecycle.complete_shadow_rollout(
+                session,
+                owner_id=owner_id,
+                pool_id=pool_id,
+                horizon_days=horizon_days,
+                observation=observation,
+                expected_candidate_version_id=int(candidate_id),
+                reason="concurrent MySQL promotion replay test",
+            )
+            session.commit()
+            return result
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _: promote(), range(2)))
+
+        assert sum(bool(item.get("idempotent_replay")) for item in results) == 1
+        assert sum(item.get("state") == "active" for item in results) == 2
+        with factory() as session:
+            lifecycle = session.execute(text("""
+                SELECT rollout_state,champion_version_id,previous_version_id,
+                       candidate_version_id
+                FROM ml_stock_pool_model_lifecycle
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {
+                "owner": owner_id, "pool": pool_id, "horizon": horizon_days,
+            }).mappings().one()
+            states = session.execute(text("""
+                SELECT id,state FROM ml_stock_pool_model_versions
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {
+                "owner": owner_id, "pool": pool_id, "horizon": horizon_days,
+            }).mappings().all()
+            audit_count = session.execute(text("""
+                SELECT COUNT(*) FROM ml_stock_pool_model_audit
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                  AND action='promoted'
+            """), {
+                "owner": owner_id, "pool": pool_id, "horizon": horizon_days,
+            }).scalar_one()
+        assert lifecycle["rollout_state"] == "active"
+        assert int(lifecycle["champion_version_id"]) == int(candidate_id)
+        assert int(lifecycle["previous_version_id"]) == int(old_champion_id)
+        assert lifecycle["candidate_version_id"] is None
+        state_by_id = {int(row["id"]): row["state"] for row in states}
+        assert state_by_id[int(candidate_id)] == "champion"
+        assert state_by_id[int(old_champion_id)] == "previous"
+        assert int(audit_count) == 1
+    finally:
+        with factory.begin() as session:
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_model_audit
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days})
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_model_lifecycle
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days})
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_model_versions
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days})
+        engine.dispose()
