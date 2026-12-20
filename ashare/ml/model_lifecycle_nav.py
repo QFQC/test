@@ -118,7 +118,7 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
         evidence.append((
             pair_date.isoformat(), str(adjusted), str(raw),
             row["adjusted_bar_status"], row["raw_bar_status"],
-            tuple(sorted(quality)),
+            row["raw_audited_status"], tuple(sorted(quality)),
         ))
     if not factors:
         raise ModelLifecycleError(f"{code} 复权因子历史为空")
