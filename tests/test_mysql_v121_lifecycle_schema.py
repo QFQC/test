@@ -63,6 +63,9 @@ def test_v121_candidate_scoped_rollout_account_migration_is_idempotent():
     assert "uq_pool_model_version_identity(owner_id,pool_id,horizon_days,id)" in sql
     assert "a.action='shadow_started'" in sql
     assert "a.created_at<=b.created_at" in sql
+    assert "ix_pool_rollout_account_lifecycle(owner_id,pool_id,horizon_days)" in sql
+    assert "information_schema.statistics" in sql
+    assert sql.index("ADD KEY ix_pool_rollout_account_lifecycle") < sql.index("DROP PRIMARY KEY")
     assert "0018_v1_2_1_candidate_scoped_rollout_accounts" in sql
     assert "DROP TABLE" not in sql.upper()
     assert "DELETE FROM" not in sql.upper()
