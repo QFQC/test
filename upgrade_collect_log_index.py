@@ -39,7 +39,7 @@ def resolve_database_path(database_path=None):
 
 def backup_database(db_path):
     """Use the shared verified backup publisher for migration recovery points."""
-    from database_admin import backup_database as create_managed_backup
+    from ashare.data.legacy_sqlite_migration_guard import backup_database as create_managed_backup
 
     return create_managed_backup(db_path)
 
