@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -1249,7 +1250,13 @@ def test_backtest_optimization_batch_detail_is_authenticated(
             assert str(root) == str(tmp_path)
 
         def get_optimization_batch(self, batch_id):
-            return {"batch": {"batch_id": batch_id}, "result": {"results": []}}
+            return {
+                "batch": {
+                    "batch_id": batch_id,
+                    "strategy_identity": {"strategy_name": "momentum"},
+                },
+                "result": {"results": []},
+            }
 
     monkeypatch.setattr(
         "ashare.backtest.run_registry.BacktestRunRegistry",
@@ -1719,3 +1726,200 @@ def test_stock_pool_backtest_owner_check_accepts_model_owner(monkeypatch, tmp_pa
     assert web._assert_stock_pool_model_access(
         "a" * 16, 5, {"id": "owner-1", "role": "user"}
     ) is None
+
+
+
+def test_stored_single_and_multi_strategy_runs_recheck_stock_pool_ownership(monkeypatch):
+    checked = []
+
+    def record_check(pool_id, horizon, user):
+        checked.append((pool_id, horizon, user))
+
+    monkeypatch.setattr(web, "_assert_stock_pool_model_access", record_check)
+    user = {"id": "owner-1"}
+
+    web._assert_stock_pool_models_in_run_record({
+        "config": {
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+        }
+    }, user)
+    web._assert_stock_pool_models_in_run_record({
+        "config": {
+            "backtest": {"strategy_name": "buy_hold", "strategy_params": {}},
+            "multi_strategy": {"strategies": [
+                {"name": "buy_hold", "params": {}},
+                {"name": "ml_stock_pool", "params": {"pool_id": "b" * 16, "horizon": 10}},
+            ]},
+        }
+    }, user)
+
+    assert checked == [
+        ("a" * 16, 5, user),
+        ("b" * 16, 10, user),
+    ]
+
+
+def test_optimization_batch_ownership_identity_fails_closed_for_api_key_only(monkeypatch):
+    batch = {
+        "batch": {
+            "strategy_identity": {
+                "strategy_name": "ml_stock_pool",
+                "pool_id": "c" * 16,
+                "horizon": 5,
+            },
+            "trial_records": [],
+        }
+    }
+    with pytest.raises(web.HTTPException) as denied:
+        web._assert_stock_pool_optimization_batch_access(batch, object(), None)
+    assert denied.value.status_code == 401
+
+    checked = []
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: checked.append((pool_id, horizon, user)),
+    )
+    owner = {"id": "owner-1"}
+    web._assert_stock_pool_optimization_batch_access(batch, object(), owner)
+    assert checked == [("c" * 16, 5, owner)]
+
+
+def test_legacy_optimization_batch_without_identity_or_trials_is_hidden():
+    with pytest.raises(web.HTTPException) as missing_identity:
+        web._assert_stock_pool_optimization_batch_access(
+            {"batch": {"batch_id": "legacy-batch", "trial_records": []}},
+            object(),
+            {"id": "owner-1"},
+        )
+    assert missing_identity.value.status_code == 404
+
+
+
+def test_stock_pool_run_detail_resume_and_artifact_reject_cross_account_access(
+    monkeypatch, tmp_path,
+):
+    from ashare.ml import api as ml_api
+
+    pool_id = "d" * 16
+    model_path = tmp_path / "private-model.json"
+    model_path.write_text(json.dumps({
+        "stock_pool_id": pool_id,
+        "owner_id": "owner-1",
+        "universe_scope": "user_selected_stock_pool",
+    }), encoding="utf-8")
+    monkeypatch.setattr(ml_api, "_stock_pool_model_path", lambda _pool, _horizon: model_path)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+
+    report_dir = tmp_path / "reports" / "private-run"
+    report_dir.mkdir(parents=True)
+    (report_dir / web.BACKTEST_ARTIFACT_NAMES[0]).write_text("private report", encoding="utf-8")
+    record = {
+        "run_id": "private-run",
+        "status": "completed",
+        "config": {
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": pool_id, "horizon": 5},
+        },
+        "checkpoint_path": None,
+        "output_dir": str(report_dir),
+    }
+
+    class FakeRegistry:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def get_run(self, run_id):
+            assert run_id == "private-run"
+            return record
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-2"}
+    try:
+        client = TestClient(web.app)
+        detail = client.get("/api/v1/backtests/runs/private-run")
+        resume = client.post("/api/v1/backtests/runs/private-run/resume")
+        artifact = client.get(
+            f"/api/v1/backtests/runs/private-run/artifacts/{web.BACKTEST_ARTIFACT_NAMES[0]}"
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+
+    assert detail.status_code == 404
+    assert resume.status_code == 404
+    assert artifact.status_code == 404
+    assert "owner-1" not in detail.text + resume.text + artifact.text
+
+
+def test_stock_pool_optimization_batch_detail_and_resume_reject_cross_account_access(
+    monkeypatch, tmp_path,
+):
+    from ashare.ml import api as ml_api
+
+    pool_id = "e" * 16
+    model_path = tmp_path / "private-model.json"
+    model_path.write_text(json.dumps({
+        "stock_pool_id": pool_id,
+        "owner_id": "owner-1",
+        "universe_scope": "user_selected_stock_pool",
+    }), encoding="utf-8")
+    monkeypatch.setattr(ml_api, "_stock_pool_model_path", lambda _pool, _horizon: model_path)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    batch_payload = {
+        "batch": {
+            "batch_id": "private-batch",
+            "registration_status": "registering",
+            "strategy_identity": {
+                "strategy_name": "ml_stock_pool",
+                "pool_id": pool_id,
+                "horizon": 5,
+            },
+            "trial_records": [],
+        },
+        "result": {"method": "grid_search", "results": []},
+    }
+
+    class FakeRegistry:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def get_optimization_batch(self, batch_id):
+            assert batch_id == "private-batch"
+            return batch_payload
+
+        def register_optimization_result(self, **_kwargs):
+            raise AssertionError("cross-account registration resume must be rejected first")
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+        raising=False,
+    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-2"}
+    try:
+        client = TestClient(web.app)
+        detail = client.get("/api/v1/backtests/optimization-batches/private-batch")
+        resume = client.post(
+            "/api/v1/backtests/optimization-batches/private-batch/resume-registration",
+            json={
+                "backtest": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": pool_id, "horizon": 5},
+                    "codes": ["sh600000"],
+                },
+                "experiment_id": "private-exp",
+            },
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+
+    assert detail.status_code == 404
+    assert resume.status_code == 404
+    assert "owner-1" not in detail.text + resume.text

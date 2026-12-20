@@ -299,3 +299,47 @@ def test_interrupted_optimization_trial_is_not_registered_as_completed(tmp_path)
     audit = registry.audit_registry(strict=True)
     assert audit["ok"] is True
     assert audit["summary"]["errors"] == 0
+
+
+
+def test_optimization_batch_persists_stock_pool_strategy_identity(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    config = BacktestConfig(
+        start_date=date(2025, 1, 1),
+        end_date=date(2025, 12, 31),
+        strategy_name="ml_stock_pool",
+        strategy_params={"pool_id": "a" * 16, "horizon": 10},
+        initial_cash=100_000.0,
+    )
+    result = {
+        "method": "grid_search",
+        "objective": "sharpe_ratio",
+        "results": [_trial(1)],
+    }
+
+    batch = registry.register_optimization_result(
+        result=result,
+        base_config=config,
+        experiment_id="stock-pool-exp",
+        batch_id="stock-pool-batch",
+    )
+
+    assert batch["strategy_identity"] == {
+        "strategy_name": "ml_stock_pool",
+        "pool_id": "a" * 16,
+        "horizon": 10,
+    }
+    persisted = registry.get_optimization_batch("stock-pool-batch")["batch"]
+    assert persisted["strategy_identity"] == batch["strategy_identity"]
+
+    path = registry.optimization_batches_dir / "stock-pool-batch.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["batch"]["strategy_identity"] = {"strategy_name": "momentum"}
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(BacktestError, match="内容与历史记录不一致"):
+        registry.register_optimization_result(
+            result=result,
+            base_config=config,
+            experiment_id="stock-pool-exp",
+            batch_id="stock-pool-batch",
+        )

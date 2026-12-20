@@ -384,6 +384,15 @@ class BacktestRunRegistry:
             raise TypeError("base_config 必须是 BacktestConfig 或 mapping")
         base_fingerprint = config_snapshot(base_config)["sha256"]
         result_fingerprint = fingerprint_payload(result)
+        strategy_name = base.get("strategy_name")
+        strategy_identity = {"strategy_name": strategy_name}
+        if strategy_name == "ml_stock_pool":
+            strategy_params = base.get("strategy_params")
+            strategy_params = strategy_params if isinstance(strategy_params, dict) else {}
+            strategy_identity.update({
+                "pool_id": strategy_params.get("pool_id"),
+                "horizon": strategy_params.get("horizon", 5),
+            })
 
         existing_batch = None
         if batch_path.exists():
@@ -395,6 +404,10 @@ class BacktestRunRegistry:
                 existing_batch.get("batch_id") != batch_id
                 or existing_batch.get("experiment_id") != experiment_id
                 or existing_batch.get("method") != method
+                or (
+                    existing_batch.get("strategy_identity") is not None
+                    and existing_batch.get("strategy_identity") != strategy_identity
+                )
                 or (
                     existing_batch.get("base_config_fingerprint") is not None
                     and existing_batch.get("base_config_fingerprint") != base_fingerprint
@@ -421,6 +434,7 @@ class BacktestRunRegistry:
                 "batch_id": batch_id,
                 "experiment_id": experiment_id,
                 "method": method,
+                "strategy_identity": strategy_identity,
                 "created_at": batch_created_at,
                 "registration_status": state,
                 "base_config_fingerprint": base_fingerprint,
@@ -533,6 +547,7 @@ class BacktestRunRegistry:
         batch = {
             "schema_version": self.SCHEMA_VERSION, "batch_id": batch_id,
             "experiment_id": experiment_id, "method": method,
+            "strategy_identity": strategy_identity,
             "objective": result.get("objective"), "created_at": batch_created_at,
             "registration_status": "completed",
             "base_config_fingerprint": base_fingerprint,
