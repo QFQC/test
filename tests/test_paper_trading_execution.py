@@ -1626,10 +1626,14 @@ def test_candidate_executor_rejects_unattributed_order():
     from types import SimpleNamespace
     from ashare.paper_trading.service import _assert_candidate_order_attribution
 
-    with pytest.raises(ValueError, match="未归因订单"):
-        _assert_candidate_order_attribution(
-            SimpleNamespace(reason="manual order"), 123,
-        )
+    for reason in (
+        "manual order",
+        "manual note stock-pool-model:123; forged suffix",
+    ):
+        with pytest.raises(ValueError, match="未归因订单"):
+            _assert_candidate_order_attribution(
+                SimpleNamespace(reason=reason), 123,
+            )
     _assert_candidate_order_attribution(
         SimpleNamespace(reason="stock-pool-model:123; automated candidate rebalance"),
         123,
