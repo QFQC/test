@@ -19,11 +19,12 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, calls, lifecycle, versions, audit):
+    def __init__(self, calls, lifecycle, versions, audit, rollout_accounts):
         self.calls = calls
         self.lifecycle = lifecycle
         self.versions = versions
         self.audit = audit
+        self.rollout_accounts = rollout_accounts
 
     def __enter__(self):
         return self
@@ -40,6 +41,8 @@ class _Session:
             return _Result(self.versions)
         if "FROM ml_stock_pool_model_audit" in sql:
             return _Result(self.audit)
+        if "FROM ml_stock_pool_rollout_accounts" in sql:
+            return _Result(self.rollout_accounts)
         raise AssertionError("unexpected lifecycle query")
 
 
@@ -71,10 +74,17 @@ def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeyp
         "snapshot_json": '{"pipeline_fingerprint": "abc"}',
         "created_at": "2026-12-01T09:00:00",
     }]
+    rollout_accounts = [{
+        "candidate_version_id": 12,
+        "account_id": "paper-account-12",
+        "market_source": "baostock",
+        "adjust_type": "qfq",
+        "created_at": "2026-12-01T09:00:00",
+    }]
     monkeypatch.setattr(
         ml_api,
         "SessionLocal",
-        lambda: _Session(calls, lifecycle, versions, audit),
+        lambda: _Session(calls, lifecycle, versions, audit, rollout_accounts),
     )
     web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
     try:
@@ -92,6 +102,7 @@ def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeyp
     assert payload["lifecycle"]["champion_version_id"] == 11
     assert payload["versions"][0]["evaluation"]["sharpe_ratio"] == 0.9
     assert payload["audit"][0]["snapshot"]["pipeline_fingerprint"] == "abc"
+    assert payload["rollout_accounts"][0]["account_id"] == "paper-account-12"
     assert all(call[1]["owner"] == "owner-1" for call in calls)
     assert all("artifact_path" not in row for row in payload["versions"])
 
