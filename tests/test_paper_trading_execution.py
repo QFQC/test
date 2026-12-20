@@ -698,6 +698,41 @@ def test_partial_buy_fill_keeps_only_remaining_reservation_and_cancel_releases_i
     assert Decimal(get_account(account_id)["reserved_cash"]) == Decimal("0")
 
 
+def test_paper_buy_fill_rejects_costs_above_order_reservation_even_with_free_cash():
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account,
+        get_order, list_fills, list_ledger, submit_limit_order,
+    )
+
+    account_id = create_account("paper-underreserved-fill", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "underreserved-fill-001",
+        "sh600000", "buy", 500, "10.00",
+    )
+    before = get_account(account_id)
+    reserved_before = Decimal(before["reserved_cash"])
+    day = date(2026, 12, 20)
+    _seed_paper_execution_market(day)
+
+    # An execution-time 10% slippage charge exceeds the zero-slippage
+    # reservation. Ample unrelated account cash must not hide that deficit.
+    with pytest.raises(ValueError, match="超过订单原始预留金额"):
+        execute_paper_orders_for_day(
+            day, bar_source="paper_test_bars",
+            limit_source="paper_test_limits", account_id=account_id,
+            slippage_rate=Decimal("0.1"),
+        )
+
+    order = get_order(submitted["order_id"])
+    after = get_account(account_id)
+    assert order["status"] == "pending"
+    assert order["filled_quantity"] == 0
+    assert Decimal(after["cash_balance"]) == Decimal(before["cash_balance"])
+    assert Decimal(after["reserved_cash"]) == reserved_before
+    assert list_fills(account_id) == []
+    assert not any(item["event_type"] == "buy_fill" for item in list_ledger(account_id))
+
+
 def test_paper_order_cancellation_does_not_mislabel_rejection_and_is_idempotent():
     from ashare.paper_trading.service import (
         cancel_order, create_account, get_order, list_ledger, submit_limit_order,
