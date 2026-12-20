@@ -27,6 +27,13 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
             or model.get("artifact_version") != version["model_version"]
             or model.get("horizon") != horizon_days):
         raise ModelLifecycleError("模型工件身份校验失败")
+    from ashare.ml.stock_pool_pipeline import stock_pool_id
+    try:
+        calculated_pool_id = stock_pool_id(model.get("stock_pool", []), owner_id)
+    except (TypeError, ValueError) as exc:
+        raise ModelLifecycleError("模型工件股票池内容无效") from exc
+    if calculated_pool_id != pool_id:
+        raise ModelLifecycleError("模型工件股票池内容与账户绑定不一致")
     return model
 
 
