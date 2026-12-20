@@ -194,7 +194,10 @@ def refresh_market_baostock_financial_indicators(
     with SessionLocal() as session:
         codes = session.scalars(
             select(Stock.code)
-            .where(\n                Stock.listing_status == "listed",\n                Stock.code.like("sh%") | Stock.code.like("sz%"),\n            )
+            .where(
+                Stock.listing_status == "listed",
+                Stock.code.like("sh%") | Stock.code.like("sz%"),
+            )
             .order_by(Stock.code)
         ).all()
         latest_rows = session.execute(
