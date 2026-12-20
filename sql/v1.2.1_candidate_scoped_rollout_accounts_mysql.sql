@@ -52,10 +52,21 @@ PREPARE stock1_add_candidate_unique_stmt FROM @stock1_add_candidate_unique;
 EXECUTE stock1_add_candidate_unique_stmt;
 DEALLOCATE PREPARE stock1_add_candidate_unique_stmt;
 
+SET @stock1_add_model_version_identity = IF(
+  (SELECT COUNT(*) FROM information_schema.statistics
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_model_versions'
+     AND index_name='uq_pool_model_version_identity') = 0,
+  'ALTER TABLE ml_stock_pool_model_versions ADD UNIQUE KEY uq_pool_model_version_identity(owner_id,pool_id,horizon_days,id)',
+  'SELECT 1'
+);
+PREPARE stock1_add_model_version_identity_stmt FROM @stock1_add_model_version_identity;
+EXECUTE stock1_add_model_version_identity_stmt;
+DEALLOCATE PREPARE stock1_add_model_version_identity_stmt;
+
 SET @stock1_add_candidate_fk = IF(
   (SELECT COUNT(*) FROM information_schema.referential_constraints
    WHERE constraint_schema=DATABASE() AND constraint_name='fk_pool_rollout_candidate') = 0,
-  'ALTER TABLE ml_stock_pool_rollout_accounts ADD CONSTRAINT fk_pool_rollout_candidate FOREIGN KEY(candidate_version_id) REFERENCES ml_stock_pool_model_versions(id) ON DELETE RESTRICT',
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD CONSTRAINT fk_pool_rollout_candidate FOREIGN KEY(owner_id,pool_id,horizon_days,candidate_version_id) REFERENCES ml_stock_pool_model_versions(owner_id,pool_id,horizon_days,id) ON DELETE RESTRICT',
   'SELECT 1'
 );
 PREPARE stock1_add_candidate_fk_stmt FROM @stock1_add_candidate_fk;
