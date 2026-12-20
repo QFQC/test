@@ -586,17 +586,6 @@ def load_paper_market_snapshot(
         raise ValueError("证券代码必须是 sh/sz 加六位数字")
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
-    if rollout_candidate_version_id is not None and (
-        isinstance(rollout_candidate_version_id, bool)
-        or not isinstance(rollout_candidate_version_id, int)
-        or rollout_candidate_version_id <= 0 or account_id is None
-    ):
-        raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
-    if account_id is not None:
-        with SessionLocal() as scope_session:
-            _assert_rollout_manual_mutation_scope(
-                scope_session, account_id, rollout_candidate_version_id,
-            )
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须显式指定行情和涨跌停数据来源")
 
@@ -870,6 +859,17 @@ def execute_paper_orders_for_day(
 
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0 or account_id is None
+    ):
+        raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
+    if account_id is not None:
+        with SessionLocal() as scope_session:
+            _assert_rollout_manual_mutation_scope(
+                scope_session, account_id, rollout_candidate_version_id,
+            )
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须明确指定行情和涨跌停数据来源")
     participation = _rate_decimal(max_participation_rate, "成交参与率")
