@@ -2385,7 +2385,7 @@ def execute_backtest_api(
     _compute_slot: None = Depends(require_compute_slot),
 ):
     """Execute a historical simulation; never connects to a broker or live account."""
-    if payload.strategy_name == "ml_stock_pool":
+    if payload.strategy_name.strip() == "ml_stock_pool":
         _assert_stock_pool_model_access(
             (payload.strategy_params or {}).get("pool_id"),
             (payload.strategy_params or {}).get("horizon", 5),
@@ -2452,7 +2452,7 @@ def execute_multi_strategy_backtest_api(
 ):
     """Execute a shared-account, multi-strategy historical simulation."""
     for spec in payload.strategies:
-        if spec.name == "ml_stock_pool":
+        if spec.name.strip() == "ml_stock_pool":
             _assert_stock_pool_model_access(
                 spec.params.get("pool_id"),
                 spec.params.get("horizon", 5),
@@ -2819,7 +2819,18 @@ def execute_backtest_optimization_api(
     _compute_slot: None = Depends(require_compute_slot),
 ):
     """Run a bounded grid/holdout/walk-forward search and register its trials."""
-    if payload.backtest.strategy_name == "ml_stock_pool":
+    if payload.backtest.strategy_name.strip() == "ml_stock_pool":
+        # pool_id and horizon select a private model artifact; they are model
+        # identity, not tunable hyperparameters. Reject aliases after trimming
+        # so whitespace cannot bypass this guard and later normalize to them.
+        identity_parameters = {
+            key.strip() for key in payload.parameter_space if isinstance(key, str)
+        }
+        if identity_parameters.intersection({"pool_id", "horizon"}):
+            raise HTTPException(
+                status_code=422,
+                detail="股票池模型优化不得覆盖 pool_id 或 horizon 模型身份字段",
+            )
         _assert_stock_pool_model_access(
             (payload.backtest.strategy_params or {}).get("pool_id"),
             (payload.backtest.strategy_params or {}).get("horizon", 5),
