@@ -147,7 +147,7 @@ def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
             return False
         def execute(self, statement, params):
             assert params == {
-                "account": "paper-1", "tag": "%stock-pool-model:123%",
+                "account": "paper-1", "tag": "stock-pool-model:123;%",
             }
             return Result()
 
