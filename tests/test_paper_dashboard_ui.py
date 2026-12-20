@@ -33,3 +33,16 @@ def test_research_dashboard_requires_authenticated_user():
 
     route = next(route for route in app.routes if getattr(route, "path", None) == "/research")
     assert any(dependency.call is _current_user for dependency in route.dependant.dependencies)
+
+
+def test_research_dashboard_exposes_candidate_rollout_controls():
+    from ashare.web import research_dashboard
+
+    html = research_dashboard({"id": "test-user"}).body.decode("utf-8")
+    assert 'id="poolRolloutAccount"' in html
+    assert 'id="poolBindRollout"' in html
+    assert 'id="poolShadowRecommend"' in html
+    assert "/api/v1/models/stock-pool/rollout-account" in html
+    assert "/api/v1/models/stock-pool/shadow-predictions" in html
+    assert "候选状态：" in html
+    assert "净值验证后才晋级" in html
