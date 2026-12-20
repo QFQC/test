@@ -182,6 +182,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     for fill in fills:
         fill["trade_date"] = _as_date(fill["trade_date"])
     quantities: dict[str, int] = {}
+    holding_start_dates: dict[str, date] = {}
+    holding_intervals: dict[str, list[tuple[date, date]]] = {}
     closed_trades = 0
     expected_fill_ledger: dict[tuple[str, date, str], Decimal] = {}
     for fill in fills:
@@ -220,8 +222,13 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
         if next_quantity < 0:
             raise ModelLifecycleError("历史成交重建出负持仓，净值核算失败关闭")
+        if current == 0 and next_quantity > 0:
+            holding_start_dates[code] = fill_date
         if fill["side"] == "sell" and next_quantity == 0 and current > 0:
             closed_trades += 1
+            holding_start = holding_start_dates.pop(code, None)
+            if holding_start is not None:
+                holding_intervals.setdefault(code, []).append((holding_start, fill_date))
         quantities[code] = next_quantity
     actual_fill_ledger: dict[tuple[str, date, str], list[Decimal]] = {}
     for entry in ledger:
@@ -238,22 +245,24 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     held = {code: qty for code, qty in quantities.items() if qty > 0}
     market_value = Decimal("0")
     price_evidence = []
-    fill_dates = {
-        code: [fill["trade_date"] for fill in fills if fill["code"] == code]
-        for code in {fill["code"] for fill in fills}
-    }
-    # Validate source quality and corporate-action continuity for every traded
-    # code, including closed positions, through its last holding-related fill.
+    for code, quantity in quantities.items():
+        if quantity > 0:
+            holding_start = holding_start_dates.get(code)
+            if holding_start is None:
+                raise ModelLifecycleError("历史持仓缺少可核验的建仓日期")
+            holding_intervals.setdefault(code, []).append((holding_start, trade_date))
+    # Validate source quality and corporate-action continuity for every actual
+    # holding interval, including positions already closed before this NAV date.
     historical_price_evidence = []
-    for code, dates in sorted(fill_dates.items()):
-        last_relevant_date = trade_date if code in held else max(dates)
-        historical_price_evidence.append((
-            code,
-            _assert_no_unhandled_adjustment_event(
-                session, code=code, start_date=min(dates),
-                end_date=last_relevant_date, source=source,
-            ),
-        ))
+    for code, intervals in sorted(holding_intervals.items()):
+        for interval_start, interval_end in intervals:
+            historical_price_evidence.append((
+                code, interval_start.isoformat(), interval_end.isoformat(),
+                _assert_no_unhandled_adjustment_event(
+                    session, code=code, start_date=interval_start,
+                    end_date=interval_end, source=source,
+                ),
+            ))
     for code, quantity in sorted(held.items()):
         rows = session.execute(text("""
             SELECT b.close,b.quality_status,q.quality_status AS audited_status,
