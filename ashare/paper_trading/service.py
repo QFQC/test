@@ -246,6 +246,16 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
               AND l.rollout_state='shadow'
             FOR UPDATE
         """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
+        if active_candidate is None and rollout_candidate_version_id is None:
+            pending_candidate_orders = session.execute(text("""
+                SELECT COUNT(*) FROM paper_orders
+                WHERE account_id=:account
+                  AND reason LIKE :tag
+                  AND status IN ('pending','partially_filled')
+            """), {"account": account_id,
+                   "tag": f"%stock-pool-model:{int(bound_candidate)}%"}).scalar_one()
+            if int(pending_candidate_orders or 0) > 0:
+                raise ValueError("灰度结束后的候选挂单正在清理，暂时禁止账户操作")
     if active_candidate is not None and rollout_candidate_version_id != int(active_candidate):
         raise ValueError("该模拟账户已绑定模型灰度候选，禁止手动或跨候选操作：候选版本不匹配")
     if rollout_candidate_version_id is not None and active_candidate != rollout_candidate_version_id:
