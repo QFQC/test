@@ -37,6 +37,10 @@ def validate_candidate_evaluation(evaluation: Mapping[str, Any], closed_trades: 
         raise ModelLifecycleError("净收益、胜率或盈亏比未达到晋级门槛")
     if evaluation.get("costs_included") is not True:
         raise ModelLifecycleError("评估必须计入佣金、税费和滑点")
+    fingerprint = evaluation.get("pipeline_fingerprint")
+    if (not isinstance(fingerprint, str) or len(fingerprint) != 64
+            or any(char not in "0123456789abcdef" for char in fingerprint)):
+        raise ModelLifecycleError("样本外评估缺少可信训练流水线指纹")
     return {**dict(evaluation), **metrics, "closed_trades": closed_trades}
 
 def artifact_sha256(path: str) -> str:
@@ -56,6 +60,12 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
         raise ModelLifecycleError("模型生命周期标识无效")
     checked = validate_candidate_evaluation(evaluation, closed_trades)
     sha = artifact_sha256(artifact_path)
+    try:
+        artifact = json.loads(Path(artifact_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ModelLifecycleError("候选模型工件无法读取或不是有效 JSON") from exc
+    if artifact.get("pipeline_fingerprint") != checked["pipeline_fingerprint"]:
+        raise ModelLifecycleError("样本外评估与候选模型训练流水线指纹不一致")
     inserted = session.execute(text("""INSERT INTO ml_stock_pool_model_versions
       (owner_id,pool_id,horizon_days,model_version,artifact_path,artifact_sha256,evaluation_json,closed_trades,state)
       VALUES (:owner,:pool,:horizon,:version,:path,:sha,:evaluation,:trades,'candidate')"""), {
