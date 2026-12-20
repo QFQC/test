@@ -592,6 +592,11 @@ def load_paper_market_snapshot(
         or rollout_candidate_version_id <= 0 or account_id is None
     ):
         raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
+    if account_id is not None:
+        with SessionLocal() as scope_session:
+            _assert_rollout_manual_mutation_scope(
+                scope_session, account_id, rollout_candidate_version_id,
+            )
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须显式指定行情和涨跌停数据来源")
 
@@ -1002,10 +1007,9 @@ def execute_paper_orders_for_day(
                 if account is None or account.status != "active":
                     results.append({"order_id": order.id, "status": "account_unavailable"})
                     continue
-                if rollout_candidate_version_id is not None:
-                    _assert_rollout_manual_mutation_scope(
-                        session, account.id, rollout_candidate_version_id,
-                    )
+                _assert_rollout_manual_mutation_scope(
+                    session, account.id, rollout_candidate_version_id,
+                )
                 if account.last_execution_date != trade_date:
                     raise ValueError(
                         "账户执行日期已被更新的任务推进，拒绝旧日期继续入账"
