@@ -87,10 +87,14 @@ class MLStockPoolStrategy(BaseStrategy):
         # the account-owned universe; its full-history weights are never used
         # to score earlier backtest dates.
         history_start = pd.to_datetime(history["trade_date"]).min().date().isoformat()
+        source_key = str(history["source"].iloc[-1]) if "source" in history.columns else ""
+        adjust_key = str(history["adjust_type"].iloc[-1]) if "adjust_type" in history.columns else ""
         cache_key = (
             self.params["pool_id"],
             context.signal_date.strftime("%Y-%m"),
             history_start,
+            source_key,
+            adjust_key,
             self.params["horizon"],
             self.params["minimum_samples"],
         )
