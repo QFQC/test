@@ -1657,10 +1657,12 @@ def test_ended_rollout_account_remains_locked_after_pending_orders_are_cleared()
     from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
 
     class Result:
+        def __init__(self, value):
+            self.value = value
         def scalar_one_or_none(self):
-            return 123
+            return self.value
         def scalar_one(self):
-            return 0
+            return self.value
 
     class Session:
         def get_bind(self):
@@ -1668,10 +1670,10 @@ def test_ended_rollout_account_remains_locked_after_pending_orders_are_cleared()
         def execute(self, statement, params):
             sql = str(statement)
             if "COALESCE(candidate_version_id,0)" in sql:
-                return Result()
+                return Result(123)
             if "ml_stock_pool_model_lifecycle" in sql:
-                return Result()
-            return Result()
+                return Result(None)
+            return Result(0)
 
     with pytest.raises(ValueError, match="已结束或不处于活动灰度"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-ended", None)
