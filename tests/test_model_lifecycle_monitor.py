@@ -55,3 +55,70 @@ def test_rollout_execution_rejects_cash_flows_that_distort_nav():
     )
     assert not healthy
     assert "资金存取" in reason
+
+
+def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch):
+    from contextlib import nullcontext
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.ml.artifact_store import load_model_artifact
+
+    class Result:
+        def __init__(self, value=None):
+            self.value = value
+        def first(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+        def one(self):
+            return self.value
+        def scalar_one_or_none(self):
+            return self.value
+
+    inserted = []
+    class Session:
+        def __init__(self, candidate_id):
+            self.candidate_id = candidate_id
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            params = params or {}
+            if "FROM app_user_paper_accounts" in sql:
+                return Result((1,))
+            if "FROM ml_stock_pool_model_lifecycle" in sql and "SELECT candidate_version_id" in sql:
+                return Result({"candidate_version_id": self.candidate_id})
+            if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
+                return Result(None)
+            if "SELECT id,candidate_version_id FROM ml_stock_pool_rollout_accounts" in sql:
+                return Result(None)
+            if "FROM paper_orders WHERE account_id" in sql and "AS orders" in sql:
+                return Result({"orders": 0, "fills": 0, "positions": 0})
+            if "FROM ml_stock_pool_model_versions" in sql:
+                return Result({"artifact_path": "/immutable/model.json", "artifact_sha256": "a" * 64})
+            if "INSERT INTO ml_stock_pool_rollout_accounts" in sql:
+                inserted.append(dict(params))
+                return Result()
+            return Result()
+
+    sessions = iter([Session(101), Session(102)])
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: next(sessions))
+    monkeypatch.setattr(
+        "ashare.ml.artifact_store.load_model_artifact",
+        lambda *args: {"data_source": "baostock", "adjust_type": "qfq"},
+    )
+
+    monitor.bind_rollout_account(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-a",
+    )
+    monitor.bind_rollout_account(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-b",
+    )
+
+    assert [item["candidate"] for item in inserted] == [101, 102]
+    assert [item["account"] for item in inserted] == ["paper-a", "paper-b"]
