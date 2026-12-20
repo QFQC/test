@@ -104,3 +104,10 @@ def test_backtest_snapshot_reuses_one_database_session(mysql_loader_session):
         assert not frame.empty
         assert loader._ACTIVE_READ_SESSION.get() is active
     assert loader._ACTIVE_READ_SESSION.get() is None
+
+def test_production_database_guard_rejects_sqlite(monkeypatch):
+    from ashare.database import create_database_engine
+
+    monkeypatch.setenv("STOCK1_REQUIRE_MYSQL", "true")
+    with pytest.raises(RuntimeError, match="生产运行要求 MySQL"):
+        create_database_engine("sqlite+pysqlite:///:memory:")
