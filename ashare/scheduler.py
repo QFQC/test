@@ -303,8 +303,8 @@ def run_daily_price_limit_refresh_job() -> dict:
     unknown_status = result.get(
         "unknown_status",
         sum(skipped.get(key, 0) for key in (
-            "missing_listing_date", "unknown_st_state",
-            "unsupported_board", "invalid_previous_close",
+            "missing_listing_date", "missing_delisting_date",
+            "unknown_st_state", "unsupported_board", "invalid_previous_close",
         )),
     )
     logger.info(
