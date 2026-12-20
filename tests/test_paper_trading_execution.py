@@ -337,12 +337,13 @@ def test_global_execution_does_not_roll_forward_shadow_account_t1_inventory(monk
     )
     assert result["processed"] == 0
 
-    positions = {
-        row.account_id: row.sellable_quantity
-        for row in SessionLocal().query(PaperPosition).filter(
-            PaperPosition.account_id.in_((normal_id, shadow_id))
-        ).all()
-    }
+    with SessionLocal() as session:
+        positions = {
+            row.account_id: row.sellable_quantity
+            for row in session.query(PaperPosition).filter(
+                PaperPosition.account_id.in_((normal_id, shadow_id))
+            ).all()
+        }
     assert positions[normal_id] == 100
     assert positions[shadow_id] == 0
 
