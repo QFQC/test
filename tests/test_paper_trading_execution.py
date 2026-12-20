@@ -1638,3 +1638,15 @@ def test_candidate_executor_rejects_unattributed_order():
         SimpleNamespace(reason="stock-pool-model:123; automated candidate rebalance"),
         123,
     )
+
+
+def test_candidate_order_submission_requires_exact_candidate_tag():
+    from ashare.paper_trading.service import submit_limit_order
+
+    with pytest.raises(ValueError, match="精确候选版本归因标记"):
+        submit_limit_order(
+            "paper-1", "candidate-untagged-001", "sh600000",
+            "buy", 100, "10.00",
+            reason="automated order without candidate tag",
+            rollout_candidate_version_id=123,
+        )
