@@ -469,7 +469,7 @@ def _apply_migrations_locked(database: Path) -> list[str]:
     if not _registry_exists(database) or not _bootstrap_record_exists(database):
         # Preserve the exact pre-bootstrap state, including databases that
         # already have a legacy registry but predate bootstrap recovery tracking.
-        from database_admin import backup_database
+        from ashare.data.legacy_sqlite_migration_guard import backup_database
 
         bootstrap_backup = backup_database(database)
 
