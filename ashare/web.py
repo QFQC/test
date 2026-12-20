@@ -2320,7 +2320,7 @@ def execute_paper_orders_api(payload: PaperExecutionRequest, user: dict | None =
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/backtests/runs", dependencies=[Depends(require_user_or_api_key)])
 def execute_backtest_api(
     payload: BacktestExecutionRequest,
     user: dict | None = Depends(require_user_or_api_key),
@@ -2386,7 +2386,7 @@ def execute_backtest_api(
     })
 
 
-@app.post("/api/v1/backtests/multi-strategy-runs", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/backtests/multi-strategy-runs", dependencies=[Depends(require_user_or_api_key)])
 def execute_multi_strategy_backtest_api(
     payload: MultiStrategyExecutionRequest,
     user: dict | None = Depends(require_user_or_api_key),
@@ -2741,7 +2741,7 @@ def download_backtest_artifact(run_id: str, artifact_name: str):
     return FileResponse(target, filename=artifact_name)
 
 
-@app.post("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_user_or_api_key)])
 def execute_backtest_optimization_api(
     payload: BacktestOptimizationRequest,
     user: dict | None = Depends(require_user_or_api_key),
