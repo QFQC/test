@@ -524,6 +524,36 @@ def test_paper_account_cannot_resume_when_reconciliation_is_inconsistent():
         assert account.status == "disabled"
 
 
+def test_cancel_order_fails_closed_on_negative_buy_reservation():
+    from sqlalchemy import select
+    from ashare.database import PaperLedgerEntry, PaperOrder, SessionLocal
+    from ashare.paper_trading.service import (
+        cancel_order, create_account, get_account, get_order, submit_limit_order,
+    )
+
+    account_id = create_account("paper-cancel-negative-reserve", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "cancel-negative-reserve-001",
+        "sh600000", "buy", 500, "10.00",
+    )
+    reserved_before = Decimal(get_account(account_id)["reserved_cash"])
+    with SessionLocal() as session, session.begin():
+        order = session.get(PaperOrder, submitted["order_id"])
+        order.reserved_amount = Decimal("-1.0000")
+
+    with pytest.raises(ValueError, match="资金预留账务不一致"):
+        cancel_order(submitted["order_id"])
+
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) == reserved_before
+    with SessionLocal() as session:
+        release_entries = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.idempotency_key == f"order-release:{submitted['order_id']}",
+        )).all()
+    assert release_entries == []
+
+
 def test_paper_execution_watermark_rejects_older_date_with_active_orders():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_order,

@@ -529,9 +529,9 @@ def cancel_order(order_id: str) -> dict | None:
 
             if order.side == "buy":
                 release = order.reserved_amount
-                account.reserved_cash -= release
-                if account.reserved_cash < 0:
+                if release < 0 or account.reserved_cash < release:
                     raise ValueError("资金预留账务不一致，拒绝撤单")
+                account.reserved_cash -= release
                 if release:
                     session.add(PaperLedgerEntry(
                         id=str(uuid4()),
