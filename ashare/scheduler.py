@@ -827,6 +827,16 @@ def build_scheduler() -> BlockingScheduler:
             raise ValueError(
                 "模型灰度自动模拟交易要求 STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true"
             )
+        limit_provider = os.getenv(
+            "STOCK1_PRICE_LIMIT_PROVIDER", "baostock"
+        ).strip().lower()
+        limit_bar_source = os.getenv(
+            "STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock"
+        ).strip().lower()
+        if not limit_provider or limit_provider != limit_bar_source:
+            raise ValueError(
+                "模型灰度自动模拟交易要求涨跌停数据源与行情数据源一致"
+            )
         execution_hour = _bounded_int(
             "STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR", 17, 0, 23
         )
