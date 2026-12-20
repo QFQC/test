@@ -693,7 +693,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             and any(spec.name == "ml_stock_pool" for spec in multi_strategy_config.strategies)
         )
     )
-    if uses_ml_stock_pool:
+    if uses_ml_stock_pool and not (
+        isinstance(run_id, str) and run_id.startswith(("opt-", "wf-"))
+    ):
         from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
         clear_walk_forward_model_cache()
     history_start = config.start_date - timedelta(days=365 * 5 if uses_ml_stock_pool else 400)
