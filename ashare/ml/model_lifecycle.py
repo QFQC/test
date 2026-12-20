@@ -80,8 +80,19 @@ def _version(session: Session, version_id: int, owner_id: str, pool_id: str, hor
         raise ModelLifecycleError("模型工件 SHA-256 校验失败")
     return row
 
+def _audit_key(owner_id, pool_id, horizon_days, key):
+    return hashlib.sha256(f"{owner_id}:{pool_id}:{horizon_days}:{key}".encode()).hexdigest()
+
+
+def _prior_action(session, owner_id, pool_id, horizon_days, key):
+    digest = _audit_key(owner_id, pool_id, horizon_days, key)
+    return session.execute(text("""SELECT action, from_version_id, to_version_id
+      FROM ml_stock_pool_model_audit WHERE owner_id=:owner AND idempotency_key=:key"""),
+      {"owner": str(owner_id), "key": digest}).mappings().one_or_none()
+
+
 def _audit(session, owner_id, pool_id, horizon_days, action, old_id, new_id, reason, snapshot, key):
-    digest=hashlib.sha256(f"{owner_id}:{pool_id}:{horizon_days}:{key}".encode()).hexdigest()
+    digest = _audit_key(owner_id, pool_id, horizon_days, key)
     session.execute(text("""INSERT INTO ml_stock_pool_model_audit
       (owner_id,pool_id,horizon_days,action,from_version_id,to_version_id,reason,snapshot_json,idempotency_key)
       VALUES (:owner,:pool,:horizon,:action,:old,:new,:reason,:snapshot,:key)"""),
@@ -90,6 +101,12 @@ def _audit(session, owner_id, pool_id, horizon_days, action, old_id, new_id, rea
 
 def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
                          candidate_version_id: int, reason: str = "通过样本外晋级门槛") -> dict:
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, f"shadow:{candidate_version_id}")
+    if prior is not None:
+        if prior["action"] != "shadow_started" or prior["to_version_id"] != candidate_version_id:
+            raise ModelLifecycleError("灰度幂等键与既有操作冲突")
+        return {"state": "shadow", "candidate_version_id": candidate_version_id,
+                "idempotent_replay": True}
     session.execute(text("""INSERT INTO ml_stock_pool_model_lifecycle(owner_id,pool_id,horizon_days)
       VALUES (:owner,:pool,:horizon) ON DUPLICATE KEY UPDATE owner_id=VALUES(owner_id)"""),
       {"owner":str(owner_id),"pool":pool_id,"horizon":horizon_days})
@@ -108,6 +125,15 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
 
 def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
                             observation: Mapping[str, Any], reason: str = "灰度观察通过") -> dict:
+    state_before = _lifecycle(session, owner_id, pool_id, horizon_days)
+    candidate_id = state_before["candidate_version_id"] if state_before is not None else None
+    if candidate_id is not None:
+        prior = _prior_action(session, owner_id, pool_id, horizon_days, f"promote:{candidate_id}")
+        if prior is not None:
+            if prior["action"] != "promoted" or prior["to_version_id"] != candidate_id:
+                raise ModelLifecycleError("晋级幂等键与既有操作冲突")
+            return {"state": "active", "champion_version_id": candidate_id,
+                    "previous_version_id": prior["from_version_id"], "idempotent_replay": True}
     if observation.get("data_quality_passed") is not True or observation.get("execution_healthy") is not True:
         raise ModelLifecycleError("灰度数据质量或模拟执行监控未通过")
     if isinstance(observation.get("closed_trades"), bool) or not isinstance(observation.get("closed_trades"), int) or observation["closed_trades"] < MIN_CLOSED_TRADES:
@@ -136,10 +162,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
                       reason: str, idempotency_key: str) -> dict:
     if not reason.strip() or not idempotency_key.strip():
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
-    digest=hashlib.sha256(f"{owner_id}:{pool_id}:{horizon_days}:{idempotency_key}".encode()).hexdigest()
-    prior=session.execute(text("""SELECT to_version_id, snapshot_json FROM ml_stock_pool_model_audit
-      WHERE owner_id=:owner AND idempotency_key=:key"""),
-      {"owner":str(owner_id),"key":digest}).mappings().one_or_none()
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
     if prior is not None:
         restored=prior["to_version_id"]
         return {"state":"rolled_back" if restored is not None else "safe_disabled",
