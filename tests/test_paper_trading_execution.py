@@ -1618,7 +1618,7 @@ def test_ended_rollout_account_stays_locked_until_candidate_orders_are_cancelled
                 return Result(None)
             return Result(2)
 
-    with pytest.raises(ValueError, match="候选挂单正在清理"):
+    with pytest.raises(ValueError, match="已结束或不处于活动灰度"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
 
 
@@ -1650,3 +1650,28 @@ def test_candidate_order_submission_requires_exact_candidate_tag():
             reason="automated order without candidate tag",
             rollout_candidate_version_id=123,
         )
+
+
+def test_ended_rollout_account_remains_locked_after_pending_orders_are_cleared():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return 123
+        def scalar_one(self):
+            return 0
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                return Result()
+            if "ml_stock_pool_model_lifecycle" in sql:
+                return Result()
+            return Result()
+
+    with pytest.raises(ValueError, match="已结束或不处于活动灰度"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-ended", None)
