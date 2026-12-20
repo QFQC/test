@@ -175,6 +175,13 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
                     "previous_version_id": prior["from_version_id"], "idempotent_replay": True}
     if observation.get("data_quality_passed") is not True or observation.get("execution_healthy") is not True:
         raise ModelLifecycleError("灰度数据质量或模拟执行监控未通过")
+    observation_days = observation.get("observation_days")
+    if (isinstance(observation_days, bool) or not isinstance(observation_days, int)
+            or observation_days < 20):
+        raise ModelLifecycleError("灰度净值有效观察日不得少于 20 个交易日")
+    if (observation.get("mark_to_market") is not True
+            or observation.get("source") != "verified_paper_ledger_and_daily_bars"):
+        raise ModelLifecycleError("晋级必须使用可核验模拟账本与真实行情重建的净值证据")
     if isinstance(observation.get("closed_trades"), bool) or not isinstance(observation.get("closed_trades"), int) or observation["closed_trades"] < MIN_CLOSED_TRADES:
         raise ModelLifecycleError("灰度观察期已平仓交易数不足")
     if _number(observation, "sharpe_ratio") < MIN_SHARPE or _number(observation, "net_return") <= 0:
