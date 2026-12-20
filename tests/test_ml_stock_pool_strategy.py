@@ -40,6 +40,9 @@ def test_ml_stock_pool_strategy_ignores_stale_last_bar(monkeypatch):
         "universe_scope": "user_selected_stock_pool",
         "horizon": 5,
     }
+    monkeypatch.setattr(module, "train_stock_pool_model", lambda *args, **kwargs: {
+        "model_version": "logistic-baseline-2", "horizon": 5,
+    })
     monkeypatch.setattr(module, "predict_candidates", lambda *args, **kwargs: [{
         "code": "sh600000", "trade_date": "2024-04-30",
         "up_probability": 0.9, "risk_level": "中",
