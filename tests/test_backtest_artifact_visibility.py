@@ -545,3 +545,58 @@ def test_experiment_listing_hides_experiments_with_only_private_stock_pool_runs(
 
     assert response.status_code == 200
     assert response.json()["items"] == []
+
+
+def test_optimization_registration_resume_route_denies_cross_account_model_before_registration(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    _write_private_pool_model(monkeypatch, tmp_path, "9" * 16, 5)
+    registration_calls = []
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_optimization_batch(self, batch_id):
+            return {
+                "batch": {
+                    "strategy_identity": {
+                        "strategy_name": "ml_stock_pool",
+                        "pool_id": "9" * 16,
+                        "horizon": 5,
+                    },
+                    "trial_records": [],
+                    "registration_status": "registering",
+                },
+                "result": {"trials": []},
+            }
+
+        def register_optimization_result(self, **kwargs):
+            registration_calls.append(kwargs)
+            return {"registration_status": "completed"}
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "other-account"}
+    try:
+        response = client.post(
+            "/api/v1/backtests/optimization-batches/private-batch/resume-registration",
+            json={
+                "backtest": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": "9" * 16, "horizon": 5},
+                    "codes": ["sh600000"],
+                },
+                "experiment_id": "private-experiment",
+            },
+        )
+        assert response.status_code == 404
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+    assert registration_calls == []
