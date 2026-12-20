@@ -162,3 +162,45 @@ def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
     )
     assert cancelled == ["order-1", "order-2"]
     assert result == {"cancelled": 2, "failed": 0}
+
+
+def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self):
+            return self
+        def all(self):
+            return [
+                {"account_id": "paper-1", "candidate_version_id": 123},
+                {"account_id": "paper-2", "candidate_version_id": 456},
+            ]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement):
+            assert "rollout_state<>'shadow'" in str(statement)
+            assert "EXISTS" in str(statement)
+            return Result()
+
+    attempts = []
+    responses = iter([
+        {"cancelled": 1, "failed": 1},
+        {"cancelled": 2, "failed": 0},
+    ])
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        monitor, "_cancel_candidate_pending_orders",
+        lambda **kwargs: attempts.append(kwargs) or next(responses),
+    )
+
+    result = monitor._cancel_ended_rollout_pending_orders()
+
+    assert attempts == [
+        {"account_id": "paper-1", "candidate_version_id": 123},
+        {"account_id": "paper-2", "candidate_version_id": 456},
+    ]
+    assert result == {"cancelled": 3, "failed": 1}
