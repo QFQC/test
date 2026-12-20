@@ -46,15 +46,23 @@ def store_model_artifact(
     model: Mapping[str, Any], *, owner_id: str, pool_id: str, horizon_days: int,
 ) -> tuple[Path, str]:
     """Atomically create a new immutable artifact; never replace an existing version."""
-    version = str(model.get("model_version", ""))
-    target = artifact_path(owner_id, pool_id, horizon_days, version)
+    algorithm_version = str(model.get("model_version", ""))
+    if not algorithm_version:
+        raise ModelLifecycleError("模型算法版本不能为空")
+    base_payload = json.dumps(dict(model), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    artifact_version = str(model.get("artifact_version") or (
+        algorithm_version + "-" + hashlib.sha256(base_payload).hexdigest()[:16]
+    ))
+    target = artifact_path(owner_id, pool_id, horizon_days, artifact_version)
     if model.get("owner_id") is None or str(model["owner_id"]) != str(owner_id):
         raise ModelLifecycleError("模型账户归属与工件存储账户不一致")
     if model.get("stock_pool_id") != pool_id:
         raise ModelLifecycleError("模型股票池与工件存储股票池不一致")
     if model.get("horizon") != horizon_days:
         raise ModelLifecycleError("模型预测周期与工件存储周期不一致")
-    payload = json.dumps(dict(model), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    document = dict(model)
+    document["artifact_version"] = artifact_version
+    payload = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()
     target.parent.mkdir(parents=True, exist_ok=True)
     resolved_parent = target.parent.resolve()
@@ -78,7 +86,7 @@ def store_model_artifact(
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    return target, digest
+    return target, digest, artifact_version
 
 
 def load_model_artifact(path: str | Path, expected_sha256: str) -> dict:
