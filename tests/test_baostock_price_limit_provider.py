@@ -82,7 +82,10 @@ def test_free_provider_uses_historical_st_state(monkeypatch):
 
 def test_free_provider_persists_ipo_no_limit_sessions_explicitly(monkeypatch):
     day = date(2026, 12, 18)
-    monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    monkeypatch.setattr(
+        provider_module, "SessionLocal",
+        lambda: _Session(date(2026, 12, 14)),
+    )
     import ashare.data.storage as storage
     monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
     saved = []
