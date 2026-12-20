@@ -61,10 +61,14 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             SELECT
               (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
               (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
-              (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account AND quantity>0) AS positions
+              (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account AND quantity>0) AS positions,
+              (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
+                 AND event_type IN ('deposit','withdrawal')
+                 AND idempotency_key<>CONCAT('account-opening:',:account)) AS cash_movements
         """), {"account": account_id}).mappings().one()
         if (int(prior_activity["orders"] or 0) or int(prior_activity["fills"] or 0)
-                or int(prior_activity["positions"] or 0)):
+                or int(prior_activity["positions"] or 0)
+                or int(prior_activity["cash_movements"] or 0)):
             raise ValueError("灰度模拟账户必须是无历史订单和成交的专用账户")
         candidate = session.execute(text("""
             SELECT artifact_path,artifact_sha256 FROM ml_stock_pool_model_versions
@@ -185,7 +189,7 @@ def monitor_model_rollouts() -> dict:
                          AND created_at>=:started_at AND reason NOT LIKE :tag) AS unattributed_order_count,
                       (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
                          AND created_at>=:started_at AND event_type IN ('deposit','withdrawal')
-                         AND NOT (event_type='deposit' AND reference_id=:account)) AS cash_movement_count
+                         AND idempotency_key<>CONCAT('account-opening:',:account)) AS cash_movement_count
                 """), {"account": account_id, "started_at": started_at,
                        "start_date": start_date, "tag": tag}).mappings().one()
                 stats = {key: int(row[key] or 0) for key in stats}
