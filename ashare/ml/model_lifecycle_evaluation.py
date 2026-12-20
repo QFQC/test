@@ -17,6 +17,23 @@ def _median(summary: Mapping[str, Any], name: str, folds: int) -> float:
     return float(value)
 
 
+def _maximum_fold_drawdown(result: Mapping[str, Any], folds: int) -> float:
+    fold_rows = result.get("folds")
+    if not isinstance(fold_rows, list) or len(fold_rows) != folds:
+        raise ModelLifecycleError("样本外折次明细缺失，无法核验最差回撤")
+    values = []
+    for fold in fold_rows:
+        if not isinstance(fold, Mapping) or fold.get("status") != "ok":
+            raise ModelLifecycleError("样本外折次状态无效，无法核验最差回撤")
+        metrics = fold.get("test_metrics")
+        value = metrics.get("max_drawdown") if isinstance(metrics, Mapping) else None
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(float(value)) or not 0 <= float(value) <= 1):
+            raise ModelLifecycleError("样本外折次最大回撤缺失或无效")
+        values.append(float(value))
+    return max(values)
+
+
 def evaluation_from_walk_forward(
     result: Mapping[str, Any],
     *,
@@ -56,7 +73,9 @@ def evaluation_from_walk_forward(
         "costs_included": costs_included is True,
         "fold_count": folds,
         "sharpe_ratio": _median(summary, "sharpe_ratio", folds),
-        "max_drawdown": _median(summary, "max_drawdown", folds),
+        # Use the worst OOS fold for risk gating, not the median that can
+        # hide a single catastrophic validation window.
+        "max_drawdown": _maximum_fold_drawdown(result, folds),
         "net_return": _median(summary, "total_return", folds),
         "win_rate": _median(summary, "win_rate", folds),
         "profit_loss_ratio": _median(summary, "profit_loss_ratio", folds),
