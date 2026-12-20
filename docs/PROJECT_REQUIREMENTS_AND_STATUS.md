@@ -247,7 +247,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - GitHub Actions 中 V1.2.0 镜像发布 workflow 有成功记录：run `50579613007`、`50574153156`。
 - 历史 V1.2.0 CI run `50573449773` 为 success。
 
-**状态判断：** V1.2.0 核心代码已合并，镜像发布 workflow 有成功证据；当前项目已继续进入 V1.2.1。该记录不替代对当前生产环境部署状态的单独确认。
+**状态判断：** V1.2.0 核心代码已合并，V1.2.0 镜像发布 workflow 有成功证据；但 Issue #466 暴露的股票池历史回测 API 归属校验仍需完成正式审查和验证。该安全缺口已在辅助分支 `parallel/v120-v121-ownership-hardening` 实施修复，覆盖单策略/多策略、运行记录读取、恢复、优化批次及工件访问；PR/测试尚待完成。当前生产部署状态未确认。
 
 ### 5.4 V1.2.1 — 模型自动晋级、Shadow 灰度与回滚
 
@@ -283,10 +283,10 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 项目 | 当前证据/状态 |
 |---|---|
 | 正式分支 | `main` |
-| main SHA | `f7658742062961608783ac5456036dd301ec9889`（PR #483 合并后） |
-| 辅助并行分支 | `parallel/branch-policy`（PR #483 已合并，待清理）；旧 `dev-1.2.1`、`docs/project-status` 待核对迁移并清理 |
-| 分支数量 | 当前盘点 4 条：`main`、`dev-1.2.1`、`docs/project-status`、`parallel/branch-policy`；仅 1 条符合新命名规范，旧分支待迁移/清理 |
-| 开放 PR | 0 |
+| main SHA | `d51c5add92a529c293d849035de87cdb3c7b3c25`（当前 main；PR #484 合并后） |
+| 辅助并行分支 | `parallel/v120-v121-ownership-hardening`（Issue #466 修复开发中）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
+| 分支数量 | 当前 5 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`；1 条旧类型分支待清理 |
+| 开放 PR | 当前修复 PR 准备中；创建后更新 |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
@@ -295,7 +295,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 | 编号 | 工作项 | 当前状态 | 优先级/说明 |
 |---|---|---|---|
-| TODO-001 / Issue #466 | 股票池模型历史回测 API 的 owner 归属校验 | 待开发/待验证 | 高优先级安全隔离问题。需覆盖单策略、多策略、优化和恢复路径；明确可信 API Key 自动化授权策略；补跨账户拒绝测试并修正用户指南。 |
+| TODO-001 / Issue #466 | 股票池模型历史回测 API 的 owner 归属校验 | 辅助分支已实现，待 PR 审查与测试 | 高优先级安全隔离问题。当前分支覆盖单策略、多策略、运行列表/详情、运行恢复、优化批次查询/注册恢复、实验摘要和工件下载；共享 API Key 不被视为终端用户身份，不能访问私有股票池模型；补充跨账户/隔离测试并修正用户指南。 |
 | TODO-002 | V1.2.1 最新 main 完整 CI | 待执行 | CI workflow 已改为仅 workflow_dispatch 且 main-only；须先完成剩余代码审查和修复，再集中触发。 |
 | TODO-003 | V1.2.1 集成回归与正式验收 | 待执行 | 覆盖模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、MySQL 迁移和核心 API。 |
 | TODO-004 | V1.2.1 GHCR 镜像发布 | 待执行 | 发布 workflow 已合并；必须在 main 完整验证通过后手动触发，并记录 SHA、镜像 digest 和发布结果。 |
@@ -310,7 +310,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 上述 run 都发生在后续 CI gating、模型 shadow rollback 修复和文档变更合并之前，不能作为当前 main 已验证的证据。
 - 尝试读取 run `50614967790` 的 job logs 时，GitHub 返回 404 BlobNotFound；失败根因当前未知，不能臆测。
 - 当前 `.github/workflows/project-ci.yml` 使用 `workflow_dispatch`，仅允许 `main` 上手动触发。
-- 目前没有在最新 main SHA `6089ca56229c07392469557d18d7bd7ee92ce255` 上成功运行完整 CI 的证据。
+- 当前 main SHA 为 `d51c5add92a529c293d849035de87cdb3c7b3c25`；尚无该 SHA 上成功运行完整 CI 的证据。
 
 ### 6.4 发布与部署证据
 
@@ -322,14 +322,13 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ## 7. 下一步执行顺序
 
-1. 处理 Issue #466：修复股票池模型回测路径的身份绑定和跨账户隔离，并补齐覆盖测试及文档。
-2. 对 V1.2.1 main 上已合并的模型生命周期、回滚、NAV、MySQL 迁移和调度逻辑进行最终代码审查；有问题先修复。
-3. 核对所有计划功能和自动化测试准备完整，并同步本台账。
-4. 集中手动触发 main-only 完整 CI；失败先分析原因、修复，再按需要执行验证。
-5. 完成集成回归和 V1.2.1 版本验收；同步 Issue #467 状态。
-6. CI/验收通过后手动发布 V1.2.1 镜像并记录不可变 digest。
-7. 获得明确部署授权后，只进行所需 MySQL 数据库升级、配置更新和版本更新；完成后如实记录目标版本状态。
-8. 版本交付后清理开发分支，最终只保留 `main`。
+1. 完成 `parallel/v120-v121-ownership-hardening` 的代码审查和测试补齐，创建 PR 合并 Issue #466 修复；若发现问题，继续在辅助分支修复。
+2. 复核 V1.2.0/V1.2.1 全部版本范围、接口权限、模型生命周期、回滚、NAV、MySQL 迁移、调度与 UI，不重复审查未变化代码。
+3. 所有功能和测试准备完成后，同步台账并集中触发 main-only 完整 CI；失败先定位根因并在辅助分支修复。
+4. 完成 MySQL 迁移验证和模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、核心 API 的集成回归。
+5. 全部验收通过后更新 Issue #466/#467 状态；CI/验收通过后发布 V1.2.1 镜像并记录不可变 digest。
+6. 按已明确的上线要求，仅进行所需 MySQL 数据库升级、配置更新和版本更新；不安排额外上线演练或备份工作。
+7. 记录部署结果并清理已合并辅助分支；仅保留 main 和仍有必要的 parallel 分支。
 
 ## 8. 后续版本与新需求池
 
@@ -348,7 +347,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 版本开发、功能开发和问题修复均在辅助并行分支进行，通过 PR 合并到 main。
 - main 只承担正式集成、代码审查、测试、验收、发布和部署；不得直接在 main 开展版本功能开发或问题修复。
 - 禁止保留或新建其他分支类型，包括 `dev-*`、`feature/*`、`fix/*`、`work/*`、`ci/*`、`docs/*`。
-- 新规则合并后的仓库盘点为 4 条：`main`、`dev-1.2.1`、`docs/project-status`、`parallel/branch-policy`。`dev-1.2.1` 与 `docs/project-status` 是旧策略遗留分支，需核对独有提交、迁移有效改动后清理；`parallel/branch-policy` 已完成 PR #483 合并，也应在确认无未合并改动后清理。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
+- 当前仓库分支盘点为 5 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`。旧 `dev-1.2.1` 已不在远程分支列表；`docs/project-status` 属旧类型分支；两个已合并的 parallel 文档分支待清理；ownership-hardening 为当前有效开发分支。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
 
 ## 10. 变更日志
 
@@ -361,3 +360,6 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 ---
 
 **维护底线：项目需求变化就登记，开发状态变化就更新；每一个“已完成”都必须有对应证据。**
+
+
+| 2026-12-20 | 开始处理 Issue #466：为单/多策略股票池回测、运行记录查询/恢复、优化批次查询/恢复、实验摘要和工件下载补充模型 owner 校验；共享 API Key 不作为终端用户身份；增加所有权/批次身份测试并修正文档。 | 辅助分支 `parallel/v120-v121-ownership-hardening`；尚待 PR 审查和测试执行。 |
