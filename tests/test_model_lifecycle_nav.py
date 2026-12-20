@@ -218,3 +218,39 @@ def test_rollout_nav_metrics_filters_snapshots_before_rollout_start():
     first_params = session.execute.call_args_list[0].args[1]
     assert first_params["start_date"] == start
     assert metrics["observation_days"] == 20
+
+
+def test_existing_nav_snapshot_values_must_match_reconstructed_evidence(monkeypatch):
+    from decimal import Decimal
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle_nav as nav
+
+    reconstructed = {
+        "trade_date": date(2026, 12, 18),
+        "cash": Decimal("100.00"),
+        "market_value": Decimal("200.00"),
+        "nav": Decimal("300.00"),
+        "fingerprint": "a" * 64,
+    }
+    existing = {
+        "account_id": "paper-1",
+        "source": "baostock",
+        "adjust_type": "none",
+        "input_sha256": "a" * 64,
+        "cash_balance": Decimal("100.00"),
+        "market_value": Decimal("200.00"),
+        "nav": Decimal("301.00"),
+    }
+    session = Mock()
+    session.execute.side_effect = [
+        Mock(scalar_one_or_none=Mock(return_value="paper-1")),
+        Mock(mappings=Mock(return_value=Mock(one_or_none=Mock(return_value=existing)))),
+    ]
+    monkeypatch.setattr(nav, "reconstruct_daily_nav", lambda *args, **kwargs: reconstructed)
+
+    with pytest.raises(ModelLifecycleError, match="净值快照"):
+        nav.persist_rollout_nav(
+            session, owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, candidate_version_id=123,
+            account_id="paper-1", trade_date=date(2026, 12, 18),
+        )
