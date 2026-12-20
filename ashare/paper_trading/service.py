@@ -1079,6 +1079,14 @@ def execute_paper_orders_for_day(
             position_query = select(PaperPosition)
             if account_id is not None:
                 position_query = position_query.where(PaperPosition.account_id == account_id)
+            elif shadow_accounts:
+                # The portfolio-wide executor deliberately excludes active
+                # rollout accounts from execution. Keep the T+1 inventory
+                # rollover under the same isolation boundary; otherwise a
+                # normal account's batch can mutate candidate sellable shares.
+                position_query = position_query.where(
+                    PaperPosition.account_id.not_in(shadow_accounts)
+                )
             positions = session.scalars(position_query).all()
             for position in positions:
                 bought_today = session.scalar(select(func.coalesce(

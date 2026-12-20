@@ -305,6 +305,48 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
     assert list_positions(account_id)[0]["sellable_quantity"] == 500
 
 
+def test_global_execution_does_not_roll_forward_shadow_account_t1_inventory(monkeypatch):
+    from ashare.database import PaperPosition, SessionLocal
+    from ashare.paper_trading import service
+
+    normal_id = service.create_account("paper-global-normal", "100000")["account_id"]
+    shadow_id = service.create_account("paper-global-shadow", "100000")["account_id"]
+    with SessionLocal() as session, session.begin():
+        for account_id in (normal_id, shadow_id):
+            session.add(PaperPosition(
+                account_id=account_id,
+                code="sh600000",
+                quantity=100,
+                sellable_quantity=0,
+                average_cost=Decimal("10.0000"),
+                version=1,
+                updated_at=datetime.now(),
+            ))
+
+    # Simulate a candidate account bound to an active shadow rollout. The
+    # portfolio-wide executor must exclude it from both watermark and T+1
+    # inventory mutations while still processing ordinary accounts.
+    monkeypatch.setattr(
+        service, "_active_shadow_rollout_account_ids",
+        lambda _session: {shadow_id},
+    )
+    day = date(2026, 12, 21)
+    _seed_paper_execution_calendar(day)
+    result = service.execute_paper_orders_for_day(
+        day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+    )
+    assert result["processed"] == 0
+
+    positions = {
+        row.account_id: row.sellable_quantity
+        for row in SessionLocal().query(PaperPosition).filter(
+            PaperPosition.account_id.in_((normal_id, shadow_id))
+        ).all()
+    }
+    assert positions[normal_id] == 100
+    assert positions[shadow_id] == 0
+
+
 def test_paper_account_reconciliation_reports_clean_account_and_detects_reserve_mismatch():
     from ashare.database import PaperAccount, SessionLocal
     from ashare.paper_trading.service import (
