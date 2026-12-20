@@ -37,3 +37,12 @@ def test_scheduler_and_api_share_mysql_requirement_and_persistent_data_volume():
     assert scheduler["environment"]["STOCK1_REQUIRE_MYSQL"] == "true"
     assert api["environment"]["STOCK1_DATABASE_URL"] == scheduler["environment"]["STOCK1_DATABASE_URL"]
     assert api["volumes"] == scheduler["volumes"]
+
+
+def test_npm_overlay_network_matches_documented_env_example():
+    overlay = yaml.safe_load((ROOT / "compose.npm.yaml").read_text(encoding="utf-8"))
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+
+    assert overlay["networks"]["npm-proxy"]["external"] is True
+    assert overlay["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
+    assert "STOCK1_PROXY_NETWORK=nginx-pm_npm-network" in env_example
