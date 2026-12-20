@@ -29,6 +29,9 @@ class MLStockPoolStrategy(BaseStrategy):
     category = "machine_learning"
     default_params = {
         "pool_id": "",
+        # Injected by authenticated API routes; direct CLI/service callers must
+        # provide an explicit trusted owner context as well.
+        "owner_id": None,
         "horizon": 5,
         "min_probability": 0.55,
         "top_n": 10,
@@ -54,6 +57,9 @@ class MLStockPoolStrategy(BaseStrategy):
             raise ValueError("minimum_samples 必须为 100–2,000,000")
 
     def _load_model(self):
+        owner_id = self.params.get("owner_id")
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("股票池模型回测必须提供已验证的 owner_id")
         # Resolve through the same artifact-path helper used by the training API.
         from ashare.ml.api import _stock_pool_model_path
 
@@ -76,6 +82,7 @@ class MLStockPoolStrategy(BaseStrategy):
             raise ValueError("股票池模型训练流水线指纹不匹配，拒绝回测")
         if (
             model.get("stock_pool_id") != self.params["pool_id"]
+            or str(model.get("owner_id")) != owner_id
             or model.get("universe_scope") != "user_selected_stock_pool"
             or model.get("horizon") != self.params["horizon"]
         ):
