@@ -409,12 +409,20 @@ def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
            "horizon": horizon_days, "candidate": candidate_version_id}).scalar_one_or_none()
     if account_id is None:
         raise ModelLifecycleError("灰度模拟账户尚未绑定")
-    fills = [
-        dict(row) for row in session.execute(text("""
-            SELECT code,side,quantity,trade_date FROM paper_fills
-            WHERE account_id=:account ORDER BY trade_date,created_at,id
-        """), {"account": account_id}).mappings().all()
-    ]
+    latest_nav_date = max(
+        (_as_date(row["trade_date"]) for row in rows),
+        default=None,
+    )
+    fills = []
+    if latest_nav_date is not None:
+        fills = [
+            dict(row) for row in session.execute(text("""
+                SELECT code,side,quantity,trade_date FROM paper_fills
+                WHERE account_id=:account AND trade_date<=:latest_nav_date
+                ORDER BY trade_date,created_at,id
+            """), {"account": account_id,
+                   "latest_nav_date": latest_nav_date}).mappings().all()
+        ]
     quantities: dict[str, int] = {}
     closed_trades = 0
     for fill in fills:
