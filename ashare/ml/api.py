@@ -200,7 +200,7 @@ def _normalize_stock_code(value: str) -> str:
 
     code = value.strip().lower() if isinstance(value, str) else value
     if isinstance(code, str) and len(code) == 6 and code.isdigit():
-        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        prefix = "bj" if code[0] in "48" or code.startswith("92") else "sh" if code[0] in "56" else "sz" if code[0] in "0123" else ""
         if prefix:
             code = prefix + code
     return normalize_stock_code(code)
