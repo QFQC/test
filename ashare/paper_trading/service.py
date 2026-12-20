@@ -299,7 +299,9 @@ def submit_limit_order(
             if expires_on is not None and expires_on <= now.date():
                 raise ValueError("expires_on 必须晚于订单提交日期")
 
-            account = session.get(PaperAccount, account_id)
+            account = session.execute(
+                select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()
+            ).scalar_one_or_none()
             if account is None:
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
@@ -570,6 +572,12 @@ def load_paper_market_snapshot(
         raise ValueError("证券代码必须是 sh/sz 加六位数字")
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0 or account_id is None
+    ):
+        raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须显式指定行情和涨跌停数据来源")
 
@@ -831,6 +839,7 @@ def execute_paper_orders_for_day(
     stamp_duty_rate=Decimal("0.0005"),
     transfer_fee_rate=Decimal("0.00001"),
     slippage_rate=Decimal("0"),
+    rollout_candidate_version_id: int | None = None,
 ) -> dict:
     """Execute eligible paper limit orders against persisted daily snapshots.
 
@@ -973,10 +982,16 @@ def execute_paper_orders_for_day(
                 if trade_date <= order.created_at.date():
                     results.append({"order_id": order.id, "status": "not_eligible"})
                     continue
-                account = session.get(PaperAccount, order.account_id)
+                account = session.execute(
+                    select(PaperAccount).where(PaperAccount.id == order.account_id).with_for_update()
+                ).scalar_one_or_none()
                 if account is None or account.status != "active":
                     results.append({"order_id": order.id, "status": "account_unavailable"})
                     continue
+                if rollout_candidate_version_id is not None:
+                    _assert_rollout_manual_mutation_scope(
+                        session, account.id, rollout_candidate_version_id,
+                    )
                 if account.last_execution_date != trade_date:
                     raise ValueError(
                         "账户执行日期已被更新的任务推进，拒绝旧日期继续入账"

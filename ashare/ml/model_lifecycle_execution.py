@@ -165,25 +165,14 @@ def run_shadow_paper_execution() -> dict:
                 if int(available_limits or 0) != len(set(active_orders)):
                     results["skipped"] += 1
                     continue
-        # Hold the lifecycle row lock across execution so a concurrent
-        # rollback cannot race with a fill from an already-fetched shadow list.
-        with SessionLocal() as lifecycle_guard:
-            with lifecycle_guard.begin():
-                active_candidate = lifecycle_guard.execute(text("""
-                    SELECT candidate_version_id
-                    FROM ml_stock_pool_model_lifecycle
-                    WHERE owner_id=:owner AND pool_id=:pool
-                      AND horizon_days=:horizon AND rollout_state='shadow'
-                    FOR UPDATE
-                """), {"owner": owner_id, "pool": pool_id,
-                       "horizon": horizon}).scalar_one_or_none()
-                if active_candidate is None or int(active_candidate) != candidate_id:
-                    results["skipped"] += 1
-                    continue
-                executed = execute_paper_orders_for_day(
-                    latest_date, bar_source=source, limit_source=limit_source,
-                    account_id=account_id, slippage_rate=Decimal("0.001"),
-                )
+        # The paper executor locks the dedicated account first, then the
+        # lifecycle row for each fill transaction. This lock order is shared
+        # with manual-mutation guards and avoids rollback/fill races.
+        executed = execute_paper_orders_for_day(
+            latest_date, bar_source=source, limit_source=limit_source,
+            account_id=account_id, slippage_rate=Decimal("0.001"),
+            rollout_candidate_version_id=candidate_id,
+        )
         results["fills"] += sum(
             1 for item in executed.get("orders", [])
             if item.get("status") in {"filled", "partially_filled"}

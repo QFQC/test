@@ -29,6 +29,7 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             SELECT a.status FROM app_user_paper_accounts u
             JOIN paper_accounts a ON a.id=u.account_id
             WHERE u.user_id=:owner AND u.account_id=:account
+            FOR UPDATE
         """), {"owner": str(owner_id), "account": account_id}).scalar_one_or_none()
         if owned is None:
             raise ValueError("paper account is not owned by rollout owner")

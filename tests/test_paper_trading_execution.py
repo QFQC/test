@@ -1507,3 +1507,14 @@ def test_rollout_order_scope_allows_ordinary_unbound_sqlite_account():
             return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
 
     _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
+
+
+def test_candidate_paper_execution_requires_an_account_scope():
+    from datetime import date
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    with pytest.raises(ValueError, match="专用账户"):
+        execute_paper_orders_for_day(
+            date(2026, 12, 21), bar_source="baostock",
+            limit_source="baostock", rollout_candidate_version_id=123,
+        )
