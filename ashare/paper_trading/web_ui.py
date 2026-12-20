@@ -1,5 +1,5 @@
 """Browser-first paper trading dashboard served by the FastAPI application."""
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import HTMLResponse
 
 PAPER_DASHBOARD_HTML = r"""<!doctype html>
@@ -50,8 +50,9 @@ $("logout").addEventListener("click",async()=>{try{await api("/api/v1/auth/logou
 </script></body></html>"""
 
 
-def build_router() -> APIRouter:
-    router = APIRouter(tags=["paper-dashboard"])
+def build_router(current_user_dependency=None) -> APIRouter:
+    dependencies = [Depends(current_user_dependency)] if current_user_dependency is not None else []
+    router = APIRouter(tags=["paper-dashboard"], dependencies=dependencies)
 
     @router.get("/paper", response_class=HTMLResponse, include_in_schema=False)
     def paper_dashboard():
