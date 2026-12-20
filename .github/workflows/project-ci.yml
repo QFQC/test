@@ -314,6 +314,8 @@ jobs:
           candidate_binding_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0018_v1_2_1_candidate_scoped_rollout_accounts'")"
           candidate_binding_column_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name='candidate_version_id'")"
           candidate_binding_primary_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND constraint_name='PRIMARY' AND column_name='id'")"
+          candidate_binding_unique_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND index_name='uq_pool_rollout_candidate'")"
+          account_binding_unique_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND index_name='uq_pool_rollout_account'")"
 
 
           binding_columns="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name IN ('market_source','adjust_type')")"
@@ -326,6 +328,8 @@ jobs:
           test "$candidate_binding_migration_count" = "1"
           test "$candidate_binding_column_count" = "1"
           test "$candidate_binding_primary_count" = "1"
+          test "$candidate_binding_unique_count" = "4"
+          test "$account_binding_unique_count" = "1"
           test "$binding_columns" = "2"
           test "$foreign_keys" = "12"
           echo "mysql_v121_lifecycle_migration_and_idempotency=passed"
