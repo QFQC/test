@@ -11,6 +11,7 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
     expected = {
         "daily_market_refresh",
         "recover_stale_market_refreshes",
+        "model_lifecycle_rollout_monitor",
     }
     jobs = {job.id: job for job in built.get_jobs()}
     assert set(jobs) == expected
@@ -1000,3 +1001,21 @@ def test_stale_refresh_recovery_alerts_when_resumed_task_is_partial(monkeypatch)
         "market_refresh_recovery_incomplete",
         {"task_id": 17, "status": "partial", "warning_count": 1},
     )]
+
+
+
+def test_model_lifecycle_monitor_job_is_periodic_and_bounded(monkeypatch):
+    monkeypatch.setenv("STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS", "120")
+    built = scheduler.build_scheduler()
+    job = built.get_job("model_lifecycle_rollout_monitor")
+    assert job is not None
+    assert job.trigger.interval.total_seconds() == 120
+    assert job.max_instances == 1
+    assert job.coalesce is True
+
+
+@pytest.mark.parametrize("value", ["59", "3601", "invalid"])
+def test_model_lifecycle_monitor_interval_rejects_out_of_bounds(monkeypatch, value):
+    monkeypatch.setenv("STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS", value)
+    with pytest.raises(ValueError, match="STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS"):
+        scheduler.build_scheduler()
