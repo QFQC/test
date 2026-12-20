@@ -507,3 +507,41 @@ def test_optimization_batch_listing_hides_other_accounts_private_models(
     )
     assert response.status_code == 200
     assert response.json()["items"] == []
+
+
+def test_experiment_listing_hides_experiments_with_only_private_stock_pool_runs(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "experiments").mkdir()
+    (tmp_path / "runs").mkdir()
+    _write_private_pool_model(monkeypatch, tmp_path, "f" * 16, 20)
+
+    class FakeRegistry:
+        def list_experiments(self):
+            return [{
+                "experiment_id": "private-experiment",
+                "description": "private stock-pool model experiment",
+                "run_ids": ["private-run"],
+            }]
+
+        def get_run(self, run_id):
+            assert run_id == "private-run"
+            return {
+                "run_id": run_id,
+                "status": "completed",
+                "config": {
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": "f" * 16, "horizon": 20},
+                },
+            }
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    response = TestClient(web.app).get(
+        "/api/v1/backtests/experiments",
+        headers={"X-API-Key": API_KEY},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == []

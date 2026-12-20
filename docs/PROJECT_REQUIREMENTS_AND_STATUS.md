@@ -493,3 +493,9 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 更新生命周期测试中原有 _prior_action mock，使其兼容锁后查询新增的 current_read 关键字参数，避免旧测试在进入锁后复核路径时因 mock 签名不匹配而失败。
 - 新增定向测试验证 current_read=True 会生成 FOR UPDATE locking read，并保留 owner/idempotency digest 参数。
 - 本项为 PR #546 开发内容；测试尚未执行，未触发 CI。
+
+
+## 9.9 回测实验聚合列表跨账户隔离回归（2026-12-21）
+
+- 新增 experiments 聚合列表的跨账户测试：当实验仅包含其他账户的私有股票池模型回测时，共享 API Key 请求不得看到实验名称、描述或运行数量。
+- 本项为 PR #547 开发内容；测试尚未执行，未触发 CI。
