@@ -256,3 +256,79 @@ def test_rollback_replay_does_not_report_obsolete_champion_after_new_rollout(mon
             horizon_days=5, reason="replay old rollback",
             idempotency_key="old-rollback",
         )
+
+
+def test_shadow_candidate_rollback_preserves_current_champion(monkeypatch):
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 202,
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+    })
+    versions = {
+        101: {"state": "champion"},
+        202: {"state": "candidate"},
+    }
+    monkeypatch.setattr(
+        model_lifecycle, "_version",
+        lambda session, version_id, *args: versions[version_id],
+    )
+    audit = {}
+    monkeypatch.setattr(
+        model_lifecycle, "_audit",
+        lambda *args: audit.update({
+            "action": args[5], "from_id": args[6], "to_id": args[7],
+            "snapshot": args[9],
+        }),
+    )
+    session = Mock()
+
+    result = model_lifecycle.rollback_champion(
+        session, owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, reason="candidate shadow checks failed",
+        idempotency_key="shadow-fail:202",
+        expected_candidate_version_id=202,
+    )
+
+    assert result == {"state": "active", "champion_version_id": 101}
+    assert versions[101]["state"] == "champion"
+    assert versions[202]["state"] == "candidate"
+    statements = [str(call.args[0]) for call in session.execute.call_args_list]
+    assert any("SET state='rejected'" in statement for statement in statements)
+    assert not any("SET state='rolled_back'" in statement for statement in statements)
+    assert any("candidate_version_id=NULL" in statement for statement in statements)
+    assert audit["action"] == "rollback"
+    assert audit["from_id"] == 202 and audit["to_id"] == 101
+    assert '"incumbent_preserved": 101' in audit["snapshot"]
+
+
+def test_shadow_rollback_without_incumbent_enters_safe_disabled(monkeypatch):
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 202,
+        "champion_version_id": None,
+        "previous_version_id": None,
+    })
+    monkeypatch.setattr(
+        model_lifecycle, "_version",
+        lambda session, version_id, *args: {"state": "candidate"},
+    )
+    monkeypatch.setattr(model_lifecycle, "_audit", lambda *args: None)
+    session = Mock()
+
+    result = model_lifecycle.rollback_champion(
+        session, owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, reason="candidate shadow checks failed",
+        idempotency_key="shadow-fail:202",
+        expected_candidate_version_id=202,
+    )
+
+    assert result == {"state": "safe_disabled", "champion_version_id": None}
