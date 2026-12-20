@@ -159,3 +159,31 @@ def test_existing_champion_remains_served_during_shadow_rollout(monkeypatch):
     assert load_champion_model(
         session, owner_id="account-1", pool_id=pool_id, horizon_days=5,
     ) is champion
+
+
+def test_champion_artifact_stock_pool_contents_must_match_lifecycle_scope(monkeypatch):
+    import ashare.ml.model_lifecycle_runtime as runtime
+
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 9, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": 5, "model_version": "model-v1",
+            "artifact_path": "/models/champion.json", "artifact_sha256": "b" * 64,
+            "state": "champion",
+        }),
+    ]
+    monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value={
+        "owner_id": "account-1",
+        "stock_pool_id": "0123456789abcdef",
+        "stock_pool": ["sh600000"],
+        "horizon": 5,
+        "artifact_version": "model-v1",
+    }))
+
+    with pytest.raises(ModelLifecycleError, match="股票池内容"):
+        load_champion_model(
+            session, owner_id="account-1",
+            pool_id="0123456789abcdef", horizon_days=5,
+        )
