@@ -133,18 +133,28 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
                           source: str = "baostock", adjust_type: str = "none") -> dict:
     """Rebuild one day's cash and long-only holdings using point-in-time rows."""
     account = session.execute(text("""
-        SELECT id,status,cash_balance,last_execution_date
+        SELECT id,status,initial_cash,cash_balance,last_execution_date
         FROM paper_accounts WHERE id=:account
     """), {"account": account_id}).mappings().one_or_none()
     if account is None or account["status"] != "active":
         raise ModelLifecycleError("灰度模拟账户不存在或已停用")
     cutoff = datetime.combine(trade_date, time.max)
     ledger = session.execute(text("""
-        SELECT id,event_type,amount,balance_after,created_at,reference_id
+        SELECT id,event_type,amount,balance_after,created_at,reference_id,idempotency_key
         FROM paper_ledger_entries
         WHERE account_id=:account AND created_at<=:cutoff
         ORDER BY created_at,id
     """), {"account": account_id, "cutoff": cutoff}).mappings().all()
+    opening_entries = [
+        row for row in ledger
+        if row["event_type"] == "deposit"
+        and row["idempotency_key"] == f"account-opening:{account_id}"
+    ]
+    initial_cash = Decimal(str(account["initial_cash"]))
+    if (len(opening_entries) != 1
+            or Decimal(str(opening_entries[0]["amount"])) != initial_cash
+            or Decimal(str(opening_entries[0]["balance_after"])) != initial_cash):
+        raise ModelLifecycleError("模拟账户开户现金账本与初始资金不一致")
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
