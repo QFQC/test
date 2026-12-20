@@ -11,6 +11,10 @@ def _result(**overrides):
         "fold_count": 4,
         "oos_compounded_return_complete": True,
         "oos_closed_trade_count": 42,
+        "folds": [
+            {"status": "ok", "test_metrics": {"max_drawdown": 0.12}}
+            for _ in range(4)
+        ],
         "oos_fold_metric_summary": {
             "sharpe_ratio": {"median": 1.2, "observations": 4},
             "max_drawdown": {"median": 0.12, "observations": 4},
@@ -60,3 +64,22 @@ def test_provenance_failures_remain_fail_closed():
     with pytest.raises(ModelLifecycleError):
         from ashare.ml.model_lifecycle import validate_candidate_evaluation
         validate_candidate_evaluation(result, result["closed_trades"])
+
+
+def test_worst_walk_forward_fold_drawdown_cannot_be_hidden_by_median():
+    from ashare.ml.model_lifecycle import validate_candidate_evaluation
+
+    folds = [
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.10}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.12}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.13}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.36}},
+    ]
+    evidence = evaluation_from_walk_forward(
+        _result(folds=folds), data_quality_passed=True,
+        point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
+    )
+    assert evidence["max_drawdown"] == 0.36
+    with pytest.raises(ModelLifecycleError):
+        validate_candidate_evaluation(evidence, evidence["closed_trades"])
