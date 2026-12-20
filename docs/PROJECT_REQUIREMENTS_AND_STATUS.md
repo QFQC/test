@@ -557,3 +557,10 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - MLStockPoolStrategy 现在要求显式 owner_id，并将其与模型工件 owner_id 比对；缺失身份或跨账户工件均失败关闭。
 - 单策略、多策略 API 在完成认证和模型归属校验后，由服务端覆盖注入当前用户 owner_id；股票池模型 walk-forward 优化入口也绑定认证用户身份，不能信任请求方传入的 owner_id。
 - 新增策略层缺失 owner 和跨账户工件拒绝回归；测试尚未执行，待集中 CI 验证。
+
+
+## 9.16 PR #552–#553 合并状态更新（2026-12-21）
+
+- PR #552 已 squash 合并至 main，merge SHA：6fd80c4112a4bb2b8255231c93c07c30de567e00。新增 MySQL 8 REPEATABLE READ 并发晋级幂等测试；测试尚未执行。
+- PR #553 已 squash 合并至 main，merge SHA：3c951ca92f5015e88896be25d148a0ffd92ced7d。股票池模型策略执行层增加 owner_id fail-closed 校验，单/多策略 API 与 walk-forward 优化入口由服务端注入认证用户身份；新增策略层回归尚未执行。
+- 两项 PR 均完成各自唯一一轮 Diff 范围正式审查；未触发 CI，未进行生产部署或数据库操作。
