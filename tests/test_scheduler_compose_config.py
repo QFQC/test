@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import yaml
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,3 +51,15 @@ def test_npm_overlay_network_matches_documented_env_example():
     assert overlay["networks"]["npm-proxy"]["external"] is True
     assert overlay["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
     assert "STOCK1_PROXY_NETWORK=nginx-pm_npm-network" in env_example
+
+
+def test_scheduler_rejects_mismatched_price_limit_and_bar_sources(monkeypatch):
+    from ashare.scheduler import build_scheduler
+
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "tushare")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+
+    with pytest.raises(ValueError, match="数据源与行情数据源一致"):
+        build_scheduler()
