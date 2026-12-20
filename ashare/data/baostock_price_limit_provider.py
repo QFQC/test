@@ -64,8 +64,11 @@ def _collect(provider, trade_date: date) -> dict:
         stock_rows = session.execute(
             select(Stock.code, Stock.listing_date, Stock.delisting_date, Stock.listing_status).where(Stock.code.in_(codes))
         ).all()
-    stock_by_code = {row.code: row for row in stock_rows}\n    listing_dates = [row.listing_date for row in stock_rows if type(row.listing_date) is date]
-    listing_dates = [value for value in listing_by_code.values() if type(value) is date]
+    stock_by_code = {row.code: row for row in stock_rows}
+    listing_dates = [
+        row.listing_date for row in stock_rows
+        if type(row.listing_date) is date
+    ]
     if not listing_dates:
         raise ValueError("缺少可验证的证券上市日期，不能计算历史涨跌停")
 
@@ -76,7 +79,9 @@ def _collect(provider, trade_date: date) -> dict:
 
     records = []
     skipped = {
-        "missing_listing_date": 0,\n        "missing_delisting_date": 0,\n        "after_delisting_date": 0,
+        "missing_listing_date": 0,
+        "missing_delisting_date": 0,
+        "after_delisting_date": 0,
         "ipo_no_limit_first_five_sessions": 0,
         "unknown_st_state": 0,
         "unsupported_board": 0,
@@ -84,18 +89,25 @@ def _collect(provider, trade_date: date) -> dict:
     }
     for row in snapshot.to_dict(orient="records"):
         code = row["code"]
-        listing_date = listing_by_code.get(code)
+        stock = stock_by_code.get(code)
+        listing_date = stock.listing_date if stock is not None else None
         if type(listing_date) is not date or listing_date > trade_date:
             skipped["missing_listing_date"] += 1
+            continue
+        if stock.listing_status == "delisted" and type(stock.delisting_date) is not date:
+            skipped["missing_delisting_date"] += 1
+            continue
+        if type(stock.delisting_date) is date and trade_date > stock.delisting_date:
+            skipped["after_delisting_date"] += 1
             continue
         sessions = [day for day in calendar if listing_date <= day <= trade_date]
         if not sessions:
             skipped["missing_listing_date"] += 1
             continue
-        # Exchange IPO sessions without price limits are not represented by
-        # fabricated numeric bounds; they remain unmatchable until a source
-        # with explicit no-limit semantics is integrated.
-        if len(sessions) <= 5:
+        # IPO no-limit sessions and legacy first-day special pricing are not
+        # represented by fabricated numeric bounds; they remain unmatchable.
+        no_limit_sessions = ipo_no_limit_sessions(code, listing_date)
+        if len(sessions) <= no_limit_sessions:
             skipped["ipo_no_limit_first_five_sessions"] += 1
             continue
         raw_st = row.get("is_st")
