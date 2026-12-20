@@ -247,8 +247,18 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         "cash": str(cash),
         "market_value": str(market_value),
         "prices": price_evidence,
-        "fills": [(str(row["id"]), row["side"], int(row["quantity"])) for row in fills],
-        "ledger": [(str(row["id"]), row["event_type"], str(row["amount"])) for row in ledger],
+        "fills": [
+            (str(row["id"]), str(row["order_id"]), str(row["code"]),
+             row["side"], int(row["quantity"]), row["trade_date"].isoformat(),
+             str(row["net_cash_change"]))
+            for row in fills
+        ],
+        "ledger": [
+            (str(row["id"]), row["event_type"], str(row["amount"]),
+             str(row["balance_after"]), row["created_at"].isoformat(),
+             str(row["reference_id"]) if row["reference_id"] is not None else None)
+            for row in ledger
+        ],
     }
     fingerprint = hashlib.sha256(json.dumps(
         evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=True
