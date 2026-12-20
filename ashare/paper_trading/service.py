@@ -826,6 +826,10 @@ def expire_paper_orders_for_day(
                 _assert_rollout_manual_mutation_scope(
                     session, account.id, rollout_candidate_version_id,
                 )
+                if (rollout_candidate_version_id is not None
+                        and f"stock-pool-model:{rollout_candidate_version_id}"
+                        not in (order.reason or "")):
+                    raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
                 if (
                     account.last_execution_date is not None
                     and trade_date < account.last_execution_date
@@ -1077,6 +1081,10 @@ def execute_paper_orders_for_day(
                 _assert_rollout_manual_mutation_scope(
                     session, account.id, rollout_candidate_version_id,
                 )
+                if (rollout_candidate_version_id is not None
+                        and f"stock-pool-model:{rollout_candidate_version_id}"
+                        not in (order.reason or "")):
+                    raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
                 if account.last_execution_date != trade_date:
                     raise ValueError(
                         "账户执行日期已被更新的任务推进，拒绝旧日期继续入账"
