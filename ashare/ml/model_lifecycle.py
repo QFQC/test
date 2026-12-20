@@ -71,7 +71,7 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
     top_n = deployment.get("top_n") if isinstance(deployment, dict) else None
     threshold = deployment.get("min_probability") if isinstance(deployment, dict) else None
     if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
-            or minimum_samples < 100
+            or not 100 <= minimum_samples <= 2_000_000
             or not isinstance(data_source, str) or not data_source.strip()
             or not isinstance(adjust_type, str) or adjust_type not in {"qfq", "hfq", "none"}
             or isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
