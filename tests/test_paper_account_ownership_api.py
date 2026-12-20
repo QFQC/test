@@ -48,7 +48,7 @@ def test_paper_valuation_fails_closed_when_latest_price_quality_failed(
         ))
         session.add(DataQuality(
             code="sh600000", trade_date=latest, source="baostock",
-            adjust_type="qfq", quality_status="passed",
+            adjust_type="none", quality_status="passed",
         ))
         for day, close, status in (
             (earlier, 10.0, "passed"),
@@ -58,11 +58,11 @@ def test_paper_valuation_fails_closed_when_latest_price_quality_failed(
                 code="sh600000", trade_date=day,
                 open=close, high=close, low=close, close=close,
                 volume=100000, amount=1000000, source="baostock",
-                adjust_type="qfq", quality_status=status,
+                adjust_type="none", quality_status=status,
             ))
             session.add(DataQuality(
                 code="sh600000", trade_date=day, source="baostock",
-                adjust_type="qfq", quality_status=status,
+                adjust_type="none", quality_status=status,
             ))
 
     result = paper_account_valuation_api(account_id, user=None)
@@ -93,15 +93,27 @@ def test_paper_valuation_uses_latest_quality_approved_price(
             code="sh600000", trade_date=day,
             open=11.0, high=11.0, low=11.0, close=11.0,
             volume=100000, amount=1100000, source="baostock",
+            adjust_type="none", quality_status="passed",
+        ))
+        # Adjusted close must not be mixed with raw execution cost/quantity.
+        session.add(DailyBar(
+            code="sh600000", trade_date=day,
+            open=99.0, high=99.0, low=99.0, close=99.0,
+            volume=100000, amount=9900000, source="baostock",
             adjust_type="qfq", quality_status="passed",
         ))
         session.add(DataQuality(
             code="sh600000", trade_date=day, source="baostock",
             adjust_type="qfq", quality_status="passed",
         ))
+        session.add(DataQuality(
+            code="sh600000", trade_date=day, source="baostock",
+            adjust_type="none", quality_status="passed",
+        ))
 
     result = paper_account_valuation_api(account_id, user=None)
     assert result["valuation_complete"] is True
     assert result["market_value"] == "1100.0"
     assert result["total_equity"] == "11100.0000"
+    assert result["price_source"] == "baostock/none"
 
