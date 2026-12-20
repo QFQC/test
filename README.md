@@ -63,7 +63,19 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 
 系统不发送密码重置邮件，不需要 SMTP 服务。用户忘记密码时联系管理员；管理员通过受保护的管理 API 重置用户密码。重置后目标用户的全部现有会话失效，用户使用临时密码重新登录。管理员不能查看用户原密码。
 
-## 模拟撮合数据\n\n默认使用免费 Baostock 历史全市场快照及本地历史规则引擎计算沪深主板、创业板和科创板常规交易日涨跌停价格；按日保存对应日期的未复权行情和涨跌停快照。规则引擎使用当日历史 ST 状态、前收盘价、上市日期及板块规则。科创板、改革后的创业板/主板新股前五个无涨跌幅限制交易日、旧制度新股首个特殊交易日、北交所及状态不确定记录不会伪造涨跌停价格，缺少可信快照时模拟撮合会拒绝成交。Tushare `stk_limit` 可作为可选数据源。\n\n手动刷新指定交易日：\n\n```bash\npython -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD\n```\n\n默认免费 Baostock；需要使用 Tushare 时显式指定 `--limit-provider tushare` 并配置对应 Token。自动刷新由 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true` 启用，数据源通过 `STOCK1_PRICE_LIMIT_PROVIDER=baostock`（默认）或 `tushare` 选择。\n\n## Docker Compose 部署
+## 模拟撮合数据
+
+默认使用免费 Baostock 历史全市场快照及本地历史规则引擎计算沪深主板、创业板和科创板常规交易日涨跌停价格；按日保存对应日期的未复权行情和涨跌停快照。规则引擎使用当日历史 ST 状态、前收盘价、上市日期及板块规则。科创板、改革后的创业板/主板新股前五个无涨跌幅限制交易日、旧制度新股首个特殊交易日、北交所及状态不确定记录不会伪造涨跌停价格，缺少可信快照时模拟撮合会拒绝成交。Tushare `stk_limit` 可作为可选数据源。
+
+手动刷新指定交易日：
+
+```bash
+python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD
+```
+
+默认免费 Baostock；需要使用 Tushare 时显式指定 `--limit-provider tushare` 并配置对应 Token。自动刷新由 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true` 启用，数据源通过 `STOCK1_PRICE_LIMIT_PROVIDER=baostock`（默认）或 `tushare` 选择。
+
+## Docker Compose 部署
 
 项目使用 Docker Compose 运行；Nginx Proxy Manager 继续负责公网域名、HTTPS、证书和反向代理。
 
