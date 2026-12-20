@@ -137,6 +137,8 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
             result = cancel_order(str(order_id))
             if result is not None and result.get("status") == "cancelled":
                 cancelled += 1
+            else:
+                failed += 1
         except Exception:
             failed += 1
     return {"cancelled": cancelled, "failed": failed}
@@ -159,6 +161,8 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
             result = cancel_order(str(order_id))
             if result is not None and result.get("status") == "cancelled":
                 cancelled += 1
+            else:
+                failed += 1
         except Exception:
             failed += 1
     return {"cancelled": cancelled, "failed": failed}
