@@ -93,6 +93,7 @@ def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observatio
         complete_shadow_rollout(
             object(), owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, observation=observation,
+            expected_candidate_version_id=7,
         )
 
 
