@@ -32,6 +32,8 @@ def _internal_code(value: str) -> str:
 
 def _baostock_code(code: str) -> str:
     normalized = _internal_code(code)
+    if normalized[:2] not in {"sh", "sz"}:
+        raise ValueError("Baostock 财务接口仅支持沪深 A 股")
     return normalized[:2] + "." + normalized[2:]
 
 
