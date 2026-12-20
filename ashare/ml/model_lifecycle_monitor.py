@@ -25,11 +25,14 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         raise ValueError("rollout/account identity is invalid")
     with SessionLocal() as session, session.begin():
         owned = session.execute(text("""
-            SELECT 1 FROM app_user_paper_accounts
-            WHERE user_id=:owner AND account_id=:account
-        """), {"owner": str(owner_id), "account": account_id}).first()
+            SELECT a.status FROM app_user_paper_accounts u
+            JOIN paper_accounts a ON a.id=u.account_id
+            WHERE u.user_id=:owner AND u.account_id=:account
+        """), {"owner": str(owner_id), "account": account_id}).scalar_one_or_none()
         if owned is None:
             raise ValueError("paper account is not owned by rollout owner")
+        if owned != "active":
+            raise ValueError("灰度模拟账户必须处于 active 状态")
         lifecycle = session.execute(text("""
             SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
