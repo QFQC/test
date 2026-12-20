@@ -119,7 +119,13 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
     assert len(first) == len(second) == 1
     assert trained_through == [first_day]
 
+    # A separate earlier backtest must not reuse a model cached from Jan 10.
+    earlier_day = date(2024, 1, 8)
+    earlier = strategy.generate_signals(context(earlier_day))
+    assert len(earlier) == 1
+    assert trained_through == [first_day, earlier_day]
+
     next_month = date(2024, 2, 1)
     third = strategy.generate_signals(context(next_month))
     assert len(third) == 1
-    assert trained_through == [first_day, next_month]
+    assert trained_through == [first_day, earlier_day, next_month]
