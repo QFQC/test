@@ -94,7 +94,7 @@ def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observatio
         "rollout_state": "shadow", "candidate_version_id": 7,
         "champion_version_id": 3, "previous_version_id": 2,
     })
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     with pytest.raises(ModelLifecycleError):
         model_lifecycle.complete_shadow_rollout(
             object(), owner_id="owner-1", pool_id="a" * 16,
@@ -106,7 +106,7 @@ def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observatio
 def test_rollback_does_not_mutate_a_newer_candidate_rollout(monkeypatch):
     from ashare.ml import model_lifecycle
 
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         model_lifecycle, "_lifecycle",
         lambda *args: {
@@ -157,7 +157,7 @@ def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkey
         "champion_version_id": 101,
         "previous_version_id": 99,
     })
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     result = model_lifecycle.complete_shadow_rollout(
         object(), owner_id="owner-1", pool_id="a" * 16,
         horizon_days=5, observation={},
@@ -268,7 +268,7 @@ def test_shadow_candidate_rollback_preserves_current_champion(monkeypatch):
     from unittest.mock import Mock
     from ashare.ml import model_lifecycle
 
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
         "rollout_state": "shadow",
         "candidate_version_id": 202,
@@ -316,7 +316,7 @@ def test_shadow_rollback_without_incumbent_enters_safe_disabled(monkeypatch):
     from unittest.mock import Mock
     from ashare.ml import model_lifecycle
 
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
         "rollout_state": "shadow",
         "candidate_version_id": 202,
@@ -343,7 +343,7 @@ def test_shadow_rollback_without_incumbent_enters_safe_disabled(monkeypatch):
 def test_shadow_start_rejects_missing_candidate_version(monkeypatch):
     from ashare.ml import model_lifecycle
 
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
         "rollout_state": "active",
         "candidate_version_id": None,
@@ -364,7 +364,7 @@ def test_shadow_start_rejects_missing_candidate_version(monkeypatch):
 def test_rollback_rejects_missing_incumbent_version_with_domain_error(monkeypatch):
     from ashare.ml import model_lifecycle
 
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
         "rollout_state": "shadow",
         "candidate_version_id": 202,
@@ -444,3 +444,30 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
         "idempotent_replay": True,
     }
     session.execute.assert_not_called()
+
+
+def test_prior_action_current_read_uses_locking_read():
+    from ashare.ml import model_lifecycle
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return None
+
+    class Session:
+        def execute(self, statement, params):
+            self.sql = str(statement)
+            self.params = params
+            return Result()
+
+    session = Session()
+    model_lifecycle._prior_action(
+        session, owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, key="same-action", current_read=True,
+    )
+
+    assert "FOR UPDATE" in session.sql
+    assert session.params["owner"] == "owner-1"
+    assert len(session.params["key"]) == 64
