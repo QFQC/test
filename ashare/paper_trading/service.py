@@ -1572,6 +1572,7 @@ def apply_cash_movement(
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
+            _assert_rollout_order_scope(session, account_id, None)
             if event_type == "withdrawal" and account.cash_balance - account.reserved_cash < value:
                 raise ValueError("可用资金不足，不能提取已预留资金")
 
