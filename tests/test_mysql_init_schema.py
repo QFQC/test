@@ -51,7 +51,7 @@ def test_mysql_init_script_covers_every_orm_column():
 
 def test_mysql_v120_incremental_upgrade_adds_only_new_application_tables():
     sql = (PROJECT_ROOT / "sql" / "v1.2.0_upgrade_mysql.sql").read_text(encoding="utf-8")
-    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\\s+([a-zA-Z0-9_]+)", sql, re.IGNORECASE))
+    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+([a-zA-Z0-9_]+)", sql, re.IGNORECASE))
     expected = {
         "app_users", "app_sessions", "password_reset_tokens",
         "user_watchlists", "user_watchlist_stocks",
