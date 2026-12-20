@@ -336,7 +336,14 @@ def monitor_model_rollouts() -> dict:
                          AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count
                 """), {"account": account_id, "started_at": started_at,
                        "start_date": start_date, "tag": tag}).mappings().one()
-                stats = {key: int(row[key] or 0) for key in stats}
+                stats = {
+                    key: int(row[key] or 0)
+                    for key in (
+                        "order_count", "rejected_count", "fill_count",
+                        "invalid_fee_count", "unattributed_order_count",
+                        "cash_movement_count",
+                    )
+                }
                 try:
                     from ashare.paper_trading.service import reconcile_paper_account
                     reconciliation = reconcile_paper_account(account_id)
