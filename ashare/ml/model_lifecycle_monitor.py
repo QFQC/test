@@ -367,12 +367,15 @@ def monitor_model_rollouts() -> dict:
                     cancellation_failures += cancellation["failed"]
                     rolled_back += 1
                     continue
-                complete_shadow_rollout(
+                promotion_result = complete_shadow_rollout(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days, observation=observation,
                     reason="灰度净值、风险收益和模拟执行完整性全部通过",
+                    expected_candidate_version_id=int(candidate_id),
                 )
                 session.commit()
+                if promotion_result.get("stale"):
+                    continue
                 cancellation = _cancel_candidate_pending_orders(
                     account_id=account_id, candidate_version_id=candidate_id,
                 )
