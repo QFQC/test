@@ -36,6 +36,29 @@ def test_nav_metrics_reject_non_positive_or_non_finite_nav(bad):
         calculate_nav_metrics(_rows(values), closed_trades=1)
 
 
+
+@pytest.mark.parametrize("duplicate_index", [0, 7, 19])
+def test_nav_metrics_reject_duplicate_trading_dates(duplicate_index):
+    rows = _rows([100 + i for i in range(20)])
+    rows[duplicate_index]["trade_date"] = rows[0]["trade_date"]
+    with pytest.raises(ModelLifecycleError, match="重复交易日"):
+        calculate_nav_metrics(rows, closed_trades=7)
+
+
+@pytest.mark.parametrize("bad", [None, "not-a-number", True, object()])
+def test_nav_metrics_reject_malformed_nav_values(bad):
+    rows = _rows([100 + i for i in range(20)])
+    rows[10]["nav"] = bad
+    with pytest.raises(ModelLifecycleError, match="无效数值"):
+        calculate_nav_metrics(rows, closed_trades=7)
+
+
+def test_nav_metrics_reject_malformed_trading_date():
+    rows = _rows([100 + i for i in range(20)])
+    rows[10]["trade_date"] = "not-a-date"
+    with pytest.raises(ModelLifecycleError, match="交易日期"):
+        calculate_nav_metrics(rows, closed_trades=7)
+
 def test_nav_metrics_reject_invalid_closed_trade_count():
     with pytest.raises(ModelLifecycleError, match="平仓交易数"):
         calculate_nav_metrics(_rows([100 + i for i in range(20)]), closed_trades=True)
