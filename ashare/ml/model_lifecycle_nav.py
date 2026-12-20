@@ -231,15 +231,18 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     held = {code: qty for code, qty in quantities.items() if qty > 0}
     market_value = Decimal("0")
     price_evidence = []
-    first_holding_date = {
+    first_fill_date = {
         code: min(fill["trade_date"] for fill in fills if fill["code"] == code)
-        for code in held
+        for code in {fill["code"] for fill in fills}
     }
-    for code, quantity in sorted(held.items()):
+    # Validate source quality and corporate-action continuity for every traded
+    # code, including positions already closed before this NAV date.
+    for code, first_date in sorted(first_fill_date.items()):
         _assert_no_unhandled_adjustment_event(
-            session, code=code, start_date=first_holding_date[code],
+            session, code=code, start_date=first_date,
             end_date=trade_date, source=source,
         )
+    for code, quantity in sorted(held.items()):
         rows = session.execute(text("""
             SELECT b.close,b.quality_status,q.quality_status AS audited_status,
                    b.source,b.adjust_type,b.trade_date
