@@ -422,3 +422,5 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 2026-12-21 | PR #515 合并：现金入账/出账操作在首轮幂等查询未命中后锁定账户行，并用锁定 current read 复查同一幂等键，修复并发相同请求中第二个调用因账户版本竞争而错误失败的问题。新增 MySQL 8/InnoDB 双线程同步回归，验证同键并发仅记一条流水、余额仅变更一次。测试尚未执行，CI 未触发。 | PR #515；merge SHA `3c5c10af684239fa7d87668a86d8b13b5a2b369f`。 |
 
 | 2026-12-21 | Issue #466 追加权限边界修复：单策略、多策略和参数优化 API 在归一化前对 strategy name 做精确比较，允许空白字符绕过 ML 股票池模型 owner 校验；现改为 trim 后判断。参数优化同时禁止通过 parameter_space 覆盖 pool_id/horizon 模型身份字段（包括带空白的字段别名），避免先验证一个模型再优化到另一个私有模型。新增三个入口空白绕过和模型身份覆盖回归。测试尚未执行，未触发 CI。 | 辅助分支 `parallel/v120-v121-ownership-hardening`；待 PR 审查与合并。 |
+
+| 2026-12-21 | Issue #466 多策略回测身份一致性补强：多策略请求此前只把首个策略名称写入基础 BacktestConfig，却保留请求级 strategy_params；当首个策略为 ml_stock_pool 时，后续 run detail/resume owner 审查会读取错误的空模型身份并拒绝合法所有者。现将首个策略的 params 同步写入基础配置，并增加运行记录 owner 校验回归。测试尚未执行，未触发 CI。 | 辅助分支 `parallel/v120-v121-ownership-hardening`；待 PR 审查与合并。 |
