@@ -281,8 +281,8 @@ def test_shadow_candidate_rollback_preserves_current_champion(monkeypatch):
     monkeypatch.setattr(
         model_lifecycle, "_audit",
         lambda *args: audit.update({
-            "action": args[5], "from_id": args[6], "to_id": args[7],
-            "snapshot": args[9],
+            "action": args[4], "from_id": args[5], "to_id": args[6],
+            "snapshot": args[8],
         }),
     )
     session = Mock()
