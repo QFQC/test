@@ -20,10 +20,12 @@ def _model(**overrides):
 
 def test_store_and_load_immutable_artifact(tmp_path, monkeypatch):
     monkeypatch.setenv("STOCK1_MODEL_DIR", str(tmp_path / "models"))
-    path, digest = store_model_artifact(
+    path, digest, artifact_version = store_model_artifact(
         _model(), owner_id="account-123", pool_id="0123456789abcdef", horizon_days=5,
     )
-    assert load_model_artifact(path, digest) == _model()
+    stored = load_model_artifact(path, digest)
+    assert {key: value for key, value in stored.items() if key != "artifact_version"} == _model()
+    assert stored["artifact_version"] == artifact_version
     assert path.is_file()
 
 
@@ -46,7 +48,7 @@ def test_store_rejects_identity_mismatch(tmp_path, monkeypatch):
 
 def test_load_rejects_tampered_artifact(tmp_path, monkeypatch):
     monkeypatch.setenv("STOCK1_MODEL_DIR", str(tmp_path / "models"))
-    path, digest = store_model_artifact(
+    path, digest, _ = store_model_artifact(
         _model(), owner_id="account-123", pool_id="0123456789abcdef", horizon_days=5,
     )
     path.write_text(json.dumps(_model(model_version="tampered")), encoding="utf-8")
