@@ -177,6 +177,24 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
         fill.market_snapshot_id = "sh600000:2026-12-18:baostock:baostock"
         session.commit()
+        fill.code = "sh000001"
+        session.commit()
+        with pytest.raises(ModelLifecycleError, match="账户、股票或方向"):
+            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
+        fill.code = "sh600000"
+        fill.side = "sell"
+        session.commit()
+        with pytest.raises(ModelLifecycleError, match="账户、股票或方向"):
+            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
+        fill.side = "buy"
+        session.commit()
+        order = session.get(PaperOrder, "order-1")
+        order.created_at = datetime(2026, 12, 19)
+        session.commit()
+        with pytest.raises(ModelLifecycleError, match="早于所属订单创建时间"):
+            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
+        order.created_at = datetime(2026, 12, 18)
+        session.commit()
         adjusted_bar = session.query(DailyBar).filter_by(
             code="sh600000", trade_date=trade_day,
             source="baostock", adjust_type="qfq",
