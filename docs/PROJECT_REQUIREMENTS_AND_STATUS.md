@@ -1,8 +1,8 @@
 # Stock 项目需求总台账与进度总览
 
 > **文档定位：** Stock 项目跨版本的产品需求、工程约束、版本范围、验收标准和当前进度的统一索引。  
-> **最后核对：** 2026-12-20（UTC）  
-> **本次需求盘点所依据的 main 基线：** `6089ca56229c07392469557d18d7bd7ee92ce255`  
+> **最后核对：** 2026-12-21（UTC）  
+> **本次需求盘点所依据的 main 基线：** `9e500ef1f875c8475a8b1fbfe566d8406310c1ac`  
 > **台账创建 PR：** #480，已合并；合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04`。当前 main SHA 请以 GitHub 仓库实时提交为准。  
 > **维护原则：** 以仓库代码、PR、Issue、CI、发布记录和用户明确决策为证据；不得将“已开发/已合并”写成“已验收/已上线”。
 
@@ -276,19 +276,19 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 **当前状态：** V1.2.1 的模型生命周期、自动模拟执行、NAV、晋级/回滚、MySQL 迁移，以及用户级生命周期状态/审计 API 和研究工作台状态展示均已合并到 `main`（PR #486，merge SHA `d45405460f93cb80e142a5a8755c74a3f5a344b2`）。PR #487 已将镜像发布改为同 SHA 完整 CI 成功门禁，不重复运行第二套 pytest/compile。候选状态、冠军/previous 指针、版本记录、候选专用账户和审计快照已有查询入口。新增测试尚未执行，完整正式 CI 尚未在当前 main SHA 上成功完成；V1.2.1 镜像发布和生产部署尚无成功证据。
 
-## 6. 当前项目状态快照（2026-12-20）
+## 6. 当前项目状态快照（2026-12-21）
 
 ### 6.1 Git 与 PR
 
 | 项目 | 当前证据/状态 |
 |---|---|
 | 正式分支 | `main` |
-| main SHA | `d61f39d2afaeeedd4af7064e8cf0f5193ef26cc4`（PR #489 合并后；CI run `50620777444` 对应提交） |
-| 辅助并行分支 | `parallel/v120-v121-final-validation`（PR #488 已合并，复用更新台账）；`parallel/v120-v121-release-readiness`（PR #487 已合并待清理）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/v121-lifecycle-status-audit`（PR #486 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
-| 分支数量 | 当前 9 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`、`parallel/v120-v121-final-validation`、`parallel/v120-v121-ci-failure-followup`；1 条旧类型分支待清理 |
-| 开放 PR | 1（PR #490，CI 失败状态台账更新） |
-| 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
-| 最近模型回滚修复 PR | #478，已合并 |
+| main SHA | `9e500ef1f875c8475a8b1fbfe566d8406310c1ac`（截至 2026-12-21 最新） |
+| 辅助并行分支 | 7 条 `parallel/*` 分支均已同步至当前 main，作为后续任务复用；不创建新分支，直到现有分支清理能力可用 |
+| 分支数量 | 9 条：`main` + 7 条 `parallel/*` + 历史 `docs/project-status`；已达到 9 条总数上限，GitHub connector 暂不支持远程删除分支 |
+| 开放 PR | 0 |
+| 最近规范文档 PR | #519–#522 均已合并；最新 #522 merge SHA `9e500ef1f875c8475a8b1fbfe566d8406310c1ac` |
+| 最近资金/权限修复 PR | #513、#515、#517、#518，均已合并；新增测试尚未执行 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
 
 ### 6.2 当前未完成/待验证工作
@@ -296,7 +296,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 编号 | 工作项 | 当前状态 | 优先级/说明 |
 |---|---|---|---|
 | TODO-001 / Issue #466 | 股票池模型历史回测 API 的 owner 归属校验 | PR #485/#517/#518 已合并，待测试/验收 | 高优先级安全隔离问题。已覆盖单/多策略、运行列表/详情/恢复、优化批次查询/注册恢复、实验摘要和工件下载；修复策略名空白归一化绕过、禁止优化覆盖 pool_id/horizon，并使多策略首个 ML 策略参数写入运行身份。共享 API Key 不作为终端用户身份。跨账户与绕过回归已补，尚未执行；Issue 保持开放直到验证通过。 |
-| TODO-002 | V1.2.1 最新 main 完整 CI | 验证失败 | 用户已触发 main SHA `d61f39d2afaeeedd4af7064e8cf0f5193ef26cc4` 的完整 CI；run `50620777444` 于 2026-12-20 11:44:54Z 完成，`compile-and-test` 与 `deployment-build` 均失败。尝试读取两个 Job 日志均返回 GitHub `404 BlobNotFound`，具体失败步骤/根因未知；禁止猜测或重跑。需取得可用日志或替代诊断证据后在辅助分支修复，再按规则决定后续验证。 |
+| TODO-002 | V1.2.1 最新 main 完整 CI | 验证失败，待集中修复后验证 | 最近可见完整 CI run `50625806547` 对应 main SHA `2b0a8905f5980448fd34f8779ab1e9fe55ba8132`，`compile-and-test` 失败（1659 passed、12 failed），`deployment-build` 成功。PR #497 已修复该轮发现的失败类别；PR #499–#518 又新增资金账务、NAV、生命周期和权限回归，均未在后续 CI 验证。当前没有更新的完整 CI 记录；不提前重跑，待全部功能、审查和测试准备完成后集中验证。 |
 | TODO-003 | V1.2.1 集成回归与正式验收 | 待执行 | 覆盖模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、MySQL 迁移和核心 API。 |
 | TODO-004 | V1.2.1 GHCR 镜像发布 | 待完整 CI/验收 | PR #487 已合并。发布 workflow 仅手动触发；发布前校验同一 main SHA 上最新的 project-ci.yml 完整 CI 已成功，不再重复运行第二套 pytest/compile CI。完整 CI/验收通过后再发布并记录 SHA、镜像 digest 和结果。 |
 | TODO-005 | V1.2.1 生产数据库/配置/版本更新 | 未确认/未执行 | 仅按用户授权进行数据库升级、配置更新和版本更新；不安排用户明确排除的上线演练或备份工作。 |
@@ -305,12 +305,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ### 6.3 CI 证据与限制
 
-- 最新 main CI run：`50620777444`，commit `d61f39d2afaeeedd4af7064e8cf0f5193ef26cc4`，结论为 failure；`compile-and-test` 与 `deployment-build` 两个 job 均失败。
-- 另一个 run：`50613415554`，commit `502d68c299c069339edddf778de5b12752c336e6`，结论为 failure。
-- 本次 run 对应当前 main 提交，但未成功，不能作为版本验证通过的证据。
-- 尝试读取 run `50620777444` 的两个 job logs 时，GitHub 均返回 404 BlobNotFound；job steps 接口也未返回步骤明细，失败根因当前未知，不能臆测。
-- 当前 `.github/workflows/project-ci.yml` 使用 `workflow_dispatch`，仅允许 `main` 上手动触发。
-- 当前 main SHA 为 `d61f39d2afaeeedd4af7064e8cf0f5193ef26cc4`；该 SHA 的完整 CI 已执行但失败，尚无成功 CI 证据。
+- 最近可见完整 CI run：`50625806547`，main SHA `2b0a8905f5980448fd34f8779ab1e9fe55ba8132`；`compile-and-test` 结果为 1659 passed、12 failed，`deployment-build` 成功，整体结论 failure。
+- 该 run 的失败类别包括 workflow/version assertion、market coverage source、生命周期测试 session fixture、PIT fail-closed 预期、SQLite 账本时间字段兼容、公司行动开户账本、候选账户绑定和 mock 接口差异。PR #497 已修复对应类别，但后续新增回归尚未被完整 CI 验证。
+- 更早 run `50625097630`、`50620777444` 同样失败；这些历史失败不代表当前 main 的最终状态，也不能作为通过证据。
+- 当前 `.github/workflows/project-ci.yml` 使用 `workflow_dispatch`，仅允许 `main` 上手动触发；当前可用 GitHub 工具未提供 workflow dispatch 操作，本轮未触发 CI。
+- 当前 main SHA 为 `9e500ef1f875c8475a8b1fbfe566d8406310c1ac`；该 SHA 尚无完整 CI 成功证据。
 
 ### 6.4 发布与部署证据
 
@@ -432,3 +431,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 
 | 2026-12-21 | 用户确认新增长期代码审查规则：每个 PR/独立改动只进行一轮正式审查，范围限定为本次 Diff 和必要上下文；未改动代码及已通过审查的其他 PR 不重复审查；修复后仅定向复核修复增量；最终验收核对审查记录、合并记录、测试覆盖和 CI 结果，不进行全仓库重复审查。已同步写入 `docs/DEVELOPMENT_RULES.md` 第 2.5 节，并调整开发流程及版本检查清单。 | 用户明确决策；本次规则文档变更。 |
+
+| 2026-12-21 | PR #520 合并：标记旧 Agile Release Plan 和 Branching Strategy 已被当前项目规则取代，避免旧版本、分支和 CI 说明误导后续开发。 | PR #520；merge SHA `60ae9beeee8ba1b96e277f6e16ea2f5a1f121685`。 |
+| 2026-12-21 | PR #521 合并：更新 V1.2.1 部署验收、MySQL 迁移顺序、浏览器会话认证和 Baostock 默认涨跌停来源；标记旧 SQLite 备份 runbook 废弃。 | PR #521；merge SHA `2cddd513b29a78ba1ec1671464c6b178ddc0f5d8`。 |
+| 2026-12-21 | PR #522 合并：明确每个 PR/独立改动只进行一轮 Diff 范围正式代码审查，修复后仅复核增量，避免重复审查未变更代码。 | PR #522；merge SHA `9e500ef1f875c8475a8b1fbfe566d8406310c1ac`。 |
