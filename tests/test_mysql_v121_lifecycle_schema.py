@@ -41,3 +41,13 @@ def test_v121_rollout_nav_migration_is_scoped_and_idempotent():
     assert "REFERENCES ml_stock_pool_model_versions(id)" in sql
     assert "DROP TABLE" not in sql.upper()
     assert "DELETE FROM" not in sql.upper()
+
+
+def test_v121_rollout_account_source_compatibility_migration_is_idempotent():
+    from pathlib import Path
+
+    sql = Path("sql/v1.2.1_rollout_account_source_mysql.sql").read_text(encoding="utf-8")
+    assert "information_schema.columns" in sql
+    assert "market_source" in sql
+    assert "adjust_type" in sql
+    assert "0017_v1_2_1_rollout_account_source" in sql

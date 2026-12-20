@@ -112,6 +112,7 @@ jobs:
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.0_init_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_model_lifecycle_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_nav_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_account_source_mysql.sql
           docker run --rm -i --network host \
             -e STOCK1_DATABASE_URL="$STOCK1_DATABASE_URL" \
             -e STOCK1_DATABASE_AUTO_INIT=false \
@@ -298,16 +299,23 @@ jobs:
           # Both lifecycle migrations must be safe to re-run.
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_model_lifecycle_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_nav_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_account_source_mysql.sql
+          # Re-run the compatibility migration as part of the idempotency check.
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_model_lifecycle_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_nav_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_account_source_mysql.sql
           lifecycle_tables="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='stock1' AND table_name IN ('ml_stock_pool_model_versions','ml_stock_pool_model_lifecycle','ml_stock_pool_model_audit','ml_stock_pool_rollout_accounts','ml_stock_pool_rollout_nav_snapshots')")"
           migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0014_v1_2_1_model_lifecycle'")"
           binding_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0015_v1_2_1_rollout_account_binding'")"
           nav_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0016_v1_2_1_rollout_nav_snapshots'")"
+          account_source_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0017_v1_2_1_rollout_account_source'")"
           binding_columns="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name IN ('market_source','adjust_type')")"
           foreign_keys="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='stock1' AND constraint_name IN ('fk_pool_lifecycle_champion','fk_pool_lifecycle_previous','fk_pool_lifecycle_candidate','fk_pool_model_audit_from','fk_pool_model_audit_to','fk_pool_rollout_lifecycle','fk_pool_rollout_account_owner','fk_pool_rollout_account','fk_pool_rollout_nav_lifecycle','fk_pool_rollout_nav_candidate','fk_pool_rollout_nav_account')")"
           test "$lifecycle_tables" = "5"
           test "$migration_count" = "1"
           test "$binding_migration_count" = "1"
           test "$nav_migration_count" = "1"
+          test "$account_source_migration_count" = "1"
           test "$binding_columns" = "2"
           test "$foreign_keys" = "11"
           echo "mysql_v121_lifecycle_migration_and_idempotency=passed"

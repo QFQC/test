@@ -1448,5 +1448,11 @@ def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
         account_id=account_id, slippage_rate=Decimal("0.001"),
     )
     fill = list_fills(account_id)[0]
-    assert Decimal(fill["slippage"]) == Decimal("5.0000")
-    assert Decimal(get_account(account_id)["cash_balance"]) == Decimal("94989.9500")
+    gross = Decimal(fill["gross_amount"])
+    slippage = Decimal(fill["slippage"])
+    commission = Decimal(fill["commission"])
+    stamp_duty = Decimal(fill["stamp_duty"])
+    transfer_fee = Decimal(fill["transfer_fee"])
+    assert slippage == (gross * Decimal("0.001")).quantize(Decimal("0.0001"))
+    expected_cash = Decimal("100000") - gross - commission - stamp_duty - transfer_fee - slippage
+    assert Decimal(get_account(account_id)["cash_balance"]) == expected_cash

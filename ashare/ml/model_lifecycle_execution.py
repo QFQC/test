@@ -208,6 +208,8 @@ def run_shadow_paper_execution() -> dict:
             minimum_samples=int(model.get("minimum_samples", 1000)),
             owner_id=owner_id,
         )
+        if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
+            raise ModelLifecycleError("自动模拟执行训练流水线与候选工件不一致")
         recommendations = recommend_stock_pool(
             history, serving_model, limit=int(top_n),
             min_probability=float(threshold),

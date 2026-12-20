@@ -21,6 +21,14 @@ from ashare.ml.model_lifecycle import ModelLifecycleError
 MIN_NAV_OBSERVATIONS = 20
 
 
+def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
 def calculate_nav_metrics(rows: Iterable[Mapping], *, closed_trades: int) -> dict:
     """Calculate net return, annualized Sharpe and maximum drawdown."""
     ordered = sorted(rows, key=lambda item: item["trade_date"])
@@ -68,10 +76,11 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
         ORDER BY q.trade_date
     """), {"code": code, "source": source,
            "start_date": start_date, "end_date": end_date}).mappings().all()
-    if not pairs or pairs[0]["trade_date"] != start_date:
+    if not pairs or _as_date(pairs[0]["trade_date"]) != start_date:
         raise ModelLifecycleError(f"{code} 持仓期间缺少完整复权因子历史")
     factors = []
     for row in pairs:
+        pair_date = _as_date(row["trade_date"])
         if row["raw_close"] is None:
             raise ModelLifecycleError(f"{code} 持仓期间缺少未复权行情，无法核验公司行动")
         adjusted = Decimal(str(row["adjusted_close"]))
@@ -82,7 +91,7 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
             SELECT quality_status FROM data_quality
             WHERE code=:code AND trade_date=:trade_date
               AND source=:source AND adjust_type='qfq'
-        """), {"code": code, "trade_date": row["trade_date"],
+        """), {"code": code, "trade_date": pair_date,
                "source": source}).scalars().all()
         if set(quality) != {"passed"}:
             raise ModelLifecycleError(f"{code} 持仓期间复权行情质量未通过")
@@ -126,18 +135,28 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         raise ModelLifecycleError("模拟账户现金账本与账户余额不一致")
     if cash < 0:
         raise ModelLifecycleError("历史现金余额为负数，净值核算失败关闭")
-    fills = session.execute(text("""
-        SELECT code,side,quantity,trade_date,order_id,id,net_cash_change
-        FROM paper_fills
-        WHERE account_id=:account AND trade_date<=:trade_date
-        ORDER BY trade_date,created_at,id
-    """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    fills = [
+        dict(row) for row in session.execute(text("""
+            SELECT code,side,quantity,trade_date,order_id,id,net_cash_change
+            FROM paper_fills
+            WHERE account_id=:account AND trade_date<=:trade_date
+            ORDER BY trade_date,created_at,id
+        """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    ]
+    for fill in fills:
+        fill["trade_date"] = _as_date(fill["trade_date"])
     quantities: dict[str, int] = {}
     closed_trades = 0
     expected_fill_ledger: dict[tuple[str, date, str], Decimal] = {}
     for fill in fills:
+        if isinstance(fill["trade_date"], str):
+            fill_date = date.fromisoformat(fill["trade_date"][:10])
+        elif isinstance(fill["trade_date"], datetime):
+            fill_date = fill["trade_date"].date()
+        else:
+            fill_date = fill["trade_date"]
         event_type = "buy_fill" if fill["side"] == "buy" else "sell_fill"
-        key = (str(fill["order_id"]), fill["trade_date"], event_type)
+        key = (str(fill["order_id"]), fill_date, event_type)
         expected_fill_ledger[key] = expected_fill_ledger.get(key, Decimal("0")) + Decimal(str(fill["net_cash_change"]))
         code = str(fill["code"])
         current = quantities.get(code, 0)
@@ -153,7 +172,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     actual_fill_ledger: dict[tuple[str, date, str], list[Decimal]] = {}
     for entry in ledger:
         if entry["event_type"] in ("buy_fill", "sell_fill"):
-            key = (str(entry["reference_id"]), entry["created_at"].date(), entry["event_type"])
+            event_date = _as_date(entry["created_at"])
+            key = (str(entry["reference_id"]), event_date, entry["event_type"])
             actual_fill_ledger.setdefault(key, []).append(Decimal(str(entry["amount"])))
     if set(actual_fill_ledger) != set(expected_fill_ledger):
         raise ModelLifecycleError("模拟成交与现金账本流水不匹配")
@@ -269,10 +289,12 @@ def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
            "horizon": horizon_days}).scalar_one_or_none()
     if account_id is None:
         raise ModelLifecycleError("灰度模拟账户尚未绑定")
-    fills = session.execute(text("""
-        SELECT code,side,quantity,trade_date FROM paper_fills
-        WHERE account_id=:account ORDER BY trade_date,created_at,id
-    """), {"account": account_id}).mappings().all()
+    fills = [
+        dict(row) for row in session.execute(text("""
+            SELECT code,side,quantity,trade_date FROM paper_fills
+            WHERE account_id=:account ORDER BY trade_date,created_at,id
+        """), {"account": account_id}).mappings().all()
+    ]
     quantities: dict[str, int] = {}
     closed_trades = 0
     for fill in fills:
@@ -283,7 +305,7 @@ def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
         if next_quantity < 0:
             raise ModelLifecycleError("灰度成交重建出负持仓")
         if (fill["side"] == "sell" and current > 0 and next_quantity == 0
-                and (start_date is None or fill["trade_date"] >= start_date)):
+                and (start_date is None or _as_date(fill["trade_date"]) >= start_date)):
             closed_trades += 1
         quantities[code] = next_quantity
     return calculate_nav_metrics(rows, closed_trades=closed_trades)
