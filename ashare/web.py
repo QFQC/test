@@ -1144,190 +1144,10 @@ def readiness():
     }
 
 
-def _latest_backup_export_status(
-    export_dir: Path | None,
-    database_stem: str | None,
-    max_age_hours: int | None = 36,
-) -> dict:
-    """Expose safe backup freshness metadata without reading database contents."""
-    if export_dir is None or not database_stem or not export_dir.is_dir():
-        return {
-            "available": False,
-            "filename": None,
-            "age_seconds": None,
-            "manifest_present": False,
-            "freshness_status": "missing",
-            "max_age_hours": max_age_hours,
-        }
-
-    candidates = []
-    for candidate in export_dir.glob(f"{database_stem}_backup_*.db"):
-        if candidate.is_symlink() or not candidate.is_file():
-            continue
-        try:
-            stat = candidate.stat()
-        except OSError:
-            continue
-        candidates.append((stat.st_mtime, candidate))
-    if not candidates:
-        return {
-            "available": False,
-            "filename": None,
-            "age_seconds": None,
-            "manifest_present": False,
-            "freshness_status": "missing",
-            "max_age_hours": max_age_hours,
-        }
-
-    modified_at, latest = max(candidates, key=lambda item: item[0])
-    age_seconds = max(
-        0, int(datetime.now(timezone.utc).timestamp() - modified_at)
-    )
-    manifest = latest.with_name(latest.name + ".sha256")
-    manifest_present = (
-        manifest.is_file() and not manifest.is_symlink()
-    )
-    if max_age_hours is None:
-        freshness_status = "invalid_threshold"
-        manifest_valid = False
-    elif not manifest_present:
-        freshness_status = "manifest_missing"
-        manifest_valid = False
-    else:
-        from ashare.data.backup_manifest import verify_backup_manifest
-        manifest_check = verify_backup_manifest(latest, manifest)
-        manifest_valid = manifest_check["valid"]
-        if not manifest_valid:
-            freshness_status = "corrupt"
-        elif age_seconds > max_age_hours * 3600:
-            freshness_status = "stale"
-        else:
-            freshness_status = "fresh"
-    return {
-        "available": True,
-        "filename": latest.name,
-        "age_seconds": age_seconds,
-        "manifest_present": manifest_present,
-        "manifest_valid": manifest_valid,
-        "freshness_status": freshness_status,
-        "max_age_hours": max_age_hours,
-    }
-
-
 @app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
 def system_status():
-    database_value = engine.url.database
-    database_path = (
-        Path(database_value).expanduser().resolve()
-        if database_value and database_value != ":memory:"
-        else None
-    )
-    database_exists = bool(database_path and database_path.is_file())
-    database_size = database_path.stat().st_size if database_exists else None
-    wal_path = Path(str(database_path) + "-wal") if database_path else None
-    wal_size = wal_path.stat().st_size if wal_path and wal_path.is_file() else 0
-    storage_path = database_path.parent if database_path else Path.cwd()
-    try:
-        free_disk = shutil.disk_usage(storage_path).free
-    except OSError:
-        free_disk = None
-
-    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
-    export_dir = (
-        Path(export_dir_value).expanduser().resolve()
-        if export_dir_value else None
-    )
-    raw_backup_age = os.getenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36").strip()
-    try:
-        backup_max_age_hours = int(raw_backup_age)
-        if not 1 <= backup_max_age_hours <= 168:
-            backup_max_age_hours = None
-    except ValueError:
-        backup_max_age_hours = None
-    latest_backup = _latest_backup_export_status(
-        export_dir,
-        database_path.stem if database_path else None,
-        max_age_hours=backup_max_age_hours,
-    )
-    export_free_disk = None
-    export_capacity_status = "unconfigured" if not export_dir_value else "unknown"
-    backup_min_free_bytes = None
-    backup_required_free_bytes = None
-    try:
-        raw_min_free = int(os.getenv(
-            "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
-        ).strip())
-        if 0 <= raw_min_free <= 1099511627776:
-            backup_min_free_bytes = raw_min_free
-    except (TypeError, ValueError):
-        backup_min_free_bytes = None
-    if export_dir_value:
-        export_probe = export_dir
-        while not export_probe.exists() and export_probe != export_probe.parent:
-            export_probe = export_probe.parent
-        try:
-            if export_probe.is_dir():
-                export_free_disk = shutil.disk_usage(export_probe).free
-        except OSError:
-            export_free_disk = None
-        if database_size is not None and backup_min_free_bytes is not None:
-            backup_required_free_bytes = (
-                database_size + max(database_size // 4, 16777216)
-                + backup_min_free_bytes
-            )
-        if export_free_disk is not None and backup_required_free_bytes is not None:
-            export_capacity_status = (
-                "sufficient" if export_free_disk >= backup_required_free_bytes
-                else "insufficient"
-            )
-        elif backup_min_free_bytes is None:
-            export_capacity_status = "invalid_threshold"
-
-    # Report local backup capacity independently from the optional export
-    # destination. Both destinations are preflighted by the scheduler; exposing
-    # both here prevents a healthy export disk from masking a full local disk.
-    local_backup_value = os.getenv(
-        "STOCK1_BACKUP_DIR",
-        str(database_path.parent / "backups") if database_path else "backups",
-    ).strip()
-    local_backup_dir = Path(local_backup_value).expanduser().resolve()
-    local_probe = local_backup_dir
-    while not local_probe.exists() and local_probe != local_probe.parent:
-        local_probe = local_probe.parent
-    local_backup_free_disk = None
-    local_backup_capacity_status = "unknown"
-    local_backup_required_free_bytes = None
-    if backup_min_free_bytes is None:
-        local_backup_capacity_status = "invalid_threshold"
-    elif database_size is not None:
-        local_backup_required_free_bytes = (
-            database_size + max(database_size // 4, 16777216)
-            + backup_min_free_bytes
-        )
-        try:
-            if local_probe.is_dir():
-                local_backup_free_disk = shutil.disk_usage(local_probe).free
-        except OSError:
-            local_backup_free_disk = None
-        if local_backup_free_disk is not None:
-            local_backup_capacity_status = (
-                "sufficient"
-                if local_backup_free_disk >= local_backup_required_free_bytes
-                else "insufficient"
-            )
-
-    export_filesystem_differs = None
-    if export_dir and database_path and export_dir.is_dir():
-        try:
-            export_filesystem_differs = (
-                export_dir.stat().st_dev != database_path.parent.stat().st_dev
-            )
-        except OSError:
-            export_filesystem_differs = None
-
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
-
     from ashare.data.operations_status_service import summarize_refresh_operations
     session = SessionLocal()
     try:
@@ -1343,22 +1163,6 @@ def system_status():
             return {"value": None, "valid": False}
         return {"value": parsed, "valid": minimum <= parsed <= maximum}
 
-    schedule = {
-        "timezone": "Asia/Shanghai",
-        "market_refresh": {
-            "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
-            "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
-            "days": "mon-fri",
-        },
-        "database_backup": {
-            "hour": _schedule_value("STOCK1_BACKUP_HOUR", 2, 0, 23),
-            "minute": _schedule_value("STOCK1_BACKUP_MINUTE", 30, 0, 59),
-        },
-        "recovery_interval_seconds": _schedule_value(
-            "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
-        ),
-    }
-
     return {
         "service": {"name": "stock1", "version": app.version},
         "runtime": {
@@ -1368,30 +1172,25 @@ def system_status():
             ).strip().lower() not in {"0", "false", "no", "off"},
         },
         "database": {
-            "available": database_exists,
-            "size_bytes": database_size,
-            "wal_size_bytes": wal_size,
-            "free_disk_bytes": free_disk,
+            "available": True,
+            "dialect": engine.dialect.name,
         },
         "scheduler": {
             "configured": os.getenv(
                 "STOCK1_SCHEDULER_ENABLED", "false"
             ).strip().lower() in {"1", "true", "yes", "on"},
-            "backup_export_configured": bool(export_dir_value),
-            "schedule": schedule,
+            "schedule": {
+                "timezone": "Asia/Shanghai",
+                "market_refresh": {
+                    "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
+                    "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
+                    "days": "mon-fri",
+                },
+                "recovery_interval_seconds": _schedule_value(
+                    "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
+                ),
+            },
             "refresh_operations": refresh_operations,
-        },
-        "backup": {
-            "export_configured": bool(export_dir_value),
-            "storage_filesystem_differs_from_database": export_filesystem_differs,
-            "export_free_disk_bytes": export_free_disk,
-            "minimum_free_disk_bytes": backup_min_free_bytes,
-            "required_free_disk_bytes": backup_required_free_bytes,
-            "export_capacity_status": export_capacity_status,
-            "local_backup_free_disk_bytes": local_backup_free_disk,
-            "local_backup_required_free_bytes": local_backup_required_free_bytes,
-            "local_backup_capacity_status": local_backup_capacity_status,
-            "latest_export": latest_backup,
         },
     }
 
@@ -3191,12 +2990,8 @@ async function refresh(){
   el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   el("latestDate").textContent=latest.latest_trade_date||"无数据";
-  el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
-  const backup=system.backup.latest_export;
-  const backupState={fresh:"正常",stale:"已过期",manifest_missing:"缺少SHA256清单",corrupt:"校验失败",missing:"未发现导出备份",invalid_threshold:"新鲜度阈值配置无效"}[backup.freshness_status]||"状态未知";
-  const backupAge=backup.available?("备份 "+Math.floor(backup.age_seconds/3600)+" 小时前 · "+backupState):backupState;
-  const capacity="备份空间 "+(system.backup.local_backup_capacity_status||"未知")+"/"+(system.backup.export_capacity_status||"未配置");
-  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · "+backupAge+" · "+capacity+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
+  el("runtimeStatus").textContent="DB "+(system.database.dialect||"unknown");
+  el("runtimeDetail").textContent="数据库连接正常 · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
   el("valuationCoverage").textContent=valuation.days_available.toLocaleString()+" 个交易日";
   el("valuationDetail").textContent="最新 "+(valuation.latest_returned_date||"尚未回填")+" · 展示 "+valuation.days_returned+" 日"+(valuation.truncated?"（结果已截断）":"");
   if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}
