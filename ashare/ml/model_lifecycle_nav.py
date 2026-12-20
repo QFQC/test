@@ -195,12 +195,19 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         raise ModelLifecycleError("历史现金余额为负数，净值核算失败关闭")
     fills = [
         dict(row) for row in session.execute(text("""
-            SELECT code,side,quantity,trade_date,order_id,id,net_cash_change,
-                   price,gross_amount,commission,stamp_duty,transfer_fee,slippage,
-                   market_snapshot_id
-            FROM paper_fills
-            WHERE account_id=:account AND trade_date<=:trade_date
-            ORDER BY trade_date,created_at,id
+            SELECT f.code,f.side,f.quantity,f.trade_date,f.order_id,f.id,
+                   f.net_cash_change,f.price,f.gross_amount,f.commission,
+                   f.stamp_duty,f.transfer_fee,f.slippage,f.market_snapshot_id,
+                   o.account_id AS order_account_id,o.code AS order_code,
+                   o.side AS order_side,o.quantity AS order_quantity,
+                   o.filled_quantity AS order_filled_quantity,
+                   CASE WHEN o.created_at IS NOT NULL
+                              AND DATE(o.created_at) <= f.trade_date
+                        THEN 1 ELSE 0 END AS order_date_valid
+            FROM paper_fills f
+            LEFT JOIN paper_orders o ON o.id=f.order_id
+            WHERE f.account_id=:account AND f.trade_date<=:trade_date
+            ORDER BY f.trade_date,f.created_at,f.id
         """), {"account": account_id, "trade_date": trade_date}).mappings().all()
     ]
     for fill in fills:
@@ -210,6 +217,7 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     holding_intervals: dict[str, list[tuple[date, date]]] = {}
     closed_trades = 0
     expected_fill_ledger: dict[tuple[str, date, str], Decimal] = {}
+    cumulative_order_fills: dict[str, int] = {}
     for fill in fills:
         if isinstance(fill["trade_date"], str):
             fill_date = date.fromisoformat(fill["trade_date"][:10])
@@ -224,6 +232,21 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         quantity = int(fill["quantity"])
         if quantity <= 0 or fill["side"] not in ("buy", "sell"):
             raise ModelLifecycleError("模拟成交记录无效")
+        order_id = str(fill["order_id"])
+        if (fill["order_date_valid"] != 1):
+            raise ModelLifecycleError("模拟成交日期早于所属订单创建时间")
+        if (fill["order_account_id"] != account_id
+                or fill["order_code"] != code
+                or fill["order_side"] != fill["side"]
+                or fill["order_quantity"] is None
+                or fill["order_filled_quantity"] is None):
+            raise ModelLifecycleError("模拟成交与所属订单账户、股票或方向不匹配")
+        cumulative_order_fills[order_id] = (
+            cumulative_order_fills.get(order_id, 0) + quantity
+        )
+        if (cumulative_order_fills[order_id] > int(fill["order_quantity"])
+                or cumulative_order_fills[order_id] > int(fill["order_filled_quantity"])):
+            raise ModelLifecycleError("模拟成交累计数量超过订单数量或已成交数量")
         expected_snapshot_id = (
             f"{code}:{fill_date.isoformat()}:{source}:{source}"
         )
