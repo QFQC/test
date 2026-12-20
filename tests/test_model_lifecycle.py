@@ -117,3 +117,25 @@ def test_rollback_does_not_mutate_a_newer_candidate_rollout(monkeypatch):
     )
     assert result["stale"] is True
     assert result["champion_version_id"] == 101
+
+
+def test_shadow_start_replay_rejects_candidate_that_has_already_left_shadow(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(
+        model_lifecycle, "_prior_action",
+        lambda *args: {"action": "shadow_started", "to_version_id": 7},
+    )
+    monkeypatch.setattr(
+        model_lifecycle, "_lifecycle",
+        lambda *args: {
+            "rollout_state": "active",
+            "candidate_version_id": None,
+            "champion_version_id": 7,
+        },
+    )
+    with pytest.raises(ModelLifecycleError, match="已结束"):
+        model_lifecycle.begin_shadow_rollout(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, candidate_version_id=7,
+        )
