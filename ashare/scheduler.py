@@ -324,7 +324,7 @@ def run_daily_price_limit_refresh_job() -> dict:
                 "unknown_status": unknown_status,
             },
         )
-    return {"status": "completed", **result}
+    return {"status": "completed", **result, "unknown_status": unknown_status}
 
 def run_daily_fundamental_refresh_job() -> dict:
     """Incrementally refresh published financial indicators for listed A shares."""
