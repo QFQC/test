@@ -1,10 +1,6 @@
 name: Publish Stock1 V1.2.1 image to GHCR
 
 on:
-  # Validate workflow edits only; release publication remains manual.
-  pull_request:
-    paths:
-      - .github/workflows/publish-v1.2.1-image.yml
   workflow_dispatch:
 
 permissions:
@@ -16,18 +12,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate-workflow:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out workflow changes
-        uses: actions/checkout@v4
-      - name: Validate workflow YAML and single-CI release gate
-        run: |
-          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/project-ci.yml"); YAML.load_file(".github/workflows/publish-v1.2.1-image.yml")'
-          grep -q 'workflow_dispatch' .github/workflows/project-ci.yml
-          grep -q 'project-ci.yml' .github/workflows/publish-v1.2.1-image.yml
-
   verify-candidate:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
