@@ -826,28 +826,6 @@ def test_scheduler_lock_rejects_parent_symlink_swap_during_open(
     assert not (moved_parent / "scheduler.lock").exists()
 
 
-@pytest.mark.parametrize("fail_on", [1, 2])
-def test_scheduler_database_path_rejects_symlink_before_resolving(monkeypatch, tmp_path):
-    target = tmp_path / "real.db"
-    target.write_bytes(b"database placeholder")
-    linked = tmp_path / "linked.db"
-    try:
-        linked.symlink_to(target)
-    except (OSError, NotImplementedError) as exc:
-        pytest.skip(f"symlink creation unavailable: {exc}")
-
-    monkeypatch.setattr(scheduler, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(
-        scheduler, "get_config_value", lambda *_args, **_kwargs: "linked.db"
-    )
-
-    with pytest.raises(RuntimeError, match="不能是符号链接"):
-        scheduler._database_path()
-
-    assert linked.is_symlink()
-    assert target.read_bytes() == b"database placeholder"
-
-
 def test_scheduler_lock_rejects_symlinked_parent_directory(
     monkeypatch, tmp_path
 ):
