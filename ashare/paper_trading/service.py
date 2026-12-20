@@ -262,7 +262,9 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
 
 def _assert_candidate_order_attribution(order, rollout_candidate_version_id: int | None) -> None:
     if rollout_candidate_version_id is not None and (
-        f"stock-pool-model:{rollout_candidate_version_id}" not in (order.reason or "")
+        not (order.reason or "").startswith(
+            f"stock-pool-model:{rollout_candidate_version_id};"
+        )
     ):
         raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
 
