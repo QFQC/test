@@ -2,7 +2,7 @@
 
 Limits are calculated only for supported ordinary sessions where the historical
 Baostock snapshot supplies ST state and the database supplies listing date.
-IPO no-limit sessions and uncertain states are deliberately skipped (fail-closed).
+IPO no-limit sessions are explicitly marked; uncertain states and unsupported special IPO sessions fail closed.
 """
 from __future__ import annotations
 
