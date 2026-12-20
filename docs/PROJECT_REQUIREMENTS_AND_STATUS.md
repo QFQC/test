@@ -274,7 +274,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #478：修复 shadow candidate rollback，保留 incumbent/previous pointer，补充 safe_disabled、审计快照和幂等重放测试。
 - PR #479：新增分支数量和并行开发上限规则。
 
-**当前状态：** 上述模型生命周期、自动模拟执行、NAV、晋级/回滚和迁移代码均已合并到 `main`。正式审查发现原范围中的用户级生命周期状态/审计查询 API 与工作台状态展示尚不完整，正在 `parallel/v121-lifecycle-status-audit` 补齐（状态 API、版本/审计/专用账户查询、工作台刷新控件和用户指南）。PR/测试待完成。完整正式 CI 尚未在当前 main SHA 上成功完成；V1.2.1 镜像发布和生产部署尚无成功证据。
+**当前状态：** V1.2.1 的模型生命周期、自动模拟执行、NAV、晋级/回滚、MySQL 迁移，以及用户级生命周期状态/审计 API 和研究工作台状态展示均已合并到 `main`（PR #486，merge SHA `d45405460f93cb80e142a5a8755c74a3f5a344b2`）。候选状态、冠军/previous 指针、版本记录、候选专用账户和审计快照已有查询入口。新增测试尚未执行，完整正式 CI 尚未在当前 main SHA 上成功完成；V1.2.1 镜像发布和生产部署尚无成功证据。
 
 ## 6. 当前项目状态快照（2026-12-20）
 
@@ -283,10 +283,10 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 项目 | 当前证据/状态 |
 |---|---|
 | 正式分支 | `main` |
-| main SHA | `b3c453b38b909e1cd3f485bebc6b77cca4c5a904`（PR #485 合并后） |
-| 辅助并行分支 | `parallel/v121-lifecycle-status-audit`（V1.2.1 状态/审计 API 与工作台补齐中）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
-| 分支数量 | 当前 6 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`；1 条旧类型分支待清理 |
-| 开放 PR | #486：V1.2.1 生命周期状态/审计 API 与工作台展示，open；尚未合并 |
+| main SHA | `d45405460f93cb80e142a5a8755c74a3f5a344b2`（PR #486 合并后） |
+| 辅助并行分支 | `parallel/v120-v121-release-readiness`（最终审查/交付台账）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/v121-lifecycle-status-audit`（PR #486 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
+| 分支数量 | 当前 7 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`；1 条旧类型分支待清理 |
+| 开放 PR | 0 |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
@@ -300,7 +300,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | TODO-003 | V1.2.1 集成回归与正式验收 | 待执行 | 覆盖模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、MySQL 迁移和核心 API。 |
 | TODO-004 | V1.2.1 GHCR 镜像发布 | 待执行 | 发布 workflow 已合并；必须在 main 完整验证通过后手动触发，并记录 SHA、镜像 digest 和发布结果。 |
 | TODO-005 | V1.2.1 生产数据库/配置/版本更新 | 未确认/未执行 | 仅按用户授权进行数据库升级、配置更新和版本更新；不安排用户明确排除的上线演练或备份工作。 |
-| TODO-006 | Issue #467 状态整理 | PR #486 open，待审查/测试 | 主要模型晋级、shadow、NAV、回滚和迁移功能已合并；PR #486 补齐用户级状态/版本/审计/模拟账户查询 API 和工作台展示。测试尚未执行；待 PR 合并、CI 与集成验收后再更新 Issue。 |
+| TODO-006 | Issue #467 状态整理 | PR #486 已合并，待测试/验收 | 模型晋级、shadow、NAV、回滚、迁移、用户级状态/版本/审计/专用模拟账户查询 API 和工作台展示均已进入 main；新增测试尚未执行。Issue #467 保持开放，直到 CI 与集成验收通过。 |
 | TODO-007 | 历史文档口径一致性 | 待整理 | `AGILE_RELEASE_PLAN.md`、`BRANCHING_STRATEGY.md` 等历史文件含有与当前版本、分支规则不一致的旧说明；需逐步标注过时内容并统一引用最新规范。 |
 
 ### 6.3 CI 证据与限制
@@ -310,7 +310,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 上述 run 都发生在后续 CI gating、模型 shadow rollback 修复和文档变更合并之前，不能作为当前 main 已验证的证据。
 - 尝试读取 run `50614967790` 的 job logs 时，GitHub 返回 404 BlobNotFound；失败根因当前未知，不能臆测。
 - 当前 `.github/workflows/project-ci.yml` 使用 `workflow_dispatch`，仅允许 `main` 上手动触发。
-- 当前 main SHA 为 `b3c453b38b909e1cd3f485bebc6b77cca4c5a904`；尚无该 SHA 上成功运行完整 CI 的证据。
+- 当前 main SHA 为 `d45405460f93cb80e142a5a8755c74a3f5a344b2`；尚无该 SHA 上成功运行完整 CI 的证据。
 
 ### 6.4 发布与部署证据
 
@@ -322,14 +322,13 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ## 7. 下一步执行顺序
 
-1. 对 PR #486 的生命周期状态/审计 API、工作台、测试和文档做最终审查；若发现问题，在 `parallel/v121-lifecycle-status-audit` 修复。
-2. 将 PR #486 合并到 main，并完成合并后的正式代码审查；PR #485 已合并，仍需和新接口一起做集成审查。
-3. 核对 V1.2.0/V1.2.1 全部功能范围和必要测试准备；当前新增测试尚未执行。
-4. 全部功能、审查和测试准备完成后，同步台账并集中触发 main-only 完整 CI；失败先定位根因并在辅助分支修复。
-5. 完成 MySQL 迁移验证和模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、生命周期状态 API、核心 API 的集成回归。
-6. 全部验收通过后更新 Issue #466/#467 状态；CI/验收通过后发布 V1.2.1 镜像并记录不可变 digest。
-7. 按已明确的上线要求，仅进行所需 MySQL 数据库升级、配置更新和版本更新；不安排额外上线演练或备份工作。
-8. 记录部署结果并清理已合并辅助分支；仅保留 main 和仍有必要的 parallel 分支。
+1. 对 PR #485/#486 合并内容在 main 做最终正式代码审查；若发现问题，返回相应辅助分支修复并通过 PR 合并。
+2. 核对 V1.2.0/V1.2.1 全部计划功能、接口权限、生命周期、审计、MySQL 迁移、调度、工作台及所有新增测试准备。
+3. 所有功能、审查和测试准备完成后，同步台账；随后集中触发 main-only 完整 CI（当前 GitHub connector 无 workflow_dispatch 操作，必要时由用户在 Actions 页面手动 Run workflow）。
+4. CI 通过后完成 MySQL 迁移验证和模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、生命周期状态 API、核心 API 的集成回归；失败则返回辅助分支修复，不重复触发 CI。
+5. 全部验收通过后更新 Issue #466/#467 状态；发布 V1.2.1 镜像并记录不可变 digest。V1.2.1 包含 V1.2.0 功能，不需再单独部署旧版本。
+6. 按用户已明确的上线要求，仅进行所需 MySQL 数据库升级、配置更新和版本更新；不安排额外上线演练或备份工作。
+7. 记录部署结果并清理已合并辅助分支；仅保留 main 和仍有必要的 parallel 分支。
 
 ## 8. 后续版本与新需求池
 
@@ -348,7 +347,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 版本开发、功能开发和问题修复均在辅助并行分支进行，通过 PR 合并到 main。
 - main 只承担正式集成、代码审查、测试、验收、发布和部署；不得直接在 main 开展版本功能开发或问题修复。
 - 禁止保留或新建其他分支类型，包括 `dev-*`、`feature/*`、`fix/*`、`work/*`、`ci/*`、`docs/*`。
-- 当前仓库分支盘点为 6 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`。旧 `dev-1.2.1` 已不在远程分支列表；`docs/project-status` 属旧类型分支；两个已合并的 parallel 文档分支和 PR #485 已合并分支待清理；lifecycle-status-audit 为当前有效开发分支。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
+- 当前仓库分支盘点为 7 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`。旧 `dev-1.2.1` 已不在远程分支列表；`docs/project-status` 属旧类型分支；两个已合并的 parallel 文档分支及 PR #485/#486 对应的已合并辅助分支均待清理；release-readiness 为当前有效台账分支。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
 
 ## 10. 变更日志
 
@@ -369,4 +368,6 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 | 2026-12-20 | 正式审查发现 V1.2.1 缺少用户级生命周期状态/审计查询 API 和工作台状态刷新；新增 owner-scoped lifecycle endpoint、模型版本/审计/专用模拟账户数据、研究工作台刷新控件、API 测试和用户指南。 | 辅助分支 `parallel/v121-lifecycle-status-audit`；PR 准备中，测试尚未执行。 |
 
-| 2026-12-20 | PR #486 创建：V1.2.1 用户级生命周期状态/版本/审计/候选模拟账户查询 API、研究工作台刷新展示、用户指南和 API 安全测试。PR 尚未合并，测试尚未执行，未触发 CI。 | PR #486；初始 head `1609663f3fc5f6371d42dff88e3da639e70078fa`。 |
+| 2026-12-20 | PR #486 合并：V1.2.1 用户级生命周期状态/版本/审计/候选模拟账户查询 API、研究工作台刷新展示、用户指南和 API 安全测试。测试尚未执行，未触发 CI。 | PR #486；merge SHA `d45405460f93cb80e142a5a8755c74a3f5a344b2`。 |
+
+| 2026-12-20 | 完成 V1.2.0/V1.2.1 当前范围内已识别的功能补齐：PR #485 股票池回测 owner 隔离、PR #486 生命周期状态/审计 API 与工作台展示均已合并；开始最终交付审查。 | main SHA `d45405460f93cb80e142a5a8755c74a3f5a344b2`；测试和 CI 尚未执行。 |
