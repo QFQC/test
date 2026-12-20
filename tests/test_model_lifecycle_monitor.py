@@ -317,3 +317,156 @@ def test_rollout_execution_rejects_fills_when_all_orders_were_rejected():
     )
     assert not healthy
     assert "全部订单均被拒绝" in reason
+
+
+def test_monitor_rollouts_does_not_rollback_a_newer_candidate_from_stale_snapshot(monkeypatch):
+    from datetime import datetime, timedelta
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    now = datetime(2026, 12, 21, 21, 0, 0)
+    rollout = {
+        "owner_id": "owner-1",
+        "pool_id": "a" * 16,
+        "horizon_days": 5,
+        "candidate_version_id": 7,
+        "rollout_started_at": now - timedelta(days=1),
+        "account_id": None,
+        "market_source": "baostock",
+        "adjust_type": "qfq",
+        "account_status": None,
+    }
+
+    class Result:
+        def __init__(self, rows=None, scalar=None):
+            self.rows = rows or []
+            self.scalar = scalar
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+        def scalar_one_or_none(self):
+            return self.scalar
+
+    class Session:
+        def __init__(self):
+            self.commits = 0
+            self.closed = False
+            self.lock_reads = 0
+
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            if "SELECT l.owner_id" in sql:
+                return Result(rows=[rollout])
+            if "SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle" in sql:
+                self.lock_reads += 1
+                return Result(scalar=8)
+            raise AssertionError(f"unexpected monitor query: {sql}")
+
+        def commit(self):
+            self.commits += 1
+
+        def close(self):
+            self.closed = True
+
+    session = Session()
+    rollback = Mock()
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(monitor, "now_shanghai_naive", lambda: now)
+    monkeypatch.setattr(
+        monitor, "_cancel_ended_rollout_pending_orders",
+        lambda: {"cancelled": 0, "failed": 0},
+    )
+    monkeypatch.setattr(monitor, "rollback_champion", rollback)
+
+    result = monitor.monitor_model_rollouts()
+
+    assert result == {
+        "monitored": 1, "rolled_back": 0, "promoted": 0,
+        "cancelled_orders": 0, "cancellation_failures": 0,
+    }
+    assert session.lock_reads == 1
+    assert session.commits == 1
+    assert session.closed
+    rollback.assert_not_called()
+
+
+def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives(monkeypatch):
+    from datetime import datetime, timedelta
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    now = datetime(2026, 12, 21, 21, 0, 0)
+    rollout = {
+        "owner_id": "owner-2",
+        "pool_id": "b" * 16,
+        "horizon_days": 10,
+        "candidate_version_id": 42,
+        "rollout_started_at": now - timedelta(hours=25),
+        "account_id": None,
+        "market_source": "baostock",
+        "adjust_type": "qfq",
+        "account_status": None,
+    }
+
+    class Result:
+        def __init__(self, rows=None, scalar=None):
+            self.rows = rows or []
+            self.scalar = scalar
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+        def scalar_one_or_none(self):
+            return self.scalar
+
+    class Session:
+        def __init__(self):
+            self.commits = 0
+            self.closed = False
+
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            if "SELECT l.owner_id" in sql:
+                return Result(rows=[rollout])
+            if "SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle" in sql:
+                assert "FOR UPDATE" in sql
+                return Result(scalar=42)
+            raise AssertionError(f"unexpected monitor query: {sql}")
+
+        def commit(self):
+            self.commits += 1
+
+        def close(self):
+            self.closed = True
+
+    session = Session()
+    rollback = Mock(return_value={"state": "active", "champion_version_id": 9})
+    cancel = Mock(return_value={"cancelled": 2, "failed": 1})
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(monitor, "now_shanghai_naive", lambda: now)
+    monkeypatch.setattr(
+        monitor, "_cancel_ended_rollout_pending_orders",
+        lambda: {"cancelled": 0, "failed": 0},
+    )
+    monkeypatch.setattr(monitor, "rollback_champion", rollback)
+    monkeypatch.setattr(monitor, "_cancel_candidate_pending_orders", cancel)
+
+    result = monitor.monitor_model_rollouts()
+
+    assert result == {
+        "monitored": 1, "rolled_back": 1, "promoted": 0,
+        "cancelled_orders": 2, "cancellation_failures": 1,
+    }
+    rollback.assert_called_once()
+    assert rollback.call_args.kwargs["expected_candidate_version_id"] == 42
+    assert "模拟账户不存在或已停用" in rollback.call_args.kwargs["reason"]
+    cancel.assert_called_once_with(account_id=None, candidate_version_id=42)
+    assert session.commits == 1
+    assert session.closed
