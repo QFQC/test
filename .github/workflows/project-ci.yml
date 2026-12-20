@@ -265,6 +265,7 @@ jobs:
             --read-only --tmpfs /tmp --cap-drop ALL \
             --security-opt no-new-privileges:true \
             -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
+            -e STOCK1_API_PORT=18000 \
             -e STOCK1_REQUIRE_MYSQL=true \
             -e STOCK1_DATABASE_AUTO_INIT=false \
             -e STOCK1_DATABASE_URL="mysql+pymysql://root:ci-root-password@127.0.0.1:3306/stock1?charset=utf8mb4" \
