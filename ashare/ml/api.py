@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
-from ashare.database import DailyBar, SessionLocal, Stock, engine, now_shanghai_naive
+from ashare.database import DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
 from ashare.ml.stock_pool_pipeline import (
@@ -107,7 +107,54 @@ def _load_bars(
             .where(*conditions)
             .order_by(DailyBar.trade_date, DailyBar.code)
         ).mappings().all()
-        return pd.DataFrame([dict(row) for row in rows])
+        frame = pd.DataFrame([dict(row) for row in rows])
+        if codes is not None and not frame.empty:
+            financial_rows = session.execute(
+                select(
+                    FinancialStatementSnapshot.code,
+                    FinancialStatementSnapshot.ann_date,
+                    FinancialStatementSnapshot.roe,
+                    FinancialStatementSnapshot.debt_to_assets,
+                    FinancialStatementSnapshot.revenue_growth,
+                    FinancialStatementSnapshot.profit_growth,
+                    FinancialStatementSnapshot.gross_margin,
+                    FinancialStatementSnapshot.current_ratio,
+                    FinancialStatementSnapshot.quick_ratio,
+                    FinancialStatementSnapshot.operating_cashflow_to_revenue,
+                    FinancialStatementSnapshot.eps,
+                    FinancialStatementSnapshot.bps,
+                )
+                .where(
+                    FinancialStatementSnapshot.code.in_(codes),
+                    FinancialStatementSnapshot.source == "baostock_financial",
+                    FinancialStatementSnapshot.ann_date <= end_date,
+                )
+                .order_by(
+                    FinancialStatementSnapshot.ann_date,
+                    FinancialStatementSnapshot.code,
+                    FinancialStatementSnapshot.report_period,
+                )
+            ).mappings().all()
+            if financial_rows:
+                fundamentals = pd.DataFrame([dict(row) for row in financial_rows])
+                fundamentals = fundamentals.drop_duplicates(
+                    subset=["code", "ann_date"], keep="last"
+                )
+                # merge_asof only makes announcements available from their
+                # actual publication date onward; no report-period look-ahead.
+                frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+                fundamentals["ann_date"] = pd.to_datetime(fundamentals["ann_date"])
+                frame = pd.merge_asof(
+                    frame.sort_values(["trade_date", "code"], kind="stable"),
+                    fundamentals.sort_values(["ann_date", "code"], kind="stable"),
+                    left_on="trade_date",
+                    right_on="ann_date",
+                    by="code",
+                    direction="backward",
+                    allow_exact_matches=True,
+                )
+                frame = frame.drop(columns=["ann_date"], errors="ignore")
+        return frame
     finally:
         session.close()
 
