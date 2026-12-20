@@ -105,6 +105,7 @@ def train_stock_pool_model(
         minimum_samples=minimum_samples,
     )
     model["stock_pool"] = normalized
+    model["minimum_samples"] = minimum_samples
     model["owner_id"] = str(owner_id) if owner_id is not None else None
     model["stock_pool_id"] = stock_pool_id(normalized, owner_id)
     model["universe_scope"] = "user_selected_stock_pool"
