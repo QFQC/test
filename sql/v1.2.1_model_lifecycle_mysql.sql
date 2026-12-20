@@ -58,3 +58,26 @@ CREATE TABLE IF NOT EXISTS ml_stock_pool_model_audit (
 
 INSERT IGNORE INTO schema_migrations(version,checksum)
 VALUES ('0014_v1_2_1_model_lifecycle', REPEAT('0',64));
+
+
+-- Explicitly bind one paper account to exactly one owner/pool/horizon rollout.
+-- The composite FK guarantees that the account belongs to the stated user.
+CREATE TABLE IF NOT EXISTS ml_stock_pool_rollout_accounts (
+ owner_id CHAR(36) NOT NULL,
+ pool_id CHAR(16) NOT NULL,
+ horizon_days SMALLINT UNSIGNED NOT NULL,
+ account_id CHAR(36) NOT NULL,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ PRIMARY KEY(owner_id,pool_id,horizon_days),
+ UNIQUE KEY uq_pool_rollout_account(account_id),
+ KEY ix_pool_rollout_account_owner(owner_id,account_id),
+ CONSTRAINT fk_pool_rollout_lifecycle FOREIGN KEY(owner_id,pool_id,horizon_days)
+   REFERENCES ml_stock_pool_model_lifecycle(owner_id,pool_id,horizon_days) ON DELETE CASCADE,
+ CONSTRAINT fk_pool_rollout_account_owner FOREIGN KEY(owner_id,account_id)
+   REFERENCES app_user_paper_accounts(user_id,account_id) ON DELETE RESTRICT,
+ CONSTRAINT fk_pool_rollout_account FOREIGN KEY(account_id)
+   REFERENCES paper_accounts(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+INSERT IGNORE INTO schema_migrations(version,checksum)
+VALUES ('0015_v1_2_1_rollout_account_binding', REPEAT('0',64));
