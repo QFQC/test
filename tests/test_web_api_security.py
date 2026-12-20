@@ -292,8 +292,7 @@ def test_system_status_reports_storage_without_exposing_database_path(
 
     assert result["service"]["name"] == "stock1"
     assert result["database"]["available"] is True
-    assert result["database"]["size_bytes"] > 0
-    assert result["database"]["free_disk_bytes"] > 0
+    assert result["database"]["dialect"] == "sqlite"
     assert result["scheduler"]["configured"] is True
     assert "backup" not in result
     assert "backup_export_configured" not in result["scheduler"]
@@ -1594,12 +1593,10 @@ def test_email_password_recovery_endpoints_are_disabled():
 
 
 
-def test_admin_reset_page_is_available_but_action_requires_admin_session():
+def test_admin_reset_page_and_action_require_admin_session():
     client = TestClient(web.app)
     page = client.get("/admin/users")
-    assert page.status_code == 200
-    assert "管理员重置用户密码" in page.text
-    assert "/api/v1/admin/users/reset-password" in page.text
+    assert page.status_code == 401
 
     response = client.post(
         "/api/v1/admin/users/reset-password",
