@@ -311,13 +311,13 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         candidate_id = state["candidate_version_id"]
         if old is not None:
             current_champion = _version(session, old, owner_id, pool_id, horizon_days)
-            if current_champion["state"] != "champion":
+            if current_champion is None or current_champion["state"] != "champion":
                 raise ModelLifecycleError("当前冠军模型状态异常，拒绝回滚")
         if candidate_id is not None:
             rejected_candidate = _version(
                 session, candidate_id, owner_id, pool_id, horizon_days,
             )
-            if rejected_candidate["state"] != "candidate":
+            if rejected_candidate is None or rejected_candidate["state"] != "candidate":
                 raise ModelLifecycleError("待回滚候选模型状态异常")
             session.execute(text(
                 "UPDATE ml_stock_pool_model_versions SET state='rejected' "
@@ -344,7 +344,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             raise ModelLifecycleError("当前冠军模型状态异常，拒绝回滚")
     if new is not None:
         previous=_version(session,new,owner_id,pool_id,horizon_days)
-        if previous["state"] not in {"previous","champion"}: raise ModelLifecycleError("前一 champion 状态异常")
+        if previous is None or previous["state"] not in {"previous","champion"}: raise ModelLifecycleError("前一 champion 状态异常")
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='champion' WHERE id=:id"),{"id":new})
     if old is not None:
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rolled_back' WHERE id=:id"),{"id":old})

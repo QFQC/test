@@ -358,3 +358,24 @@ def test_shadow_start_rejects_missing_candidate_version(monkeypatch):
             session, owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, candidate_version_id=999,
         )
+
+
+def test_rollback_rejects_missing_incumbent_version_with_domain_error(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 202,
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+    })
+    monkeypatch.setattr(model_lifecycle, "_version", lambda *args: None)
+
+    with pytest.raises(ModelLifecycleError, match="当前冠军模型状态异常"):
+        model_lifecycle.rollback_champion(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, reason="missing incumbent",
+            idempotency_key="missing-incumbent",
+            expected_candidate_version_id=202,
+        )
