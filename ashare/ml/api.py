@@ -597,6 +597,84 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         }
 
 
+    @router.get("/models/stock-pool/lifecycle")
+    def stock_pool_lifecycle_status(
+        pool_id: str = Query(..., min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=20, ge=1, le=100),
+        user: dict = Depends(_current_user),
+    ):
+        """Return only the signed-in owner's lifecycle, immutable versions and audit trail."""
+        if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+            raise HTTPException(status_code=422, detail="股票池模型标识无效")
+
+        def decode_json(value):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value)
+                except ValueError:
+                    return None
+            return value
+
+        owner_id = str(user["id"])
+        params = {"owner": owner_id, "pool": pool_id, "horizon": horizon, "limit": limit}
+        with SessionLocal() as session:
+            lifecycle = session.execute(text("""
+                SELECT champion_version_id,previous_version_id,candidate_version_id,
+                       rollout_state,rollout_started_at,version,updated_at
+                FROM ml_stock_pool_model_lifecycle
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), params).mappings().one_or_none()
+            versions = session.execute(text("""
+                SELECT id,model_version,state,closed_trades,evaluation_json,created_at
+                FROM ml_stock_pool_model_versions
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                ORDER BY created_at DESC,id DESC LIMIT :limit
+            """), params).mappings().all()
+            audit_rows = session.execute(text("""
+                SELECT action,from_version_id,to_version_id,reason,snapshot_json,created_at
+                FROM ml_stock_pool_model_audit
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                ORDER BY created_at DESC,id DESC LIMIT :limit
+            """), params).mappings().all()
+
+        lifecycle_payload = dict(lifecycle) if lifecycle is not None else {
+            "champion_version_id": None,
+            "previous_version_id": None,
+            "candidate_version_id": None,
+            "rollout_state": "inactive",
+            "rollout_started_at": None,
+            "version": 0,
+            "updated_at": None,
+        }
+        return {
+            "pool_id": pool_id,
+            "horizon": horizon,
+            "lifecycle": lifecycle_payload,
+            "versions": [
+                {
+                    "id": row["id"],
+                    "model_version": row["model_version"],
+                    "state": row["state"],
+                    "closed_trades": row["closed_trades"],
+                    "evaluation": decode_json(row["evaluation_json"]),
+                    "created_at": row["created_at"],
+                }
+                for row in versions
+            ],
+            "audit": [
+                {
+                    "action": row["action"],
+                    "from_version_id": row["from_version_id"],
+                    "to_version_id": row["to_version_id"],
+                    "reason": row["reason"],
+                    "snapshot": decode_json(row["snapshot_json"]),
+                    "created_at": row["created_at"],
+                }
+                for row in audit_rows
+            ],
+        }
+
     @router.get("/models/stock-pool/shadow-predictions")
     def stock_pool_shadow_predictions(
         pool_id: str = Query(min_length=16, max_length=16),
