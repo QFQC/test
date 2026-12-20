@@ -2159,7 +2159,7 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
             ).filter(
                 DailyBar.code.in_(codes),
                 DailyBar.source == "baostock",
-                DailyBar.adjust_type == "qfq",
+                DailyBar.adjust_type == "none",
             ).group_by(DailyBar.code).subquery()
             latest_quality = session.query(
                 DataQuality.code.label("code"),
@@ -2170,7 +2170,7 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
             ).filter(
                 DataQuality.code.in_(codes),
                 DataQuality.source == "baostock",
-                DataQuality.adjust_type == "qfq",
+                DataQuality.adjust_type == "none",
             ).group_by(
                 DataQuality.code, DataQuality.trade_date,
                 DataQuality.source, DataQuality.adjust_type,
@@ -2183,7 +2183,7 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
                     DailyBar.code == latest.c.code,
                     DailyBar.trade_date == latest.c.trade_date,
                     DailyBar.source == "baostock",
-                    DailyBar.adjust_type == "qfq",
+                    DailyBar.adjust_type == "none",
                 ),
             ).join(
                 latest_quality,
@@ -2249,7 +2249,7 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
         "return_amount": str(return_amount) if return_amount is not None else None,
         "return_pct": str(return_pct) if return_pct is not None else None,
         "valuation_complete": complete,
-        "price_source": "baostock/qfq",
+        "price_source": "baostock/none",
         "positions": valued,
     }
 
