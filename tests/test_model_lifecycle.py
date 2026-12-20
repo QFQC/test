@@ -178,7 +178,12 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
     from ashare.ml.model_lifecycle import register_candidate
 
     pool_id = stock_pool_id(["sh600000"], "owner-1")
-    evaluation = validate_candidate_evaluation(_evaluation(), 35)
+    fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=5, minimum_samples=1000,
+        data_source="baostock", adjust_type="qfq",
+    )
+    evaluation_payload = _evaluation(pipeline_fingerprint=fingerprint)
+    evaluation = validate_candidate_evaluation(evaluation_payload, 35)
     artifact = {
         "owner_id": "owner-1",
         "stock_pool_id": pool_id,
@@ -188,10 +193,7 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
         "minimum_samples": 1000,
         "data_source": "baostock",
         "adjust_type": "qfq",
-        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
-            horizon=5, minimum_samples=1000,
-            data_source="baostock", adjust_type="qfq",
-        ),
+        "pipeline_fingerprint": fingerprint,
         "training_policy": {
             "frequency": "daily",
             "window_calendar_days": 240,
@@ -209,6 +211,6 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
         register_candidate(
             object(), owner_id="owner-1", pool_id=pool_id,
             horizon_days=5, model_version="candidate-v1",
-            artifact_path=str(path), evaluation=_evaluation(),
+            artifact_path=str(path), evaluation=evaluation_payload,
             closed_trades=35,
         )
