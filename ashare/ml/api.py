@@ -19,6 +19,7 @@ from ashare.analysis.indicator_service import calculate_indicators, list_indicat
 from ashare.database import DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
+from ashare.ml.point_in_time import attach_point_in_time_fundamentals
 from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
 )
@@ -137,23 +138,7 @@ def _load_bars(
             ).mappings().all()
             if financial_rows:
                 fundamentals = pd.DataFrame([dict(row) for row in financial_rows])
-                fundamentals = fundamentals.drop_duplicates(
-                    subset=["code", "ann_date"], keep="last"
-                )
-                # merge_asof only makes announcements available from their
-                # actual publication date onward; no report-period look-ahead.
-                frame["trade_date"] = pd.to_datetime(frame["trade_date"])
-                fundamentals["ann_date"] = pd.to_datetime(fundamentals["ann_date"])
-                frame = pd.merge_asof(
-                    frame.sort_values(["trade_date", "code"], kind="stable"),
-                    fundamentals.sort_values(["ann_date", "code"], kind="stable"),
-                    left_on="trade_date",
-                    right_on="ann_date",
-                    by="code",
-                    direction="backward",
-                    allow_exact_matches=False,
-                )
-                frame = frame.drop(columns=["ann_date"], errors="ignore")
+                frame = attach_point_in_time_fundamentals(frame, fundamentals)
         return frame
     finally:
         session.close()
