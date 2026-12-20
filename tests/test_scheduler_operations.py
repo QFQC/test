@@ -324,6 +324,50 @@ def test_price_limit_refresh_is_separately_opt_in(monkeypatch):
     assert job.coalesce is True
 
 
+def test_fundamental_refresh_is_separately_opt_in(monkeypatch):
+    monkeypatch.delenv("STOCK1_FUNDAMENTAL_REFRESH_ENABLED", raising=False)
+    assert "daily_fundamental_refresh" not in {
+        job.id for job in scheduler.build_scheduler().get_jobs()
+    }
+
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_ENABLED", "true")
+    enabled = scheduler.build_scheduler()
+    job = enabled.get_job("daily_fundamental_refresh")
+    assert job is not None
+    assert job.max_instances == 1
+    assert job.coalesce is True
+
+
+def test_daily_fundamental_refresh_uses_incremental_free_provider(monkeypatch):
+    from datetime import date, datetime
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(
+        scheduler, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 20, 19, 0),
+    )
+    captured = {}
+    def fake_refresh(start_date, end_date, *, incremental):
+        captured.update(start_date=start_date, end_date=end_date, incremental=incremental)
+        return {
+            "source": "baostock_financial", "stocks": 5200,
+            "fetched": 300, "saved": 300, "failed_count": 0, "failed": [],
+        }
+    monkeypatch.setattr(
+        "ashare.data.baostock_fundamental_provider.refresh_market_baostock_financial_indicators",
+        fake_refresh,
+    )
+
+    result = scheduler.run_daily_fundamental_refresh_job()
+    assert captured == {
+        "start_date": date(2007, 1, 1),
+        "end_date": date(2026, 12, 20),
+        "incremental": True,
+    }
+    assert result["status"] == "completed"
+    assert result["source"] == "baostock_financial"
+
+
 def test_scheduler_registers_periodic_stale_task_recovery(monkeypatch):
     monkeypatch.setenv("STOCK1_RECOVERY_INTERVAL_SECONDS", "45")
     built = scheduler.build_scheduler()
