@@ -86,6 +86,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             gross_amount=Decimal("1000"), commission=Decimal("5"),
             stamp_duty=Decimal("0"), transfer_fee=Decimal("0"),
             slippage=Decimal("0"), net_cash_change=Decimal("-1005"),
+            market_snapshot_id="sh600000:2026-12-18:baostock:baostock",
             created_at=datetime(2026, 12, 18),
         ))
         session.add(PaperLedgerEntry(
