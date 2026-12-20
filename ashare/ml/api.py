@@ -794,7 +794,12 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 base_config,
                 parameter_space,
                 task_store_dir=task_store_dir,
-                experiment_id=f"stock-pool-user-{user['id']}-{payload.pool_id}",
+                # Isolate durable optimization checkpoints by the exact
+                # training/data contract so old folds cannot bypass new provenance gates.
+                experiment_id=(
+                    f"stock-pool-user-{user['id']}-{payload.pool_id}-"
+                    f"{expected_fingerprint[:12]}"
+                ),
                 method="walk_forward",
                 objective=payload.objective,
                 max_combinations=payload.max_combinations,
