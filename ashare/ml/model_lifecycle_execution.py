@@ -23,7 +23,7 @@ def _build_daily_serving_model(model: dict, history, *, owner_id: str,
 
     minimum_samples = model.get("minimum_samples", 1000)
     if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
-            or minimum_samples < 100):
+            or not 100 <= minimum_samples <= 2_000_000):
         raise ModelLifecycleError("候选模型 minimum_samples 参数无效")
     expected_fingerprint = stock_pool_pipeline_fingerprint(
         horizon=horizon_days,
