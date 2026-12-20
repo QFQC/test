@@ -351,8 +351,10 @@ def test_shadow_start_rejects_missing_candidate_version(monkeypatch):
     })
     monkeypatch.setattr(model_lifecycle, "_version", lambda *args: None)
 
+    from unittest.mock import Mock
+    session = Mock()
     with pytest.raises(ModelLifecycleError, match="候选状态无效"):
         model_lifecycle.begin_shadow_rollout(
-            object(), owner_id="owner-1", pool_id="a" * 16,
+            session, owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, candidate_version_id=999,
         )
