@@ -246,18 +246,12 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
               AND l.rollout_state='shadow'
             FOR UPDATE
         """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
-        if active_candidate is None and rollout_candidate_version_id is None:
-            pending_candidate_orders = session.execute(text("""
-                SELECT COUNT(*) FROM paper_orders
-                WHERE account_id=:account
-                  AND status IN ('pending','partially_filled')
-            """), {"account": account_id}).scalar_one()
-            if int(pending_candidate_orders or 0) > 0:
-                raise ValueError("灰度结束后的候选挂单正在清理，暂时禁止账户操作")
-    if active_candidate is not None and rollout_candidate_version_id != int(active_candidate):
-        raise ValueError("该模拟账户已绑定模型灰度候选，禁止手动或跨候选操作：候选版本不匹配")
-    if rollout_candidate_version_id is not None and active_candidate != rollout_candidate_version_id:
-        raise ValueError("候选模型与模拟账户灰度绑定不匹配")
+        if active_candidate is None:
+            if rollout_candidate_version_id is None:
+                raise ValueError("灰度专用模拟账户已结束或不处于活动灰度，禁止人工或普通交易")
+            raise ValueError("候选模型与模拟账户灰度绑定不匹配")
+        if rollout_candidate_version_id != int(active_candidate):
+            raise ValueError("该模拟账户已绑定其他灰度候选，禁止手动或跨候选操作")
 
 
 def _assert_candidate_order_attribution(order, rollout_candidate_version_id: int | None) -> None:
