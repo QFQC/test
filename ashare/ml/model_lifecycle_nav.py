@@ -280,7 +280,8 @@ def persist_rollout_nav(session, *, owner_id: str, pool_id: str, horizon_days: i
         source=source, adjust_type=adjust_type,
     )
     existing = session.execute(text("""
-        SELECT account_id,source,adjust_type,input_sha256
+        SELECT account_id,source,adjust_type,input_sha256,
+               cash_balance,market_value,nav
         FROM ml_stock_pool_rollout_nav_snapshots
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
           AND candidate_version_id=:candidate AND trade_date=:trade_date
@@ -290,7 +291,10 @@ def persist_rollout_nav(session, *, owner_id: str, pool_id: str, horizon_days: i
     if existing is not None:
         if (existing["account_id"] != account_id or existing["source"] != source
                 or existing["adjust_type"] != adjust_type
-                or existing["input_sha256"] != result["fingerprint"]):
+                or existing["input_sha256"] != result["fingerprint"]
+                or Decimal(str(existing["cash_balance"])).quantize(Decimal("0.0001")) != result["cash"].quantize(Decimal("0.0001"))
+                or Decimal(str(existing["market_value"])).quantize(Decimal("0.0001")) != result["market_value"].quantize(Decimal("0.0001"))
+                or Decimal(str(existing["nav"])).quantize(Decimal("0.0001")) != result["nav"].quantize(Decimal("0.0001"))):
             raise ModelLifecycleError("已存在的净值快照与重新核算证据不一致")
         return result
     session.execute(text("""
