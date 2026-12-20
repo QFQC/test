@@ -299,9 +299,13 @@ def run_daily_price_limit_refresh_job() -> dict:
         )
     else:
         raise ValueError("STOCK1_PRICE_LIMIT_PROVIDER 仅支持 baostock 或 tushare")
+    skipped = result.get("skipped", {})
     unknown_status = result.get(
         "unknown_status",
-        result.get("skipped", {}).get("unknown_st_state", 0),
+        sum(skipped.get(key, 0) for key in (
+            "missing_listing_date", "unknown_st_state",
+            "unsupported_board", "invalid_previous_close",
+        )),
     )
     logger.info(
         "daily_price_limit_refresh_finished",
