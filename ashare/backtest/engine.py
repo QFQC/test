@@ -709,10 +709,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             history_start, config.end_date, config.codes,
             config.source, config.signal_adjust_type,
             include_fundamentals=uses_ml_stock_pool,
+            require_complete_quality=uses_ml_stock_pool,
         )
         execution_data = load_backtest_data(
             history_start, config.end_date, config.codes,
             config.source, config.execution_adjust_type,
+            require_complete_quality=uses_ml_stock_pool,
         )
         codes = sorted(set(signal_data["code"]) & set(execution_data["code"]))
         if not codes:
@@ -1952,9 +1954,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
             "data_fingerprint": data_fingerprint,
-            # The database loader returns only rows with an unambiguous,
-            # passed DataQuality record. PIT fundamentals are marked present
-            # only when strictly earlier announcement snapshots were attached.
+            # ML promotion evidence is emitted only after the loader's
+            # strict mode has verified that every loaded signal/execution bar
+            # has exactly one passed DataQuality record. Ordinary backtests
+            # retain the historical filter-only behavior.
             "data_quality_passed": bool(
                 uses_ml_stock_pool and not signal_data.empty and not execution_data.empty
             ),
