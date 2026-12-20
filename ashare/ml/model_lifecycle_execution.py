@@ -239,7 +239,7 @@ def run_shadow_paper_execution() -> dict:
         with SessionLocal() as session:
             next_date = session.execute(text("""
                 SELECT MIN(trade_date) FROM trade_calendar
-                WHERE is_open=1 AND trade_date>:latest_date
+                WHERE market='cn' AND is_open=1 AND trade_date>:latest_date
             """), {"latest_date": latest_date}).scalar_one_or_none()
             account = session.execute(text("""
                 SELECT cash_balance,reserved_cash,status FROM paper_accounts
