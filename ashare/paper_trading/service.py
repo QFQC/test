@@ -753,6 +753,12 @@ def _active_shadow_rollout_account_ids(session) -> set[str]:
         WHERE b.candidate_version_id IS NULL
            OR (l.rollout_state='shadow'
                AND l.candidate_version_id=b.candidate_version_id)
+           OR EXISTS (
+               SELECT 1 FROM paper_orders o
+               WHERE o.account_id=b.account_id
+                 AND o.reason LIKE CONCAT('%stock-pool-model:',b.candidate_version_id,'%')
+                 AND o.status IN ('pending','partially_filled')
+           )
     """)).scalars().all())
 
 
