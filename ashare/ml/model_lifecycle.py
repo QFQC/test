@@ -103,6 +103,9 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
             or artifact.get("stock_pool_id") != pool_id
             or artifact.get("horizon") != horizon_days
             or artifact.get("artifact_version") != model_version
+            or artifact.get("deployment_policy") != "median_of_successful_walk_forward_fold_params"
+            or checked.get("deployment_params") != deployment
+            or checked.get("deployment_policy") != artifact.get("deployment_policy")
             or artifact.get("oos_evaluation") != checked):
         raise ModelLifecycleError("样本外评估与候选模型工件身份、训练流水线或部署参数不一致")
     evaluation_json = json.dumps(checked, ensure_ascii=False, allow_nan=False, sort_keys=True)
