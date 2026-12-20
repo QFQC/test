@@ -97,6 +97,7 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
     if calculated_pool_id != pool_id:
         raise ModelLifecycleError("候选模型股票池内容与生命周期范围不一致")
     if (artifact.get("pipeline_fingerprint") != expected_fingerprint
+            or checked["pipeline_fingerprint"] != expected_fingerprint
             or artifact.get("training_policy") != expected_policy
             or str(artifact.get("owner_id")) != str(owner_id)
             or artifact.get("stock_pool_id") != pool_id
