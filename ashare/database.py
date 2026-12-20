@@ -655,7 +655,7 @@ class TradeCalendar(Base):
 
 # 数据库连接工厂与兼容初始化入口
 def _resolve_database_path(database_path: str | Path) -> Path:
-    """Resolve relative SQLite database paths against the project root."""
+    """Resolve a local-development SQLite path against the project root."""
     path = Path(database_path).expanduser()
     if not path.is_absolute():
         path = PROJECT_ROOT / path
@@ -669,11 +669,10 @@ def create_database_engine(
     timeout: float = 30.0,
     create_parent: bool = False,
 ):
-    """Create a SQLAlchemy engine for SQLite paths or explicit database URLs.
+    """Create a SQLAlchemy engine for MySQL production URLs or local test SQLite.
 
-    Set STOCK1_DATABASE_URL to a SQLAlchemy URL such as
-    mysql+pymysql://user:password@host:3306/database. When no URL scheme is
-    supplied, the legacy SQLite file-path behavior is retained.
+    Production Compose sets STOCK1_REQUIRE_MYSQL=true and must use a MySQL 8
+    URL. SQLite path support remains solely for isolated tests and local dev.
     """
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
