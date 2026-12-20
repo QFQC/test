@@ -183,6 +183,16 @@ def monitor_model_rollouts() -> dict:
             horizon_days = int(rollout["horizon_days"])
             candidate_id = rollout["candidate_version_id"]
             account_id = rollout["account_id"]
+            locked_candidate = session.execute(text("""
+                SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                  AND rollout_state='shadow'
+                FOR UPDATE
+            """), {"owner": owner_id, "pool": pool_id,
+                   "horizon": horizon_days}).scalar_one_or_none()
+            if locked_candidate is None or int(locked_candidate) != int(candidate_id):
+                session.commit()
+                continue
             started_at = rollout["rollout_started_at"]
             if started_at is None:
                 rollback_champion(
@@ -202,6 +212,7 @@ def monitor_model_rollouts() -> dict:
             if not account_id:
                 age = now_shanghai_naive() - started_at
                 if age < timedelta(hours=24):
+                    session.commit()
                     continue
             stats = {"order_count": 0, "rejected_count": 0,
                      "fill_count": 0, "invalid_fee_count": 0,
