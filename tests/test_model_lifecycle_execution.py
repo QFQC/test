@@ -179,6 +179,7 @@ def test_shadow_execution_rejects_candidate_pipeline_contract_mismatch(field, va
             source="baostock", adjust_type="qfq",
         )
 
+
 def test_rollout_failure_is_recorded_without_losing_other_rollout_results():
     from ashare.ml.model_lifecycle_execution import _record_rollout_failure
 
@@ -212,3 +213,15 @@ def test_rollout_failure_detail_is_bounded():
         ModelLifecycleError("x" * 1000),
     )
     assert len(results["failures"][0]["reason"]) == 500
+
+def test_rollout_failure_details_are_capped_while_total_count_is_preserved():
+    from ashare.ml.model_lifecycle_execution import _record_rollout_failure
+
+    results = {"failed": 0, "failures": []}
+    rollout = {"owner_id": "owner-1", "pool_id": "c" * 16, "candidate_version_id": 10}
+    for _ in range(105):
+        _record_rollout_failure(results, rollout, ModelLifecycleError("invalid candidate"))
+
+    assert results["failed"] == 105
+    assert len(results["failures"]) == 100
+

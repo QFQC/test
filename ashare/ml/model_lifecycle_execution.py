@@ -141,12 +141,13 @@ def build_rollout_order_plan(*, recommendations, positions, prices,
 def _record_rollout_failure(results: dict, rollout: dict, error: Exception) -> None:
     """Record a candidate-local failure without aborting other account rollouts."""
     results["failed"] += 1
-    results["failures"].append({
-        "owner_id": str(rollout.get("owner_id", "")),
-        "pool_id": str(rollout.get("pool_id", "")),
-        "candidate_version_id": rollout.get("candidate_version_id"),
-        "reason": str(error)[:500],
-    })
+    if len(results["failures"]) < 100:
+        results["failures"].append({
+            "owner_id": str(rollout.get("owner_id", "")),
+            "pool_id": str(rollout.get("pool_id", "")),
+            "candidate_version_id": rollout.get("candidate_version_id"),
+            "reason": str(error)[:500],
+        })
 
 
 def run_shadow_paper_execution() -> dict:
