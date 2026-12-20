@@ -794,6 +794,8 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "app_users", "app_sessions", "password_reset_tokens", "app_user_paper_accounts",
                 "user_watchlists", "user_watchlist_stocks",
                 "ml_model_versions", "ml_stock_predictions",
+                "ml_stock_pool_model_versions", "ml_stock_pool_model_lifecycle",
+                "ml_stock_pool_model_audit",
             })
         missing = sorted(required_tables - table_names)
         if missing:
@@ -820,6 +822,8 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0010_daily_price_limits",
             "0011_paper_execution_watermark",
             "0012_paper_order_expiry",
+            "0013_v1_2_0_accounts_and_ml",
+            "0014_v1_2_1_model_lifecycle",
         }
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
