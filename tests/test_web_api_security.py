@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -1719,3 +1720,95 @@ def test_stock_pool_backtest_owner_check_accepts_model_owner(monkeypatch, tmp_pa
     assert web._assert_stock_pool_model_access(
         "a" * 16, 5, {"id": "owner-1", "role": "user"}
     ) is None
+
+
+
+def test_stock_pool_backtest_access_is_bound_to_artifact_owner(monkeypatch, tmp_path):
+    pool_id = "a" * 16
+    artifact = tmp_path / "model.json"
+    artifact.write_text(json.dumps({
+        "stock_pool_id": pool_id,
+        "owner_id": "owner-1",
+        "universe_scope": "user_selected_stock_pool",
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        "ashare.ml.api._stock_pool_model_path",
+        lambda requested_pool_id, horizon: artifact,
+    )
+
+    web._assert_stock_pool_model_access(pool_id, 5, {"id": "owner-1"})
+
+    with pytest.raises(web.HTTPException) as denied:
+        web._assert_stock_pool_model_access(pool_id, 5, {"id": "owner-2"})
+    assert denied.value.status_code == 404
+    assert "owner-1" not in str(denied.value.detail)
+
+    with pytest.raises(web.HTTPException) as api_key_only:
+        web._assert_stock_pool_model_access(pool_id, 5, None)
+    assert api_key_only.value.status_code == 401
+
+
+def test_stored_single_and_multi_strategy_runs_recheck_stock_pool_ownership(monkeypatch):
+    checked = []
+
+    def record_check(pool_id, horizon, user):
+        checked.append((pool_id, horizon, user))
+
+    monkeypatch.setattr(web, "_assert_stock_pool_model_access", record_check)
+    user = {"id": "owner-1"}
+
+    web._assert_stock_pool_models_in_run_record({
+        "config": {
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+        }
+    }, user)
+    web._assert_stock_pool_models_in_run_record({
+        "config": {
+            "backtest": {"strategy_name": "buy_hold", "strategy_params": {}},
+            "multi_strategy": {"strategies": [
+                {"name": "buy_hold", "params": {}},
+                {"name": "ml_stock_pool", "params": {"pool_id": "b" * 16, "horizon": 10}},
+            ]},
+        }
+    }, user)
+
+    assert checked == [
+        ("a" * 16, 5, user),
+        ("b" * 16, 10, user),
+    ]
+
+
+def test_optimization_batch_ownership_identity_fails_closed_for_api_key_only(monkeypatch):
+    batch = {
+        "batch": {
+            "strategy_identity": {
+                "strategy_name": "ml_stock_pool",
+                "pool_id": "c" * 16,
+                "horizon": 5,
+            },
+            "trial_records": [],
+        }
+    }
+    with pytest.raises(web.HTTPException) as denied:
+        web._assert_stock_pool_optimization_batch_access(batch, object(), None)
+    assert denied.value.status_code == 401
+
+    checked = []
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: checked.append((pool_id, horizon, user)),
+    )
+    owner = {"id": "owner-1"}
+    web._assert_stock_pool_optimization_batch_access(batch, object(), owner)
+    assert checked == [("c" * 16, 5, owner)]
+
+
+def test_legacy_optimization_batch_without_identity_or_trials_is_hidden():
+    with pytest.raises(web.HTTPException) as missing_identity:
+        web._assert_stock_pool_optimization_batch_access(
+            {"batch": {"batch_id": "legacy-batch", "trial_records": []}},
+            object(),
+            {"id": "owner-1"},
+        )
+    assert missing_identity.value.status_code == 404
