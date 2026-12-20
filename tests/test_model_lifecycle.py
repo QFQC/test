@@ -174,6 +174,7 @@ def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkey
             "as_of_cutoff": "signal_date_inclusive",
             "future_rows": "forbidden",
         }},
+        {"deployment_policy": "last_fold_parameters"},
         {"adjust_type": []},
     ],
 )
