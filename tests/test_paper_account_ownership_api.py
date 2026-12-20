@@ -99,5 +99,5 @@ def test_paper_valuation_uses_latest_quality_approved_price(
     result = paper_account_valuation_api(account_id, user=None)
     assert result["valuation_complete"] is True
     assert result["market_value"] == "1100.0"
-    assert result["total_equity"] == "11100.0"
+    assert result["total_equity"] == "11100.0000"
 
