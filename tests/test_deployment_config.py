@@ -47,7 +47,7 @@ def test_full_docker_regression_runs_on_main_and_supports_manual_dispatch():
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
-    assert "push:" in workflow
+    assert "push:" not in workflow
     assert "branches:" in workflow
     assert "main" in workflow
     assert "docker run --rm" in workflow
@@ -70,7 +70,8 @@ def test_ci_runs_main_pushes_and_manual_dispatch_with_docker_without_host_python
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
-    assert "github.event_name == 'workflow_dispatch' || github.event_name == 'push'" in workflow
+    assert "github.event_name == 'workflow_dispatch'" in workflow
+    assert "github.event_name == 'push'" not in workflow
     assert "github.ref == 'refs/heads/development'" not in workflow
     assert "github.ref == 'refs/heads/dev-1.1.0'" not in workflow
     assert "startsWith(github.ref, 'refs/heads/integration/')" not in workflow
@@ -180,17 +181,17 @@ def test_v1_2_app_and_docker_image_report_candidate_version_and_revision():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     workflow = (ROOT / ".github" / "workflows" / "project-ci.yml").read_text(encoding="utf-8")
 
-    assert "ARG VERSION=1.2.0" in dockerfile
-    assert 'version="1.2.0"' in web
+    assert "ARG VERSION=1.2.1" in dockerfile
+    assert 'version="1.2.1"' in web
     for service_name in ("stock1", "scheduler"):
         build_args = compose["services"][service_name]["build"]["args"]
         assert build_args["VCS_REF"] == "${STOCK1_VCS_REF:-unknown}"
-        assert build_args["VERSION"] == "${STOCK1_VERSION:-1.2.0}"
+        assert build_args["VERSION"] == "${STOCK1_VERSION:-1.2.1}"
         assert build_args["CREATED"] == "${STOCK1_CREATED:-unknown}"
     assert '--build-arg VCS_REF="$GITHUB_SHA"' in workflow
-    assert '--build-arg VERSION=1.2.0' in workflow
+    assert '--build-arg VERSION=1.2.1' in workflow
     assert 'test "$image_revision" = "$GITHUB_SHA"' in workflow
-    assert 'test "$image_version" = "1.2.0"' in workflow
+    assert 'test "$image_version" = "1.2.1"' in workflow
 
 
 

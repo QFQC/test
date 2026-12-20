@@ -1487,7 +1487,7 @@ def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
     with pytest.raises(ValueError, match="禁止手动"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
     _assert_rollout_manual_mutation_scope(Session(), "paper-1", 123)
-    with pytest.raises(ValueError, match="不匹配"):
+    with pytest.raises(ValueError, match="灰度候选"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-1", 124)
 
 

@@ -60,14 +60,12 @@ def test_incomplete_walk_forward_result_is_rejected(overrides):
 
 
 def test_provenance_failures_remain_fail_closed():
-    result = evaluation_from_walk_forward(
-        _result(), data_quality_passed=False,
-        point_in_time_fundamentals=True, costs_included=True,
-        pipeline_fingerprint="a" * 64,
-    )
-    with pytest.raises(ModelLifecycleError):
-        from ashare.ml.model_lifecycle import validate_candidate_evaluation
-        validate_candidate_evaluation(result, result["closed_trades"])
+    with pytest.raises(ModelLifecycleError, match="可信行情质量或 PIT 财务数据证明"):
+        evaluation_from_walk_forward(
+            _result(), data_quality_passed=False,
+            point_in_time_fundamentals=True, costs_included=True,
+            pipeline_fingerprint="a" * 64,
+        )
 
 
 def test_worst_walk_forward_fold_drawdown_cannot_be_hidden_by_median():

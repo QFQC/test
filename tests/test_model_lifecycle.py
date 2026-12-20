@@ -86,11 +86,16 @@ def test_rollback_rejects_idempotency_key_used_by_another_lifecycle_action(monke
         },
     ],
 )
-def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observation):
-    from ashare.ml.model_lifecycle import complete_shadow_rollout
+def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observation, monkeypatch):
+    from ashare.ml import model_lifecycle
 
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow", "candidate_version_id": 7,
+        "champion_version_id": 3, "previous_version_id": 2,
+    })
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
     with pytest.raises(ModelLifecycleError):
-        complete_shadow_rollout(
+        model_lifecycle.complete_shadow_rollout(
             object(), owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, observation=observation,
             expected_candidate_version_id=7,

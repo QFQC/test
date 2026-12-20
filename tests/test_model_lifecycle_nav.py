@@ -184,6 +184,12 @@ def test_reconstruct_daily_nav_fails_closed_on_corporate_action():
             created_at=datetime(2026, 12, 17), updated_at=datetime(2026, 12, 18),
         ))
         session.add(PaperLedgerEntry(
+            id="ledger-open-corp", account_id="paper-2",
+            idempotency_key="account-opening:paper-2", event_type="deposit",
+            reference_id="paper-2", amount=Decimal("10000"),
+            balance_after=Decimal("10000"), created_at=datetime(2026, 12, 17),
+        ))
+        session.add(PaperLedgerEntry(
             id="ledger-corp", account_id="paper-2", idempotency_key="corp-action-1",
             event_type="corporate_action", reference_id="sh600000",
             amount=Decimal("1"), balance_after=Decimal("10000"),
