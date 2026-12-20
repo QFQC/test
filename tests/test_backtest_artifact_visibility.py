@@ -137,6 +137,55 @@ def test_ml_stock_pool_backtest_optimization_rejects_model_identity_override(ide
     assert exc.value.status_code == 422
 
 
+def test_multi_strategy_run_record_keeps_first_ml_strategy_model_identity(monkeypatch):
+    from datetime import date
+    import ashare.web as web
+
+    payload = web.MultiStrategyExecutionRequest(
+        backtest=web.BacktestExecutionRequest(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 12, 31),
+            strategy_name="placeholder",
+            codes=["sh600000"],
+        ),
+        strategies=[
+            web.StrategySpecRequest(
+                name="ml_stock_pool",
+                params={"pool_id": "a" * 16, "horizon": 10},
+            ),
+            web.StrategySpecRequest(name="momentum"),
+        ],
+    )
+    config, multi = payload.to_configs()
+    assert config.strategy_name == "ml_stock_pool"
+    assert config.strategy_params == {"pool_id": "a" * 16, "horizon": 10}
+
+    checks = []
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: checks.append((pool_id, horizon, user["id"])),
+    )
+    record = {
+        "config": {
+            "backtest": {
+                "strategy_name": config.strategy_name,
+                "strategy_params": config.strategy_params,
+            },
+            "multi_strategy": {
+                "strategies": [
+                    {"name": item.name, "params": dict(item.params)}
+                    for item in multi.strategies
+                ],
+            },
+        },
+    }
+    web._assert_stock_pool_models_in_run_record(record, {"id": "owner-1"})
+    assert checks == [
+        ("a" * 16, 10, "owner-1"),
+        ("a" * 16, 10, "owner-1"),
+    ]
+
+
 def test_completed_backtest_artifacts_remain_downloadable(
     monkeypatch, tmp_path: Path
 ):

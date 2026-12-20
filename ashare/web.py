@@ -215,8 +215,14 @@ class MultiStrategyExecutionRequest(BaseModel):
     def to_configs(self):
         from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
 
-        first_name = self.strategies[0].name
-        base = self.backtest.model_copy(update={"strategy_name": first_name})
+        first_spec = self.strategies[0]
+        # The base config is also persisted as part of the run identity and is
+        # checked on later detail/resume requests. Keep its model identity in
+        # sync with the first strategy instead of retaining unrelated defaults.
+        base = self.backtest.model_copy(update={
+            "strategy_name": first_spec.name.strip(),
+            "strategy_params": dict(first_spec.params),
+        })
         config = base.to_backtest_config()
         specs = [
             StrategySpec(
