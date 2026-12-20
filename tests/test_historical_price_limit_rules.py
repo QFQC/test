@@ -4,7 +4,8 @@ from decimal import Decimal
 import pytest
 
 from ashare.data.historical_price_limit_rules import (
-    calculate_daily_limits, limit_rate, ipo_no_limit_sessions,\n    ipo_special_limit_sessions,
+    calculate_daily_limits, limit_rate, ipo_no_limit_sessions,
+    ipo_special_limit_sessions,
 )
 
 
