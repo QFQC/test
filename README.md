@@ -19,9 +19,9 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 
 ## V1.2.1 模型自动晋级与模拟灰度
 
-模型训练完成后，调用 `POST /api/v1/models/stock-pool/optimize` 运行 walk-forward 优化。只有所有 OOS 折次、交易数量、数据质量、PIT 财务数据和含交易成本的评估均满足门槛，服务端才登记不可变候选工件并启动 shadow 灰度。优化请求不能自行提交晋级指标或数据来源证明。
+模型训练完成后，调用 `POST /api/v1/models/stock-pool/optimize` 运行 walk-forward 优化。系统先按各折优化结果确定中位数部署参数，再使用这组固定参数重新执行完整 walk-forward；只有固定部署参数的全部 OOS 折次、交易数量、数据质量、PIT 财务数据和含交易成本的评估均满足门槛，服务端才登记不可变候选工件并启动 shadow 灰度。优化请求不能自行提交晋级指标或数据来源证明。
 
-随后为该候选绑定一个**无历史订单、成交和持仓的专用模拟账户**：
+随后为该候选绑定一个**从未执行过的专用模拟账户**：账户必须无历史订单、成交、持仓和额外账本事件；开户入金必须与初始现金、当前现金一致，预留资金必须为零。
 
 - `POST /api/v1/models/stock-pool/rollout-account`：绑定账户。
 - `GET /api/v1/models/stock-pool/shadow-predictions`：查看候选模型当前推荐和候选版本标记。
