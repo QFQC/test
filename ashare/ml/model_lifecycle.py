@@ -56,13 +56,13 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
         raise ModelLifecycleError("模型生命周期标识无效")
     checked = validate_candidate_evaluation(evaluation, closed_trades)
     sha = artifact_sha256(artifact_path)
-    session.execute(text("""INSERT INTO ml_stock_pool_model_versions
+    inserted = session.execute(text("""INSERT INTO ml_stock_pool_model_versions
       (owner_id,pool_id,horizon_days,model_version,artifact_path,artifact_sha256,evaluation_json,closed_trades,state)
       VALUES (:owner,:pool,:horizon,:version,:path,:sha,:evaluation,:trades,'candidate')"""), {
       "owner":str(owner_id),"pool":pool_id,"horizon":horizon_days,"version":model_version,
       "path":str(Path(artifact_path).resolve()),"sha":sha,
       "evaluation":json.dumps(checked,ensure_ascii=False,allow_nan=False),"trades":closed_trades})
-    return int(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
+    if inserted.lastrowid is None:\n        raise ModelLifecycleError("模型版本登记未返回数据库主键")\n    return int(inserted.lastrowid)
 
 def _lifecycle(session: Session, owner_id: str, pool_id: str, horizon_days: int):
     return session.execute(text("""SELECT * FROM ml_stock_pool_model_lifecycle
