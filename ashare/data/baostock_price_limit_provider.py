@@ -1,0 +1,143 @@
+"""Free Baostock historical daily price-limit provider.
+
+Limits are calculated only for supported ordinary sessions where the historical
+Baostock snapshot supplies ST state and the database supplies listing date.
+IPO no-limit sessions and uncertain states are deliberately skipped (fail-closed).
+"""
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pandas as pd
+from sqlalchemy import select
+
+from ashare.data.baostock_provider import BaostockProvider
+from ashare.data.daily_price_limit_service import save_daily_price_limits
+from ashare.data.historical_price_limit_rules import RULE_SOURCE, calculate_daily_limits
+from ashare.database import SessionLocal, Stock
+
+
+def _trade_calendar(provider, start_date: date, end_date: date) -> list[date]:
+    frame = provider.query_trade_dates(
+        start_date=start_date.isoformat(),
+        end_date=end_date.isoformat(),
+    )
+    if not isinstance(frame, pd.DataFrame):
+        raise ValueError("Baostock 交易日历返回值不是 DataFrame")
+    required = {"calendar_date", "is_trading_day"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Baostock 交易日历缺少必要字段")
+    dates = []
+    for row in frame.to_dict(orient="records"):
+        day = date.fromisoformat(str(row["calendar_date"])[:10])
+        flag = int(row["is_trading_day"])
+        if flag not in (0, 1):
+            raise ValueError("Baostock 交易日历状态无效")
+        if flag == 1:
+            dates.append(day)
+    if len(dates) != len(set(dates)):
+        raise ValueError("Baostock 交易日历存在重复日期")
+    return sorted(dates)
+
+
+def _collect(provider, trade_date: date) -> dict:
+    snapshot = provider.get_daily_market_snapshot(trade_date)
+    if not isinstance(snapshot, pd.DataFrame):
+        raise ValueError("Baostock 全市场快照返回值不是 DataFrame")
+    if snapshot.empty:
+        return {"trade_date": trade_date.isoformat(), "source": RULE_SOURCE,
+                "fetched": 0, "saved": 0, "skipped": {"empty_snapshot": 0}}
+    required = {"code", "trade_date", "preclose", "tradestatus", "is_st"}
+    missing = sorted(required - set(snapshot.columns))
+    if missing:
+        raise ValueError(f"Baostock 全市场快照缺少字段：{missing}")
+    if snapshot["code"].duplicated().any():
+        raise ValueError("Baostock 全市场快照存在重复证券代码")
+    if not (snapshot["trade_date"] == trade_date).all():
+        raise ValueError("Baostock 全市场快照日期与请求日期不一致")
+
+    codes = snapshot["code"].tolist()
+    with SessionLocal() as session:
+        stock_rows = session.execute(
+            select(Stock.code, Stock.listing_date).where(Stock.code.in_(codes))
+        ).all()
+    listing_by_code = {row.code: row.listing_date for row in stock_rows}
+    listing_dates = [value for value in listing_by_code.values() if type(value) is date]
+    if not listing_dates:
+        raise ValueError("缺少可验证的证券上市日期，不能计算历史涨跌停")
+
+    calendar = _trade_calendar(provider, min(listing_dates), trade_date)
+    calendar_set = set(calendar)
+    if trade_date not in calendar_set:
+        raise ValueError("请求日期不是 Baostock 交易日")
+
+    records = []
+    skipped = {
+        "missing_listing_date": 0,
+        "ipo_no_limit_first_five_sessions": 0,
+        "unknown_st_state": 0,
+        "unsupported_board": 0,
+        "invalid_previous_close": 0,
+    }
+    for row in snapshot.to_dict(orient="records"):
+        code = row["code"]
+        listing_date = listing_by_code.get(code)
+        if type(listing_date) is not date or listing_date > trade_date:
+            skipped["missing_listing_date"] += 1
+            continue
+        sessions = [day for day in calendar if listing_date <= day <= trade_date]
+        if not sessions:
+            skipped["missing_listing_date"] += 1
+            continue
+        # Exchange IPO sessions without price limits are not represented by
+        # fabricated numeric bounds; they remain unmatchable until a source
+        # with explicit no-limit semantics is integrated.
+        if len(sessions) <= 5:
+            skipped["ipo_no_limit_first_five_sessions"] += 1
+            continue
+        raw_st = row.get("is_st")
+        if pd.isna(raw_st) or int(raw_st) not in (0, 1):
+            skipped["unknown_st_state"] += 1
+            continue
+        is_st = bool(int(raw_st))
+        try:
+            limits = calculate_daily_limits(
+                code, trade_date, row.get("preclose"), is_st=is_st,
+            )
+        except ValueError:
+            skipped["invalid_previous_close"] += 1
+            continue
+        if limits is None:
+            skipped["unsupported_board"] += 1
+            continue
+        raw_status = row.get("tradestatus")
+        if pd.isna(raw_status) or int(raw_status) not in (0, 1):
+            skipped["unknown_st_state"] += 1
+            continue
+        records.append({
+            "code": code,
+            "trade_date": trade_date,
+            "source": RULE_SOURCE,
+            "upper_limit": limits[0],
+            "lower_limit": limits[1],
+            "security_status": "active" if int(raw_status) == 1 else "suspended",
+        })
+
+    saved = save_daily_price_limits(records) if records else {"saved": 0, "source": RULE_SOURCE}
+    return {
+        "trade_date": trade_date.isoformat(),
+        "source": RULE_SOURCE,
+        "fetched": len(snapshot),
+        "saved": saved["saved"],
+        "skipped": skipped,
+    }
+
+
+def fetch_and_store_baostock_daily_price_limits(trade_date: date, *, provider=None) -> dict:
+    if type(trade_date) is not date:
+        raise ValueError("trade_date 必须是纯 date")
+    if provider is not None:
+        return _collect(provider, trade_date)
+    with BaostockProvider() as source:
+        return _collect(source, trade_date)
