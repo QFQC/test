@@ -161,10 +161,11 @@ def _audit_key(owner_id, pool_id, horizon_days, key):
     return hashlib.sha256(f"{owner_id}:{pool_id}:{horizon_days}:{key}".encode()).hexdigest()
 
 
-def _prior_action(session, owner_id, pool_id, horizon_days, key):
+def _prior_action(session, owner_id, pool_id, horizon_days, key, *, current_read: bool = False):
     digest = _audit_key(owner_id, pool_id, horizon_days, key)
+    lock_clause = " FOR UPDATE" if current_read else ""
     return session.execute(text("""SELECT action, from_version_id, to_version_id, snapshot_json
-      FROM ml_stock_pool_model_audit WHERE owner_id=:owner AND idempotency_key=:key"""),
+      FROM ml_stock_pool_model_audit WHERE owner_id=:owner AND idempotency_key=:key""" + lock_clause),
       {"owner": str(owner_id), "key": digest}).mappings().one_or_none()
 
 
@@ -178,7 +179,7 @@ def _audit(session, owner_id, pool_id, horizon_days, action, old_id, new_id, rea
 
 def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
                          candidate_version_id: int, reason: str = "通过样本外晋级门槛") -> dict:
-    prior = _prior_action(session, owner_id, pool_id, horizon_days, f"shadow:{candidate_version_id}")
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, f"shadow:{candidate_version_id}", current_read=True)
     if prior is not None:
         if prior["action"] != "shadow_started" or prior["to_version_id"] != candidate_version_id:
             raise ModelLifecycleError("灰度幂等键与既有操作冲突")
@@ -193,8 +194,8 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
       {"owner":str(owner_id),"pool":pool_id,"horizon":horizon_days})
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     # Another request with the same key may have committed while this request
-    # waited for the lifecycle row lock. Re-read the audit only after acquiring
-    # that lock so the losing request replays instead of reporting a conflict.
+    # waited for the lifecycle row lock. Re-read the audit with a locking current-read after acquiring
+    # that lock, avoiding a stale REPEATABLE READ snapshot.
     prior = _prior_action(session, owner_id, pool_id, horizon_days, f"shadow:{candidate_version_id}")
     if prior is not None:
         if prior["action"] != "shadow_started" or prior["to_version_id"] != candidate_version_id:
@@ -286,7 +287,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
                       expected_candidate_version_id: int | None = None) -> dict:
     if not reason.strip() or not idempotency_key.strip():
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
-    prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key, current_read=True)
     if prior is not None:
         if prior["action"] != "rollback":
             raise ModelLifecycleError("回滚幂等键与既有操作冲突")
@@ -314,7 +315,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
                 "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     # A competing request may have inserted this idempotency key while we
-    # waited on the lifecycle row. Recheck under the row lock before mutating
+    # waited on the lifecycle row. Recheck with a locking current-read under the row lock before mutating
     # champion state; otherwise a retry could roll back a second generation.
     prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
     if prior is not None:

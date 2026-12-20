@@ -390,7 +390,7 @@ def test_shadow_start_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
         None,
         {"action": "shadow_started", "to_version_id": 7},
     ])
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: next(calls))
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: next(calls))
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
         "rollout_state": "shadow",
         "candidate_version_id": 7,
