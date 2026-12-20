@@ -1027,12 +1027,17 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
     if not isinstance(batch, dict):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
     identity = batch.get("strategy_identity")
-    if isinstance(identity, dict) and isinstance(identity.get("strategy_name"), str):
-        if identity["strategy_name"] == "ml_stock_pool":
-            _assert_stock_pool_model_access(identity.get("pool_id"), identity.get("horizon", 5), user)
-        return
+    valid_identity = isinstance(identity, dict) and isinstance(identity.get("strategy_name"), str)
+    if valid_identity and identity["strategy_name"] == "ml_stock_pool":
+        _assert_stock_pool_model_access(identity.get("pool_id"), identity.get("horizon", 5), user)
     trial_records = batch.get("trial_records")
-    if not isinstance(trial_records, list) or not trial_records:
+    if not isinstance(trial_records, list):
+        if valid_identity:
+            return
+        raise HTTPException(status_code=404, detail="Optimization batch not found.")
+    if not trial_records:
+        if valid_identity:
+            return
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
     for trial in trial_records:
         if not isinstance(trial, dict) or not isinstance(trial.get("run_id"), str):
