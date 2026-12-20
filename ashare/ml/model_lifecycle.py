@@ -127,6 +127,14 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
                             observation: Mapping[str, Any], reason: str = "灰度观察通过") -> dict:
     state_before = _lifecycle(session, owner_id, pool_id, horizon_days)
     candidate_id = state_before["candidate_version_id"] if state_before is not None else None
+    if candidate_id is None and state_before is not None and state_before["rollout_state"] == "active":
+        prior = session.execute(text("""SELECT from_version_id, to_version_id FROM ml_stock_pool_model_audit
+          WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon AND action='promoted'
+          ORDER BY created_at DESC, id DESC LIMIT 1"""),
+          {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days}).mappings().one_or_none()
+        if prior is not None and state_before["champion_version_id"] == prior["to_version_id"]:
+            return {"state": "active", "champion_version_id": prior["to_version_id"],
+                    "previous_version_id": prior["from_version_id"], "idempotent_replay": True}
     if candidate_id is not None:
         prior = _prior_action(session, owner_id, pool_id, horizon_days, f"promote:{candidate_id}")
         if prior is not None:
