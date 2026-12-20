@@ -76,9 +76,11 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
 
     inserted = []
     class Session:
-        def __init__(self, candidate_id, account_use=None):
+        def __init__(self, candidate_id, account_use=None, last_execution_date=None, cash_movements=0):
             self.candidate_id = candidate_id
             self.account_use = account_use
+            self.last_execution_date = last_execution_date
+            self.cash_movements = cash_movements
         def __enter__(self):
             return self
         def __exit__(self, *args):
@@ -89,7 +91,10 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
             sql = str(statement)
             params = params or {}
             if "FROM app_user_paper_accounts" in sql:
-                return Result({"status": "active", "last_execution_date": None})
+                return Result({
+                    "status": "active",
+                    "last_execution_date": self.last_execution_date,
+                })
             if "FROM ml_stock_pool_model_lifecycle" in sql and "SELECT candidate_version_id" in sql:
                 return Result({"candidate_version_id": self.candidate_id})
             if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
@@ -97,7 +102,10 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
             if "SELECT id FROM ml_stock_pool_rollout_accounts" in sql and "WHERE account_id=:account" in sql:
                 return Result(self.account_use)
             if "FROM paper_orders WHERE account_id" in sql and "AS orders" in sql:
-                return Result({"orders": 0, "fills": 0, "positions": 0, "cash_movements": 0})
+                return Result({
+                    "orders": 0, "fills": 0, "positions": 0,
+                    "cash_movements": self.cash_movements,
+                })
             if "FROM ml_stock_pool_model_versions" in sql:
                 return Result({"artifact_path": "/immutable/model.json", "artifact_sha256": "a" * 64})
             if "INSERT INTO ml_stock_pool_rollout_accounts" in sql:
@@ -128,6 +136,16 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
 
     assert [item["candidate"] for item in inserted] == [101, 102]
     assert [item["account"] for item in inserted] == ["paper-a", "paper-b"]
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: Session(104, last_execution_date=date(2026, 12, 18)),
+    )
+    with pytest.raises(ValueError, match="从未执行过"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+            account_id="paper-previously-executed",
+        )
 
 
 def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
