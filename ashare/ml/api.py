@@ -78,22 +78,33 @@ def _read_model(horizon: int | None = None) -> dict:
         raise HTTPException(status_code=500, detail="模型文件无法读取") from exc
 
 
-def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) -> pd.DataFrame:
+def _load_bars(
+    start_date: date,
+    end_date: date,
+    source: str,
+    adjust_type: str,
+    codes: list[str] | None = None,
+) -> pd.DataFrame:
     session = SessionLocal()
     try:
+        conditions = [
+            DailyBar.trade_date >= start_date,
+            DailyBar.trade_date <= end_date,
+            DailyBar.source == source,
+            DailyBar.adjust_type == adjust_type,
+            or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
+        ]
+        if codes is not None:
+            if not codes:
+                return pd.DataFrame()
+            conditions.append(DailyBar.code.in_(codes))
         rows = session.execute(
             select(
                 DailyBar.code, DailyBar.trade_date, DailyBar.open, DailyBar.high,
                 DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.turn,
                 DailyBar.pe_ttm, DailyBar.pb_mrq,
             )
-            .where(
-                DailyBar.trade_date >= start_date,
-                DailyBar.trade_date <= end_date,
-                DailyBar.source == source,
-                DailyBar.adjust_type == adjust_type,
-                or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
-            )
+            .where(*conditions)
             .order_by(DailyBar.trade_date, DailyBar.code)
         ).mappings().all()
         return pd.DataFrame([dict(row) for row in rows])
@@ -352,7 +363,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
         try:
-            bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type)
+            bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type, codes)
             if bars.empty:
                 raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
             try:
@@ -429,7 +440,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             session.close()
         if latest_date is None:
             raise HTTPException(status_code=422, detail="股票池没有可用于预测的行情数据")
-        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type)
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type, model["stock_pool"])
         try:
             items = recommend_stock_pool(bars, model, limit=limit, min_probability=min_probability)
         except ValueError as exc:
