@@ -95,6 +95,10 @@ def _metric_snapshot(result) -> dict[str, Any]:
         "fill_count": (result.metadata or {}).get("fill_count"),
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
         "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
+        "data_quality_passed": (result.metadata or {}).get("data_quality_passed") is True,
+        "point_in_time_fundamentals": (
+            (result.metadata or {}).get("point_in_time_fundamentals") is True
+        ),
     }
 
 
