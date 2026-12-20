@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -26,7 +27,9 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         raise ValueError("rollout/account identity is invalid")
     with SessionLocal() as session, session.begin():
         owned = session.execute(text("""
-            SELECT a.status,a.last_execution_date FROM app_user_paper_accounts u
+            SELECT a.status,a.last_execution_date,a.initial_cash,
+                   a.cash_balance,a.reserved_cash
+            FROM app_user_paper_accounts u
             JOIN paper_accounts a ON a.id=u.account_id
             WHERE u.user_id=:owner AND u.account_id=:account
             FOR UPDATE
@@ -37,6 +40,11 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             raise ValueError("灰度模拟账户必须处于 active 状态")
         if owned["last_execution_date"] is not None:
             raise ValueError("灰度模拟账户必须是从未执行过的全新账户")
+        initial_cash = Decimal(str(owned["initial_cash"]))
+        cash_balance = Decimal(str(owned["cash_balance"]))
+        reserved_cash = Decimal(str(owned["reserved_cash"]))
+        if initial_cash <= 0 or cash_balance != initial_cash or reserved_cash != 0:
+            raise ValueError("灰度模拟账户现金或预留资金状态不干净")
         lifecycle = session.execute(text("""
             SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
