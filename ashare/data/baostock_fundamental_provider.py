@@ -158,7 +158,32 @@ class BaostockFinancialIndicatorProvider:
                     }
                     if any(value is not None for key, value in item.items() if key not in {"code", "report_period", "ann_date", "source"}):
                         combined[(report_period, announcement)] = item
-        return [combined[key] for key in sorted(combined)]
+        items = [combined[key] for key in sorted(combined)]
+        # Baostock exposes main-business revenue as the period's reported
+        # cumulative amount, not a direct YOY revenue ratio. Derive YOY only
+        # when the same report period from the prior year is already published.
+        by_period = {item["report_period"]: item for item in items}
+        for item in items:
+            try:
+                prior_period = item["report_period"].replace(
+                    year=item["report_period"].year - 1,
+                )
+            except ValueError:
+                continue
+            prior = by_period.get(prior_period)
+            current_revenue = item["total_revenue"]
+            prior_revenue = prior["total_revenue"] if prior else None
+            if (
+                prior is not None
+                and prior["ann_date"] < item["ann_date"]
+                and current_revenue is not None
+                and prior_revenue is not None
+                and prior_revenue > 0
+            ):
+                item["revenue_growth"] = (
+                    (current_revenue / prior_revenue) - 1.0
+                ) * 100.0
+        return items
 
 
 def refresh_stock_baostock_financial_indicators(code: str, start_date: date, end_date: date, *, provider=None) -> dict:
