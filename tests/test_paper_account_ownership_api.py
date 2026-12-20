@@ -46,6 +46,10 @@ def test_paper_valuation_fails_closed_when_latest_price_quality_failed(
             sellable_quantity=100, average_cost=Decimal("10"),
             version=1, updated_at=datetime(2026, 12, 21),
         ))
+        session.add(DataQuality(
+            code="sh600000", trade_date=latest, source="baostock",
+            adjust_type="qfq", quality_status="passed",
+        ))
         for day, close, status in (
             (earlier, 10.0, "passed"),
             (latest, 12.0, "failed"),
