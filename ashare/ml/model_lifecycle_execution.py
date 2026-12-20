@@ -10,15 +10,20 @@ from ashare.database import SessionLocal, now_shanghai_naive
 from ashare.ml.model_lifecycle import ModelLifecycleError
 
 
-def _verified_candidate_artifact(model: dict, *, owner_id: str, pool_id: str,
-                                horizon_days: int, source: str,
-                                adjust_type: str) -> dict:
-    """Validate and return the exact immutable artifact approved by walk-forward."""
-    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+def _build_daily_serving_model(model: dict, history, *, owner_id: str,
+                                pool_id: str, horizon_days: int,
+                                as_of_date, source: str,
+                                adjust_type: str):
+    """Refit on the same point-in-time rolling window used by walk-forward."""
+    from ashare.ml.stock_pool_pipeline import (
+        rolling_training_history,
+        stock_pool_pipeline_fingerprint,
+        train_stock_pool_model,
+    )
 
     minimum_samples = model.get("minimum_samples", 1000)
     if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
-            or minimum_samples < 1):
+            or minimum_samples < 100):
         raise ModelLifecycleError("候选模型 minimum_samples 参数无效")
     expected_fingerprint = stock_pool_pipeline_fingerprint(
         horizon=horizon_days,
@@ -29,10 +34,33 @@ def _verified_candidate_artifact(model: dict, *, owner_id: str, pool_id: str,
     if (model.get("pipeline_fingerprint") != expected_fingerprint
             or str(model.get("owner_id")) != str(owner_id)
             or model.get("stock_pool_id") != pool_id
-            or model.get("horizon") != horizon_days):
+            or model.get("horizon") != horizon_days
+            or model.get("data_source", "baostock") != source
+            or model.get("adjust_type", "qfq") != adjust_type):
         raise ModelLifecycleError("候选模型工件身份或训练流水线与灰度范围不一致")
-    return model
-
+    policy = model.get("training_policy")
+    expected_policy = {
+        "frequency": "daily",
+        "window_calendar_days": 240,
+        "as_of_cutoff": "signal_date_inclusive",
+        "future_rows": "forbidden",
+    }
+    if policy != expected_policy:
+        raise ModelLifecycleError("候选模型训练窗口策略与 Walk-forward 契约不一致")
+    serving_history = rolling_training_history(history, as_of_date)
+    if serving_history.empty:
+        raise ModelLifecycleError("候选模型每日滚动训练窗口数据不足")
+    # The stored immutable artifact is the versioned pipeline/universe contract
+    # and OOS proof. Fitted weights are rebuilt point-in-time exactly as the
+    # walk-forward strategy does for each signal date.
+    serving_model = train_stock_pool_model(
+        serving_history, model["stock_pool"], horizon=horizon_days,
+        minimum_samples=minimum_samples, owner_id=owner_id,
+    )
+    if (serving_model.get("pipeline_fingerprint") != expected_fingerprint
+            or serving_model.get("stock_pool_id") != pool_id):
+        raise ModelLifecycleError("每日推理训练结果与候选模型契约不一致")
+    return serving_model
 
 def build_rollout_order_plan(*, recommendations, positions, prices,
                              equity, available_cash, top_n: int) -> list[dict]:
@@ -162,12 +190,10 @@ def run_shadow_paper_execution() -> dict:
                 or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
                 or not 0 <= threshold <= 1):
             raise ModelLifecycleError("候选模型部署参数无效")
-        # Inference must use the exact immutable artifact that passed walk-forward
-        # OOS validation. Re-training here would silently replace its fitted
-        # parameters with an unvalidated model while retaining the old OOS proof.
-        serving_model = _verified_candidate_artifact(
-            model, owner_id=owner_id, pool_id=pool_id,
-            horizon_days=horizon, source=source, adjust_type=adjust_type,
+        serving_model = _build_daily_serving_model(
+            model, history, owner_id=owner_id, pool_id=pool_id,
+            horizon_days=horizon, as_of_date=latest_date,
+            source=source, adjust_type=adjust_type,
         )
         with SessionLocal() as session:
             active_orders = session.execute(text("""
