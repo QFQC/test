@@ -799,7 +799,11 @@ def expire_paper_orders_for_day(
                     query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
             orders = session.scalars(query.order_by(PaperOrder.id)).all()
             for order in orders:
-                account = session.get(PaperAccount, order.account_id)
+                account = session.execute(
+                    select(PaperAccount).where(
+                        PaperAccount.id == order.account_id
+                    ).with_for_update()
+                ).scalar_one_or_none()
                 if account is None or account.status != "active":
                     continue
                 _assert_rollout_manual_mutation_scope(
