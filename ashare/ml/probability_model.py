@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "logistic-baseline-1"
+MODEL_VERSION = "logistic-baseline-2"
 FEATURES = (
     "return_1d",
     "return_5d",
