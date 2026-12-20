@@ -64,13 +64,39 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
         artifact = json.loads(Path(artifact_path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ModelLifecycleError("候选模型工件无法读取或不是有效 JSON") from exc
-    if (artifact.get("pipeline_fingerprint") != checked["pipeline_fingerprint"]
+    minimum_samples = artifact.get("minimum_samples", 1000)
+    data_source = artifact.get("data_source", "baostock")
+    adjust_type = artifact.get("adjust_type", "qfq")
+    deployment = artifact.get("deployment_params")
+    top_n = deployment.get("top_n") if isinstance(deployment, dict) else None
+    threshold = deployment.get("min_probability") if isinstance(deployment, dict) else None
+    if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
+            or minimum_samples < 100
+            or not isinstance(data_source, str) or not data_source.strip()
+            or adjust_type not in {"qfq", "hfq", "none"}
+            or isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+            or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+            or not math.isfinite(float(threshold)) or not 0 <= threshold <= 1):
+        raise ModelLifecycleError("候选模型训练或部署参数无效")
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    expected_fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=horizon_days, minimum_samples=minimum_samples,
+        data_source=data_source, adjust_type=adjust_type,
+    )
+    expected_policy = {
+        "frequency": "daily",
+        "window_calendar_days": 240,
+        "as_of_cutoff": "signal_date_inclusive",
+        "future_rows": "forbidden",
+    }
+    if (artifact.get("pipeline_fingerprint") != expected_fingerprint
+            or artifact.get("training_policy") != expected_policy
             or str(artifact.get("owner_id")) != str(owner_id)
             or artifact.get("stock_pool_id") != pool_id
             or artifact.get("horizon") != horizon_days
             or artifact.get("artifact_version") != model_version
             or artifact.get("oos_evaluation") != checked):
-        raise ModelLifecycleError("样本外评估与候选模型工件身份或训练流水线不一致")
+        raise ModelLifecycleError("样本外评估与候选模型工件身份、训练流水线或部署参数不一致")
     evaluation_json = json.dumps(checked, ensure_ascii=False, allow_nan=False, sort_keys=True)
     inserted = session.execute(text("""INSERT INTO ml_stock_pool_model_versions
       (owner_id,pool_id,horizon_days,model_version,artifact_path,artifact_sha256,evaluation_json,closed_trades,state)
