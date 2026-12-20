@@ -1664,3 +1664,58 @@ def test_stock_pool_walk_forward_optimization_requires_an_authenticated_user_ses
 
 def test_browser_watchlist_code_normalization_supports_new_beijing_codes():
     assert web._normalize_browser_stock_code("920002") == "bj920002"
+
+
+def test_stock_pool_backtest_requires_owner_session_even_with_api_key(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/backtests/runs",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "start_date": "2024-01-01",
+            "end_date": "2024-12-31",
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+            "codes": ["sh600000"],
+        },
+    )
+    assert response.status_code == 401
+
+
+def test_stock_pool_backtest_owner_check_hides_other_users_model(monkeypatch, tmp_path):
+    model_path = tmp_path / "pool-model.json"
+    model_path.write_text(
+        __import__("json").dumps({
+            "stock_pool_id": "a" * 16,
+            "owner_id": "owner-1",
+            "universe_scope": "user_selected_stock_pool",
+        }),
+        encoding="utf-8",
+    )
+    from ashare.ml import api as ml_api
+    monkeypatch.setattr(ml_api, "_stock_pool_model_path", lambda pool_id, horizon: model_path)
+
+    with pytest.raises(web.HTTPException) as error:
+        web._assert_stock_pool_model_access(
+            "a" * 16, 5, {"id": "different-user", "role": "user"}
+        )
+    assert error.value.status_code == 404
+
+
+def test_stock_pool_backtest_owner_check_accepts_model_owner(monkeypatch, tmp_path):
+    model_path = tmp_path / "pool-model.json"
+    model_path.write_text(
+        __import__("json").dumps({
+            "stock_pool_id": "a" * 16,
+            "owner_id": "owner-1",
+            "universe_scope": "user_selected_stock_pool",
+        }),
+        encoding="utf-8",
+    )
+    from ashare.ml import api as ml_api
+    monkeypatch.setattr(ml_api, "_stock_pool_model_path", lambda pool_id, horizon: model_path)
+
+    assert web._assert_stock_pool_model_access(
+        "a" * 16, 5, {"id": "owner-1", "role": "user"}
+    ) is None
