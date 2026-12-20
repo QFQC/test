@@ -88,3 +88,25 @@ def test_free_provider_skips_ipo_first_five_sessions(monkeypatch):
     assert result["saved"] == 0
     assert saved == []
     assert result["skipped"]["ipo_no_limit_first_five_sessions"] == 1
+
+
+
+def test_free_provider_skips_legacy_ipo_special_first_session(monkeypatch):
+    day = date(2026, 12, 18)
+    monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    monkeypatch.setattr(provider_module, "ipo_no_limit_sessions", lambda code, listing_date: 0)
+    monkeypatch.setattr(provider_module, "ipo_special_limit_sessions", lambda code, listing_date: 1)
+    import ashare.data.storage as storage
+    monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
+    saved = []
+    monkeypatch.setattr(
+        provider_module,
+        "save_daily_price_limits",
+        lambda rows: saved.extend(rows) or {"saved": len(rows), "source": "baostock_rule_v1"},
+    )
+
+    result = provider_module._collect(_Provider(sessions=1), day)
+
+    assert result["saved"] == 0
+    assert saved == []
+    assert result["skipped"]["ipo_legacy_special_first_session"] == 1
