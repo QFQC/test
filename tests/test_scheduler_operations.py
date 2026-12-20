@@ -1049,3 +1049,26 @@ def test_model_lifecycle_monitor_job_alerts_on_promotion(monkeypatch):
     assert result["promoted"] == 1
     alert.assert_called_once()
     assert alert.call_args.args[0] == "model_rollout_auto_promoted"
+
+def test_rollout_execution_job_alerts_on_candidate_local_failures(monkeypatch):
+    import ashare.scheduler as scheduler_module
+
+    result = {
+        "rollouts": 2, "orders_created": 1, "fills": 0, "skipped": 0,
+        "deferred": 0, "failed": 1,
+        "failures": [{"owner_id": "owner-1", "candidate_version_id": 9,
+                      "reason": "candidate artifact failed validation"}],
+    }
+    monkeypatch.setattr(scheduler_module, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_execution.run_shadow_paper_execution",
+        lambda: result,
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler_module, "_send_alert",
+        lambda *args: alerts.append(args),
+    )
+
+    assert scheduler_module.run_model_rollout_paper_execution_job() == result
+    assert any(item[0] == "model_rollout_paper_execution_failed" for item in alerts)
