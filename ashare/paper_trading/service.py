@@ -1520,7 +1520,16 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_quantity": expected_quantity,
                 })
 
+        valid_order_statuses = set(_ACTIVE_ORDER_STATUSES) | {
+            "filled", "cancelled", "rejected", "expired",
+        }
         for order in orders:
+            if order.status not in valid_order_statuses:
+                discrepancies.append({
+                    "code": "order_status_invalid",
+                    "order_id": order.id,
+                    "status": order.status,
+                })
             if order.side not in ("buy", "sell"):
                 discrepancies.append({
                     "code": "order_side_invalid",
