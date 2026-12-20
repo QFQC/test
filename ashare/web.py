@@ -639,6 +639,12 @@ class UserPasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
 
+
+class AdminPasswordResetRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    target_account: str = Field(min_length=1, max_length=254)
+    temporary_password: str = Field(min_length=10, max_length=256)
+
 class WatchlistCreateRequest(BaseModel):
     model_config = {"extra": "forbid"}
     name: str = Field(min_length=1, max_length=100)
@@ -837,71 +843,42 @@ def change_account_password(
     return {"status": "password_changed", "other_sessions_revoked": True}
 
 
-@app.post("/api/v1/auth/request-password-reset", tags=["account"])
-def request_account_password_reset(payload: PasswordResetRequest):
-    import smtplib
-    from email.message import EmailMessage
-    from ashare.auth.service import request_password_reset, revoke_password_reset_token
-
-    # Configuration errors are checked before account lookup so they cannot be
-    # used to distinguish registered from unregistered email addresses.
-    public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
-    smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
-    sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
-    if not public_url.startswith("https://") or not smtp_host or not sender:
-        raise HTTPException(status_code=503, detail="密码重置邮件服务暂不可用")
-    result = request_password_reset(email=payload.email)
-    # Do not disclose whether an account exists or whether a recent request was throttled.
-    if result is None:
-        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
-    email_address, token, expires = result
-    link = public_url + "/reset-password?token=" + token
-    message = EmailMessage()
-    message["Subject"] = "Stock1 账户密码重置"
-    message["From"] = sender
-    message["To"] = email_address
-    message.set_content(
-        "你正在申请重置 Stock1 账户密码。请在 30 分钟内打开以下链接完成重置：\n"
-        + link + "\n\n如非本人操作，请忽略此邮件。"
-    )
+@app.post("/api/v1/admin/users/reset-password", tags=["account"])
+def administrator_reset_account_password(
+    payload: AdminPasswordResetRequest,
+    admin: dict = Depends(_current_user),
+):
+    if admin.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    from ashare.auth.service import admin_reset_user_password
     try:
-        port = int(os.getenv("STOCK1_SMTP_PORT", "587"))
-        timeout = float(os.getenv("STOCK1_SMTP_TIMEOUT_SECONDS", "10"))
-        username = os.getenv("STOCK1_SMTP_USER", "").strip()
-        password = os.getenv("STOCK1_SMTP_PASSWORD", "")
-        use_ssl = os.getenv("STOCK1_SMTP_SSL", "false").strip().lower() in {"1", "true", "yes"}
-        if use_ssl:
-            with smtplib.SMTP_SSL(smtp_host, port, timeout=timeout) as smtp:
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(smtp_host, port, timeout=timeout) as smtp:
-                smtp.ehlo()
-                if os.getenv("STOCK1_SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}:
-                    smtp.starttls()
-                    smtp.ehlo()
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(message)
-    except Exception as exc:
-        revoke_password_reset_token(token=token)
-        logger.error("password_reset_email_delivery_failed", extra={"error_type": type(exc).__name__})
-        # Keep the public response identical for existing and unknown accounts.
-        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
-    return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
+        target = admin_reset_user_password(
+            admin_user_id=admin["id"],
+            target_account=payload.target_account,
+            temporary_password=payload.temporary_password,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    logger.info(
+        "administrator_password_reset",
+        extra={"admin_user_id": admin["id"], "target_user_id": target["id"]},
+    )
+    return {"status": "password_reset", "target": {"id": target["id"], "username": target["username"]},
+            "message": "临时密码已设置，用户下次登录后应立即修改密码。"}
+
+
+@app.post("/api/v1/auth/request-password-reset", tags=["account"])
+def request_account_password_reset(_payload: PasswordResetRequest):
+    raise HTTPException(status_code=410, detail="邮件找回已停用，请联系管理员重置密码")
 
 
 @app.post("/api/v1/auth/reset-password", tags=["account"])
-def confirm_account_password_reset(payload: PasswordResetConfirmRequest):
-    from ashare.auth.service import reset_user_password
-    try:
-        changed = reset_user_password(token=payload.token, new_password=payload.new_password)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if not changed:
-        raise HTTPException(status_code=400, detail="重置链接无效或已过期")
-    return {"status": "password_reset", "message": "密码已重置，请重新登录"}
+def confirm_account_password_reset(_payload: PasswordResetConfirmRequest):
+    raise HTTPException(status_code=410, detail="邮件找回已停用，请联系管理员重置密码")
 
 
 @app.get("/login", response_class=HTMLResponse, include_in_schema=False)
@@ -911,7 +888,7 @@ def login_page():
 
 @app.get("/forgot-password", response_class=HTMLResponse, include_in_schema=False)
 def forgot_password_page():
-    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>找回密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#344054;min-height:1.4em}</style><main class="panel"><h2>找回账户密码</h2><form id="request"><input name="email" type="email" placeholder="注册邮箱" required><button>发送重置邮件</button></form><p id="message"></p><a href="/login">返回登录</a></main><script>document.querySelector('#request').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/api/v1/auth/request-password-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email')})});const d=await r.json();document.querySelector('#message').textContent=d.message||d.detail||'请求失败'})</script></html>""")
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员重置密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(420px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:0;border-radius:8px;background:#175cd3;color:white;font-weight:600;cursor:pointer}.muted{font-size:14px;color:#667085;line-height:1.6}</style><main class="panel"><h2>找回账户密码</h2><p class="muted">系统不使用邮箱或短信找回密码。为保障账户安全，请联系系统管理员，由管理员核实身份后重置密码。</p><a href="/login">返回登录</a></main></html>""")
 
 
 @app.get("/reset-password", response_class=HTMLResponse, include_in_schema=False)
