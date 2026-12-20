@@ -34,10 +34,13 @@ STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true
 STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=true
 STOCK1_PRICE_LIMIT_PROVIDER=baostock
 STOCK1_PRICE_LIMIT_BAR_SOURCE=baostock
+STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=true
+STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR=17
+STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE=45
 STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS=300
 ```
 
-自动执行仅作用于模拟账户，不连接券商。净值核算使用精确交易日行情，不前向填充缺失价格；现金流水与成交必须对账一致；持仓期间复权因子变化会被视为未处理公司行动并阻止晋级。灰度至少需要 20 个有效交易日及足够的已完成交易，满足 OOS 风险收益门槛后才可晋级。没有绑定账户的候选在 24 小时后回滚，灰度最长 60 天。
+同时通过 Compose scheduler profile 启动调度服务（例如 docker compose --profile scheduler up -d scheduler）。灰度专用账户在候选验证期间禁止人工下单，只允许对应候选执行器创建订单。自动执行仅作用于模拟账户，不连接券商。净值核算使用精确交易日行情，不前向填充缺失价格；现金流水与成交必须对账一致；持仓期间复权因子变化会被视为未处理公司行动并阻止晋级。灰度至少需要 20 个有效交易日及足够的已完成交易，满足 OOS 风险收益门槛后才可晋级。没有绑定账户的候选在 24 小时后回滚，灰度最长 60 天。
 
 ## 浏览器入口
 
@@ -61,7 +64,7 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 ```
 
 1. 在现有 MySQL 实例中准备一个专用的空应用数据库和数据库账号。
-2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql` 和 `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`。最后一个迁移将模拟账户绑定升级为候选版本级别，保留历史灰度账户记录，并允许后续候选使用新的专用模拟账户。
+2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql`，最后执行 `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`。最后一个迁移将模拟账户绑定升级为候选版本级别，保留历史灰度账户记录，并允许后续候选使用新的专用模拟账户。
 3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
 4. 构建并升级应用服务。
 
