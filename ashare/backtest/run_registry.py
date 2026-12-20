@@ -405,6 +405,10 @@ class BacktestRunRegistry:
                 or existing_batch.get("experiment_id") != experiment_id
                 or existing_batch.get("method") != method
                 or (
+                    existing_batch.get("strategy_identity") is not None
+                    and existing_batch.get("strategy_identity") != strategy_identity
+                )
+                or (
                     existing_batch.get("base_config_fingerprint") is not None
                     and existing_batch.get("base_config_fingerprint") != base_fingerprint
                 )
