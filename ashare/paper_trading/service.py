@@ -1076,17 +1076,12 @@ def execute_paper_orders_for_day(
                     raise ValueError(
                         "账户执行日期已被更新的任务推进，拒绝旧日期更新 T+1 持仓"
                     )
-            position_query = select(PaperPosition)
-            if account_id is not None:
-                position_query = position_query.where(PaperPosition.account_id == account_id)
-            elif shadow_accounts:
-                # The portfolio-wide executor deliberately excludes active
-                # rollout accounts from execution. Keep the T+1 inventory
-                # rollover under the same isolation boundary; otherwise a
-                # normal account's batch can mutate candidate sellable shares.
-                position_query = position_query.where(
-                    PaperPosition.account_id.not_in(shadow_accounts)
-                )
+            # T+1 rollover must use exactly the same active-account set
+            # that passed the execution watermark claim. This excludes both
+            # active Shadow accounts and disabled accounts from a global run.
+            position_query = select(PaperPosition).where(
+                PaperPosition.account_id.in_(execution_account_ids)
+            )
             positions = session.scalars(position_query).all()
             for position in positions:
                 bought_today = session.scalar(select(func.coalesce(

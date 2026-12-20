@@ -306,13 +306,15 @@ def test_paper_t1_rollover_unlocks_prior_day_buys_but_not_same_day_buys():
 
 
 def test_global_execution_does_not_roll_forward_shadow_account_t1_inventory(monkeypatch):
-    from ashare.database import PaperPosition, SessionLocal
+    from ashare.database import PaperAccount, PaperPosition, SessionLocal
     from ashare.paper_trading import service
 
     normal_id = service.create_account("paper-global-normal", "100000")["account_id"]
     shadow_id = service.create_account("paper-global-shadow", "100000")["account_id"]
+    disabled_id = service.create_account("paper-global-disabled", "100000")["account_id"]
     with SessionLocal() as session, session.begin():
-        for account_id in (normal_id, shadow_id):
+        session.get(PaperAccount, disabled_id).status = "disabled"
+        for account_id in (normal_id, shadow_id, disabled_id):
             session.add(PaperPosition(
                 account_id=account_id,
                 code="sh600000",
@@ -341,11 +343,12 @@ def test_global_execution_does_not_roll_forward_shadow_account_t1_inventory(monk
         positions = {
             row.account_id: row.sellable_quantity
             for row in session.query(PaperPosition).filter(
-                PaperPosition.account_id.in_((normal_id, shadow_id))
+                PaperPosition.account_id.in_((normal_id, shadow_id, disabled_id))
             ).all()
         }
     assert positions[normal_id] == 100
     assert positions[shadow_id] == 0
+    assert positions[disabled_id] == 0
 
 
 def test_paper_account_reconciliation_reports_clean_account_and_detects_reserve_mismatch():
