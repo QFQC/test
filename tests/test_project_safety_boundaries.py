@@ -1,4 +1,3 @@
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -6,32 +5,18 @@ import pytest
 from ashare.backtest import data_loader
 
 
-def test_backtest_loader_uses_sqlite_readonly_uri():
+def test_backtest_loader_uses_mysql_sqlalchemy_session_layer():
     source = Path(data_loader.__file__).read_text(encoding="utf-8")
-    assert "?mode=ro" in source
-    assert "uri=True" in source
-    assert "from ashare.database" not in source
-    assert "import ashare.database" not in source
+    assert "from ashare.database import" in source
+    assert "SessionLocal" in source
+    assert "select(DailyBar)" in source
+    assert "_readonly_connection" not in source
+    assert "?mode=ro" not in source
 
 
-def test_backtest_loader_connection_rejects_writes(tmp_path, monkeypatch):
-    db_path = tmp_path / "readonly_test.db"
-    setup = sqlite3.connect(db_path)
-    try:
-        setup.execute("CREATE TABLE sample (value INTEGER)")
-        setup.execute("INSERT INTO sample(value) VALUES (1)")
-        setup.commit()
-    finally:
-        setup.close()
-
-    monkeypatch.setattr(data_loader, "_database_path", lambda: db_path)
-    conn = data_loader._readonly_connection()
-    try:
-        assert conn.execute("SELECT value FROM sample").fetchone()["value"] == 1
-        with pytest.raises(sqlite3.OperationalError, match="readonly"):
-            conn.execute("INSERT INTO sample(value) VALUES (2)")
-    finally:
-        conn.close()
+def test_backtest_loader_does_not_expose_sqlite_connection_helpers():
+    assert not hasattr(data_loader, "_readonly_connection")
+    assert not hasattr(data_loader, "_database_path")
 
 
 def test_forbidden_eastmoney_history_endpoint_is_absent_from_runtime():
@@ -49,43 +34,27 @@ def test_forbidden_eastmoney_history_endpoint_is_absent_from_runtime():
 def test_backtest_loader_rejects_empty_or_ambiguous_code_filters():
     from datetime import date
 
-    start = date(2025, 1, 1)
-    end = date(2025, 1, 31)
+    start, end = date(2025, 1, 1), date(2025, 1, 31)
     with pytest.raises(ValueError, match="非空"):
         data_loader.load_backtest_data(start, end, codes=[])
     with pytest.raises(ValueError, match="重复"):
-        data_loader.load_backtest_data(
-            start, end, codes=["sh600000", "sh600000"]
-        )
+        data_loader.load_backtest_data(start, end, codes=["sh600000", "sh600000"])
     with pytest.raises(ValueError, match="空代码"):
         data_loader.load_backtest_data(start, end, codes=["sh600000", " "])
     with pytest.raises(ValueError, match="adjust_type"):
-        data_loader.load_backtest_data(
-            start, end, codes=["sh600000"], adjust_type="raw"
-        )
+        data_loader.load_backtest_data(start, end, codes=["sh600000"], adjust_type="raw")
 
 
 def test_global_data_provider_config_uses_baostock():
-    from pathlib import Path
     import yaml
 
-    project_root = Path(__file__).resolve().parents[1]
-    config = yaml.safe_load(
-        (project_root / "config" / "config.yaml").read_text(encoding="utf-8")
-    )
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / "config" / "config.yaml").read_text(encoding="utf-8"))
     assert config["data"]["provider"] == "baostock"
 
 
-def test_backtest_loader_uses_application_config_file_precedence(tmp_path, monkeypatch):
-    import yaml
-    from ashare import config as application_config
-
-    config_path = tmp_path / "root-config.yaml"
-    database_path = tmp_path / "custom" / "market.db"
-    config_path.write_text(
-        yaml.safe_dump({"database": {"path": str(database_path)}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(application_config, "CONFIG_FILE", config_path)
-
-    assert data_loader._database_path() == database_path.resolve()
+def test_production_database_configuration_requires_mysql():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "ashare" / "database.py").read_text(encoding="utf-8")
+    assert "STOCK1_REQUIRE_MYSQL" in source
+    assert "mysql" in source.lower()
