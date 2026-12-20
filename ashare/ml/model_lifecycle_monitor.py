@@ -142,6 +142,32 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
     return {"cancelled": cancelled, "failed": failed}
 
 
+def _cancel_ended_rollout_pending_orders() -> dict:
+    """Retry cancellation of tagged orders left behind by a completed rollout."""
+    with SessionLocal() as session:
+        ended = session.execute(text("""
+            SELECT b.account_id,b.candidate_version_id
+            FROM ml_stock_pool_rollout_accounts b
+            LEFT JOIN ml_stock_pool_model_lifecycle l
+              ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
+             AND l.horizon_days=b.horizon_days
+            WHERE b.candidate_version_id IS NOT NULL
+              AND (l.owner_id IS NULL OR l.rollout_state<>'shadow'
+                   OR l.candidate_version_id<>b.candidate_version_id)
+            ORDER BY b.created_at,b.id
+        """)).mappings().all()
+    cancelled = 0
+    failed = 0
+    for binding in ended:
+        result = _cancel_candidate_pending_orders(
+            account_id=binding["account_id"],
+            candidate_version_id=binding["candidate_version_id"],
+        )
+        cancelled += int(result.get("cancelled", 0))
+        failed += int(result.get("failed", 0))
+    return {"cancelled": cancelled, "failed": failed}
+
+
 def assess_rollout_execution(*, account_status: str | None, order_count: int,
                              rejected_count: int, fill_count: int,
                              invalid_fee_count: int, unattributed_order_count: int = 0,
@@ -168,8 +194,9 @@ def monitor_model_rollouts() -> dict:
     rolled_back = 0
     promoted = 0
     monitored = 0
-    cancelled_orders = 0
-    cancellation_failures = 0
+    cleanup = _cancel_ended_rollout_pending_orders()
+    cancelled_orders = cleanup["cancelled"]
+    cancellation_failures = cleanup["failed"]
     session = SessionLocal()
     try:
         rollouts = session.execute(text("""
