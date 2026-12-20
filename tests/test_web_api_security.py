@@ -1837,14 +1837,18 @@ def test_stock_pool_run_detail_resume_and_artifact_reject_cross_account_access(
     monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
     (tmp_path / "runs").mkdir()
 
+    report_dir = tmp_path / "reports" / "private-run"
+    report_dir.mkdir(parents=True)
+    (report_dir / web.BACKTEST_ARTIFACT_NAMES[0]).write_text("private report", encoding="utf-8")
     record = {
         "run_id": "private-run",
-        "status": "failed",
+        "status": "completed",
         "config": {
             "strategy_name": "ml_stock_pool",
             "strategy_params": {"pool_id": pool_id, "horizon": 5},
         },
         "checkpoint_path": None,
+        "output_dir": str(report_dir),
     }
 
     class FakeRegistry:
