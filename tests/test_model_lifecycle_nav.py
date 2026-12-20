@@ -242,7 +242,9 @@ def test_rollout_nav_metrics_filters_snapshots_before_rollout_start():
     )
 
     first_params = session.execute.call_args_list[0].args[1]
+    fill_params = session.execute.call_args_list[2].args[1]
     assert first_params["start_date"] == start
+    assert fill_params["latest_nav_date"] == rows[-1]["trade_date"]
     assert metrics["observation_days"] == 20
 
 
