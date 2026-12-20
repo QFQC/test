@@ -1567,6 +1567,12 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "order_fees": str(order.cumulative_fees),
                     "fill_fees": str(_money(fill_fees)),
                 })
+            if order.quantity <= 0:
+                discrepancies.append({
+                    "code": "order_quantity_invalid",
+                    "order_id": order.id,
+                    "quantity": order.quantity,
+                })
             if order.filled_quantity < 0 or order.filled_quantity > order.quantity:
                 discrepancies.append({
                     "code": "order_filled_quantity_out_of_range",
