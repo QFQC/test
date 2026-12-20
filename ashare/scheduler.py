@@ -849,6 +849,22 @@ def build_scheduler() -> BlockingScheduler:
         execution_minute = _bounded_int(
             "STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE", 45, 0, 59
         )
+        execution_clock = execution_hour * 60 + execution_minute
+        refresh_clock = refresh_hour * 60 + refresh_minute
+        price_limit_clock = price_limit_hour * 60 + price_limit_minute
+        if execution_clock <= max(refresh_clock, price_limit_clock):
+            raise ValueError(
+                "模型灰度自动模拟交易时间必须晚于当日行情和涨跌停数据刷新时间"
+            )
+        fundamental_enabled = os.getenv(
+            "STOCK1_FUNDAMENTAL_REFRESH_ENABLED", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        if fundamental_enabled:
+            fundamental_clock = fundamental_hour * 60 + fundamental_minute
+            if execution_clock <= fundamental_clock:
+                raise ValueError(
+                    "模型灰度自动模拟交易时间必须晚于当日财务数据刷新时间"
+                )
         scheduler.add_job(
             run_model_rollout_paper_execution_job,
             CronTrigger(
