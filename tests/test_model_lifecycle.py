@@ -380,3 +380,66 @@ def test_rollback_rejects_missing_incumbent_version_with_domain_error(monkeypatc
             idempotency_key="missing-incumbent",
             expected_candidate_version_id=202,
         )
+
+
+
+def test_shadow_start_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    calls = iter([
+        None,
+        {"action": "shadow_started", "to_version_id": 7},
+    ])
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: next(calls))
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 7,
+        "champion_version_id": 3,
+    })
+
+    result = model_lifecycle.begin_shadow_rollout(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, candidate_version_id=7,
+    )
+
+    assert result == {
+        "state": "shadow", "candidate_version_id": 7,
+        "idempotent_replay": True,
+    }
+
+
+def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    calls = iter([
+        None,
+        {
+            "action": "rollback",
+            "to_version_id": 101,
+            "snapshot_json": json.dumps({
+                "incumbent_preserved": 101,
+                "previous_version_preserved": 99,
+            }),
+        },
+    ])
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: next(calls))
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "active",
+        "candidate_version_id": None,
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+    })
+    from unittest.mock import Mock
+    session = Mock()
+
+    result = model_lifecycle.rollback_champion(
+        session, owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, reason="concurrent replay",
+        idempotency_key="same-rollback",
+    )
+
+    assert result == {
+        "state": "active", "champion_version_id": 101,
+        "idempotent_replay": True,
+    }
+    session.execute.assert_not_called()

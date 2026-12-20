@@ -192,6 +192,18 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
       VALUES (:owner,:pool,:horizon) ON DUPLICATE KEY UPDATE owner_id=VALUES(owner_id)"""),
       {"owner":str(owner_id),"pool":pool_id,"horizon":horizon_days})
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
+    # Another request with the same key may have committed while this request
+    # waited for the lifecycle row lock. Re-read the audit only after acquiring
+    # that lock so the losing request replays instead of reporting a conflict.
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, f"shadow:{candidate_version_id}")
+    if prior is not None:
+        if prior["action"] != "shadow_started" or prior["to_version_id"] != candidate_version_id:
+            raise ModelLifecycleError("灰度幂等键与既有操作冲突")
+        if (state is None or state["rollout_state"] != "shadow"
+                or state["candidate_version_id"] != candidate_version_id):
+            raise ModelLifecycleError("该候选灰度已结束，拒绝返回过期的 shadow 状态")
+        return {"state": "shadow", "candidate_version_id": candidate_version_id,
+                "idempotent_replay": True}
     candidate=_version(session,candidate_version_id,owner_id,pool_id,horizon_days)
     if (state is None or candidate is None or candidate["state"] != "candidate"
             or state["rollout_state"] == "shadow"):
@@ -301,6 +313,34 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         return {"state":current["rollout_state"], "champion_version_id":restored,
                 "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
+    # A competing request may have inserted this idempotency key while we
+    # waited on the lifecycle row. Recheck under the row lock before mutating
+    # champion state; otherwise a retry could roll back a second generation.
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
+    if prior is not None:
+        if prior["action"] != "rollback":
+            raise ModelLifecycleError("回滚幂等键与既有操作冲突")
+        restored = prior["to_version_id"]
+        snapshot = prior.get("snapshot_json")
+        if isinstance(snapshot, str):
+            try:
+                snapshot = json.loads(snapshot)
+            except ValueError:
+                snapshot = {}
+        if isinstance(snapshot, Mapping) and "incumbent_preserved" in snapshot:
+            expected_state = "active" if restored is not None else "safe_disabled"
+            expected_previous = snapshot.get("previous_version_preserved")
+            if (state is None or state["rollout_state"] != expected_state
+                    or state["champion_version_id"] != restored
+                    or state["previous_version_id"] != expected_previous):
+                raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        else:
+            expected_state = "rolled_back" if restored is not None else "safe_disabled"
+            if (state is None or state["rollout_state"] != expected_state
+                    or state["champion_version_id"] != restored):
+                raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        return {"state": state["rollout_state"], "champion_version_id": restored,
+                "idempotent_replay": True}
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
     if expected_candidate_version_id is not None:
         if (state["rollout_state"] != "shadow"
