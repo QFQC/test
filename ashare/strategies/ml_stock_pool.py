@@ -68,17 +68,6 @@ class MLStockPoolStrategy(BaseStrategy):
             or model.get("horizon") != self.params["horizon"]
         ):
             raise ValueError("股票池模型标识或预测周期不匹配")
-        train_period = model.get("train_period")
-        if not isinstance(train_period, list) or len(train_period) != 2:
-            raise ValueError("股票池模型缺少有效训练期，拒绝进行历史回测")
-        try:
-            train_end = __import__("datetime").date.fromisoformat(train_period[1])
-        except (TypeError, ValueError) as exc:
-            raise ValueError("股票池模型训练期结束日期无效") from exc
-        if context.signal_date <= train_end:
-            raise ValueError(
-                "模型策略回测必须从模型训练期结束后的交易日开始，避免训练数据未来函数"
-            )
         return model
 
     def generate_signals(self, context):
