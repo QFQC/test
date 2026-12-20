@@ -541,3 +541,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 - PR #542–#550 的 Diff 范围正式审查均已完成；GitHub 操作身份为 PR 创建者，无法对自己的 PR 提交 GitHub approval，审查结论以 PR review comment 留档。
 - 未执行测试、未触发 CI、未进行生产部署或数据库操作。
+
+
+## 9.14 MySQL 晋级并发幂等回归准备（2026-12-21）
+
+- 新增真实 MySQL 8 REPEATABLE READ 双会话并发晋级测试：两个会话同时提交同一 shadow candidate 的晋级请求。
+- 断言仅产生一次 promoted 审计和一次冠军状态迁移，另一请求返回幂等重放；同时核对 champion/previous/candidate 指针及模型版本状态。
+- 测试仅使用 UUID owner 和独立股票池，清理范围限制为本测试创建的数据。
+- 本项测试尚未执行；需在集中 CI 的 MySQL 8 job 中验证，不代表并发验收通过。
