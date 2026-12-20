@@ -20,6 +20,11 @@ def test_chinext_historical_rule_transition():
     assert limit_rate("sz300001", date(2020, 8, 24), is_st=True) == Decimal("0.20")
 
 
+def test_chinext_legacy_delisting_transition_exceptions_remain_ten_percent():
+    for code in ("sz300216", "sz300156", "sz300090"):
+        assert limit_rate(code, date(2020, 8, 24), is_st=False) == Decimal("0.10")
+
+
 def test_star_market_standard_rate():
     assert limit_rate("sh688001", date(2026, 12, 18), is_st=False) == Decimal("0.20")
 
