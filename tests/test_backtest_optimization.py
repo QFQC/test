@@ -114,6 +114,9 @@ def test_walk_forward_test_windows_do_not_overlap(monkeypatch):
     assert result["successful_folds"] == len(result["folds"])
     assert result["oos_compounded_return_complete"] is True
     assert result["oos_compounded_return"] == pytest.approx((1.02 ** len(periods)) - 1)
+    assert result["all_folds_successful"] is True
+    assert result["oos_closed_trade_count"] == len(periods)
+    assert result["oos_fold_metric_summary"]["profit_loss_ratio"]["mean"] == pytest.approx(1.5)
     for previous, current in zip(periods, periods[1:]):
         assert date.fromisoformat(previous[1]) < date.fromisoformat(current[0])
 
@@ -135,6 +138,8 @@ def test_walk_forward_does_not_compound_across_failed_folds(monkeypatch):
     assert result["failed_folds"] >= 1
     assert result["oos_compounded_return_complete"] is False
     assert result["oos_compounded_return"] is None
+    assert result["all_folds_successful"] is False
+    assert result["oos_closed_trade_count"] == result["successful_folds"]
 
 
 def test_walk_forward_does_not_compound_across_gapped_test_windows(monkeypatch):
