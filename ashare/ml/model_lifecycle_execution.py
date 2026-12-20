@@ -107,6 +107,7 @@ def run_shadow_paper_execution() -> dict:
             JOIN ml_stock_pool_rollout_accounts b
               ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
              AND b.horizon_days=l.horizon_days
+             AND b.candidate_version_id=l.candidate_version_id
             JOIN paper_accounts a ON a.id=b.account_id AND a.status='active'
             WHERE l.rollout_state='shadow'
             ORDER BY l.owner_id,l.pool_id,l.horizon_days

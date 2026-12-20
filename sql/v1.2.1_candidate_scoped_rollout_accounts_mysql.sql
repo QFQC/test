@@ -1,0 +1,66 @@
+-- Candidate-scoped paper-account bindings preserve each rollout's NAV evidence
+-- and allow later model candidates to use fresh dedicated simulation accounts.
+SET @stock1_add_binding_id = IF(
+  (SELECT COUNT(*) FROM information_schema.columns
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND column_name='id') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE FIRST',
+  'SELECT 1'
+);
+PREPARE stock1_add_binding_id_stmt FROM @stock1_add_binding_id;
+EXECUTE stock1_add_binding_id_stmt;
+DEALLOCATE PREPARE stock1_add_binding_id_stmt;
+
+SET @stock1_add_candidate_id = IF(
+  (SELECT COUNT(*) FROM information_schema.columns
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND column_name='candidate_version_id') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD COLUMN candidate_version_id BIGINT UNSIGNED NULL AFTER horizon_days',
+  'SELECT 1'
+);
+PREPARE stock1_add_candidate_id_stmt FROM @stock1_add_candidate_id;
+EXECUTE stock1_add_candidate_id_stmt;
+DEALLOCATE PREPARE stock1_add_candidate_id_stmt;
+
+UPDATE ml_stock_pool_rollout_accounts b
+JOIN ml_stock_pool_model_lifecycle l
+  ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id AND l.horizon_days=b.horizon_days
+SET b.candidate_version_id=COALESCE(
+  b.candidate_version_id,l.candidate_version_id,l.champion_version_id,l.previous_version_id
+)
+WHERE b.candidate_version_id IS NULL;
+
+SET @stock1_rekey_binding = IF(
+  (SELECT COUNT(*) FROM information_schema.key_column_usage
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND constraint_name='PRIMARY' AND column_name='id') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts DROP PRIMARY KEY, ADD PRIMARY KEY(id)',
+  'SELECT 1'
+);
+PREPARE stock1_rekey_binding_stmt FROM @stock1_rekey_binding;
+EXECUTE stock1_rekey_binding_stmt;
+DEALLOCATE PREPARE stock1_rekey_binding_stmt;
+
+SET @stock1_add_candidate_unique = IF(
+  (SELECT COUNT(*) FROM information_schema.statistics
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND index_name='uq_pool_rollout_candidate') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD UNIQUE KEY uq_pool_rollout_candidate(owner_id,pool_id,horizon_days,candidate_version_id)',
+  'SELECT 1'
+);
+PREPARE stock1_add_candidate_unique_stmt FROM @stock1_add_candidate_unique;
+EXECUTE stock1_add_candidate_unique_stmt;
+DEALLOCATE PREPARE stock1_add_candidate_unique_stmt;
+
+SET @stock1_add_candidate_fk = IF(
+  (SELECT COUNT(*) FROM information_schema.referential_constraints
+   WHERE constraint_schema=DATABASE() AND constraint_name='fk_pool_rollout_candidate') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD CONSTRAINT fk_pool_rollout_candidate FOREIGN KEY(candidate_version_id) REFERENCES ml_stock_pool_model_versions(id) ON DELETE RESTRICT',
+  'SELECT 1'
+);
+PREPARE stock1_add_candidate_fk_stmt FROM @stock1_add_candidate_fk;
+EXECUTE stock1_add_candidate_fk_stmt;
+DEALLOCATE PREPARE stock1_add_candidate_fk_stmt;
+
+INSERT IGNORE INTO schema_migrations(version,checksum)
+VALUES ('0018_v1_2_1_candidate_scoped_rollout_accounts', REPEAT('0',64));

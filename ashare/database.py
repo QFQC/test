@@ -831,6 +831,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "0015_v1_2_1_rollout_account_binding",
                 "0016_v1_2_1_rollout_nav_snapshots",
                 "0017_v1_2_1_rollout_account_source",
+                "0018_v1_2_1_candidate_scoped_rollout_accounts",
             })
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:

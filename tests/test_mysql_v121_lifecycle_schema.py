@@ -51,3 +51,14 @@ def test_v121_rollout_account_source_compatibility_migration_is_idempotent():
     assert "market_source" in sql
     assert "adjust_type" in sql
     assert "0017_v1_2_1_rollout_account_source" in sql
+
+
+def test_v121_candidate_scoped_rollout_account_migration_is_idempotent():
+    sql=(PROJECT_ROOT/"sql"/"v1.2.1_candidate_scoped_rollout_accounts_mysql.sql").read_text(encoding="utf-8")
+    assert "candidate_version_id BIGINT UNSIGNED NULL" in sql
+    assert "uq_pool_rollout_candidate(owner_id,pool_id,horizon_days,candidate_version_id)" in sql
+    assert "fk_pool_rollout_candidate" in sql
+    assert "REFERENCES ml_stock_pool_model_versions(id)" in sql
+    assert "0018_v1_2_1_candidate_scoped_rollout_accounts" in sql
+    assert "DROP TABLE" not in sql.upper()
+    assert "DELETE FROM" not in sql.upper()

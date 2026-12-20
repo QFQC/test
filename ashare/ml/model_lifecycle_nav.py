@@ -297,8 +297,9 @@ def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
     account_id = session.execute(text("""
         SELECT account_id FROM ml_stock_pool_rollout_accounts
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate
     """), {"owner": str(owner_id), "pool": pool_id,
-           "horizon": horizon_days}).scalar_one_or_none()
+           "horizon": horizon_days, "candidate": candidate_version_id}).scalar_one_or_none()
     if account_id is None:
         raise ModelLifecycleError("灰度模拟账户尚未绑定")
     fills = [

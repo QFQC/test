@@ -61,7 +61,7 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 ```
 
 1. 在现有 MySQL 实例中准备一个专用的空应用数据库和数据库账号。
-2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql`。最后一个迁移可安全重复执行，用于补齐已创建的旧版灰度账户表中的行情来源与复权口径字段。
+2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql` 和 `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`。最后一个迁移将模拟账户绑定升级为候选版本级别，保留历史灰度账户记录，并允许后续候选使用新的专用模拟账户。
 3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
 4. 构建并升级应用服务。
 

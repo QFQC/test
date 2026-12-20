@@ -20,7 +20,7 @@ from ashare.ml.model_lifecycle_nav import (
 
 
 def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, account_id: str) -> None:
-    """Bind an already-owned paper account to one exact model rollout."""
+    """Bind a dedicated paper account to one immutable candidate version."""
     if not owner_id or len(pool_id) != 16 or not account_id or horizon_days <= 0:
         raise ValueError("rollout/account identity is invalid")
     with SessionLocal() as session, session.begin():
@@ -30,6 +30,33 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         """), {"owner": str(owner_id), "account": account_id}).first()
         if owned is None:
             raise ValueError("paper account is not owned by rollout owner")
+        lifecycle = session.execute(text("""
+            SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
+            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+              AND rollout_state='shadow'
+            FOR UPDATE
+        """), {"owner": str(owner_id), "pool": pool_id,
+               "horizon": horizon_days}).mappings().one_or_none()
+        if lifecycle is None or lifecycle["candidate_version_id"] is None:
+            raise ValueError("active shadow candidate must exist before account binding")
+        candidate_id = int(lifecycle["candidate_version_id"])
+        existing = session.execute(text("""
+            SELECT account_id FROM ml_stock_pool_rollout_accounts
+            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+              AND candidate_version_id=:candidate
+            FOR UPDATE
+        """), {"owner": str(owner_id), "pool": pool_id,
+               "horizon": horizon_days, "candidate": candidate_id}).scalar_one_or_none()
+        if existing is not None:
+            if existing != account_id:
+                raise ValueError("candidate is already bound to another paper account")
+            return
+        account_use = session.execute(text("""
+            SELECT candidate_version_id FROM ml_stock_pool_rollout_accounts
+            WHERE account_id=:account FOR UPDATE
+        """), {"account": account_id}).scalar_one_or_none()
+        if account_use is not None:
+            raise ValueError("专用模拟账户已用于其他候选版本，必须创建新账户")
         prior_activity = session.execute(text("""
             SELECT
               (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
@@ -39,54 +66,39 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         if (int(prior_activity["orders"] or 0) or int(prior_activity["fills"] or 0)
                 or int(prior_activity["positions"] or 0)):
             raise ValueError("灰度模拟账户必须是无历史订单和成交的专用账户")
-        lifecycle = session.execute(text("""
-            SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
-            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
-              AND rollout_state='shadow'
-            FOR UPDATE
-        """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days}).mappings().one_or_none()
-        if lifecycle is None or lifecycle["candidate_version_id"] is None:
-            raise ValueError("active shadow candidate must exist before account binding")
         candidate = session.execute(text("""
             SELECT artifact_path,artifact_sha256 FROM ml_stock_pool_model_versions
             WHERE id=:candidate AND owner_id=:owner AND pool_id=:pool
               AND horizon_days=:horizon AND state='candidate'
-        """), {"candidate": lifecycle["candidate_version_id"], "owner": str(owner_id),
+        """), {"candidate": candidate_id, "owner": str(owner_id),
                "pool": pool_id, "horizon": horizon_days}).mappings().one_or_none()
         if candidate is None:
             raise ValueError("shadow candidate artifact is unavailable")
         from ashare.ml.artifact_store import load_model_artifact
-        candidate_model = load_model_artifact(candidate["artifact_path"], candidate["artifact_sha256"])
+        candidate_model = load_model_artifact(
+            candidate["artifact_path"], candidate["artifact_sha256"]
+        )
         market_source = candidate_model.get("data_source", "baostock")
         adjust_type = candidate_model.get("adjust_type", "qfq")
         if (not isinstance(market_source, str) or not market_source.strip()
                 or adjust_type not in {"qfq", "hfq", "none"}):
             raise ValueError("candidate market data source or adjustment type is invalid")
-        existing = session.execute(text("""
-            SELECT account_id FROM ml_stock_pool_rollout_accounts
-            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
-            FOR UPDATE
-        """), {"owner": str(owner_id), "pool": pool_id,
-               "horizon": horizon_days}).scalar_one_or_none()
-        if existing is not None:
-            if existing != account_id:
-                raise ValueError("rollout is already bound to another paper account")
-            return
         session.execute(text("""
             INSERT INTO ml_stock_pool_rollout_accounts
-              (owner_id,pool_id,horizon_days,account_id,market_source,adjust_type)
-            VALUES (:owner,:pool,:horizon,:account,:source,:adjust_type)
+              (owner_id,pool_id,horizon_days,candidate_version_id,account_id,
+               market_source,adjust_type)
+            VALUES (:owner,:pool,:horizon,:candidate,:account,:source,:adjust_type)
         """), {"owner": str(owner_id), "pool": pool_id,
-               "horizon": horizon_days, "account": account_id,
-               "source": market_source, "adjust_type": adjust_type})
-        # The observation window starts when the dedicated account is bound,
-        # not when the candidate was first staged.
+               "horizon": horizon_days, "candidate": candidate_id,
+               "account": account_id, "source": market_source,
+               "adjust_type": adjust_type})
         session.execute(text("""
             UPDATE ml_stock_pool_model_lifecycle
             SET rollout_started_at=CURRENT_TIMESTAMP(6),version=version+1
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
-              AND rollout_state='shadow'
-        """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days})
+              AND candidate_version_id=:candidate AND rollout_state='shadow'
+        """), {"owner": str(owner_id), "pool": pool_id,
+               "horizon": horizon_days, "candidate": candidate_id})
 
 
 def assess_rollout_execution(*, account_status: str | None, order_count: int,
@@ -125,6 +137,7 @@ def monitor_model_rollouts() -> dict:
             LEFT JOIN ml_stock_pool_rollout_accounts b
               ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
              AND b.horizon_days=l.horizon_days
+             AND b.candidate_version_id=l.candidate_version_id
             LEFT JOIN paper_accounts a ON a.id=b.account_id
             WHERE l.rollout_state='shadow'
             ORDER BY l.owner_id,l.pool_id,l.horizon_days
