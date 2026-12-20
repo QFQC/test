@@ -115,3 +115,50 @@ def test_pipeline_fingerprint_binds_market_source_and_adjustment_contract():
         horizon=5, minimum_samples=100, data_source="baostock", adjust_type="hfq",
     )
     assert len({default, tushare, hfq}) == 3
+
+
+def test_live_stock_pool_history_uses_same_quality_and_pit_fundamental_loader(monkeypatch):
+    import pandas as pd
+    from datetime import datetime
+    from ashare.ml import api
+
+    today = datetime(2026, 12, 20)
+    seen = {}
+    bars = pd.DataFrame({
+        "code": ["sh600000", "sh600000"],
+        "trade_date": [pd.Timestamp("2026-04-24"), pd.Timestamp("2026-12-20")],
+        "close": [10.0, 11.0],
+        "roe": [0.12, 0.13],
+        "source": ["baostock", "baostock"],
+        "adjust_type": ["qfq", "qfq"],
+    })
+
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: today)
+
+    def fake_load(start_date, end_date, codes, **kwargs):
+        seen.update({
+            "start_date": start_date,
+            "end_date": end_date,
+            "codes": codes,
+            **kwargs,
+        })
+        return bars.copy()
+
+    monkeypatch.setattr(
+        "ashare.backtest.data_loader.load_backtest_data", fake_load,
+    )
+    monkeypatch.setattr(
+        api, "rolling_training_history",
+        lambda frame, as_of: frame.copy(),
+    )
+
+    history, latest_date = api._load_recent_verified_stock_pool_bars(
+        ["sh600000"], "baostock", "qfq",
+    )
+
+    assert seen["include_fundamentals"] is True
+    assert seen["source"] == "baostock"
+    assert seen["adjust_type"] == "qfq"
+    assert seen["codes"] == ["sh600000"]
+    assert latest_date == today.date()
+    assert "roe" in history.columns
