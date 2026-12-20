@@ -1000,6 +1000,48 @@ def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | Non
         raise HTTPException(status_code=404, detail="股票池模型不存在")
 
 
+def _assert_stock_pool_models_in_run_record(record: dict, user: dict | None) -> None:
+    """Enforce model ownership for every ML stock-pool strategy in a stored run."""
+    config = record.get("config") if isinstance(record, dict) else None
+    if not isinstance(config, dict):
+        return
+    backtest_config = config.get("backtest") if isinstance(config.get("backtest"), dict) else config
+    if backtest_config.get("strategy_name") == "ml_stock_pool":
+        params = backtest_config.get("strategy_params")
+        params = params if isinstance(params, dict) else {}
+        _assert_stock_pool_model_access(params.get("pool_id"), params.get("horizon", 5), user)
+    multi = config.get("multi_strategy")
+    if isinstance(multi, dict):
+        for spec in multi.get("strategies", []):
+            if isinstance(spec, dict) and spec.get("name") == "ml_stock_pool":
+                params = spec.get("params")
+                params = params if isinstance(params, dict) else {}
+                _assert_stock_pool_model_access(params.get("pool_id"), params.get("horizon", 5), user)
+
+
+def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: dict | None) -> None:
+    """Authorize an optimization batch by its immutable strategy identity or trial records."""
+    batch = payload.get("batch") if isinstance(payload, dict) else None
+    if not isinstance(batch, dict):
+        raise HTTPException(status_code=404, detail="Optimization batch not found.")
+    identity = batch.get("strategy_identity")
+    if isinstance(identity, dict):
+        if identity.get("strategy_name") == "ml_stock_pool":
+            _assert_stock_pool_model_access(identity.get("pool_id"), identity.get("horizon", 5), user)
+        return
+    trial_records = batch.get("trial_records")
+    if not isinstance(trial_records, list) or not trial_records:
+        raise HTTPException(status_code=404, detail="Optimization batch not found.")
+    for trial in trial_records:
+        if not isinstance(trial, dict) or not isinstance(trial.get("run_id"), str):
+            raise HTTPException(status_code=404, detail="Optimization batch not found.")
+        try:
+            run = registry.get_run(trial["run_id"])
+        except (FileNotFoundError, ValueError):
+            raise HTTPException(status_code=404, detail="Optimization batch not found.")
+        _assert_stock_pool_models_in_run_record(run, user)
+
+
 def _json_safe(value):
     if value is None or isinstance(value, (str, int, bool)):
         return value
@@ -2458,9 +2500,10 @@ def execute_multi_strategy_backtest_api(
     })
 
 
-@app.post("/api/v1/backtests/runs/{run_id}/resume", dependencies=[Depends(require_api_key)])
+@app.post("/api/v1/backtests/runs/{run_id}/resume", dependencies=[Depends(require_user_or_api_key)])
 def resume_backtest_api(
     run_id: str,
+    user: dict | None = Depends(require_user_or_api_key),
     _compute_slot: None = Depends(require_compute_slot),
 ):
     """Resume a failed managed backtest from its server-owned checkpoint."""
@@ -2478,6 +2521,7 @@ def resume_backtest_api(
         record = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_stock_pool_models_in_run_record(record, user)
     if record.get("status") != "failed":
         raise HTTPException(
             status_code=409,
@@ -2601,10 +2645,11 @@ def resume_backtest_api(
     return _json_safe(response)
 
 
-@app.get("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/backtests/runs", dependencies=[Depends(require_user_or_api_key)])
 def list_backtest_runs(
     status: str | None = Query(default=None, max_length=20),
     limit: int = Query(default=50, ge=1, le=200),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
     configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
     if not configured_dir:
@@ -2620,9 +2665,17 @@ def list_backtest_runs(
     registry.runs_dir = runs_dir
     registry.experiments_dir = root / "experiments"
     registry.optimization_batches_dir = root / "optimization_batches"
-    rows = registry.list_runs(status=status)[:limit]
+    rows = registry.list_runs(status=status)
     items = []
     for row in rows:
+        try:
+            _assert_stock_pool_models_in_run_record(row, user)
+        except HTTPException:
+            # API-key-only automation and other accounts never see private
+            # stock-pool run metadata in shared task storage.
+            continue
+        if len(items) >= limit:
+            break
         result = row.get("result") if isinstance(row.get("result"), dict) else {}
         config = row.get("config") if isinstance(row.get("config"), dict) else {}
         strategy_name = config.get("strategy_name")
@@ -2649,8 +2702,8 @@ def list_backtest_runs(
     return {"items": items, "configured": True}
 
 
-@app.get("/api/v1/backtests/runs/{run_id}", dependencies=[Depends(require_api_key)])
-def get_backtest_run_detail(run_id: str):
+@app.get("/api/v1/backtests/runs/{run_id}", dependencies=[Depends(require_user_or_api_key)])
+def get_backtest_run_detail(run_id: str, user: dict | None = Depends(require_user_or_api_key)):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
         raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
     configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
@@ -2671,6 +2724,7 @@ def get_backtest_run_detail(run_id: str):
         row = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_stock_pool_models_in_run_record(row, user)
     config = row.get("config") if isinstance(row.get("config"), dict) else {}
     result = row.get("result") if isinstance(row.get("result"), dict) else {}
     metrics = {
@@ -2709,8 +2763,8 @@ def get_backtest_run_detail(run_id: str):
     }
 
 
-@app.get("/api/v1/backtests/runs/{run_id}/artifacts/{artifact_name}", dependencies=[Depends(require_api_key)])
-def download_backtest_artifact(run_id: str, artifact_name: str):
+@app.get("/api/v1/backtests/runs/{run_id}/artifacts/{artifact_name}", dependencies=[Depends(require_user_or_api_key)])
+def download_backtest_artifact(run_id: str, artifact_name: str, user: dict | None = Depends(require_user_or_api_key)):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
         raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
     if artifact_name not in BACKTEST_ARTIFACT_NAMES:
@@ -2730,6 +2784,7 @@ def download_backtest_artifact(run_id: str, artifact_name: str):
         record = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_stock_pool_models_in_run_record(record, user)
     if record.get("status") != "completed":
         raise HTTPException(status_code=404, detail="Backtest artifact not found.")
     directory = _managed_report_directory(root, run_id, record.get("output_dir"))
@@ -2795,8 +2850,8 @@ def execute_backtest_optimization_api(
     })
 
 
-@app.get("/api/v1/backtests/optimization-batches/{batch_id}", dependencies=[Depends(require_api_key)])
-def get_backtest_optimization_batch(batch_id: str):
+@app.get("/api/v1/backtests/optimization-batches/{batch_id}", dependencies=[Depends(require_user_or_api_key)])
+def get_backtest_optimization_batch(batch_id: str, user: dict | None = Depends(require_user_or_api_key)):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", batch_id):
         raise HTTPException(status_code=422, detail="Invalid optimization batch ID.")
     task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
@@ -2806,18 +2861,21 @@ def get_backtest_optimization_batch(batch_id: str):
 
     registry = BacktestRunRegistry(task_store_dir)
     try:
-        return _json_safe(registry.get_optimization_batch(batch_id))
+        payload = registry.get_optimization_batch(batch_id)
+        _assert_stock_pool_optimization_batch_access(payload, registry, user)
+        return _json_safe(payload)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
 
 
 @app.post(
     "/api/v1/backtests/optimization-batches/{batch_id}/resume-registration",
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_user_or_api_key)],
 )
 def resume_backtest_optimization_registration_api(
     batch_id: str,
     payload: BacktestOptimizationRegistrationResumeRequest,
+    user: dict | None = Depends(require_user_or_api_key),
 ):
     """Resume only the durable registration phase; never rerun optimization trials."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", batch_id):
@@ -2830,6 +2888,13 @@ def resume_backtest_optimization_registration_api(
     registry = BacktestRunRegistry(task_store_dir)
     try:
         payload_record = registry.get_optimization_batch(batch_id)
+        _assert_stock_pool_optimization_batch_access(payload_record, registry, user)
+        if payload.backtest.strategy_name == "ml_stock_pool":
+            _assert_stock_pool_model_access(
+                (payload.backtest.strategy_params or {}).get("pool_id"),
+                (payload.backtest.strategy_params or {}).get("horizon", 5),
+                user,
+            )
         batch = payload_record.get("batch") or {}
         result = payload_record.get("result")
         if batch.get("registration_status") == "completed":
@@ -2862,10 +2927,11 @@ def resume_backtest_optimization_registration_api(
         ) from exc
 
 
-@app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_user_or_api_key)])
 def list_optimization_batches(
     experiment_id: str | None = Query(default=None, max_length=80),
     limit: int = Query(default=50, ge=1, le=200),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
     configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
     if not configured_dir:
@@ -2881,21 +2947,24 @@ def list_optimization_batches(
     registry.runs_dir = root / "runs"
     registry.experiments_dir = root / "experiments"
     registry.optimization_batches_dir = batches_dir
-    rows = registry.list_optimization_batches(experiment_id=experiment_id)[:limit]
-    return {
-        "items": [
-            {
-                "batch_id": row.get("batch_id"),
-                "experiment_id": row.get("experiment_id"),
-                "method": row.get("method"),
-                "created_at": row.get("created_at"),
-                "registration_status": row.get("registration_status"),
-                "summary": row.get("summary", {}),
-            }
-            for row in rows
-        ],
-        "configured": True,
-    }
+    rows = registry.list_optimization_batches(experiment_id=experiment_id)
+    items = []
+    for row in rows:
+        try:
+            _assert_stock_pool_optimization_batch_access({"batch": row}, registry, user)
+        except HTTPException:
+            continue
+        if len(items) >= limit:
+            break
+        items.append({
+            "batch_id": row.get("batch_id"),
+            "experiment_id": row.get("experiment_id"),
+            "method": row.get("method"),
+            "created_at": row.get("created_at"),
+            "registration_status": row.get("registration_status"),
+            "summary": row.get("summary", {}),
+        })
+    return {"items": items, "configured": True}
 
 
 @app.get("/api/v1/backtests/experiments", dependencies=[Depends(require_api_key)])
