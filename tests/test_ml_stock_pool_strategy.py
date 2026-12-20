@@ -27,7 +27,7 @@ def test_ml_stock_pool_strategy_ignores_stale_last_bar(monkeypatch):
     from datetime import date, timedelta
     import pandas as pd
     import ashare.strategies.ml_stock_pool as module
-    from ashare.ml.stock_pool_pipeline import stock_pool_id
+    from ashare.ml.stock_pool_pipeline import stock_pool_id, stock_pool_pipeline_fingerprint
     from ashare.strategies.strategy_context import StrategyContext
 
     codes = ["sh600000"]
@@ -39,9 +39,11 @@ def test_ml_stock_pool_strategy_ignores_stale_last_bar(monkeypatch):
         "owner_id": "user-1",
         "universe_scope": "user_selected_stock_pool",
         "horizon": 5,
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1000),
     }
     monkeypatch.setattr(module, "train_stock_pool_model", lambda *args, **kwargs: {
         "model_version": "logistic-baseline-2", "horizon": 5,
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1000),
     })
     monkeypatch.setattr(module, "predict_candidates", lambda *args, **kwargs: [{
         "code": "sh600000", "trade_date": "2024-04-30",
@@ -64,6 +66,7 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
     import pandas as pd
     import ashare.strategies.ml_stock_pool as module
     from ashare.strategies.strategy_context import StrategyContext
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
 
     pool_id = "a" * 16
     strategy = MLStockPoolStrategy(pool_id=pool_id, minimum_samples=100)
@@ -73,12 +76,16 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
         "horizon": 5,
         "stock_pool": ["sh600000"],
         "owner_id": "user-1",
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=100),
     }
     trained_through = []
 
     def fake_train(history, codes, **kwargs):
         trained_through.append(pd.to_datetime(history["trade_date"]).max().date())
-        return {"model_version": "test"}
+        return {
+            "model_version": "test",
+            "pipeline_fingerprint": stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=100),
+        }
 
     def fake_predict(history, model, *, limit):
         latest = pd.to_datetime(history["trade_date"]).max().date().isoformat()
