@@ -106,11 +106,12 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             raise ValueError("候选或专用模拟账户已被并发绑定，请刷新后重试") from exc
         session.execute(text("""
             UPDATE ml_stock_pool_model_lifecycle
-            SET rollout_started_at=CURRENT_TIMESTAMP(6),version=version+1
+            SET rollout_started_at=:started_at,version=version+1
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
               AND candidate_version_id=:candidate AND rollout_state='shadow'
         """), {"owner": str(owner_id), "pool": pool_id,
-               "horizon": horizon_days, "candidate": candidate_id})
+               "horizon": horizon_days, "candidate": candidate_id,
+               "started_at": now_shanghai_naive()})
 
 
 
