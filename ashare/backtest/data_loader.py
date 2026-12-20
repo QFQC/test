@@ -81,7 +81,8 @@ def _validate_codes(codes):
 
 
 def load_backtest_data(start_date, end_date, codes=None,
-                       source="baostock", adjust_type="qfq", session=None):
+                       source="baostock", adjust_type="qfq", session=None,
+                       include_fundamentals=False):
     """SQLite mode=ro 只读加载；可选读取数据库已有的涨跌停价列。"""
     codes = _validate_codes(codes)
     if not isinstance(source, str) or not source.strip():
@@ -179,7 +180,7 @@ def load_backtest_data(start_date, end_date, codes=None,
         for col in ("preclose", "turn"):
             if col in frame.columns and (frame[col].dropna() < 0).any():
                 raise ValueError(f"行情字段 {col} 不能为负数")
-        if codes is not None:
+        if include_fundamentals and codes is not None:
             snapshot_table = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='financial_statement_snapshots'"
             ).fetchone()
