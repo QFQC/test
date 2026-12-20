@@ -2037,6 +2037,7 @@ def test_paper_account_reconciliation_rejects_fully_filled_order_marked_partial(
         for item in report["discrepancies"]
     )
 
+
 def test_paper_account_reconciliation_detects_corrupted_order_status():
     from ashare.database import engine
     from ashare.paper_trading.service import (
