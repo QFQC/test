@@ -325,6 +325,16 @@ jobs:
           test "$foreign_keys" = "12"
           echo "mysql_v121_lifecycle_migration_and_idempotency=passed"
 
+      - name: Exercise MySQL 8 REPEATABLE READ lifecycle concurrency
+        env:
+          STOCK1_TEST_MYSQL_URL: mysql+pymysql://root:ci-root-password@127.0.0.1:3306/stock1?charset=utf8mb4
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -v "$PWD:/workspace" -w /workspace -e STOCK1_TEST_MYSQL_URL="$STOCK1_TEST_MYSQL_URL" python:3.13-slim bash -lc '
+            python -m pip install --upgrade pip &&
+            python -m pip install -r requirements-dev.txt &&
+            pytest -q tests/test_model_lifecycle_mysql_concurrency.py
+          '
       - name: Smoke-test MySQL-backed API runtime
         env:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
