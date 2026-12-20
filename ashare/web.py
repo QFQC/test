@@ -2161,6 +2161,20 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
                 DailyBar.source == "baostock",
                 DailyBar.adjust_type == "qfq",
             ).group_by(DailyBar.code).subquery()
+            latest_quality = session.query(
+                DataQuality.code.label("code"),
+                DataQuality.trade_date.label("trade_date"),
+                DataQuality.source.label("source"),
+                DataQuality.adjust_type.label("adjust_type"),
+                func.max(DataQuality.id).label("quality_id"),
+            ).filter(
+                DataQuality.code.in_(codes),
+                DataQuality.source == "baostock",
+                DataQuality.adjust_type == "qfq",
+            ).group_by(
+                DataQuality.code, DataQuality.trade_date,
+                DataQuality.source, DataQuality.adjust_type,
+            ).subquery()
             rows = session.query(
                 DailyBar.code, DailyBar.close, DailyBar.trade_date
             ).join(
@@ -2171,6 +2185,19 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
                     DailyBar.source == "baostock",
                     DailyBar.adjust_type == "qfq",
                 ),
+            ).join(
+                latest_quality,
+                and_(
+                    latest_quality.c.code == DailyBar.code,
+                    latest_quality.c.trade_date == DailyBar.trade_date,
+                    latest_quality.c.source == DailyBar.source,
+                    latest_quality.c.adjust_type == DailyBar.adjust_type,
+                ),
+            ).join(
+                DataQuality, DataQuality.id == latest_quality.c.quality_id,
+            ).filter(
+                DailyBar.quality_status == "passed",
+                DataQuality.quality_status == "passed",
             ).all()
             latest_prices = {
                 row.code: {"price": Decimal(str(row.close)), "trade_date": row.trade_date.isoformat()}
