@@ -182,3 +182,40 @@ def test_ml_stock_pool_strategy_uses_daily_asof_retraining(monkeypatch):
     assert strategy.generate_signals(context(first_day))
     assert strategy.generate_signals(context(second_day))
     assert fitted_dates == [first_day, second_day]
+
+
+
+def test_ml_stock_pool_strategy_requires_owner_context_before_loading(monkeypatch):
+    strategy = MLStockPoolStrategy(pool_id="a" * 16)
+    with pytest.raises(ValueError, match="owner_id"):
+        strategy._load_model()
+
+
+def test_ml_stock_pool_strategy_rejects_artifact_owned_by_another_account(
+    monkeypatch, tmp_path
+):
+    import json
+    import ashare.strategies.ml_stock_pool as module
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+
+    model_path = tmp_path / "private-pool-model.json"
+    model_path.write_text(json.dumps({
+        "owner_id": "real-owner",
+        "stock_pool_id": "a" * 16,
+        "universe_scope": "user_selected_stock_pool",
+        "horizon": 5,
+        "data_source": "baostock",
+        "adjust_type": "qfq",
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+            horizon=5, minimum_samples=1000,
+        ),
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        "ashare.ml.api._stock_pool_model_path",
+        lambda pool_id, horizon: model_path,
+    )
+    strategy = MLStockPoolStrategy(
+        pool_id="a" * 16, owner_id="other-owner",
+    )
+    with pytest.raises(ValueError, match="标识或预测周期"):
+        strategy._load_model()

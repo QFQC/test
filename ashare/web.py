@@ -2446,6 +2446,13 @@ def execute_backtest_api(
         )
     try:
         config = payload.to_backtest_config()
+        if config.strategy_name.strip() == "ml_stock_pool":
+            # Never trust owner_id supplied in request parameters; bind the
+            # strategy to the authenticated principal after model ownership passes.
+            config.strategy_params = {
+                **dict(config.strategy_params or {}),
+                "owner_id": str(user["id"]),
+            }
         run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(task_store_dir)
         from ashare.backtest.service import run_backtest_service
 
@@ -2513,6 +2520,24 @@ def execute_multi_strategy_backtest_api(
         )
     try:
         config, multi_config = payload.to_configs()
+        if any(spec.name.strip() == "ml_stock_pool" for spec in multi_config.strategies):
+            from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+            multi_config = MultiStrategyConfig(
+                [
+                    StrategySpec(
+                        name=spec.name,
+                        weight=spec.weight,
+                        params=(
+                            {**dict(spec.params), "owner_id": str(user["id"])}
+                            if spec.name.strip() == "ml_stock_pool" else spec.params
+                        ),
+                        stock_pool=spec.stock_pool,
+                    )
+                    for spec in multi_config.strategies
+                ],
+                conflict_policy=multi_config.conflict_policy,
+                allocation_mode=multi_config.allocation_mode,
+            )
         run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(task_store_dir)
         from ashare.backtest.service import run_multi_strategy_backtest_service
 

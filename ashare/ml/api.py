@@ -848,6 +848,7 @@ def build_router(
                 strategy_name="ml_stock_pool",
                 strategy_params={
                     "pool_id": payload.pool_id,
+                    "owner_id": str(user["id"]),
                     "horizon": payload.horizon,
                     "min_probability": 0.55,
                     "top_n": 10,
