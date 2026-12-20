@@ -82,7 +82,8 @@ class MLStockPoolStrategy(BaseStrategy):
             raise ValueError("股票池模型训练流水线指纹不匹配，拒绝回测")
         if (
             model.get("stock_pool_id") != self.params["pool_id"]
-            or str(model.get("owner_id")) != owner_id
+            or not isinstance(model.get("owner_id"), str)
+            or model["owner_id"] != owner_id
             or model.get("universe_scope") != "user_selected_stock_pool"
             or model.get("horizon") != self.params["horizon"]
         ):
