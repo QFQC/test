@@ -274,7 +274,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #478：修复 shadow candidate rollback，保留 incumbent/previous pointer，补充 safe_disabled、审计快照和幂等重放测试。
 - PR #479：新增分支数量和并行开发上限规则。
 
-**当前状态：** V1.2.1 的模型生命周期、自动模拟执行、NAV、晋级/回滚、MySQL 迁移，以及用户级生命周期状态/审计 API 和研究工作台状态展示均已合并到 `main`（PR #486，merge SHA `d45405460f93cb80e142a5a8755c74a3f5a344b2`）。候选状态、冠军/previous 指针、版本记录、候选专用账户和审计快照已有查询入口。新增测试尚未执行，完整正式 CI 尚未在当前 main SHA 上成功完成；V1.2.1 镜像发布和生产部署尚无成功证据。
+**当前状态：** V1.2.1 的模型生命周期、自动模拟执行、NAV、晋级/回滚、MySQL 迁移，以及用户级生命周期状态/审计 API 和研究工作台状态展示均已合并到 `main`（PR #486，merge SHA `d45405460f93cb80e142a5a8755c74a3f5a344b2`）。PR #487 已将镜像发布改为同 SHA 完整 CI 成功门禁，不重复运行第二套 pytest/compile。候选状态、冠军/previous 指针、版本记录、候选专用账户和审计快照已有查询入口。新增测试尚未执行，完整正式 CI 尚未在当前 main SHA 上成功完成；V1.2.1 镜像发布和生产部署尚无成功证据。
 
 ## 6. 当前项目状态快照（2026-12-20）
 
@@ -283,10 +283,10 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 项目 | 当前证据/状态 |
 |---|---|
 | 正式分支 | `main` |
-| main SHA | `d45405460f93cb80e142a5a8755c74a3f5a344b2`（PR #486 合并后） |
-| 辅助并行分支 | `parallel/v120-v121-release-readiness`（最终审查/交付台账）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/v121-lifecycle-status-audit`（PR #486 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
-| 分支数量 | 当前 7 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`；1 条旧类型分支待清理 |
-| 开放 PR | #487：V1.2.1 镜像发布前校验同 SHA 完整 CI，open；尚未合并 |
+| main SHA | `b548bbb12f00dcfd41d2fd3f2a859dc67f53402d`（PR #487 合并后） |
+| 辅助并行分支 | `parallel/v120-v121-final-validation`（最终验证/台账）；`parallel/v120-v121-release-readiness`（PR #487 已合并待清理）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/v121-lifecycle-status-audit`（PR #486 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
+| 分支数量 | 当前 8 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`、`parallel/v120-v121-final-validation`；1 条旧类型分支待清理 |
+| 开放 PR | 0 |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
@@ -298,9 +298,9 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | TODO-001 / Issue #466 | 股票池模型历史回测 API 的 owner 归属校验 | PR #485 已合并，待测试/验收 | 高优先级安全隔离问题。单/多策略、运行列表/详情/恢复、优化批次查询/注册恢复、实验摘要和工件下载均已增加 owner 校验；共享 API Key 不被视为终端用户身份。跨账户拒绝测试已补，尚未执行；Issue 保持开放直到验证通过。 |
 | TODO-002 | V1.2.1 最新 main 完整 CI | 待执行 | CI workflow 已改为仅 workflow_dispatch 且 main-only；须先完成剩余代码审查和修复，再集中触发。 |
 | TODO-003 | V1.2.1 集成回归与正式验收 | 待执行 | 覆盖模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、MySQL 迁移和核心 API。 |
-| TODO-004 | V1.2.1 GHCR 镜像发布 | PR #487 open；待 CI/验收 | PR #487 将发布 workflow 改为仅手动触发；发布前校验同一 main SHA 上最新的 project-ci.yml 完整 CI 已成功，不再重复运行第二套 pytest/compile CI。合并且完整 CI/验收通过后再发布并记录 SHA、镜像 digest 和结果。 |
+| TODO-004 | V1.2.1 GHCR 镜像发布 | 待完整 CI/验收 | PR #487 已合并。发布 workflow 仅手动触发；发布前校验同一 main SHA 上最新的 project-ci.yml 完整 CI 已成功，不再重复运行第二套 pytest/compile CI。完整 CI/验收通过后再发布并记录 SHA、镜像 digest 和结果。 |
 | TODO-005 | V1.2.1 生产数据库/配置/版本更新 | 未确认/未执行 | 仅按用户授权进行数据库升级、配置更新和版本更新；不安排用户明确排除的上线演练或备份工作。 |
-| TODO-006 | Issue #467 状态整理 | PR #486 已合并，待测试/验收 | 模型晋级、shadow、NAV、回滚、迁移、用户级状态/版本/审计/专用模拟账户查询 API 和工作台展示均已进入 main；新增测试尚未执行。Issue #467 保持开放，直到 CI 与集成验收通过。 |
+| TODO-006 | Issue #467 状态整理 | 代码已合并，待测试/验收 | 模型晋级、shadow、NAV、回滚、迁移、用户级状态/版本/审计/专用模拟账户查询 API 和工作台展示均已进入 main；新增测试尚未执行。Issue #467 保持开放，直到 CI 与集成验收通过。 |
 | TODO-007 | 历史文档口径一致性 | 待整理 | `AGILE_RELEASE_PLAN.md`、`BRANCHING_STRATEGY.md` 等历史文件含有与当前版本、分支规则不一致的旧说明；需逐步标注过时内容并统一引用最新规范。 |
 
 ### 6.3 CI 证据与限制
@@ -322,14 +322,13 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ## 7. 下一步执行顺序
 
-1. 完成 PR #487 的正式审查并合并；检查发布 workflow 只对 main 手动触发，且要求同 SHA 最新 project-ci 成功。
-2. 对 PR #485/#486 合并内容在 main 做最终正式代码审查；若发现问题，返回相应辅助分支修复并通过 PR 合并。
-3. 核对 V1.2.0/V1.2.1 全部计划功能、接口权限、生命周期、审计、MySQL 迁移、调度、工作台及所有新增测试准备。
-4. 所有功能、审查和测试准备完成后，同步台账；随后集中触发 main-only 完整 CI（当前 GitHub connector 无 workflow_dispatch 操作，必要时由用户在 Actions 页面手动 Run workflow）。
-5. CI 通过后完成 MySQL 迁移验证和模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、生命周期状态 API、核心 API 的集成回归；失败则返回辅助分支修复，不重复触发 CI。
-6. 全部验收通过后更新 Issue #466/#467 状态；手动触发 V1.2.1 镜像发布 workflow。该 workflow 只验证当前 main SHA 已有最新成功的 project-ci.yml 记录，不重复执行 pytest/compile，再构建并推送镜像、记录不可变 digest。V1.2.1 包含 V1.2.0 功能，不需再单独部署旧版本。
-7. 按用户已明确的上线要求，仅进行所需 MySQL 数据库升级、配置更新和版本更新；不安排额外上线演练或备份工作。
-8. 记录部署结果并清理已合并辅助分支；仅保留 main 和仍有必要的 parallel 分支。
+1. 在 main 对 PR #485、#486、#487 合并内容完成最终代码审查；当前未发现新的计划功能缺口，若后续发现问题返回辅助分支修复。
+2. 确认 V1.2.0/V1.2.1 全部计划功能、接口权限、生命周期、审计、MySQL 迁移、调度、工作台和必要自动化测试均已准备；测试目前仍未执行。
+3. 所有功能、审查和测试准备完成后，同步台账；随后只触发一次 main-only 完整 CI（当前 GitHub connector 无 workflow_dispatch 操作，需要在 Actions 页面手动 Run workflow）。
+4. CI 通过后执行集成回归，重点覆盖 MySQL 迁移、模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、生命周期状态 API 和核心 API；失败时先在辅助分支修复，不重复触发 CI。
+5. 全部验收通过后更新 Issue #466/#467；手动触发 V1.2.1 镜像发布 workflow。该 workflow 校验当前 main SHA 已有最新成功的 project-ci.yml 记录，不重复执行 pytest/compile，再构建并推送镜像、记录不可变 digest。V1.2.1 包含 V1.2.0 功能，不需再单独部署旧版本。
+6. 按用户已明确的上线要求，仅进行所需 MySQL 数据库升级、配置更新和版本更新；不安排额外上线演练或备份工作。
+7. 记录部署结果并清理已合并辅助分支；仅保留 main 和仍有必要的 parallel 分支。
 
 ## 8. 后续版本与新需求池
 
@@ -348,7 +347,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 版本开发、功能开发和问题修复均在辅助并行分支进行，通过 PR 合并到 main。
 - main 只承担正式集成、代码审查、测试、验收、发布和部署；不得直接在 main 开展版本功能开发或问题修复。
 - 禁止保留或新建其他分支类型，包括 `dev-*`、`feature/*`、`fix/*`、`work/*`、`ci/*`、`docs/*`。
-- 当前仓库分支盘点为 7 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`。旧 `dev-1.2.1` 已不在远程分支列表；`docs/project-status` 属旧类型分支；两个已合并的 parallel 文档分支及 PR #485/#486 对应的已合并辅助分支均待清理；release-readiness 为当前有效台账分支。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
+- 当前仓库分支盘点为 8 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`、`parallel/v120-v121-final-validation`。旧 `dev-1.2.1` 已不在远程分支列表；`docs/project-status` 属旧类型分支；已合并的 parallel 辅助分支待清理；final-validation 为当前有效台账分支。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
 
 ## 10. 变更日志
 
@@ -375,4 +374,6 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 | 2026-12-20 | 调整 V1.2.1 镜像发布 workflow：移除发布阶段重复的完整 pytest/compile CI；仅在 workflow_dispatch + main 上运行，并强制校验相同 main SHA 的最新 project-ci.yml 成功记录后才发布镜像；不再对 workflow 文件 PR 自动触发 CI。 | `.github/workflows/publish-v1.2.1-image.yml` 辅助分支修改；GitHub Actions REST API 支持按 workflow file、branch、event、head_sha 查询运行记录。 |
 
-| 2026-12-20 | PR #487 创建：镜像发布 workflow 改为精确 SHA 的 project-ci 成功门禁，移除重复的完整 pytest/compile，保留人工发布和不可变 digest manifest。PR 尚未合并，未触发 CI。 | PR #487；初始 head `12a7737c7a96dda429ad2999f6639d1f04f72d9a`。 |
+| 2026-12-20 | PR #487 合并：镜像发布 workflow 改为精确 SHA 的 project-ci 成功门禁，移除重复的完整 pytest/compile，保留人工发布和不可变 digest manifest。未触发 CI。 | PR #487；merge SHA `b548bbb12f00dcfd41d2fd3f2a859dc67f53402d`。 |
+
+| 2026-12-20 | PR #487 合并后，V1.2.0/V1.2.1 计划功能代码和发布门禁均已进入 main；当前 main 为 `b548bbb12f00dcfd41d2fd3f2a859dc67f53402d`。完整 CI 尚未触发，Issue #466/#467 保持开放，镜像发布和生产部署未执行。 | GitHub main commit、PR #485/#486/#487、Actions runs。 |
