@@ -31,9 +31,9 @@ def normalize_stock_pool(codes: Iterable[str]) -> list[str]:
         code = raw.strip().lower()
         if len(code) == 6 and code.isdigit():
             prefix = (
-                "sh" if code[0] in "569" else
-                "sz" if code[0] in "0123" else
-                "bj" if code[0] in "48" else ""
+                "bj" if code[0] in "48" or code.startswith("92") else
+                "sh" if code[0] in "56" else
+                "sz" if code[0] in "0123" else ""
             )
             if prefix:
                 code = prefix + code
