@@ -136,6 +136,10 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
     if prior is not None:
         if prior["action"] != "shadow_started" or prior["to_version_id"] != candidate_version_id:
             raise ModelLifecycleError("灰度幂等键与既有操作冲突")
+        current = _lifecycle(session, owner_id, pool_id, horizon_days)
+        if (current is None or current["rollout_state"] != "shadow"
+                or current["candidate_version_id"] != candidate_version_id):
+            raise ModelLifecycleError("该候选灰度已结束，拒绝返回过期的 shadow 状态")
         return {"state": "shadow", "candidate_version_id": candidate_version_id,
                 "idempotent_replay": True}
     session.execute(text("""INSERT INTO ml_stock_pool_model_lifecycle(owner_id,pool_id,horizon_days)
