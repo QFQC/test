@@ -80,6 +80,8 @@ def test_free_provider_uses_historical_st_state(monkeypatch):
 def test_free_provider_skips_ipo_first_five_sessions(monkeypatch):
     day = date(2026, 12, 18)
     monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    import ashare.data.storage as storage
+    monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
     saved = []
     monkeypatch.setattr(provider_module, "save_daily_price_limits", lambda rows: saved.extend(rows) or {"saved": len(rows), "source": "baostock_rule_v1"})
     result = provider_module._collect(_Provider(sessions=5), day)
