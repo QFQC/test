@@ -274,6 +274,10 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             return {"state": state["rollout_state"], "stale": True,
                     "champion_version_id": state["champion_version_id"]}
     old,new=state["champion_version_id"],state["previous_version_id"]
+    if old is not None:
+        current_champion = _version(session, old, owner_id, pool_id, horizon_days)
+        if current_champion["state"] != "champion":
+            raise ModelLifecycleError("当前冠军模型状态异常，拒绝回滚")
     if new is not None:
         previous=_version(session,new,owner_id,pool_id,horizon_days)
         if previous["state"] not in {"previous","champion"}: raise ModelLifecycleError("前一 champion 状态异常")
