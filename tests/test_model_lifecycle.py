@@ -16,6 +16,7 @@ def _evaluation(**overrides):
         "win_rate": 0.56,
         "profit_loss_ratio": 1.4,
         "costs_included": True,
+        "pipeline_fingerprint": "a" * 64,
     }
     value.update(overrides)
     return value
