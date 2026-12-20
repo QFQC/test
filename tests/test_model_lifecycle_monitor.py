@@ -128,3 +128,37 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
 
     assert [item["candidate"] for item in inserted] == [101, 102]
     assert [item["account"] for item in inserted] == ["paper-a", "paper-b"]
+
+
+def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.paper_trading import service
+
+    class Result:
+        def scalars(self):
+            return self
+        def all(self):
+            return ["order-1", "order-2"]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params):
+            assert params == {
+                "account": "paper-1", "tag": "%stock-pool-model:123%",
+            }
+            return Result()
+
+    cancelled = []
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        service, "cancel_order",
+        lambda order_id: cancelled.append(order_id) or {"status": "cancelled"},
+    )
+    result = monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=123,
+    )
+    assert cancelled == ["order-1", "order-2"]
+    assert result == {"cancelled": 2, "failed": 0}
