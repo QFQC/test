@@ -1,13 +1,14 @@
 name: Publish Stock1 V1.2.1 image to GHCR
 
 on:
-  # Validate changes to this workflow on PRs; publishing itself remains manual only.
+  # Validate workflow edits only; release publication remains manual.
   pull_request:
     paths:
       - .github/workflows/publish-v1.2.1-image.yml
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -15,54 +16,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-candidate:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+  validate-workflow:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 70
     steps:
-      - name: Check out the exact candidate commit
+      - name: Check out workflow changes
+        uses: actions/checkout@v4
+      - name: Validate workflow YAML and single-CI release gate
+        run: |
+          ruby -e 'require "yaml"; YAML.load_file(".github/workflows/project-ci.yml"); YAML.load_file(".github/workflows/publish-v1.2.1-image.yml")'
+          grep -q 'workflow_dispatch' .github/workflows/project-ci.yml
+          grep -q 'project-ci.yml' .github/workflows/publish-v1.2.1-image.yml
+
+  verify-candidate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact main commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
-
-      - name: Compile, check dependencies and run the complete test suite
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "$PWD:/workspace" -w /workspace \
-            python:3.13-slim bash -lc '
-              python -m pip install --upgrade pip &&
-              python -m pip install -r requirements-dev.txt &&
-              python -m pip check &&
-              python -m compileall -q ashare &&
-              pytest -q tests
-            '
-
-      - name: Validate Compose and NPM overlay
-        env:
-          STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
-          STOCK1_DATABASE_URL: sqlite:////app/data/ashare.db
-          STOCK1_PROXY_NETWORK: ci-npm-network
-        run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
-
-      - name: Build and verify exact candidate image metadata
-        run: |
-          set -euo pipefail
-          docker build --pull \
-            --build-arg VCS_REF="$GITHUB_SHA" \
-            --build-arg VERSION=1.2.1 \
-            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t stock1:release-verify .
-          revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:release-verify)"
-          version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:release-verify)"
-          image_user="$(docker image inspect --format '{{.Config.User}}' stock1:release-verify)"
-          test "$revision" = "$GITHUB_SHA"
-          test "$version" = "1.2.1"
-          test "$image_user" = "stock1"
-          echo "verified_revision=$revision"
-          echo "verified_version=$version"
-          echo "verified_image_user=$image_user"
+      - name: Require successful full CI for this exact commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: "project-ci.yml",
+              branch: "main",
+              event: "workflow_dispatch",
+              head_sha: context.sha,
+              per_page: 100,
+            });
+            const successfulRun = data.workflow_runs.find((run) =>
+              run.head_sha === context.sha &&
+              run.status === "completed" &&
+              run.conclusion === "success"
+            );
+            if (!successfulRun) {
+              core.setFailed(`No successful project-ci.yml run exists for exact main commit ${context.sha}; refusing to publish.`);
+              return;
+            }
+            core.notice(`Using successful full CI run ${successfulRun.id} for ${context.sha}; no second test suite will be run.`);
 
   publish:
     needs: verify-candidate
