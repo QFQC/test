@@ -33,8 +33,10 @@ def verify_database(database: str | Path) -> dict:
 def backup_database(database: str | Path, backup_dir: str | Path | None = None) -> Path:
     """Pin a one-off pre-migration snapshot for legacy SQLite-only tooling."""
     source_path = Path(database).expanduser()
-    if source_path.is_symlink() or not source_path.is_file():
-        raise RuntimeError("SQLite migration source must be an existing regular file")
+    if source_path.is_symlink():
+        raise RuntimeError("SQLite migration source 不能是符号链接")
+    if not source_path.is_file():
+        raise FileNotFoundError(f"SQLite migration source does not exist: {source_path}")
     source_path = source_path.resolve()
     verify_database(source_path)
     destination_dir = (
