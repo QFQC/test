@@ -507,3 +507,10 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 测试使用独立 UUID owner / pool 数据，仅清理本测试创建的审计、生命周期和候选版本行；未设置测试 MySQL URL 时在普通 SQLite 单测阶段跳过。
 - project-ci workflow 的 MySQL 8 deployment-build job 增加专用步骤，在 V1.2.1 migrations 后运行该集成回归。
 - 本项为 PR #548 开发内容；尚未执行测试或 CI，不能视为 MySQL 并发验证已通过。
+
+
+## 9.11 优化结果注册恢复接口跨账户隔离回归（2026-12-21）
+
+- 新增 optimization-batch resume-registration 路由测试：其他账户即使掌握 batch ID 和股票池 ID，也必须在恢复注册前被拒绝。
+- 断言注册服务没有被调用，防止跨账户访问推进私有优化结果落库。
+- 本项为 PR #549 开发内容；测试尚未执行，未触发 CI。
