@@ -54,7 +54,7 @@ def _number(row: dict, key: str, *, percent: bool = False) -> float | None:
         raise ValueError(f"Baostock {key} 不是有效数值") from exc
     if not pd.notna(value) or value in (float("inf"), float("-inf")):
         raise ValueError(f"Baostock {key} 不是有限数值")
-    return value * 100 if percent else value
+    return round(value * 100, 10) if percent else value
 
 
 def _query_rows(client, method_name: str, code: str, year: int, quarter: int) -> list[dict]:
@@ -187,9 +187,9 @@ class BaostockFinancialIndicatorProvider:
                 and prior_revenue is not None
                 and prior_revenue > 0
             ):
-                item["revenue_growth"] = (
-                    (current_revenue / prior_revenue) - 1.0
-                ) * 100.0
+                item["revenue_growth"] = round(
+                    ((current_revenue / prior_revenue) - 1.0) * 100.0, 10
+                )
         return items
 
 
