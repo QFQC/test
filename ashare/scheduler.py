@@ -278,12 +278,30 @@ def run_daily_price_limit_refresh_job() -> dict:
         )
         return {"status": "skipped", "reason": "no_verified_qfq_bars"}
 
-    from ashare.data.tushare_price_limit_provider import (
-        fetch_and_store_daily_price_limits,
-    )
-
-    result = fetch_and_store_daily_price_limits(
-        trade_date, bar_source=bar_source,
+    limit_provider = os.getenv(
+        "STOCK1_PRICE_LIMIT_PROVIDER", "baostock"
+    ).strip().lower()
+    if limit_provider == "baostock":
+        from ashare.data.baostock_price_limit_provider import (
+            fetch_and_store_baostock_daily_price_limits,
+        )
+        if bar_source != "baostock":
+            raise ValueError(
+                "免费 Baostock 涨跌停规则引擎要求 STOCK1_PRICE_LIMIT_BAR_SOURCE=baostock"
+            )
+        result = fetch_and_store_baostock_daily_price_limits(trade_date)
+    elif limit_provider == "tushare":
+        from ashare.data.tushare_price_limit_provider import (
+            fetch_and_store_daily_price_limits,
+        )
+        result = fetch_and_store_daily_price_limits(
+            trade_date, bar_source=bar_source,
+        )
+    else:
+        raise ValueError("STOCK1_PRICE_LIMIT_PROVIDER 仅支持 baostock 或 tushare")
+    unknown_status = result.get(
+        "unknown_status",
+        result.get("skipped", {}).get("unknown_st_state", 0),
     )
     logger.info(
         "daily_price_limit_refresh_finished",
@@ -291,16 +309,16 @@ def run_daily_price_limit_refresh_job() -> dict:
             "trade_date": result["trade_date"],
             "fetched": result["fetched"],
             "saved": result["saved"],
-            "unknown_status": result["unknown_status"],
+            "unknown_status": unknown_status,
         },
     )
-    if result["unknown_status"]:
+    if unknown_status:
         _send_alert(
             "daily_price_limit_status_incomplete",
             "部分历史涨跌停记录缺少可核验的证券状态，相关证券不会参与模拟撮合",
             {
                 "trade_date": result["trade_date"],
-                "unknown_status": result["unknown_status"],
+                "unknown_status": unknown_status,
             },
         )
     return {"status": "completed", **result}
