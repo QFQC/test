@@ -22,3 +22,19 @@ def test_invalid_limit_rows_rejected(changes):
 def test_duplicate_identity_rejected():
     with pytest.raises(ValueError,match="重复"):
         save_daily_price_limits([record(),record()])
+
+
+
+def test_explicit_no_limit_status_can_be_persisted():
+    save_daily_price_limits([record(
+        source="baostock_rule_v1",
+        upper_limit="10.0000",
+        lower_limit="10.0000",
+        security_status="no_limit",
+    )])
+    row = get_daily_price_limit(
+        "sh600000", date(2026, 12, 18), source="baostock_rule_v1",
+    )
+    assert row["security_status"] == "no_limit"
+    assert row["upper_limit"] == "10.0000"
+    assert row["lower_limit"] == "10.0000"
