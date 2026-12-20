@@ -57,7 +57,7 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
   --calendar-start-date 2020-01-01
 ```
 
-初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
+初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。已有 V1.2.0 数据库需执行一次 `sql/v1.2.0_daily_price_limit_no_limit.sql` 以允许明确标记新股无涨跌幅限制日。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
 
 ## 免费财务指标采集
 
