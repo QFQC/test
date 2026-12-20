@@ -68,3 +68,12 @@ def test_baostock_provider_maps_free_quarterly_fundamentals_and_publication_date
     assert row["debt_to_assets"] == 88.0
     assert row["current_ratio"] == 1.1
     assert row["operating_cashflow_to_revenue"] == 0.06
+
+
+
+def test_baostock_financial_provider_rejects_unsupported_exchange():
+    import pytest
+    from ashare.data.baostock_fundamental_provider import _baostock_code
+
+    with pytest.raises(ValueError, match="仅支持沪深"):
+        _baostock_code("bj430047")
