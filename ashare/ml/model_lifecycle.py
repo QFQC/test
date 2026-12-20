@@ -157,7 +157,7 @@ def _audit_key(owner_id, pool_id, horizon_days, key):
 
 def _prior_action(session, owner_id, pool_id, horizon_days, key):
     digest = _audit_key(owner_id, pool_id, horizon_days, key)
-    return session.execute(text("""SELECT action, from_version_id, to_version_id
+    return session.execute(text("""SELECT action, from_version_id, to_version_id, snapshot_json
       FROM ml_stock_pool_model_audit WHERE owner_id=:owner AND idempotency_key=:key"""),
       {"owner": str(owner_id), "key": digest}).mappings().one_or_none()
 
@@ -273,11 +273,25 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             raise ModelLifecycleError("回滚幂等键与既有操作冲突")
         restored=prior["to_version_id"]
         current = _lifecycle(session, owner_id, pool_id, horizon_days)
-        expected_states = {"active", "rolled_back"} if restored is not None else {"safe_disabled"}
-        if (current is None or current["rollout_state"] not in expected_states
-                or current["champion_version_id"] != restored):
-            raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
-        return {"state": current["rollout_state"], "champion_version_id":restored,
+        snapshot = prior.get("snapshot_json")
+        if isinstance(snapshot, str):
+            try:
+                snapshot = json.loads(snapshot)
+            except ValueError:
+                snapshot = {}
+        if isinstance(snapshot, Mapping) and "incumbent_preserved" in snapshot:
+            expected_state = "active" if restored is not None else "safe_disabled"
+            expected_previous = snapshot.get("previous_version_preserved")
+            if (current is None or current["rollout_state"] != expected_state
+                    or current["champion_version_id"] != restored
+                    or current["previous_version_id"] != expected_previous):
+                raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        else:
+            expected_state = "rolled_back" if restored is not None else "safe_disabled"
+            if (current is None or current["rollout_state"] != expected_state
+                    or current["champion_version_id"] != restored):
+                raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        return {"state":current["rollout_state"], "champion_version_id":restored,
                 "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
