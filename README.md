@@ -2,7 +2,7 @@
 
 Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上涨概率模型、个人自选股、模拟交易和浏览器账户系统。它是研究与模拟交易工具，不连接券商，不提交真实订单，也不保证投资收益。
 
-## V1.2.0 功能
+## V1.2.0 基础功能
 
 - **普通用户账户**：注册、登录、退出、修改密码、管理员重置密码、会话失效与登录失败锁定。
 - **股票研究**：MA、EMA、MACD、RSI、CCI、KDJ、布林带、ATR、成交量指标和 OBV。
@@ -143,7 +143,7 @@ docker compose -f compose.yaml -f compose.npm.yaml up -d
 - Docker 镜像构建、镜像版本标识和非 root 用户；
 - API Key 兼容性、API 鉴权与容器健康检查。
 
-V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0-image.yml`。
+V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0-image.yml`。V1.2.1 发布流程同样为手动触发，见 `.github/workflows/publish-v1.2.1-image.yml`。
 
 ## 重要边界
 
