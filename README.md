@@ -112,7 +112,7 @@ docker compose -f compose.yaml -f compose.npm.yaml up -d
 
 主分支 CI 在 Docker 容器内执行 Python 编译、依赖检查和完整测试，并验证：
 
-- SQLite 应用运行与健康检查；
+- MySQL 8 应用运行与健康检查；
 - MySQL 8 初始化脚本、schema readiness、注册/登录/密码重置和模拟账户归属；
 - Docker 镜像构建、镜像版本标识和非 root 用户；
 - API Key 兼容性、API 鉴权与容器健康检查。
