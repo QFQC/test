@@ -215,7 +215,8 @@ INSERT IGNORE INTO schema_migrations(version,checksum) VALUES
  ('0005_collect_log_lookup',REPEAT('0',64)),('0006_daily_bar_market_fields',REPEAT('0',64)),
  ('0007_daily_valuation_fields',REPEAT('0',64)),('0008_market_coverage_indexes',REPEAT('0',64)),
  ('0009_paper_trading',REPEAT('0',64)),('0010_daily_price_limits',REPEAT('0',64)),
- ('0011_paper_execution_watermark',REPEAT('0',64)),('0012_paper_order_expiry',REPEAT('0',64));
+ ('0011_paper_execution_watermark',REPEAT('0',64)),('0012_paper_order_expiry',REPEAT('0',64)),
+ ('0013_v1_2_0_accounts_and_ml',REPEAT('0',64));
 INSERT IGNORE INTO schema_migration_bootstrap(id,backup_path) VALUES (1,'mysql-initialized-by-v1.2.0-sql');
 
 
