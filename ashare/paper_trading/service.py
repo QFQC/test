@@ -1367,11 +1367,15 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "side": fill.side,
                 })
             expected_gross = _money(Decimal(fill.quantity) * fill.price)
+            # Slippage is a real cash cost and is persisted on every fill.
+            # Keep reconciliation arithmetic identical to execution and NAV
+            # reconstruction, otherwise every slippage-bearing rollout fill
+            # is incorrectly marked as an account-integrity failure.
             expected_net_cash = _money(
-                -(fill.gross_amount + fill.commission + fill.transfer_fee)
+                -(fill.gross_amount + fill.commission + fill.transfer_fee + fill.slippage)
                 if fill.side == "buy"
                 else fill.gross_amount - fill.commission - fill.stamp_duty
-                - fill.transfer_fee
+                - fill.transfer_fee - fill.slippage
             )
             if (
                 fill.quantity <= 0
