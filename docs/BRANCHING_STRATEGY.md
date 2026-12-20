@@ -1,5 +1,7 @@
 # 主线与中间分支管理规范
 
+> **历史文档，已被当前项目开发规则取代（2026-12-21）**：以下旧版 `feature/*`、`fix/*`、`docs/*`、`ci/*` 和固定 `work/*` 分支策略不再生效。当前规则只允许 `main` 与最多 8 条 `parallel/<task>` 辅助分支；优先复用现有分支，合并后清理辅助分支（若工具支持）。CI 必须等全部计划功能、代码审查及必要测试准备完成后统一触发，开发期间不得提前或反复触发。以 [`DEVELOPMENT_RULES.md`](DEVELOPMENT_RULES.md) 和 [`PROJECT_REQUIREMENTS_AND_STATUS.md`](PROJECT_REQUIREMENTS_AND_STATUS.md) 为准。
+
 ## 唯一长期主线
 
 - `main` 是 V1.1.0 及所有后续版本唯一长期开发、集成和发布主线。

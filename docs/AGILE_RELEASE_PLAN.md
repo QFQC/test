@@ -1,4 +1,6 @@
 # Agile release plan
+
+> **历史文档，已被当前项目计划取代（2026-12-21）**：本文件中的 V1.1.0/V1.2.0 两阶段范围、旧工作分支名称和旧 CI 触发时机不再适用。当前版本范围、验收状态与发布顺序以 [`PROJECT_REQUIREMENTS_AND_STATUS.md`](PROJECT_REQUIREMENTS_AND_STATUS.md) 为准；分支、测试与 CI 规则以 [`DEVELOPMENT_RULES.md`](DEVELOPMENT_RULES.md) 为准。当前仅使用 `main` + 最多 8 条 `parallel/<task>` 辅助分支；全部计划功能、代码审查和测试准备完成后才集中触发 CI。
 ## Revised delivery strategy — two versions only
 
 The previous V1.1.0 / V1.2.0 / V2.0.0 feature sequencing is superseded by this two-version strategy:
