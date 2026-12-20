@@ -1,4 +1,4 @@
-"""Integrity checks for exported SQLite backup files and their SHA-256 manifests."""
+"""Integrity checks for exported database backup files and SHA-256 manifests."""
 import hashlib
 import os
 import re
