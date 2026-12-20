@@ -789,9 +789,6 @@ def expire_paper_orders_for_day(
                 PaperOrder.expires_on < trade_date,
             )
             if account_id is not None:
-                _assert_rollout_manual_mutation_scope(
-                    session, account_id, rollout_candidate_version_id,
-                )
                 query = query.where(PaperOrder.account_id == account_id)
             else:
                 shadow_accounts = _active_shadow_rollout_account_ids(session)
