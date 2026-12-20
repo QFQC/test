@@ -7,6 +7,8 @@ from ashare.ml.model_lifecycle_evaluation import evaluation_from_walk_forward
 def _result(**overrides):
     value = {
         "method": "walk_forward",
+        "data_quality_passed": True,
+        "point_in_time_fundamentals": True,
         "all_folds_successful": True,
         "fold_count": 4,
         "oos_compounded_return_complete": True,
@@ -98,3 +100,21 @@ def test_negative_compounded_oos_return_cannot_be_hidden_by_positive_fold_median
     assert evidence["net_return"] == -0.08
     with pytest.raises(ModelLifecycleError):
         validate_candidate_evaluation(evidence, evidence["closed_trades"])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("data_quality_passed", False),
+        ("point_in_time_fundamentals", False),
+    ],
+)
+def test_walk_forward_promotion_rejects_unverified_data_provenance(field, value):
+    with pytest.raises(ModelLifecycleError, match="可信行情质量或 PIT 财务数据证明"):
+        evaluation_from_walk_forward(
+            _result(**{field: value}),
+            data_quality_passed=True,
+            point_in_time_fundamentals=True,
+            costs_included=True,
+            pipeline_fingerprint="a" * 64,
+        )
