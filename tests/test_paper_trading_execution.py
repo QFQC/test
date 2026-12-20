@@ -1593,3 +1593,30 @@ def test_pending_order_can_be_cancelled_after_account_is_disabled():
     assert get_order(order["order_id"])["status"] == "cancelled"
     account = get_account(account_id)
     assert Decimal(account["reserved_cash"]) == Decimal("0")
+
+
+def test_ended_rollout_account_stays_locked_until_candidate_orders_are_cancelled():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+        def scalar_one(self):
+            return self.value
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                return Result(123)
+            if "ml_stock_pool_model_lifecycle" in sql:
+                return Result(None)
+            return Result(2)
+
+    with pytest.raises(ValueError, match="候选挂单正在清理"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
