@@ -35,3 +35,8 @@ def test_filter_stock_pool_bars_rejects_missing_history():
     }])
     with pytest.raises(ValueError, match="缺少历史行情"):
         filter_stock_pool_bars(bars, ["sh600000", "sz000001"])
+
+def test_stock_pool_id_is_scoped_to_owner_when_provided():
+    codes = ["sh600000", "sz000001"]
+    assert stock_pool_id(codes, "user-a") != stock_pool_id(codes, "user-b")
+    assert stock_pool_id(codes, "user-a") == stock_pool_id(list(reversed(codes)), "user-a")
