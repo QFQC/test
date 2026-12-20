@@ -116,6 +116,10 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             code="sh600000", trade_date=trade_day, source="baostock",
             adjust_type="qfq", quality_status="passed",
         ))
+        session.add(DataQuality(
+            code="sh600000", trade_date=trade_day, source="baostock",
+            adjust_type="none", quality_status="passed",
+        ))
         session.commit()
         result = reconstruct_daily_nav(
             session, account_id="paper-1", trade_date=trade_day,
