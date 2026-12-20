@@ -44,6 +44,9 @@ def _build_daily_serving_model(model: dict, history, *, owner_id: str,
         "window_calendar_days": 240,
         "as_of_cutoff": "signal_date_inclusive",
         "future_rows": "forbidden",
+        "fundamental_source": "baostock_financial",
+        "fundamental_announcement_join": "strictly_before_signal_date",
+        "fundamental_missing_values": "zero_after_point_in_time_join",
     }
     if policy != expected_policy:
         raise ModelLifecycleError("候选模型训练窗口策略与 Walk-forward 契约不一致")
