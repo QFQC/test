@@ -494,12 +494,13 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             model["adjust_type"] = payload.adjust_type
             model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
             try:
-                immutable_path, artifact_sha = store_model_artifact(
+                immutable_path, artifact_sha, artifact_version = store_model_artifact(
                     model, owner_id=str(user["id"]),
                     pool_id=model["stock_pool_id"], horizon_days=payload.horizon,
                 )
             except ModelLifecycleError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
+            model["artifact_version"] = artifact_version
             # Keep the pre-lifecycle file for installations that have not yet
             # promoted a version. Once a lifecycle row exists, inference reads
             # only the immutable, hash-verified champion artifact.
@@ -529,7 +530,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 "validation_metrics": model["validation_metrics"],
                 "test_metrics": model["test_metrics"],
                 "model_file": path.name,
-                "immutable_artifact_version": model["model_version"],
+                "immutable_artifact_version": artifact_version,
                 "artifact_sha256": artifact_sha,
                 "probability_note": model["probability_note"],
             }
