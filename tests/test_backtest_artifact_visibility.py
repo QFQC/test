@@ -398,3 +398,110 @@ def test_persisted_run_ownership_rejects_missing_or_corrupt_identity(record):
     with pytest.raises(HTTPException) as exc:
         web._assert_stock_pool_models_in_run_record(record, {"id": "requesting-user"})
     assert exc.value.status_code == 404
+
+
+def _write_private_pool_model(monkeypatch, tmp_path: Path, pool_id: str, horizon: int):
+    import json
+
+    model_path = tmp_path / f"private-model-{horizon}.json"
+    model_path.write_text(json.dumps({
+        "stock_pool_id": pool_id,
+        "owner_id": "real-owner",
+        "universe_scope": "user_selected_stock_pool",
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        "ashare.ml.api._stock_pool_model_path",
+        lambda requested_pool, requested_horizon: model_path,
+    )
+
+
+def test_resume_backtest_route_denies_other_accounts_private_stock_pool_model(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    _write_private_pool_model(monkeypatch, tmp_path, "c" * 16, 5)
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "failed",
+                "config": {
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": "c" * 16, "horizon": 5},
+                },
+                "checkpoint_path": None,
+            }
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "other-account"}
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    try:
+        response = client.post("/api/v1/backtests/runs/private-run/resume")
+        assert response.status_code == 404
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+
+def test_backtest_run_listing_hides_other_accounts_private_stock_pool_runs(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    _write_private_pool_model(monkeypatch, tmp_path, "d" * 16, 10)
+
+    class FakeRegistry:
+        def list_runs(self, status=None):
+            return [{
+                "run_id": "private-run",
+                "status": "completed",
+                "config": {
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": "d" * 16, "horizon": 10},
+                },
+                "result": {"total_return": 0.5},
+            }]
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    response = TestClient(web.app).get(
+        "/api/v1/backtests/runs",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
+def test_optimization_batch_listing_hides_other_accounts_private_models(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "optimization_batches").mkdir()
+    _write_private_pool_model(monkeypatch, tmp_path, "e" * 16, 15)
+
+    class FakeRegistry:
+        def list_optimization_batches(self, experiment_id=None):
+            return [{
+                "batch_id": "private-batch",
+                "strategy_identity": {
+                    "strategy_name": "ml_stock_pool",
+                    "pool_id": "e" * 16,
+                    "horizon": 15,
+                },
+                "trial_records": [],
+                "registration_status": "completed",
+            }]
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    response = TestClient(web.app).get(
+        "/api/v1/backtests/optimization-batches",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 200
+    assert response.json()["items"] == []
