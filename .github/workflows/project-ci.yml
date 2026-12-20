@@ -244,6 +244,47 @@ jobs:
           print("mysql_bootstrap_account_market_upsert_and_paper_limits=passed")
           PY
 
+      - name: Validate V1.1.0 to V1.2.0 incremental MySQL upgrade preserves existing data
+        run: |
+          set -euo pipefail
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password <<'SQL'
+          CREATE DATABASE stock1_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+          USE stock1_upgrade;
+          CREATE TABLE schema_migrations (
+            version VARCHAR(100) NOT NULL PRIMARY KEY,
+            checksum CHAR(64) NOT NULL,
+            applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+            backup_path VARCHAR(1024) NULL
+          ) ENGINE=InnoDB;
+          CREATE TABLE paper_accounts (
+            id CHAR(36) NOT NULL PRIMARY KEY
+          ) ENGINE=InnoDB;
+          CREATE TABLE daily_bars (
+            id BIGINT NOT NULL PRIMARY KEY,
+            code VARCHAR(10) NOT NULL,
+            close_price DECIMAL(12,4) NOT NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO schema_migrations(version,checksum)
+            VALUES ('0012_paper_order_expiry',REPEAT('a',64));
+          INSERT INTO paper_accounts(id) VALUES ('ci-existing-paper-account');
+          INSERT INTO daily_bars(id,code,close_price)
+            VALUES (1,'sh600000',10.2500);
+          SQL
+
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1_upgrade < sql/v1.2.0_upgrade_mysql.sql
+          # Re-running the documented idempotent upgrade must remain safe.
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1_upgrade < sql/v1.2.0_upgrade_mysql.sql
+
+          preserved_accounts="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1_upgrade -e "SELECT COUNT(*) FROM paper_accounts WHERE id='ci-existing-paper-account'")"
+          preserved_bars="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1_upgrade -e "SELECT COUNT(*) FROM daily_bars WHERE id=1 AND code='sh600000' AND close_price=10.2500")"
+          migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1_upgrade -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0013_v1_2_0_accounts_and_ml'")"
+          new_tables="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1_upgrade -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='stock1_upgrade' AND table_name IN ('app_users','app_sessions','password_reset_tokens','user_watchlists','user_watchlist_stocks','ml_model_versions','ml_stock_predictions','app_user_paper_accounts')")"
+          test "$preserved_accounts" = "1"
+          test "$preserved_bars" = "1"
+          test "$migration_count" = "1"
+          test "$new_tables" = "8"
+          echo "mysql_incremental_upgrade_preserves_existing_data_and_is_idempotent=passed"
+
       - name: Smoke-test MySQL-backed API runtime
         env:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
