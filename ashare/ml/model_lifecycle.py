@@ -231,8 +231,13 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
     if state is None or state["rollout_state"] != "shadow" or state["candidate_version_id"] is None:
         raise ModelLifecycleError("没有待完成的灰度候选模型")
     candidate=_version(session,state["candidate_version_id"],owner_id,pool_id,horizon_days)
+    if candidate["state"] != "candidate":
+        raise ModelLifecycleError("待晋级候选模型状态异常")
     old=state["champion_version_id"]
     if old is not None:
+        previous_champion = _version(session, old, owner_id, pool_id, horizon_days)
+        if previous_champion["state"] != "champion":
+            raise ModelLifecycleError("当前冠军模型状态异常，拒绝晋级")
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='previous' WHERE id=:id AND state='champion'"),{"id":old})
     session.execute(text("UPDATE ml_stock_pool_model_versions SET state='champion' WHERE id=:id AND state='candidate'"),{"id":candidate["id"]})
     session.execute(text("""UPDATE ml_stock_pool_model_lifecycle SET previous_version_id=:old,
