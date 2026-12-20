@@ -637,6 +637,12 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
                 ORDER BY created_at DESC,id DESC LIMIT :limit
             """), params).mappings().all()
+            rollout_accounts = session.execute(text("""
+                SELECT candidate_version_id,account_id,market_source,adjust_type,created_at
+                FROM ml_stock_pool_rollout_accounts
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                ORDER BY candidate_version_id DESC LIMIT :limit
+            """), params).mappings().all()
 
         lifecycle_payload = dict(lifecycle) if lifecycle is not None else {
             "champion_version_id": None,
@@ -673,6 +679,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 }
                 for row in audit_rows
             ],
+            "rollout_accounts": [dict(row) for row in rollout_accounts],
         }
 
     @router.get("/models/stock-pool/shadow-predictions")
