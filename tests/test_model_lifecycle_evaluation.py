@@ -118,3 +118,21 @@ def test_walk_forward_promotion_rejects_unverified_data_provenance(field, value)
             costs_included=True,
             pipeline_fingerprint="a" * 64,
         )
+
+
+def test_walk_forward_evidence_binds_fixed_deployment_parameters_and_policy():
+    from ashare.ml.model_lifecycle_evaluation import evaluation_from_walk_forward
+
+    deployment = {"top_n": 10, "min_probability": 0.55}
+    evidence = evaluation_from_walk_forward(
+        _result(),
+        data_quality_passed=True,
+        point_in_time_fundamentals=True,
+        costs_included=True,
+        pipeline_fingerprint="a" * 64,
+        deployment_params=deployment,
+        deployment_policy="median_of_successful_walk_forward_fold_params",
+    )
+
+    assert evidence["deployment_params"] == deployment
+    assert evidence["deployment_policy"] == "median_of_successful_walk_forward_fold_params"
