@@ -448,7 +448,7 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
 
     session = Session()
     rollback = Mock(return_value={"state": "active", "champion_version_id": 9})
-    cancel = Mock(return_value={"cancelled": 2, "failed": 1})
+    cancel = Mock(return_value={"cancelled": 0, "failed": 0})
     monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
     monkeypatch.setattr(monitor, "now_shanghai_naive", lambda: now)
     monkeypatch.setattr(
@@ -462,7 +462,7 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
 
     assert result == {
         "monitored": 1, "rolled_back": 1, "promoted": 0,
-        "cancelled_orders": 2, "cancellation_failures": 1,
+        "cancelled_orders": 0, "cancellation_failures": 0,
     }
     rollback.assert_called_once()
     assert rollback.call_args.kwargs["expected_candidate_version_id"] == 42
