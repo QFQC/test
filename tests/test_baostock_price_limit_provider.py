@@ -21,7 +21,7 @@ class _Session:
         return False
 
     def execute(self, statement):
-        return _Rows([type("StockRow", (), {"code": "sh600000", "listing_date": date(2026, 12, 11)})()])
+        return _Rows([type("StockRow", (), {"code": "sh600000", "listing_date": date(2026, 12, 11), "delisting_date": None, "listing_status": "listed"})()])
 
 
 class _Provider:
