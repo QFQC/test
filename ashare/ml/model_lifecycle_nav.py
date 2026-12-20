@@ -133,7 +133,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
                           source: str = "baostock", adjust_type: str = "none") -> dict:
     """Rebuild one day's cash and long-only holdings using point-in-time rows."""
     account = session.execute(text("""
-        SELECT id,status,cash_balance FROM paper_accounts WHERE id=:account
+        SELECT id,status,cash_balance,last_execution_date
+        FROM paper_accounts WHERE id=:account
     """), {"account": account_id}).mappings().one_or_none()
     if account is None or account["status"] != "active":
         raise ModelLifecycleError("灰度模拟账户不存在或已停用")
@@ -249,6 +250,14 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         if len(actual_amounts) != 1 or actual_amounts[0].quantize(Decimal("0.0001")) != expected_amount.quantize(Decimal("0.0001")):
             raise ModelLifecycleError("模拟成交金额与现金账本金额不一致")
     held = {code: qty for code, qty in quantities.items() if qty > 0}
+    if account["last_execution_date"] is not None and _as_date(account["last_execution_date"]) == trade_date:
+        persisted_positions = session.execute(text("""
+            SELECT code,quantity FROM paper_positions
+            WHERE account_id=:account AND quantity>0
+        """), {"account": account_id}).mappings().all()
+        persisted = {str(row["code"]): int(row["quantity"]) for row in persisted_positions}
+        if persisted != held:
+            raise ModelLifecycleError("模拟持仓表与成交账本重建结果不一致")
     market_value = Decimal("0")
     price_evidence = []
     for code, quantity in quantities.items():
