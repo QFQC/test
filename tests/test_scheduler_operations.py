@@ -1072,3 +1072,75 @@ def test_rollout_execution_job_alerts_on_candidate_local_failures(monkeypatch):
 
     assert scheduler_module.run_model_rollout_paper_execution_job() == result
     assert any(item[0] == "model_rollout_paper_execution_failed" for item in alerts)
+
+
+def test_rollout_auto_execution_must_follow_market_and_price_limit_refresh(monkeypatch):
+    monkeypatch.setenv("STOCK1_SCHEDULER_HOUR", "16")
+    monkeypatch.setenv("STOCK1_SCHEDULER_MINUTE", "30")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_HOUR", "17")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_MINUTE", "15")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR", "17")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE", "0")
+
+    with pytest.raises(ValueError, match="必须晚于当日行情和涨跌停数据刷新时间"):
+        scheduler.build_scheduler()
+
+
+def test_rollout_auto_execution_accepts_schedule_after_refresh_jobs(monkeypatch):
+    monkeypatch.setenv("STOCK1_SCHEDULER_HOUR", "16")
+    monkeypatch.setenv("STOCK1_SCHEDULER_MINUTE", "30")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_HOUR", "17")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_MINUTE", "15")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR", "17")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE", "45")
+
+    built = scheduler.build_scheduler()
+    assert built.get_job("daily_market_refresh") is not None
+    assert built.get_job("daily_price_limit_refresh") is not None
+    assert built.get_job("model_rollout_paper_execution") is not None
+
+def test_rollout_auto_execution_must_follow_enabled_fundamental_refresh(monkeypatch):
+    monkeypatch.setenv("STOCK1_SCHEDULER_HOUR", "16")
+    monkeypatch.setenv("STOCK1_SCHEDULER_MINUTE", "30")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_HOUR", "17")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_MINUTE", "15")
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_HOUR", "19")
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_MINUTE", "0")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR", "18")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE", "0")
+
+    with pytest.raises(ValueError, match="必须晚于当日财务数据刷新时间"):
+        scheduler.build_scheduler()
+
+
+def test_rollout_auto_execution_accepts_schedule_after_enabled_fundamental_refresh(monkeypatch):
+    monkeypatch.setenv("STOCK1_SCHEDULER_HOUR", "16")
+    monkeypatch.setenv("STOCK1_SCHEDULER_MINUTE", "30")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_HOUR", "17")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_MINUTE", "15")
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_HOUR", "19")
+    monkeypatch.setenv("STOCK1_FUNDAMENTAL_REFRESH_MINUTE", "0")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR", "19")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE", "15")
+
+    built = scheduler.build_scheduler()
+    assert built.get_job("daily_fundamental_refresh") is not None
+    assert built.get_job("model_rollout_paper_execution") is not None
