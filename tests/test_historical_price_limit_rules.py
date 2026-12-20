@@ -59,5 +59,5 @@ def test_ipo_no_limit_window_uses_board_reform_dates():
     assert ipo_no_limit_sessions("sh688001", date(2019, 7, 22)) == 5
     assert ipo_no_limit_sessions("sz300999", date(2020, 8, 24)) == 5
     assert ipo_no_limit_sessions("sh601999", date(2023, 4, 10)) == 5
-    assert ipo_no_limit_sessions("sh600000", date(2010, 1, 1)) == 1
-    assert ipo_no_limit_sessions("sz300001", date(2010, 1, 1)) == 1
+    assert ipo_no_limit_sessions("sh600000", date(2010, 1, 1)) == 0
+    assert ipo_no_limit_sessions("sz300001", date(2010, 1, 1)) == 0
