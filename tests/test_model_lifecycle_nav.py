@@ -254,3 +254,56 @@ def test_existing_nav_snapshot_values_must_match_reconstructed_evidence(monkeypa
             horizon_days=5, candidate_version_id=123,
             account_id="paper-1", trade_date=date(2026, 12, 18),
         )
+
+
+def test_reconstruct_daily_nav_does_not_accept_an_older_matching_ledger_balance():
+    from datetime import datetime
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from ashare.database import Base, PaperAccount, PaperLedgerEntry
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as session:
+        session.add(PaperAccount(
+            id="paper-ledger-corrupt", name="NAV ledger integrity",
+            currency="CNY", initial_cash=Decimal("1000"),
+            cash_balance=Decimal("950"), reserved_cash=Decimal("0"),
+            status="active", version=1,
+            created_at=datetime(2026, 12, 17),
+            updated_at=datetime(2026, 12, 18),
+        ))
+        session.add_all([
+            PaperLedgerEntry(
+                id="ledger-opening", account_id="paper-ledger-corrupt",
+                idempotency_key="account-opening:paper-ledger-corrupt",
+                event_type="deposit", reference_id="paper-ledger-corrupt",
+                amount=Decimal("1000"), balance_after=Decimal("1000"),
+                created_at=datetime(2026, 12, 17),
+            ),
+            PaperLedgerEntry(
+                id="ledger-withdrawal", account_id="paper-ledger-corrupt",
+                idempotency_key="withdrawal-1", event_type="withdrawal",
+                reference_id="withdrawal-1", amount=Decimal("-100"),
+                balance_after=Decimal("900"),
+                created_at=datetime(2026, 12, 18, 10),
+            ),
+            PaperLedgerEntry(
+                id="ledger-deposit", account_id="paper-ledger-corrupt",
+                idempotency_key="deposit-2", event_type="deposit",
+                reference_id="deposit-2", amount=Decimal("100"),
+                balance_after=Decimal("950"),
+                created_at=datetime(2026, 12, 18, 10),
+            ),
+        ])
+        session.commit()
+
+        with pytest.raises(ModelLifecycleError, match="现金账本余额不一致"):
+            reconstruct_daily_nav(
+                session, account_id="paper-ledger-corrupt",
+                trade_date=date(2026, 12, 18),
+            )
+    engine.dispose()
