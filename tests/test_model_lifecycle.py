@@ -139,3 +139,22 @@ def test_shadow_start_replay_rejects_candidate_that_has_already_left_shadow(monk
             object(), owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, candidate_version_id=7,
         )
+
+
+def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 202,
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+    })
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    result = model_lifecycle.complete_shadow_rollout(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, observation={},
+        expected_candidate_version_id=101,
+    )
+    assert result["stale"] is True
+    assert result["champion_version_id"] == 101
