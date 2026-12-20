@@ -211,17 +211,21 @@ def _cancel_ended_rollout_pending_orders() -> dict:
 def assess_rollout_execution(*, account_status: str | None, order_count: int,
                              rejected_count: int, fill_count: int,
                              invalid_fee_count: int, unattributed_order_count: int = 0,
-                             cash_movement_count: int = 0) -> tuple[bool, str]:
+                             cash_movement_count: int = 0,
+                             reconciliation_failed: int = 0) -> tuple[bool, str]:
     """Assess only execution integrity; never infer portfolio profitability."""
     if account_status != "active":
         return False, "绑定的模拟账户不存在或已停用"
     if min(order_count, rejected_count, fill_count, invalid_fee_count,
-           unattributed_order_count, cash_movement_count) < 0:
+           unattributed_order_count, cash_movement_count,
+           reconciliation_failed) < 0:
         return False, "模拟交易监控数据无效"
     if unattributed_order_count:
         return False, "灰度账户出现未标记候选模型版本的订单"
     if cash_movement_count:
         return False, "灰度期间出现额外资金存取，净值收益不可归因"
+    if reconciliation_failed:
+        return False, "模拟账户账本、订单、成交或持仓对账失败"
     if order_count >= 10 and rejected_count / order_count > 0.25:
         return False, "模拟订单拒绝率超过 25%"
     if invalid_fee_count:
@@ -309,7 +313,8 @@ def monitor_model_rollouts() -> dict:
                     continue
             stats = {"order_count": 0, "rejected_count": 0,
                      "fill_count": 0, "invalid_fee_count": 0,
-                     "unattributed_order_count": 0, "cash_movement_count": 0}
+                     "unattributed_order_count": 0, "cash_movement_count": 0,
+                     "reconciliation_failed": 0}
             if account_id:
                 start_date = started_at.date() if hasattr(started_at, "date") else started_at
                 tag = f"stock-pool-model:{rollout['candidate_version_id']};%"
@@ -332,6 +337,15 @@ def monitor_model_rollouts() -> dict:
                 """), {"account": account_id, "started_at": started_at,
                        "start_date": start_date, "tag": tag}).mappings().one()
                 stats = {key: int(row[key] or 0) for key in stats}
+                try:
+                    from ashare.paper_trading.service import reconcile_paper_account
+                    reconciliation = reconcile_paper_account(account_id)
+                    stats["reconciliation_failed"] = int(
+                        reconciliation is None
+                        or reconciliation.get("status") != "consistent"
+                    )
+                except Exception:
+                    stats["reconciliation_failed"] = 1
             healthy, reason = assess_rollout_execution(
                 account_status=rollout["account_status"], **stats,
             )
