@@ -11,8 +11,6 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
     expected = {
         "daily_market_refresh",
         "recover_stale_market_refreshes",
-        "check_backup_freshness",
-        "daily_database_backup",
     }
     jobs = {job.id: job for job in built.get_jobs()}
     assert set(jobs) == expected
@@ -106,7 +104,6 @@ def test_scheduler_recovery_interval_rejects_out_of_bounds_values(
     ("mode", "job_name"),
     [
         ("market-refresh", "run_market_refresh_job"),
-        ("backup", "run_database_backup_job"),
     ],
 )
 def test_one_shot_scheduler_jobs_hold_process_lock(
@@ -129,27 +126,6 @@ def test_one_shot_scheduler_jobs_hold_process_lock(
 
     assert scheduler.main(["--once", mode]) == 0
     assert events == ["lock", "job", ("unlock", lock)]
-
-
-def test_one_shot_scheduler_releases_lock_when_job_fails(monkeypatch):
-    lock = object()
-    released = []
-    monkeypatch.setattr(scheduler, "_acquire_scheduler_lock", lambda: lock)
-    monkeypatch.setattr(
-        scheduler, "_release_scheduler_lock",
-        lambda stream: released.append(stream),
-    )
-
-    def fail():
-        raise RuntimeError("backup failed")
-
-    monkeypatch.setattr(scheduler, "run_database_backup_job", fail)
-
-    with pytest.raises(RuntimeError, match="backup failed"):
-        scheduler.main(["--once", "backup"])
-
-    assert released == [lock]
-
 
 
 def test_scheduler_releases_lock_when_scheduler_build_fails(monkeypatch):
@@ -269,14 +245,14 @@ def test_send_alert_posts_json_to_https_webhook(monkeypatch):
     monkeypatch.setattr(scheduler, "build_opener", lambda *handlers: FakeOpener())
 
     assert scheduler._send_alert(
-        "scheduled_job_failed", "定时任务执行失败", {"job_id": "daily_database_backup"}
+        "scheduled_job_failed", "定时任务执行失败", {"job_id": "daily_market_refresh"}
     )
     assert captured["url"].endswith("/secret-token")
     assert captured["method"] == "POST"
     assert captured["timeout"] == 3.0
     assert captured["payload"]["event"] == "scheduled_job_failed"
     assert captured["payload"]["details"] == {
-        "job_id": "daily_database_backup"
+        "job_id": "daily_market_refresh"
     }
 
 
@@ -338,12 +314,12 @@ def test_scheduler_job_listener_sends_failure_alert(monkeypatch):
     )
 
     scheduler._job_listener(SimpleNamespace(
-        exception=RuntimeError("failed"), job_id="daily_database_backup"
+        exception=RuntimeError("failed"), job_id="daily_market_refresh"
     ))
 
     assert sent == [(
         "scheduled_job_failed",
-        {"job_id": "daily_database_backup", "exception_type": "RuntimeError"},
+        {"job_id": "daily_market_refresh", "exception_type": "RuntimeError"},
     )]
 
 
