@@ -63,7 +63,7 @@ def calculate_nav_metrics(rows: Iterable[Mapping], *, closed_trades: int) -> dic
 
 
 def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: date,
-                                           end_date: date, source: str) -> None:
+                                           end_date: date, source: str) -> list[tuple]:
     """Detect split/dividend adjustment-factor changes while a position is held."""
     expected_dates = session.execute(text("""
         SELECT trade_date FROM trade_calendar
@@ -93,6 +93,7 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
     if not expected or observed != expected:
         raise ModelLifecycleError(f"{code} 持仓期间复权因子交易日覆盖不完整")
     factors = []
+    evidence = []
     for row in pairs:
         pair_date = _as_date(row["trade_date"])
         if row["raw_close"] is None:
@@ -114,11 +115,17 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
         if set(quality) != {"passed"}:
             raise ModelLifecycleError(f"{code} 持仓期间复权行情质量未通过")
         factors.append(adjusted / raw)
+        evidence.append((
+            pair_date.isoformat(), str(adjusted), str(raw),
+            row["adjusted_bar_status"], row["raw_bar_status"],
+            tuple(sorted(quality)),
+        ))
     if not factors:
         raise ModelLifecycleError(f"{code} 复权因子历史为空")
     baseline = factors[0]
     if any(abs(value - baseline) > Decimal("0.0001") for value in factors[1:]):
         raise ModelLifecycleError(f"{code} 持仓期间检测到未处理的公司行动调整")
+    return evidence
 
 
 
@@ -237,11 +244,15 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     }
     # Validate source quality and corporate-action continuity for every traded
     # code, including positions already closed before this NAV date.
+    historical_price_evidence = []
     for code, first_date in sorted(first_fill_date.items()):
-        _assert_no_unhandled_adjustment_event(
-            session, code=code, start_date=first_date,
-            end_date=trade_date, source=source,
-        )
+        historical_price_evidence.append((
+            code,
+            _assert_no_unhandled_adjustment_event(
+                session, code=code, start_date=first_date,
+                end_date=trade_date, source=source,
+            ),
+        ))
     for code, quantity in sorted(held.items()):
         rows = session.execute(text("""
             SELECT b.close,b.quality_status,q.quality_status AS audited_status,
@@ -271,6 +282,7 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         "cash": str(cash),
         "market_value": str(market_value),
         "prices": price_evidence,
+        "historical_price_quality": historical_price_evidence,
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),
              row["side"], int(row["quantity"]), row["trade_date"].isoformat(),
