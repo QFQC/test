@@ -338,6 +338,30 @@ def submit_limit_order(
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
+
+            # The first idempotency lookup is a fast path. A concurrent
+            # submitter may have committed while this transaction waited for
+            # the account row lock, so perform a locking/current read before
+            # reserving cash or inventory. This turns the race into a replay
+            # instead of leaking a unique-constraint error to the caller.
+            concurrent_existing = session.scalar(select(PaperOrder).where(
+                PaperOrder.account_id == account_id,
+                PaperOrder.client_order_id == client_order_id.strip(),
+            ).with_for_update())
+            if concurrent_existing is not None:
+                same = (
+                    concurrent_existing.code == normalized_code
+                    and concurrent_existing.side == side
+                    and concurrent_existing.quantity == quantity
+                    and concurrent_existing.limit_price == price
+                    and concurrent_existing.order_type == "limit"
+                    and concurrent_existing.reason == reason.strip()
+                    and concurrent_existing.expires_on == expires_on
+                )
+                if not same:
+                    raise ValueError("client_order_id 已用于不同订单参数")
+                return _order_dict(concurrent_existing)
+
             _assert_rollout_manual_mutation_scope(
                 session, account_id, rollout_candidate_version_id,
             )
