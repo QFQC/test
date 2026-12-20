@@ -72,11 +72,17 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
         ORDER BY trade_date
     """), {"start_date": start_date, "end_date": end_date}).scalars().all()
     pairs = session.execute(text("""
-        SELECT q.trade_date,q.close AS adjusted_close,n.close AS raw_close
+        SELECT q.trade_date,q.close AS adjusted_close,n.close AS raw_close,
+               q.quality_status AS adjusted_bar_status,
+               n.quality_status AS raw_bar_status,
+               nq.quality_status AS raw_audited_status
         FROM daily_bars q
         LEFT JOIN daily_bars n
           ON n.code=q.code AND n.trade_date=q.trade_date
          AND n.source=q.source AND n.adjust_type='none' AND n.quality_status='passed'
+        LEFT JOIN data_quality nq
+          ON nq.code=n.code AND nq.trade_date=n.trade_date
+         AND nq.source=n.source AND nq.adjust_type='none'
         WHERE q.code=:code AND q.source=:source AND q.adjust_type='qfq'
           AND q.trade_date>=:start_date AND q.trade_date<=:end_date
         ORDER BY q.trade_date
@@ -91,6 +97,10 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
         pair_date = _as_date(row["trade_date"])
         if row["raw_close"] is None:
             raise ModelLifecycleError(f"{code} 持仓期间缺少未复权行情，无法核验公司行动")
+        if (row["adjusted_bar_status"] != "passed"
+                or row["raw_bar_status"] != "passed"
+                or row["raw_audited_status"] != "passed"):
+            raise ModelLifecycleError(f"{code} 持仓期间复权/未复权行情质量未通过")
         adjusted = Decimal(str(row["adjusted_close"]))
         raw = Decimal(str(row["raw_close"]))
         if not adjusted.is_finite() or not raw.is_finite() or adjusted <= 0 or raw <= 0:
@@ -216,7 +226,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
               AND b.source=:source AND b.adjust_type=:adjust_type
         """), {"code": code, "trade_date": trade_date,
                "source": source, "adjust_type": adjust_type}).mappings().all()
-        if len(rows) != 1 or rows[0]["audited_status"] != "passed":
+        if (len(rows) != 1 or rows[0]["quality_status"] != "passed"
+                or rows[0]["audited_status"] != "passed"):
             raise ModelLifecycleError(f"{code} 在 {trade_date} 缺少唯一且质量审核通过的收盘价")
         close = Decimal(str(rows[0]["close"]))
         if not close.is_finite() or close <= 0:
