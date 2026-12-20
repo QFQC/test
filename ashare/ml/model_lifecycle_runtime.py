@@ -39,7 +39,7 @@ def load_champion_model(
     model = load_model_artifact(version["artifact_path"], version["artifact_sha256"])
     if (str(model.get("owner_id")) != str(owner_id)
             or model.get("stock_pool_id") != pool_id
-            or model.get("model_version") != version["model_version"]
+            or model.get("artifact_version") != version["model_version"]
             or model.get("horizon") != horizon_days):
         raise ModelLifecycleError("冠军模型工件身份校验失败")
     return model
