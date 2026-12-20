@@ -12,6 +12,7 @@ from ashare.data.stock_service import normalize_stock_code
 from ashare.database import FinancialStatementSnapshot, SessionLocal, now_shanghai_naive
 
 SOURCE = "tushare_fina_indicator"
+ALLOWED_SOURCES = {SOURCE, "baostock_financial"}
 FIELD_MAP = {
     "roe": "roe",
     "debt_to_assets": "debt_to_assets",
@@ -148,9 +149,9 @@ def upsert_financial_snapshots(rows: list[dict], *, session=None) -> int:
         ann_date = row["ann_date"]
         if type(report_period) is not date or type(ann_date) is not date or ann_date < report_period:
             raise ValueError("财务指标报告期或公告日期无效")
-        if row["source"] != SOURCE:
+        if row["source"] not in ALLOWED_SOURCES:
             raise ValueError("财务指标来源标识无效")
-        key = (code, report_period, ann_date, SOURCE)
+        key = (code, report_period, ann_date, row["source"])
         if key in seen:
             raise ValueError("财务指标批次包含重复记录")
         seen.add(key)
