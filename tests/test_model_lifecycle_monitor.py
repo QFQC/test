@@ -174,6 +174,7 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
             return [
                 {"account_id": "paper-1", "candidate_version_id": 123},
                 {"account_id": "paper-2", "candidate_version_id": 456},
+                {"account_id": "paper-legacy", "candidate_version_id": None},
             ]
 
     class Session:
@@ -190,6 +191,7 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
     responses = iter([
         {"cancelled": 1, "failed": 1},
         {"cancelled": 2, "failed": 0},
+        {"cancelled": 3, "failed": 0},
     ])
     monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
     monkeypatch.setattr(
@@ -202,5 +204,6 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
     assert attempts == [
         {"account_id": "paper-1", "candidate_version_id": 123},
         {"account_id": "paper-2", "candidate_version_id": 456},
+        {"account_id": "paper-legacy", "candidate_version_id": None},
     ]
-    assert result == {"cancelled": 3, "failed": 1}
+    assert result == {"cancelled": 6, "failed": 1}
