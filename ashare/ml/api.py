@@ -571,4 +571,91 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
         }
 
+
+    @router.post("/models/stock-pool/optimize")
+    def optimize_stock_pool_model(
+        payload: StockPoolModelOptimizeRequest,
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="模型优化必须使用登录账户")
+        if payload.start_date >= payload.end_date:
+            raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
+        path = _stock_pool_model_path(payload.pool_id, payload.horizon)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="指定股票池模型不存在")
+        try:
+            model = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+        if model.get("stock_pool_id") != payload.pool_id or str(model.get("owner_id")) != str(user["id"]):
+            raise HTTPException(status_code=404, detail="股票池模型不存在")
+        try:
+            parameter_space = payload.validated_parameter_space()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if payload.objective == "win_rate" and payload.min_closed_trades < 30:
+            raise HTTPException(status_code=422, detail="以交易胜率为目标时 min_closed_trades 至少为 30")
+        task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+        if not task_store_dir:
+            raise HTTPException(status_code=503, detail="回测任务存储目录未配置")
+        if not _MODEL_OPTIMIZE_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="模型优化任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        try:
+            from ashare.backtest.models import BacktestConfig
+            from ashare.backtest.optimization_service import run_registered_optimization
+
+            codes = list(model["stock_pool"])
+            base_config = BacktestConfig(
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                strategy_name="ml_stock_pool",
+                strategy_params={
+                    "pool_id": payload.pool_id,
+                    "horizon": payload.horizon,
+                    "min_probability": 0.55,
+                    "top_n": 10,
+                },
+                codes=codes,
+                stock_pool=codes,
+                initial_cash=payload.initial_cash,
+                source=model.get("data_source", "baostock"),
+                signal_adjust_type=model.get("adjust_type", "qfq"),
+                execution_adjust_type="none",
+                max_position=0.95,
+                max_single_weight=0.10,
+                max_participation_rate=0.10,
+            )
+            registered = run_registered_optimization(
+                base_config,
+                parameter_space,
+                task_store_dir=task_store_dir,
+                experiment_id=f"stock-pool-user-{user['id']}-{payload.pool_id}",
+                method="walk_forward",
+                objective=payload.objective,
+                max_combinations=payload.max_combinations,
+                min_closed_trades=payload.min_closed_trades,
+                train_window_days=payload.train_window_days,
+                test_window_days=payload.test_window_days,
+                step_days=payload.step_days,
+                checkpoint_every=5,
+                tags=["stock-pool", "walk-forward"],
+                notes="Account-scoped stock-pool strategy parameter validation; no automatic model promotion.",
+            )
+            return {
+                "pool_id": payload.pool_id,
+                "method": "walk_forward",
+                "objective": payload.objective,
+                "batch": registered["batch"],
+                "result": registered["result"],
+                "promotion_status": "not_promoted",
+                "note": "优化结果仅为候选参数；必须审阅各折样本外表现后再人工决定是否采用。",
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"模型 walk-forward 优化失败：{type(exc).__name__}") from exc
+        finally:
+            _MODEL_OPTIMIZE_LOCK.release()
+
     return router
