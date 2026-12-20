@@ -283,9 +283,9 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 项目 | 当前证据/状态 |
 |---|---|
 | 正式分支 | `main` |
-| main SHA | `6089ca56229c07392469557d18d7bd7ee92ce255` |
-| 辅助并行分支 | 新规则统一命名 `parallel/<task>`；旧 `dev-1.2.1`、`docs/project-status` 待迁移/清理 |
-| 分支数量 | 旧策略遗留分支待按新规则迁移和清理；当前盘点为 3 条（main、dev-1.2.1、docs/project-status） |
+| main SHA | `f7658742062961608783ac5456036dd301ec9889`（PR #483 合并后） |
+| 辅助并行分支 | `parallel/branch-policy`（PR #483 已合并，待清理）；旧 `dev-1.2.1`、`docs/project-status` 待核对迁移并清理 |
+| 分支数量 | 当前盘点 4 条：`main`、`dev-1.2.1`、`docs/project-status`、`parallel/branch-policy`；仅 1 条符合新命名规范，旧分支待迁移/清理 |
 | 开放 PR | 0 |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
@@ -348,13 +348,14 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 版本开发、功能开发和问题修复均在辅助并行分支进行，通过 PR 合并到 main。
 - main 只承担正式集成、代码审查、测试、验收、发布和部署；不得直接在 main 开展版本功能开发或问题修复。
 - 禁止保留或新建其他分支类型，包括 `dev-*`、`feature/*`、`fix/*`、`work/*`、`ci/*`、`docs/*`。
-- 当前仓库盘点曾显示 `main`、`dev-1.2.1`、`docs/project-status` 三条分支；后两者属于旧策略遗留分支，需先核对独有提交并迁移有效改动，再清理。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
+- 新规则合并后的仓库盘点为 4 条：`main`、`dev-1.2.1`、`docs/project-status`、`parallel/branch-policy`。`dev-1.2.1` 与 `docs/project-status` 是旧策略遗留分支，需核对独有提交、迁移有效改动后清理；`parallel/branch-policy` 已完成 PR #483 合并，也应在确认无未合并改动后清理。当前 GitHub connector 未提供删除分支操作，故不得宣称已删除。
 
 ## 10. 变更日志
 
 | 日期 | 变更 | 依据 |
 |---|---|---|
-| 2026-12-20 | 用户明确将分支策略改为仅保留 `main` 正式分支和最多 8 条 `parallel/<task>` 辅助并行分支；所有版本开发与问题修复均在辅助分支完成并通过 PR 合并到 main。 | 用户明确指令；更新 `docs/DEVELOPMENT_RULES.md` 与本台账。 |
+| 2026-12-20 | 用户明确将分支策略改为仅保留 `main` 正式分支和最多 8 条 `parallel/<task>` 辅助并行分支；所有版本开发与问题修复均在辅助分支完成并通过 PR 合并到 main。规范与台账经 PR #483 合并（merge SHA `f7658742062961608783ac5456036dd301ec9889`）。 | 用户明确指令；PR #483。 |
+| 2026-12-20 | 更新分支清单快照：当前 4 条分支，旧 `dev-1.2.1`、`docs/project-status` 及已合并的 `parallel/branch-policy` 均待核对/清理；删除工具当前不可用。 | GitHub branches API；分支删除能力盘点。 |
 | 2026-12-20 | 建立项目级需求总台账；整理 V1.0.0–V1.2.1 范围、当前 main/PR/CI/发布证据和未完成事项；建立自动更新要求。 | 用户要求；main README、版本规划、开发规范、Issue #466/#467、PR #465/#468–#480、GitHub Actions 与 Release 记录。 |
 
 ---
