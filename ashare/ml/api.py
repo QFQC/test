@@ -652,6 +652,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                     "horizon": payload.horizon,
                     "min_probability": 0.55,
                     "top_n": 10,
+                    "minimum_samples": int(model.get("minimum_samples", 1000)),
                 },
                 codes=codes,
                 stock_pool=codes,
