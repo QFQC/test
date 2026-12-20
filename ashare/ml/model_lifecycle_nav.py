@@ -343,6 +343,8 @@ def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
         code = str(fill["code"])
         current = quantities.get(code, 0)
         quantity = int(fill["quantity"])
+        if quantity <= 0 or fill["side"] not in {"buy", "sell"}:
+            raise ModelLifecycleError("灰度成交记录无效")
         next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
         if next_quantity < 0:
             raise ModelLifecycleError("灰度成交重建出负持仓")
