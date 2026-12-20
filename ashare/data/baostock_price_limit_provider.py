@@ -85,6 +85,7 @@ def _collect(provider, trade_date: date, *, calendar: list[date] | None = None) 
         "missing_delisting_date": 0,
         "after_delisting_date": 0,
         "ipo_special_limit_unsupported": 0,
+        "ipo_legacy_special_first_session": 0,
         "unknown_st_state": 0,
         "unsupported_board": 0,
         "invalid_previous_close": 0,
@@ -136,6 +137,8 @@ def _collect(provider, trade_date: date, *, calendar: list[date] | None = None) 
             continue
         if session_number <= no_limit_sessions + special_limit_sessions:
             skipped["ipo_special_limit_unsupported"] += 1
+            if no_limit_sessions == 0 and session_number == 1:
+                skipped["ipo_legacy_special_first_session"] += 1
             continue
         raw_st = row.get("is_st")
         if pd.isna(raw_st) or int(raw_st) not in (0, 1):
