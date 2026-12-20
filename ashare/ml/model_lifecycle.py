@@ -130,6 +130,14 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
                       reason: str, idempotency_key: str) -> dict:
     if not reason.strip() or not idempotency_key.strip():
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
+    digest=hashlib.sha256(f"{owner_id}:{pool_id}:{horizon_days}:{idempotency_key}".encode()).hexdigest()
+    prior=session.execute(text("""SELECT to_version_id, snapshot_json FROM ml_stock_pool_model_audit
+      WHERE owner_id=:owner AND idempotency_key=:key"""),
+      {"owner":str(owner_id),"key":digest}).mappings().one_or_none()
+    if prior is not None:
+        restored=prior["to_version_id"]
+        return {"state":"rolled_back" if restored is not None else "safe_disabled",
+                "champion_version_id":restored,"idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
     old,new=state["champion_version_id"],state["previous_version_id"]
