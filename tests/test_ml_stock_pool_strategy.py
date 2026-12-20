@@ -24,7 +24,7 @@ def test_ml_stock_pool_strategy_rejects_invalid_probability_threshold():
 
 
 def test_ml_stock_pool_strategy_ignores_stale_last_bar(monkeypatch):
-    from datetime import date
+    from datetime import date, timedelta
     import pandas as pd
     import ashare.strategies.ml_stock_pool as module
     from ashare.ml.stock_pool_pipeline import stock_pool_id
@@ -104,7 +104,7 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
         })
         return StrategyContext(
             signal_date=day,
-            execute_date=day + pd.Timedelta(days=1),
+            execute_date=day + timedelta(days=1),
             market_data=bars,
             stock_pool=["sh600000"],
         )
@@ -120,4 +120,4 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
     third = strategy.generate_signals(context(next_month))
     assert len(third) == 1
     assert trained_through == [first_day, next_month]
-    assert all(value <= bound for value, bound in zip(trained_through, [first_day, next_month]))
+    assert trained_through == [first_day, next_month]
