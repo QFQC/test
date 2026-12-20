@@ -310,9 +310,11 @@ def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
         SELECT trade_date,nav FROM ml_stock_pool_rollout_nav_snapshots
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
           AND candidate_version_id=:candidate
+          AND (:start_date IS NULL OR trade_date>=:start_date)
         ORDER BY trade_date
     """), {"owner": str(owner_id), "pool": pool_id,
-           "horizon": horizon_days, "candidate": candidate_version_id}).mappings().all()
+           "horizon": horizon_days, "candidate": candidate_version_id,
+           "start_date": start_date}).mappings().all()
     account_id = session.execute(text("""
         SELECT account_id FROM ml_stock_pool_rollout_accounts
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
