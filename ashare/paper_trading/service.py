@@ -932,6 +932,7 @@ def execute_paper_orders_for_day(
     )
 
     with SessionLocal() as session:
+        shadow_accounts = set()
         query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
         if account_id is not None:
             query = query.where(PaperOrder.account_id == account_id)
