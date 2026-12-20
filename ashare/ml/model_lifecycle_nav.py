@@ -119,20 +119,24 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         WHERE account_id=:account AND created_at<=:cutoff
         ORDER BY created_at,id
     """), {"account": account_id, "cutoff": cutoff}).mappings().all()
-    unsupported = [row["event_type"] for row in ledger
-                   if row["event_type"] in ("corporate_action", "fee_adjustment")]
-    if unsupported:
-        raise ModelLifecycleError("账户存在尚未支持的公司行动或账务调整，净值核算失败关闭")
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
+    non_cash_events = {"buy_reservation", "reservation_release"}
+    supported_events = cash_events | non_cash_events
+    unsupported = [row["event_type"] for row in ledger
+                   if row["event_type"] not in supported_events]
+    if unsupported:
+        raise ModelLifecycleError(
+            "账户存在尚未支持的公司行动或账务调整，净值核算失败关闭"
+        )
     cash = sum((Decimal(str(row["amount"])) for row in ledger
                 if row["event_type"] in cash_events), Decimal("0"))
-    all_ledger = session.execute(text("""
-        SELECT COALESCE(SUM(amount),0) FROM paper_ledger_entries
-        WHERE account_id=:account
-          AND event_type IN ('deposit','withdrawal','buy_fill','sell_fill')
-    """), {"account": account_id}).scalar_one()
-    if Decimal(str(all_ledger)).quantize(Decimal("0.0001")) != Decimal(str(account["cash_balance"])).quantize(Decimal("0.0001")):
-        raise ModelLifecycleError("模拟账户现金账本与账户余额不一致")
+    # Compare with the last ledger balance at this historical cutoff, not
+    # today's account balance, which may include later trades or withdrawals.
+    if not ledger:
+        raise ModelLifecycleError("历史日期缺少模拟账户现金账本")
+    ledger_cash = Decimal(str(ledger[-1]["balance_after"]))
+    if cash.quantize(Decimal("0.0001")) != ledger_cash.quantize(Decimal("0.0001")):
+        raise ModelLifecycleError("历史模拟账户现金账本余额不一致")
     if cash < 0:
         raise ModelLifecycleError("历史现金余额为负数，净值核算失败关闭")
     fills = [

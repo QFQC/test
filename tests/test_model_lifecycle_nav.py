@@ -59,8 +59,8 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
     with factory() as session:
         session.add(PaperAccount(
             id="paper-1", name="NAV test", currency="CNY",
-            initial_cash=Decimal("10000"), cash_balance=Decimal("8995"),
-            reserved_cash=Decimal("0"), status="active", version=2,
+            initial_cash=Decimal("10000"), cash_balance=Decimal("7995"),
+            reserved_cash=Decimal("0"), status="active", version=3,
             created_at=datetime(2026, 12, 17), updated_at=datetime(2026, 12, 18),
         ))
         session.add(PaperLedgerEntry(
@@ -91,6 +91,13 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             event_type="buy_fill", reference_id="order-1",
             amount=Decimal("-1005"), balance_after=Decimal("8995"),
             created_at=datetime(2026, 12, 18),
+        ))
+        # A later withdrawal must not invalidate a prior day's NAV rebuild.
+        session.add(PaperLedgerEntry(
+            id="ledger-future-withdrawal", account_id="paper-1",
+            idempotency_key="future-withdrawal-1", event_type="withdrawal",
+            reference_id="withdrawal-1", amount=Decimal("-1000"),
+            balance_after=Decimal("7995"), created_at=datetime(2026, 12, 19),
         ))
         session.add(DailyBar(
             code="sh600000", trade_date=trade_day, open=10, high=10.2,
