@@ -222,19 +222,31 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
         if rollout_candidate_version_id is not None:
             raise ValueError("候选灰度订单仅允许在已迁移的 MySQL 环境中创建")
         return
+    # Read the binding independently from the lifecycle row. Legacy rows that
+    # could not be mapped to a candidate during migration must remain locked:
+    # treating a NULL candidate as "unbound" would reopen manual trading.
     bound_candidate = session.execute(text("""
-        SELECT l.candidate_version_id
-        FROM ml_stock_pool_rollout_accounts b
-        JOIN ml_stock_pool_model_lifecycle l
-          ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
-         AND l.horizon_days=b.horizon_days
-         AND l.candidate_version_id=b.candidate_version_id
-        WHERE b.account_id=:account AND l.rollout_state='shadow'
+        SELECT COALESCE(candidate_version_id,0)
+        FROM ml_stock_pool_rollout_accounts
+        WHERE account_id=:account
         FOR UPDATE
     """), {"account": account_id}).scalar_one_or_none()
-    if bound_candidate is not None and rollout_candidate_version_id != int(bound_candidate):
+    if bound_candidate == 0:
+        raise ValueError("灰度模拟账户缺少候选版本绑定，已安全锁定，禁止操作")
+    active_candidate = None
+    if bound_candidate is not None:
+        active_candidate = session.execute(text("""
+            SELECT candidate_version_id
+            FROM ml_stock_pool_model_lifecycle
+            WHERE owner_id=(SELECT owner_id FROM ml_stock_pool_rollout_accounts WHERE account_id=:account)
+              AND pool_id=(SELECT pool_id FROM ml_stock_pool_rollout_accounts WHERE account_id=:account)
+              AND horizon_days=(SELECT horizon_days FROM ml_stock_pool_rollout_accounts WHERE account_id=:account)
+              AND rollout_state='shadow' AND candidate_version_id=:candidate
+            FOR UPDATE
+        """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
+    if active_candidate is not None and rollout_candidate_version_id != int(active_candidate):
         raise ValueError("该模拟账户已绑定模型灰度候选，禁止手动或跨候选操作：候选版本不匹配")
-    if rollout_candidate_version_id is not None and bound_candidate != rollout_candidate_version_id:
+    if rollout_candidate_version_id is not None and active_candidate != rollout_candidate_version_id:
         raise ValueError("候选模型与模拟账户灰度绑定不匹配")
 
 
