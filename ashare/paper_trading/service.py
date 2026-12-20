@@ -737,7 +737,25 @@ def evaluate_daily_limit_fill(
 
 
 
-def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None) -> dict:
+def _active_shadow_rollout_account_ids(session) -> set[str]:
+    """Return dedicated accounts that only their matching candidate executor may mutate."""
+    if session.get_bind().dialect.name != "mysql":
+        return set()
+    return set(session.execute(text("""
+        SELECT b.account_id
+        FROM ml_stock_pool_rollout_accounts b
+        JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
+         AND l.horizon_days=b.horizon_days
+         AND l.candidate_version_id=b.candidate_version_id
+        WHERE l.rollout_state='shadow'
+    """)).scalars().all())
+
+
+def expire_paper_orders_for_day(
+    trade_date: date, account_id: str | None = None,
+    rollout_candidate_version_id: int | None = None,
+) -> dict:
     """Expire orders whose explicit validity date is before this execution date.
 
     Orders are valid through expires_on (inclusive). A null expires_on means
@@ -765,12 +783,22 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
                 PaperOrder.expires_on < trade_date,
             )
             if account_id is not None:
+                _assert_rollout_manual_mutation_scope(
+                    session, account_id, rollout_candidate_version_id,
+                )
                 query = query.where(PaperOrder.account_id == account_id)
+            else:
+                shadow_accounts = _active_shadow_rollout_account_ids(session)
+                if shadow_accounts:
+                    query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
             orders = session.scalars(query.order_by(PaperOrder.id)).all()
             for order in orders:
                 account = session.get(PaperAccount, order.account_id)
                 if account is None or account.status != "active":
                     continue
+                _assert_rollout_manual_mutation_scope(
+                    session, account.id, rollout_candidate_version_id,
+                )
                 if (
                     account.last_execution_date is not None
                     and trade_date < account.last_execution_date
@@ -898,12 +926,19 @@ def execute_paper_orders_for_day(
                 "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
             )
 
-    expiry_result = expire_paper_orders_for_day(trade_date, account_id=account_id)
+    expiry_result = expire_paper_orders_for_day(
+        trade_date, account_id=account_id,
+        rollout_candidate_version_id=rollout_candidate_version_id,
+    )
 
     with SessionLocal() as session:
         query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
         if account_id is not None:
             query = query.where(PaperOrder.account_id == account_id)
+        else:
+            shadow_accounts = _active_shadow_rollout_account_ids(session)
+            if shadow_accounts:
+                query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
         orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
         order_ids = [row.id for row in orders]
         execution_account_ids = {row.account_id for row in orders}
@@ -911,6 +946,10 @@ def execute_paper_orders_for_day(
         if account_id is not None:
             position_accounts_query = position_accounts_query.where(
                 PaperPosition.account_id == account_id
+            )
+        elif shadow_accounts:
+            position_accounts_query = position_accounts_query.where(
+                PaperPosition.account_id.not_in(shadow_accounts)
             )
         execution_account_ids.update(
             session.scalars(position_accounts_query).all()
