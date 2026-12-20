@@ -273,11 +273,11 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             raise ModelLifecycleError("回滚幂等键与既有操作冲突")
         restored=prior["to_version_id"]
         current = _lifecycle(session, owner_id, pool_id, horizon_days)
-        expected_state = "rolled_back" if restored is not None else "safe_disabled"
-        if (current is None or current["rollout_state"] != expected_state
+        expected_states = {"active", "rolled_back"} if restored is not None else {"safe_disabled"}
+        if (current is None or current["rollout_state"] not in expected_states
                 or current["champion_version_id"] != restored):
             raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
-        return {"state":expected_state, "champion_version_id":restored,
+        return {"state": current["rollout_state"], "champion_version_id":restored,
                 "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
@@ -288,6 +288,41 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             return {"state": state["rollout_state"], "stale": True,
                     "champion_version_id": state["champion_version_id"]}
     old,new=state["champion_version_id"],state["previous_version_id"]
+    # A failed shadow candidate has never replaced the incumbent champion.
+    # Reject only that candidate and keep the currently served champion intact;
+    # rolling the incumbent back here would unnecessarily downgrade production
+    # inference whenever a candidate fails its shadow checks.
+    if state["rollout_state"] == "shadow":
+        candidate_id = state["candidate_version_id"]
+        if old is not None:
+            current_champion = _version(session, old, owner_id, pool_id, horizon_days)
+            if current_champion["state"] != "champion":
+                raise ModelLifecycleError("当前冠军模型状态异常，拒绝回滚")
+        if candidate_id is not None:
+            rejected_candidate = _version(
+                session, candidate_id, owner_id, pool_id, horizon_days,
+            )
+            if rejected_candidate["state"] != "candidate":
+                raise ModelLifecycleError("待回滚候选模型状态异常")
+            session.execute(text(
+                "UPDATE ml_stock_pool_model_versions SET state='rejected' "
+                "WHERE id=:id AND state='candidate'"
+            ), {"id": candidate_id})
+        preserved_state = "active" if old is not None else "safe_disabled"
+        session.execute(text("""UPDATE ml_stock_pool_model_lifecycle
+          SET candidate_version_id=NULL,rollout_state=:rollout,version=version+1
+          WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon"""),
+          {"rollout": preserved_state, "owner": str(owner_id),
+           "pool": pool_id, "horizon": horizon_days})
+        snapshot = json.dumps({
+            "candidate_rejected": candidate_id,
+            "incumbent_preserved": old,
+            "previous_version_preserved": new,
+        }, ensure_ascii=False, allow_nan=False)
+        _audit(session, owner_id, pool_id, horizon_days, "rollback",
+               candidate_id, old, reason, snapshot, idempotency_key)
+        return {"state": preserved_state, "champion_version_id": old}
+
     if old is not None:
         current_champion = _version(session, old, owner_id, pool_id, horizon_days)
         if current_champion["state"] != "champion":
@@ -298,13 +333,6 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='champion' WHERE id=:id"),{"id":new})
     if old is not None:
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rolled_back' WHERE id=:id"),{"id":old})
-    if state["candidate_version_id"] is not None:
-        rejected_candidate = _version(
-            session, state["candidate_version_id"], owner_id, pool_id, horizon_days,
-        )
-        if rejected_candidate["state"] != "candidate":
-            raise ModelLifecycleError("待回滚候选模型状态异常")
-        session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rejected' WHERE id=:id AND state='candidate'"),{"id":state["candidate_version_id"]})
     session.execute(text("""UPDATE ml_stock_pool_model_lifecycle SET champion_version_id=:new,
       previous_version_id=NULL,candidate_version_id=NULL,rollout_state=:rollout,version=version+1
       WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon"""),
