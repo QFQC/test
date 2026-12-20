@@ -14,6 +14,9 @@ class _Rows:
 
 
 class _Session:
+    def __init__(self, listing_date=date(2026, 12, 11)):
+        self.listing_date = listing_date
+
     def __enter__(self):
         return self
 
@@ -21,7 +24,7 @@ class _Session:
         return False
 
     def execute(self, statement):
-        return _Rows([type("StockRow", (), {"code": "sh600000", "listing_date": date(2026, 12, 11), "delisting_date": None, "listing_status": "listed"})()])
+        return _Rows([type("StockRow", (), {"code": "sh600000", "listing_date": self.listing_date, "delisting_date": None, "listing_status": "listed"})()])
 
 
 class _Provider:
