@@ -129,7 +129,7 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
               AND status IN ('pending','partially_filled')
             ORDER BY created_at,id
         """), {"account": account_id,
-               "tag": f"%stock-pool-model:{candidate_version_id}%"}).scalars().all()
+               "tag": f"stock-pool-model:{candidate_version_id};%"}).scalars().all()
     cancelled = 0
     failed = 0
     for order_id in order_ids:
