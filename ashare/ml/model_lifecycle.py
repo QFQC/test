@@ -187,7 +187,8 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
       {"owner":str(owner_id),"pool":pool_id,"horizon":horizon_days})
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     candidate=_version(session,candidate_version_id,owner_id,pool_id,horizon_days)
-    if candidate["state"] != "candidate" or state["rollout_state"] == "shadow":
+    if (state is None or candidate is None or candidate["state"] != "candidate"
+            or state["rollout_state"] == "shadow"):
         raise ModelLifecycleError("候选状态无效或已有灰度任务")
     session.execute(text("""UPDATE ml_stock_pool_model_lifecycle SET candidate_version_id=:candidate,
       rollout_state='shadow',rollout_started_at=CURRENT_TIMESTAMP(6),version=version+1
