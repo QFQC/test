@@ -839,6 +839,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                         base_config.slippage_rate,
                     )),
                     pipeline_fingerprint=expected_fingerprint,
+                    deployment_params=deployment_params,
+                    deployment_policy="median_of_successful_walk_forward_fold_params",
                 )
                 deployment_model = dict(model)
                 deployment_model.pop("artifact_version", None)
