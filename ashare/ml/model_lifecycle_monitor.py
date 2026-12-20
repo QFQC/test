@@ -229,10 +229,15 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
     """Assess only execution integrity; never infer portfolio profitability."""
     if account_status != "active":
         return False, "绑定的模拟账户不存在或已停用"
-    if min(order_count, rejected_count, fill_count, invalid_fee_count,
-           unattributed_order_count, cash_movement_count,
-           reconciliation_failed) < 0:
+    counters = (
+        order_count, rejected_count, fill_count, invalid_fee_count,
+        unattributed_order_count, cash_movement_count, reconciliation_failed,
+    )
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
+           for value in counters):
         return False, "模拟交易监控数据无效"
+    if rejected_count > order_count:
+        return False, "模拟交易拒绝订单数超过订单总数"
     if unattributed_order_count:
         return False, "灰度账户出现未标记候选模型版本的订单"
     if cash_movement_count:
