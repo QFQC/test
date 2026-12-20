@@ -73,7 +73,7 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
     if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
             or minimum_samples < 100
             or not isinstance(data_source, str) or not data_source.strip()
-            or adjust_type not in {"qfq", "hfq", "none"}
+            or not isinstance(adjust_type, str) or adjust_type not in {"qfq", "hfq", "none"}
             or isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
             or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
             or not math.isfinite(float(threshold)) or not 0 <= threshold <= 1):
