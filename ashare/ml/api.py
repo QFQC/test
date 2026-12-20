@@ -812,6 +812,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 notes="Account-scoped rolling-as-of model evaluation with explicit trading costs.",
             )
             result = registered["result"]
+            deployment_validation = None
+            deployment_validation_result = None
             try:
                 from statistics import median
                 from ashare.ml.model_lifecycle_evaluation import evaluation_from_walk_forward
@@ -923,6 +925,9 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                     "promotion_status": "not_eligible",
                     "promotion_block_reason": str(exc),
                 }
+                if deployment_validation is not None:
+                    promotion["deployment_validation_batch"] = deployment_validation["batch"]
+                    promotion["deployment_validation_result"] = deployment_validation_result
             return {
                 "pool_id": payload.pool_id,
                 "method": "walk_forward",
