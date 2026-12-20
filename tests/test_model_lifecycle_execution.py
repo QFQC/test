@@ -291,3 +291,45 @@ def test_stale_failed_rollout_does_not_cancel_orders_again(monkeypatch):
         "rolled_back": False, "cancelled": 0, "cancellation_failures": 0,
     }
     cancel.assert_not_called()
+
+def test_failed_rollout_without_candidate_id_only_rolls_back_matching_shadow_state(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    import ashare.ml.model_lifecycle as lifecycle
+    import ashare.ml.model_lifecycle_execution as execution
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {"candidate_version_id": None, "rollout_state": "shadow"}
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params):
+            assert "FOR UPDATE" in str(statement)
+            return Result()
+
+    rollback = Mock(return_value={"state": "safe_disabled", "stale": False})
+    cancel = Mock(return_value={"cancelled": 0, "failed": 0})
+    monkeypatch.setattr(execution, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(lifecycle, "rollback_champion", rollback)
+    monkeypatch.setattr(monitor, "_cancel_candidate_pending_orders", cancel)
+
+    result = execution._rollback_failed_rollout(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+        candidate_version_id=None, account_id="paper-1",
+        reason="missing candidate id",
+    )
+
+    assert result["rolled_back"] is True
+    rollback.assert_called_once()
+    assert rollback.call_args.kwargs["idempotency_key"] == (
+        f"execution-failed:missing-candidate:{'a' * 16}:5"
+    )

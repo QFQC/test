@@ -151,19 +151,38 @@ def _record_rollout_failure(results: dict, rollout: dict, error: Exception) -> N
 
 
 def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
-                            candidate_version_id: int, account_id: str | None,
+                            candidate_version_id: int | None, account_id: str | None,
                             reason: str) -> dict:
     """Fail closed and cancel unfilled orders after a candidate execution error."""
     from ashare.ml.model_lifecycle import rollback_champion
 
     with SessionLocal() as session, session.begin():
-        rollback = rollback_champion(
-            session, owner_id=owner_id, pool_id=pool_id,
-            horizon_days=horizon_days,
-            reason=reason[:1000],
-            idempotency_key=f"execution-failed:{candidate_version_id}",
-            expected_candidate_version_id=candidate_version_id,
-        )
+        if candidate_version_id is None:
+            from sqlalchemy import text
+            state = session.execute(text("""
+                SELECT candidate_version_id,rollout_state
+                FROM ml_stock_pool_model_lifecycle
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                FOR UPDATE
+            """), {
+                "owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
+            }).mappings().one_or_none()
+            if (state is None or state["rollout_state"] != "shadow"
+                    or state["candidate_version_id"] is not None):
+                return {"rolled_back": False, "cancelled": 0, "cancellation_failures": 0}
+            rollback = rollback_champion(
+                session, owner_id=owner_id, pool_id=pool_id,
+                horizon_days=horizon_days, reason=reason[:1000],
+                idempotency_key=f"execution-failed:missing-candidate:{pool_id}:{horizon_days}",
+            )
+        else:
+            rollback = rollback_champion(
+                session, owner_id=owner_id, pool_id=pool_id,
+                horizon_days=horizon_days,
+                reason=reason[:1000],
+                idempotency_key=f"execution-failed:{candidate_version_id}",
+                expected_candidate_version_id=candidate_version_id,
+            )
     if rollback.get("stale"):
         return {"rolled_back": False, "cancelled": 0, "cancellation_failures": 0}
 
@@ -213,7 +232,9 @@ def run_shadow_paper_execution() -> dict:
             owner_id = str(rollout["owner_id"])
             pool_id = rollout["pool_id"]
             horizon = int(rollout["horizon_days"])
-            candidate_id = int(rollout["candidate_version_id"])
+            candidate_id = rollout["candidate_version_id"]
+            if candidate_id is not None:
+                candidate_id = int(candidate_id)
             account_id = rollout["account_id"]
             with SessionLocal() as session:
                 model = load_shadow_candidate_model(
