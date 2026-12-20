@@ -26,7 +26,14 @@ QUERY_METHODS = {
 def _internal_code(value: str) -> str:
     raw = value.strip().lower() if isinstance(value, str) else value
     if isinstance(raw, str) and len(raw) == 6 and raw.isdigit():
-        raw = ("sh" if raw[0] in "569" else "sz" if raw[0] in "0123" else "bj" if raw[0] in "48" else "") + raw
+        # Beijing Stock Exchange 92-series codes must be classified before
+        # the generic Shanghai 9-series B-share prefix. Baostock does not
+        # support BJ fundamentals, so _baostock_code will fail closed.
+        raw = (
+            "bj" if raw.startswith("92") or raw[0] in "48" else
+            "sh" if raw[0] in "569" else
+            "sz" if raw[0] in "0123" else ""
+        ) + raw
     return normalize_stock_code(raw)
 
 
