@@ -217,3 +217,56 @@ def test_completed_backtest_artifacts_remain_downloadable(
     )
     assert response.status_code == 200
     assert response.json() == {"complete": True}
+
+
+def test_persisted_run_ownership_checks_normalize_strategy_names(monkeypatch):
+    checks = []
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: checks.append(
+            (pool_id, horizon, user["id"])
+        ),
+    )
+    web._assert_stock_pool_models_in_run_record({
+        "config": {
+            "strategy_name": " ml_stock_pool ",
+            "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+            "multi_strategy": {
+                "strategies": [{
+                    "name": " ml_stock_pool ",
+                    "params": {"pool_id": "b" * 16, "horizon": 10},
+                }],
+            },
+        },
+    }, {"id": "requesting-user"})
+    assert checks == [
+        ("a" * 16, 5, "requesting-user"),
+        ("b" * 16, 10, "requesting-user"),
+    ]
+
+
+def test_optimization_batch_ownership_normalizes_strategy_identity(monkeypatch):
+    checks = []
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: checks.append(
+            (pool_id, horizon, user["id"])
+        ),
+    )
+
+    class Registry:
+        def get_run(self, run_id):
+            raise AssertionError("identity check should happen before trial lookup")
+
+    web._assert_stock_pool_optimization_batch_access({
+        "batch": {
+            "strategy_identity": {
+                "strategy_name": " ml_stock_pool ",
+                "pool_id": "c" * 16,
+                "horizon": 15,
+            },
+            "trial_records": [],
+        },
+    }, Registry(), {"id": "requesting-user"})
+
+    assert checks == [("c" * 16, 15, "requesting-user")]
