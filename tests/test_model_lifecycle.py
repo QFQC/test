@@ -158,3 +158,52 @@ def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkey
     )
     assert result["stale"] is True
     assert result["champion_version_id"] == 101
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"deployment_params": {}},
+        {"deployment_params": {"top_n": 0, "min_probability": 0.5}},
+        {"deployment_params": {"top_n": 10, "min_probability": 1.5}},
+        {"training_policy": {"frequency": "weekly"}},
+    ],
+)
+def test_candidate_registration_rejects_invalid_deployment_or_training_contract(tmp_path, override):
+    import json
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    from ashare.ml.model_lifecycle import register_candidate
+
+    evaluation = validate_candidate_evaluation(_evaluation(), 35)
+    artifact = {
+        "owner_id": "owner-1",
+        "stock_pool_id": "a" * 16,
+        "horizon": 5,
+        "artifact_version": "candidate-v1",
+        "minimum_samples": 1000,
+        "data_source": "baostock",
+        "adjust_type": "qfq",
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+            horizon=5, minimum_samples=1000,
+            data_source="baostock", adjust_type="qfq",
+        ),
+        "training_policy": {
+            "frequency": "daily",
+            "window_calendar_days": 240,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+        },
+        "deployment_params": {"top_n": 10, "min_probability": 0.55},
+        "oos_evaluation": evaluation,
+    }
+    artifact.update(override)
+    path = tmp_path / "candidate.json"
+    path.write_text(json.dumps(artifact), encoding="utf-8")
+
+    with pytest.raises(ModelLifecycleError):
+        register_candidate(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, model_version="candidate-v1",
+            artifact_path=str(path), evaluation=_evaluation(),
+            closed_trades=35,
+        )
