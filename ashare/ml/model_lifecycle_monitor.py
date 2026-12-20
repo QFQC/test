@@ -257,6 +257,16 @@ def monitor_model_rollouts() -> dict:
             horizon_days = int(rollout["horizon_days"])
             candidate_id = rollout["candidate_version_id"]
             account_id = rollout["account_id"]
+            if candidate_id is None:
+                rollback_champion(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    reason="自动灰度监控失败：shadow 生命周期缺少候选版本",
+                    idempotency_key=f"nav-fail-closed:{pool_id}:{horizon_days}:missing-candidate",
+                )
+                session.commit()
+                rolled_back += 1
+                continue
             locked_candidate = session.execute(text("""
                 SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
