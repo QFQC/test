@@ -1818,3 +1818,19 @@ def test_research_page_exposes_watchlist_backed_stock_pool_model_workflow():
     assert "poolFromWatchlist" in page.text
     assert "/api/v1/models/stock-pool/train" in page.text
     assert "/api/v1/predictions/stock-pool" in page.text
+
+
+
+def test_stock_pool_walk_forward_optimization_requires_an_authenticated_user_session(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/models/stock-pool/optimize",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "pool_id": "a" * 16,
+            "start_date": "2023-01-01",
+            "end_date": "2026-12-20",
+        },
+    )
+    assert response.status_code == 401
