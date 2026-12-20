@@ -600,3 +600,62 @@ def test_optimization_registration_resume_route_denies_cross_account_model_befor
         client.app.dependency_overrides.update(original_overrides)
 
     assert registration_calls == []
+
+
+def test_backtest_execution_entrypoints_deny_real_cross_account_model_before_work(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    _write_private_pool_model(monkeypatch, tmp_path, "8" * 16, 5)
+    service_calls = []
+
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_backtest_service",
+        lambda **kwargs: service_calls.append(("single", kwargs)),
+    )
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_multi_strategy_backtest_service",
+        lambda **kwargs: service_calls.append(("multi", kwargs)),
+    )
+    monkeypatch.setattr(
+        "ashare.backtest.optimization_service.run_registered_optimization",
+        lambda *args, **kwargs: service_calls.append(("optimization", kwargs)),
+    )
+
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "other-account"}
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    base = {
+        "start_date": "2024-01-01",
+        "end_date": "2024-12-31",
+        "strategy_name": "ml_stock_pool",
+        "strategy_params": {"pool_id": "8" * 16, "horizon": 5},
+        "codes": ["sh600000"],
+    }
+    try:
+        single = client.post("/api/v1/backtests/runs", json=base)
+        multi = client.post(
+            "/api/v1/backtests/multi-strategy-runs",
+            json={
+                "backtest": {**base, "strategy_name": "momentum", "strategy_params": {}},
+                "strategies": [{
+                    "name": "ml_stock_pool",
+                    "params": {"pool_id": "8" * 16, "horizon": 5},
+                }],
+            },
+        )
+        optimization = client.post(
+            "/api/v1/backtests/optimization-batches",
+            json={
+                "backtest": base,
+                "experiment_id": "private-model-run",
+                "parameter_space": {"min_probability": [0.5, 0.6]},
+            },
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+    assert [single.status_code, multi.status_code, optimization.status_code] == [404, 404, 404]
+    assert service_calls == []
