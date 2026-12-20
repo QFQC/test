@@ -212,3 +212,31 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
     ]
     assert legacy_attempts == ["paper-legacy"]
     assert result == {"cancelled": 6, "failed": 1}
+
+
+def test_pending_order_cleanup_counts_non_cancelled_results_as_failures(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.paper_trading import service
+
+    class Result:
+        def scalars(self):
+            return self
+        def all(self):
+            return ["order-1"]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params):
+            return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        service, "cancel_order", lambda order_id: {"status": "filled"},
+    )
+    result = monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=123,
+    )
+    assert result == {"cancelled": 0, "failed": 1}
