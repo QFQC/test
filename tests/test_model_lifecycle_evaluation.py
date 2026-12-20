@@ -10,6 +10,7 @@ def _result(**overrides):
         "all_folds_successful": True,
         "fold_count": 4,
         "oos_compounded_return_complete": True,
+        "oos_compounded_return": 0.20,
         "oos_closed_trade_count": 42,
         "folds": [
             {"status": "ok", "test_metrics": {"max_drawdown": 0.12}}
@@ -36,6 +37,7 @@ def test_walk_forward_result_converts_to_promotion_evidence():
     assert result["evaluation_scope"] == "walk_forward_oos"
     assert result["closed_trades"] == 42
     assert result["sharpe_ratio"] == 1.2
+    assert result["net_return"] == 0.20
     assert result["pipeline_fingerprint"] == "a" * 64
 
 
@@ -81,5 +83,18 @@ def test_worst_walk_forward_fold_drawdown_cannot_be_hidden_by_median():
         pipeline_fingerprint="a" * 64,
     )
     assert evidence["max_drawdown"] == 0.36
+    with pytest.raises(ModelLifecycleError):
+        validate_candidate_evaluation(evidence, evidence["closed_trades"])
+
+
+def test_negative_compounded_oos_return_cannot_be_hidden_by_positive_fold_median():
+    from ashare.ml.model_lifecycle import validate_candidate_evaluation
+
+    evidence = evaluation_from_walk_forward(
+        _result(oos_compounded_return=-0.08), data_quality_passed=True,
+        point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
+    )
+    assert evidence["net_return"] == -0.08
     with pytest.raises(ModelLifecycleError):
         validate_candidate_evaluation(evidence, evidence["closed_trades"])
