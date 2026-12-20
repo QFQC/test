@@ -57,7 +57,7 @@ def test_ml_stock_pool_strategy_ignores_stale_last_bar(monkeypatch):
     assert strategy.generate_signals(context) == []
 
 def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(monkeypatch):
-    from datetime import date
+    from datetime import date, timedelta
     import pandas as pd
     import ashare.strategies.ml_stock_pool as module
     from ashare.strategies.strategy_context import StrategyContext
@@ -119,5 +119,4 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
     next_month = date(2024, 2, 1)
     third = strategy.generate_signals(context(next_month))
     assert len(third) == 1
-    assert trained_through == [first_day, next_month]
     assert trained_through == [first_day, next_month]
