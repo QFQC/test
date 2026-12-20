@@ -55,6 +55,23 @@ def test_backtest_loader_requires_explicit_passed_quality(market_session):
     assert frame["code"].tolist() == ["sh600000"]
 
 
+def test_ml_walk_forward_loader_rejects_partial_quality_coverage(market_session):
+    _bar(market_session, "sh600000")
+    _bar(market_session, "sh600001")
+    _quality(market_session, "sh600000", "passed")
+    market_session.commit()
+
+    # Normal research backtests may filter unapproved rows, but promotion
+    # evidence must fail closed instead of treating a surviving subset as
+    # proof that the complete input set passed quality checks.
+    with pytest.raises(ValueError, match="行情质量覆盖不完整"):
+        data_loader.load_backtest_data(
+            date(2026, 12, 16), date(2026, 12, 16),
+            source="baostock", adjust_type="qfq",
+            require_complete_quality=True,
+        )
+
+
 def test_backtest_loader_rejects_mixed_passed_and_pending_quality(market_session):
     _bar(market_session, "sh600000")
     _quality(market_session, "sh600000", "passed")
