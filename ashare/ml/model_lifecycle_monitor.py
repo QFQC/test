@@ -18,13 +18,11 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         """), {"owner": str(owner_id), "account": account_id}).first()
         if owned is None:
             raise ValueError("paper account is not owned by rollout owner")
-        lifecycle = session.execute(text("""
-            SELECT 1 FROM ml_stock_pool_model_lifecycle
-            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
-            FOR UPDATE
-        """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days}).first()
-        if lifecycle is None:
-            raise ValueError("model lifecycle must exist before account binding")
+        session.execute(text("""
+            INSERT INTO ml_stock_pool_model_lifecycle(owner_id,pool_id,horizon_days)
+            VALUES (:owner,:pool,:horizon)
+            ON DUPLICATE KEY UPDATE owner_id=VALUES(owner_id)
+        """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days})
         existing = session.execute(text("""
             SELECT account_id FROM ml_stock_pool_rollout_accounts
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
