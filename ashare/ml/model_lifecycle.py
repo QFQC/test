@@ -218,8 +218,13 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         if prior["action"] != "rollback":
             raise ModelLifecycleError("回滚幂等键与既有操作冲突")
         restored=prior["to_version_id"]
-        return {"state":"rolled_back" if restored is not None else "safe_disabled",
-                "champion_version_id":restored,"idempotent_replay":True}
+        current = _lifecycle(session, owner_id, pool_id, horizon_days)
+        expected_state = "rolled_back" if restored is not None else "safe_disabled"
+        if (current is None or current["rollout_state"] != expected_state
+                or current["champion_version_id"] != restored):
+            raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        return {"state":expected_state, "champion_version_id":restored,
+                "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
     if expected_candidate_version_id is not None:
