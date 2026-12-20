@@ -319,9 +319,10 @@ def monitor_model_rollouts() -> dict:
                 nav_count = session.execute(text("""
                     SELECT COUNT(*) FROM ml_stock_pool_rollout_nav_snapshots
                     WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
-                      AND candidate_version_id=:candidate
+                      AND candidate_version_id=:candidate AND trade_date>=:start_date
                 """), {"owner": owner_id, "pool": pool_id,
-                       "horizon": horizon_days, "candidate": int(candidate_id)}).scalar_one()
+                       "horizon": horizon_days, "candidate": int(candidate_id),
+                       "start_date": start_date}).scalar_one()
                 if int(nav_count or 0) < 20:
                     session.commit()
                     continue
