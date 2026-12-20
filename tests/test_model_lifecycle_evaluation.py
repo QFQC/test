@@ -27,10 +27,12 @@ def test_walk_forward_result_converts_to_promotion_evidence():
     result = evaluation_from_walk_forward(
         _result(), data_quality_passed=True,
         point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
     )
     assert result["evaluation_scope"] == "walk_forward_oos"
     assert result["closed_trades"] == 42
     assert result["sharpe_ratio"] == 1.2
+    assert result["pipeline_fingerprint"] == "a" * 64
 
 
 @pytest.mark.parametrize("overrides", [
