@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from ashare.database import SessionLocal, now_shanghai_naive
 from ashare.ml.model_lifecycle import (
@@ -90,15 +91,18 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         if (not isinstance(market_source, str) or not market_source.strip()
                 or adjust_type not in {"qfq", "hfq", "none"}):
             raise ValueError("candidate market data source or adjustment type is invalid")
-        session.execute(text("""
-            INSERT INTO ml_stock_pool_rollout_accounts
-              (owner_id,pool_id,horizon_days,candidate_version_id,account_id,
-               market_source,adjust_type)
-            VALUES (:owner,:pool,:horizon,:candidate,:account,:source,:adjust_type)
-        """), {"owner": str(owner_id), "pool": pool_id,
-               "horizon": horizon_days, "candidate": candidate_id,
-               "account": account_id, "source": market_source,
-               "adjust_type": adjust_type})
+        try:
+            session.execute(text("""
+                INSERT INTO ml_stock_pool_rollout_accounts
+                  (owner_id,pool_id,horizon_days,candidate_version_id,account_id,
+                   market_source,adjust_type)
+                VALUES (:owner,:pool,:horizon,:candidate,:account,:source,:adjust_type)
+            """), {"owner": str(owner_id), "pool": pool_id,
+                   "horizon": horizon_days, "candidate": candidate_id,
+                   "account": account_id, "source": market_source,
+                   "adjust_type": adjust_type})
+        except IntegrityError as exc:
+            raise ValueError("候选或专用模拟账户已被并发绑定，请刷新后重试") from exc
         session.execute(text("""
             UPDATE ml_stock_pool_model_lifecycle
             SET rollout_started_at=CURRENT_TIMESTAMP(6),version=version+1
