@@ -8,7 +8,7 @@ import tempfile
 import threading
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Literal
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -26,6 +26,7 @@ from ashare.ml.stock_pool_pipeline import (
 
 
 _MODEL_TRAIN_LOCK = threading.Lock()
+_MODEL_OPTIMIZE_LOCK = threading.Lock()
 
 
 class ModelTrainRequest(BaseModel):
@@ -47,6 +48,51 @@ class StockPoolModelTrainRequest(BaseModel):
     source: str = Field(default="baostock", min_length=1, max_length=30)
     adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
     minimum_samples: int = Field(default=1000, ge=100, le=2_000_000)
+
+
+class StockPoolModelOptimizeRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    pool_id: str = Field(min_length=16, max_length=16)
+    horizon: int = Field(default=5, ge=1, le=60)
+    start_date: date
+    end_date: date
+    initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
+    objective: Literal["sharpe_ratio", "win_rate", "profit_loss_ratio", "total_return"] = "sharpe_ratio"
+    parameter_space: dict[str, list[Any]] = Field(default_factory=lambda: {
+        "min_probability": [0.50, 0.55, 0.60],
+        "top_n": [5, 10],
+    }, min_length=1, max_length=2)
+    max_combinations: int = Field(default=12, ge=1, le=30)
+    min_closed_trades: int = Field(default=30, ge=0, le=10000)
+    train_window_days: int = Field(default=504, ge=30, le=3650)
+    test_window_days: int = Field(default=63, ge=5, le=1000)
+    step_days: int = Field(default=63, ge=5, le=1000)
+
+    def validated_parameter_space(self) -> dict[str, list[Any]]:
+        allowed = {"min_probability", "top_n"}
+        normalized: dict[str, list[Any]] = {}
+        for name, values in self.parameter_space.items():
+            if name not in allowed or not isinstance(values, list) or not values:
+                raise ValueError("仅允许优化 min_probability 和 top_n，且候选值不能为空")
+            if len(values) > 10:
+                raise ValueError("单个参数最多 10 个候选值")
+            if name == "min_probability":
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in values):
+                    raise ValueError("min_probability 候选值必须在 0 到 1 之间")
+            if name == "top_n":
+                if any(isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 100 for v in values):
+                    raise ValueError("top_n 候选值必须为 1–100 的整数")
+            normalized[name] = values
+        combinations = 1
+        for values in normalized.values():
+            combinations *= len(values)
+        if combinations > self.max_combinations:
+            raise ValueError("参数组合数量超过 max_combinations")
+        if self.step_days < self.test_window_days:
+            raise ValueError("step_days 不得小于 test_window_days")
+        if (self.end_date - self.start_date).days + 1 < self.train_window_days + self.test_window_days:
+            raise ValueError("日期范围不足以形成 walk-forward 训练和测试窗口")
+        return normalized
 
 
 def _stock_pool_model_path(pool_id: str, horizon: int) -> Path:
