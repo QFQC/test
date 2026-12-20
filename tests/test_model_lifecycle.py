@@ -172,13 +172,17 @@ def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkey
 )
 def test_candidate_registration_rejects_invalid_deployment_or_training_contract(tmp_path, override):
     import json
-    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    from ashare.ml.stock_pool_pipeline import (
+        stock_pool_id, stock_pool_pipeline_fingerprint,
+    )
     from ashare.ml.model_lifecycle import register_candidate
 
+    pool_id = stock_pool_id(["sh600000"], "owner-1")
     evaluation = validate_candidate_evaluation(_evaluation(), 35)
     artifact = {
         "owner_id": "owner-1",
-        "stock_pool_id": "a" * 16,
+        "stock_pool_id": pool_id,
+        "stock_pool": ["sh600000"],
         "horizon": 5,
         "artifact_version": "candidate-v1",
         "minimum_samples": 1000,
@@ -203,7 +207,7 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
 
     with pytest.raises(ModelLifecycleError):
         register_candidate(
-            object(), owner_id="owner-1", pool_id="a" * 16,
+            object(), owner_id="owner-1", pool_id=pool_id,
             horizon_days=5, model_version="candidate-v1",
             artifact_path=str(path), evaluation=_evaluation(),
             closed_trades=35,
