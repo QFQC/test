@@ -747,11 +747,12 @@ def _active_shadow_rollout_account_ids(session) -> set[str]:
     return set(session.execute(text("""
         SELECT b.account_id
         FROM ml_stock_pool_rollout_accounts b
-        JOIN ml_stock_pool_model_lifecycle l
+        LEFT JOIN ml_stock_pool_model_lifecycle l
           ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
          AND l.horizon_days=b.horizon_days
-         AND l.candidate_version_id=b.candidate_version_id
-        WHERE l.rollout_state='shadow'
+        WHERE b.candidate_version_id IS NULL
+           OR (l.rollout_state='shadow'
+               AND l.candidate_version_id=b.candidate_version_id)
     """)).scalars().all())
 
 
