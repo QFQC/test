@@ -29,3 +29,5 @@ from ashare.strategies.mid_fundamental_trend import FundamentalTrendStrategy
 
 from ashare.strategies.mid_valuation_quality import ValuationQualityStrategy
 from ashare.strategies.ml_stock_pool import MLStockPoolStrategy
+
+strategy_registry.register(MLStockPoolStrategy)
