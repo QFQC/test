@@ -250,3 +250,12 @@ def test_pending_order_cleanup_counts_non_cancelled_results_as_failures(monkeypa
         account_id="paper-1", candidate_version_id=123,
     )
     assert result == {"cancelled": 0, "failed": 1}
+
+
+def test_rollout_execution_rejects_failed_paper_account_reconciliation():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=12, rejected_count=0,
+        fill_count=12, invalid_fee_count=0, reconciliation_failed=1,
+    )
+    assert not healthy
+    assert "对账失败" in reason
