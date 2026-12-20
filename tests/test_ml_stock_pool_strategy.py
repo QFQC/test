@@ -55,3 +55,69 @@ def test_ml_stock_pool_strategy_ignores_stale_last_bar(monkeypatch):
         }]),
     )
     assert strategy.generate_signals(context) == []
+
+def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(monkeypatch):
+    from datetime import date
+    import pandas as pd
+    import ashare.strategies.ml_stock_pool as module
+    from ashare.strategies.strategy_context import StrategyContext
+
+    pool_id = "a" * 16
+    strategy = MLStockPoolStrategy(pool_id=pool_id, minimum_samples=100)
+    strategy._load_model = lambda: {
+        "stock_pool_id": pool_id,
+        "universe_scope": "user_selected_stock_pool",
+        "horizon": 5,
+        "stock_pool": ["sh600000"],
+        "owner_id": "user-1",
+    }
+    trained_through = []
+
+    def fake_train(history, codes, **kwargs):
+        trained_through.append(pd.to_datetime(history["trade_date"]).max().date())
+        return {"model_version": "test"}
+
+    def fake_predict(history, model, *, limit):
+        latest = pd.to_datetime(history["trade_date"]).max().date().isoformat()
+        return [{
+            "code": "sh600000",
+            "trade_date": latest,
+            "up_probability": 0.8,
+            "risk_level": "中",
+            "drivers": [],
+        }]
+
+    monkeypatch.setattr(module, "train_stock_pool_model", fake_train)
+    monkeypatch.setattr(module, "predict_candidates", fake_predict)
+    module._WALK_FORWARD_MODEL_CACHE.clear()
+
+    def context(day):
+        dates = pd.date_range("2024-01-02", day, freq="B")
+        bars = pd.DataFrame({
+            "code": ["sh600000"] * len(dates),
+            "trade_date": dates,
+            "open": [10.0] * len(dates),
+            "high": [10.2] * len(dates),
+            "low": [9.8] * len(dates),
+            "close": [10.0] * len(dates),
+            "volume": [100000.0] * len(dates),
+        })
+        return StrategyContext(
+            signal_date=day,
+            execute_date=day + pd.Timedelta(days=1),
+            market_data=bars,
+            stock_pool=["sh600000"],
+        )
+
+    first_day = date(2024, 1, 10)
+    first = strategy.generate_signals(context(first_day))
+    second_day = date(2024, 1, 11)
+    second = strategy.generate_signals(context(second_day))
+    assert len(first) == len(second) == 1
+    assert trained_through == [first_day]
+
+    next_month = date(2024, 2, 1)
+    third = strategy.generate_signals(context(next_month))
+    assert len(third) == 1
+    assert trained_through == [first_day, next_month]
+    assert all(value <= bound for value, bound in zip(trained_through, [first_day, next_month]))
