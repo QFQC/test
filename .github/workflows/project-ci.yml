@@ -7,9 +7,12 @@ on:
     branches:
       - main
       - dev-1.2.0
+      - dev-1.2.1
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
+      - dev-1.2.1
 
 permissions:
   contents: read
@@ -20,7 +23,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev-1.2.0' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push'))
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/dev-1.2.0' || github.ref == 'refs/heads/dev-1.2.1') || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push'))
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
