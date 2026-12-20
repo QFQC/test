@@ -1434,7 +1434,7 @@ def test_no_limit_ipo_one_price_bar_is_not_mistaken_for_locked_limit():
 def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_account,
-        list_fills, submit_limit_order,
+        list_fills, reconcile_paper_account, submit_limit_order,
     )
     account_id = create_account("paper-execution-slippage", "100000")["account_id"]
     submit_limit_order(
@@ -1456,6 +1456,12 @@ def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
     assert slippage == (gross * Decimal("0.001")).quantize(Decimal("0.0001"))
     expected_cash = Decimal("100000") - gross - commission - stamp_duty - transfer_fee - slippage
     assert Decimal(get_account(account_id)["cash_balance"]) == expected_cash
+
+    # Reconciliation must use the same cash arithmetic as execution and NAV:
+    # slippage is included in the persisted net cash change.
+    reconciliation = reconcile_paper_account(account_id)
+    assert reconciliation["status"] == "consistent"
+    assert reconciliation["discrepancy_count"] == 0
 
 
 def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
