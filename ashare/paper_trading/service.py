@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from ashare.database import (
     DailyBar,
@@ -209,6 +209,35 @@ def _buy_reservation(quantity: int, price: Decimal, slippage_rate=Decimal("0")) 
     )
 
 
+def _assert_rollout_order_scope(session, account_id: str,
+                                rollout_candidate_version_id: int | None) -> None:
+    """Only the active candidate executor may place orders in a bound shadow account."""
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0
+    ):
+        raise ValueError("rollout_candidate_version_id 无效")
+    if session.get_bind().dialect.name != "mysql":
+        if rollout_candidate_version_id is not None:
+            raise ValueError("候选灰度订单仅允许在已迁移的 MySQL 环境中创建")
+        return
+    bound_candidate = session.execute(text("""
+        SELECT l.candidate_version_id
+        FROM ml_stock_pool_rollout_accounts b
+        JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
+         AND l.horizon_days=b.horizon_days
+         AND l.candidate_version_id=b.candidate_version_id
+        WHERE b.account_id=:account AND l.rollout_state='shadow'
+        FOR UPDATE
+    """), {"account": account_id}).scalar_one_or_none()
+    if bound_candidate is not None and rollout_candidate_version_id != int(bound_candidate):
+        raise ValueError("该模拟账户已绑定模型灰度候选，禁止手动或跨候选下单")
+    if rollout_candidate_version_id is not None and bound_candidate != rollout_candidate_version_id:
+        raise ValueError("候选模型与模拟账户灰度绑定不匹配")
+
+
 def submit_limit_order(
     account_id: str,
     client_order_id: str,
@@ -219,6 +248,7 @@ def submit_limit_order(
     reason: str = "",
     expires_on: date | None = None,
     slippage_rate=Decimal("0"),
+    rollout_candidate_version_id: int | None = None,
 ) -> dict:
     """Create a simulation-only limit order and reserve its buying power."""
     if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
@@ -274,6 +304,9 @@ def submit_limit_order(
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
+            _assert_rollout_order_scope(
+                session, account_id, rollout_candidate_version_id,
+            )
 
             # Atomic account-version compare-and-swap serializes reservations
             # across simultaneous submissions and cancellations.

@@ -1456,3 +1456,54 @@ def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
     assert slippage == (gross * Decimal("0.001")).quantize(Decimal("0.0001"))
     expected_cash = Decimal("100000") - gross - commission - stamp_duty - transfer_fee - slippage
     assert Decimal(get_account(account_id)["cash_balance"]) == expected_cash
+
+
+def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_order_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return 123
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            assert params == {"account": "paper-1"}
+            return Result()
+
+    with pytest.raises(ValueError, match="禁止手动"):
+        _assert_rollout_order_scope(Session(), "paper-1", None)
+    _assert_rollout_order_scope(Session(), "paper-1", 123)
+    with pytest.raises(ValueError, match="不匹配"):
+        _assert_rollout_order_scope(Session(), "paper-1", 124)
+
+
+def test_rollout_order_scope_rejects_candidate_without_active_binding():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_order_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return None
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            return Result()
+
+    with pytest.raises(ValueError, match="不匹配"):
+        _assert_rollout_order_scope(Session(), "paper-1", 123)
+
+
+def test_rollout_order_scope_allows_ordinary_unbound_sqlite_account():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_order_scope
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
+    _assert_rollout_order_scope(Session(), "paper-1", None)

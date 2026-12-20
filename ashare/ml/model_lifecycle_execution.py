@@ -236,6 +236,7 @@ def run_shadow_paper_execution() -> dict:
                 reason=f"{tag}; automated candidate rebalance",
                 expires_on=next_date,
                 slippage_rate=Decimal("0.001"),
+                rollout_candidate_version_id=candidate_id,
             )
             results["orders_created"] += 1
     return results
