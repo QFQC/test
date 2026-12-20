@@ -48,6 +48,13 @@ def test_invalid_previous_close_rejected(preclose):
 
 
 
+def test_legacy_main_board_and_chinext_ipo_first_session_is_marked_special():
+    assert ipo_special_limit_sessions("sh600000", date(2010, 1, 1)) == 1
+    assert ipo_special_limit_sessions("sz300001", date(2010, 1, 1)) == 1
+    assert ipo_special_limit_sessions("sh688001", date(2019, 7, 22)) == 0
+    assert ipo_special_limit_sessions("sz300999", date(2020, 8, 24)) == 0
+
+
 def test_ipo_no_limit_window_uses_board_reform_dates():
     assert ipo_no_limit_sessions("sh688001", date(2019, 7, 22)) == 5
     assert ipo_no_limit_sessions("sz300999", date(2020, 8, 24)) == 5
