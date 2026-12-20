@@ -183,7 +183,13 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
         horizon=5, minimum_samples=1000,
         data_source="baostock", adjust_type="qfq",
     )
-    evaluation_payload = _evaluation(pipeline_fingerprint=fingerprint)
+    deployment_params = {"top_n": 10, "min_probability": 0.55}
+    deployment_policy = "median_of_successful_walk_forward_fold_params"
+    evaluation_payload = _evaluation(
+        pipeline_fingerprint=fingerprint,
+        deployment_params=deployment_params,
+        deployment_policy=deployment_policy,
+    )
     evaluation = validate_candidate_evaluation(evaluation_payload, 35)
     artifact = {
         "owner_id": "owner-1",
@@ -201,7 +207,8 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
             "as_of_cutoff": "signal_date_inclusive",
             "future_rows": "forbidden",
         },
-        "deployment_params": {"top_n": 10, "min_probability": 0.55},
+        "deployment_params": deployment_params,
+        "deployment_policy": deployment_policy,
         "oos_evaluation": evaluation,
     }
     artifact.update(override)
