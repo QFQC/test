@@ -31,10 +31,22 @@ def _as_date(value) -> date:
 
 def calculate_nav_metrics(rows: Iterable[Mapping], *, closed_trades: int) -> dict:
     """Calculate net return, annualized Sharpe and maximum drawdown."""
-    ordered = sorted(rows, key=lambda item: item["trade_date"])
+    try:
+        ordered = sorted(rows, key=lambda item: _as_date(item["trade_date"]))
+        dates = [_as_date(item["trade_date"]) for item in ordered]
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ModelLifecycleError("净值交易日期序列无效") from exc
+    if len(dates) != len(set(dates)):
+        raise ModelLifecycleError("净值序列包含重复交易日，拒绝重复计入观察期")
     if len(ordered) < MIN_NAV_OBSERVATIONS:
         raise ModelLifecycleError("灰度期有效净值交易日不足")
-    values = [float(item["nav"]) for item in ordered]
+    try:
+        raw_values = [item["nav"] for item in ordered]
+        if any(isinstance(value, bool) for value in raw_values):
+            raise ValueError("boolean NAV is not valid")
+        values = [float(value) for value in raw_values]
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ModelLifecycleError("净值序列包含无效数值") from exc
     if any(not math.isfinite(value) or value <= 0 for value in values):
         raise ModelLifecycleError("净值序列包含非正数或非有限值")
     returns = [values[i] / values[i - 1] - 1.0 for i in range(1, len(values))]
