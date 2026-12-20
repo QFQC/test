@@ -382,3 +382,5 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 
 | 2026-12-20 | 用户确认已触发完整 CI。main SHA `d61f39d2afaeeedd4af7064e8cf0f5193ef26cc4` 的 run `50620777444` 已完成但失败；`compile-and-test`、`deployment-build` 均失败。GitHub 两个 Job 日志下载均返回 `404 BlobNotFound`，步骤明细不可用，根因未知；未重跑 CI。 | Actions run `50620777444`；jobs `156197713422`、`156197713595`；日志接口返回 404。 |
+
+| 2026-12-20 | 进一步检查 CI run `50620777444` 的 attempt 1：两个 Job 均在约 7 秒内结束，GitHub job API 返回 `runner_id=0`、`runner_name` 为空、`steps=[]`；run artifacts 列表为空。证据表明失败发生在任何可见步骤执行之前，优先怀疑 runner 分配/作业初始化阶段，但缺少 GitHub 错误注释正文，仍不能确认根因。未重跑 CI。 | `GET /actions/runs/50620777444/attempts/1/jobs`；jobs `156197713422`、`156197713595`；artifacts API 空列表；日志下载返回 `404 BlobNotFound`。 |
