@@ -13,7 +13,7 @@ from typing import Callable
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
 from ashare.database import DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, engine, now_shanghai_naive
@@ -39,7 +39,8 @@ class ModelTrainRequest(BaseModel):
 
 class StockPoolModelTrainRequest(BaseModel):
     model_config = {"extra": "forbid"}
-    codes: list[str] = Field(min_length=1, max_length=100)
+    codes: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    watchlist_id: int | None = Field(default=None, ge=1)
     start_date: date = date(2020, 1, 1)
     end_date: date = date.today()
     horizon: int = Field(default=5, ge=1, le=60)
@@ -385,13 +386,43 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
 
 
     @router.post("/models/stock-pool/train")
-    def train_stock_pool(payload: StockPoolModelTrainRequest):
+    def train_stock_pool(
+        payload: StockPoolModelTrainRequest,
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="股票池模型必须使用登录账户训练")
         if payload.start_date >= payload.end_date:
             raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
-        try:
-            codes = normalize_stock_pool(payload.codes)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if payload.watchlist_id is None and payload.codes is None:
+            raise HTTPException(status_code=422, detail="必须提供 codes 或 watchlist_id")
+        if payload.watchlist_id is not None:
+            session = SessionLocal()
+            try:
+                owned = session.execute(
+                    text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id"),
+                    {"id": payload.watchlist_id, "user_id": user["id"]},
+                ).scalar_one_or_none()
+                if owned is None:
+                    raise HTTPException(status_code=404, detail="自选列表不存在或不属于当前账户")
+                rows = session.execute(
+                    text("SELECT stock_code FROM user_watchlist_stocks WHERE watchlist_id=:id ORDER BY stock_code"),
+                    {"id": payload.watchlist_id},
+                ).scalars().all()
+            finally:
+                session.close()
+            if not rows:
+                raise HTTPException(status_code=422, detail="所选自选列表为空")
+            if payload.codes is not None:
+                supplied = normalize_stock_pool(payload.codes)
+                if set(supplied) != set(rows):
+                    raise HTTPException(status_code=422, detail="codes 与所选自选列表内容不一致")
+            codes = normalize_stock_pool(rows)
+        else:
+            try:
+                codes = normalize_stock_pool(payload.codes or [])
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
         try:
@@ -402,6 +433,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 model = train_stock_pool_model(
                     bars, codes, horizon=payload.horizon,
                     minimum_samples=payload.minimum_samples,
+                    owner_id=str(user["id"]),
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -445,7 +477,10 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         horizon: int = Query(default=5, ge=1, le=60),
         limit: int = Query(default=20, ge=1, le=100),
         min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
+        user: dict | None = Depends(auth_dependency),
     ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="股票池推荐必须使用登录账户")
         path = _stock_pool_model_path(pool_id, horizon)
         if not path.is_file():
             raise HTTPException(status_code=404, detail="该股票池尚未训练模型")
@@ -455,6 +490,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
         if model.get("stock_pool_id") != pool_id:
             raise HTTPException(status_code=409, detail="模型股票池标识不匹配")
+        if str(model.get("owner_id")) != str(user["id"]):
+            raise HTTPException(status_code=404, detail="股票池模型不存在")
         source = model.get("data_source", "baostock")
         adjust_type = model.get("adjust_type", "qfq")
         session = SessionLocal()
