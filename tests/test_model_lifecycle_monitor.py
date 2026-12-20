@@ -263,3 +263,16 @@ def test_rollout_execution_rejects_failed_paper_account_reconciliation():
     )
     assert not healthy
     assert "对账失败" in reason
+
+
+def test_rollout_execution_rejects_invalid_negative_and_boolean_counters():
+    for order_count, rejected_count, fill_count in [
+        (-1, 0, 0), (1, -1, 1), (1, 0, -1), (True, 0, 1),
+    ]:
+        healthy, reason = assess_rollout_execution(
+            account_status="active", order_count=order_count,
+            rejected_count=rejected_count, fill_count=fill_count,
+            invalid_fee_count=0,
+        )
+        assert not healthy
+        assert reason
