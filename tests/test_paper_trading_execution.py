@@ -1683,3 +1683,43 @@ def test_ended_rollout_account_remains_locked_after_pending_orders_are_cleared()
 
     with pytest.raises(ValueError, match="已结束或不处于活动灰度"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-ended", None)
+
+
+def test_concurrent_duplicate_order_is_replayed_after_account_lock(monkeypatch):
+    from types import SimpleNamespace
+    from contextlib import nullcontext
+    from ashare.paper_trading import service
+
+    existing = SimpleNamespace(
+        code="sh600000", side="buy", quantity=100,
+        limit_price=Decimal("10.0000"), order_type="limit",
+        reason="", expires_on=None,
+    )
+    scalar_calls = []
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def scalar(self, statement):
+            scalar_calls.append(statement)
+            return None if len(scalar_calls) == 1 else existing
+        def execute(self, statement):
+            class Result:
+                def scalar_one_or_none(self):
+                    return SimpleNamespace(status="active", version=1)
+            return Result()
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(service, "_order_dict", lambda order: {"replayed": order is existing})
+
+    result = service.submit_limit_order(
+        "paper-account", "client-order-1", "sh600000",
+        "buy", 100, "10.00",
+    )
+
+    assert result == {"replayed": True}
+    assert len(scalar_calls) == 2
+    assert scalar_calls[1]._for_update_arg is not None
