@@ -299,3 +299,21 @@ def test_rollout_execution_rejects_rejected_count_above_total_orders():
     )
     assert not healthy
     assert "超过订单总数" in reason
+
+
+def test_rollout_execution_rejects_fills_without_any_rollout_orders():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=0, rejected_count=0,
+        fill_count=1, invalid_fee_count=0,
+    )
+    assert not healthy
+    assert "成交记录" in reason
+
+
+def test_rollout_execution_rejects_fills_when_all_orders_were_rejected():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=3, rejected_count=3,
+        fill_count=1, invalid_fee_count=0,
+    )
+    assert not healthy
+    assert "全部订单均被拒绝" in reason
