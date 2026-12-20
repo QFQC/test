@@ -15,7 +15,9 @@ def _result(**overrides):
         "oos_compounded_return": 0.20,
         "oos_closed_trade_count": 42,
         "folds": [
-            {"status": "ok", "test_metrics": {"max_drawdown": 0.12}}
+            {"status": "ok", "test_metrics": {
+                "max_drawdown": 0.12, "total_return": 0.05,
+            }}
             for _ in range(4)
         ],
         "oos_fold_metric_summary": {
@@ -72,10 +74,10 @@ def test_worst_walk_forward_fold_drawdown_cannot_be_hidden_by_median():
     from ashare.ml.model_lifecycle import validate_candidate_evaluation
 
     folds = [
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.10}},
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.12}},
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.13}},
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.36}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.10, "total_return": 0.08}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.12, "total_return": 0.06}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.13, "total_return": 0.04}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.36, "total_return": 0.02}},
     ]
     evidence = evaluation_from_walk_forward(
         _result(folds=folds), data_quality_passed=True,
@@ -134,3 +136,61 @@ def test_walk_forward_evidence_binds_fixed_deployment_parameters_and_policy():
 
     assert evidence["deployment_params"] == deployment
     assert evidence["deployment_policy"] == "median_of_successful_walk_forward_fold_params"
+
+
+def test_walk_forward_promotion_rejects_unstable_fold_returns():
+    from ashare.ml.model_lifecycle import validate_candidate_evaluation
+
+    folds = [
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.10, "total_return": 0.12}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.11, "total_return": 0.08}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.09, "total_return": -0.06}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.12, "total_return": -0.03}},
+    ]
+    evidence = evaluation_from_walk_forward(
+        _result(folds=folds), data_quality_passed=True,
+        point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
+    )
+    assert evidence["positive_fold_ratio"] == 0.5
+    with pytest.raises(ModelLifecycleError, match="稳定性"):
+        validate_candidate_evaluation(evidence, evidence["closed_trades"])
+
+
+def test_walk_forward_promotion_records_positive_fold_stability_ratio():
+    folds = [
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.10, "total_return": 0.12}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.11, "total_return": 0.08}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.09, "total_return": -0.06}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.12, "total_return": 0.03}},
+    ]
+    evidence = evaluation_from_walk_forward(
+        _result(folds=folds), data_quality_passed=True,
+        point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
+    )
+    assert evidence["positive_fold_ratio"] == 0.75
+    assert evidence["positive_fold_ratio"] >= 2 / 3
+
+
+def test_candidate_evaluation_rejects_out_of_range_stability_ratio():
+    from ashare.ml.model_lifecycle import validate_candidate_evaluation
+
+    with pytest.raises(ModelLifecycleError, match="稳定性"):
+        validate_candidate_evaluation(
+            {
+                "evaluation_scope": "walk_forward_oos",
+                "data_quality_passed": True,
+                "point_in_time_fundamentals": True,
+                "fold_count": 4,
+                "sharpe_ratio": 1.0,
+                "max_drawdown": 0.1,
+                "net_return": 0.1,
+                "win_rate": 0.55,
+                "profit_loss_ratio": 1.2,
+                "positive_fold_ratio": 1.01,
+                "costs_included": True,
+                "pipeline_fingerprint": "a" * 64,
+            },
+            40,
+        )

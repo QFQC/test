@@ -10,6 +10,7 @@ MIN_CLOSED_TRADES = 30
 MIN_FOLDS = 3
 MAX_DRAWDOWN = 0.25
 MIN_SHARPE = 0.5
+MIN_POSITIVE_FOLD_RATIO = 2 / 3
 
 class ModelLifecycleError(ValueError):
     """Candidate or lifecycle state failed a safety gate."""
@@ -30,7 +31,12 @@ def validate_candidate_evaluation(evaluation: Mapping[str, Any], closed_trades: 
         raise ModelLifecycleError("样本外折数不足")
     if isinstance(closed_trades, bool) or not isinstance(closed_trades, int) or closed_trades < MIN_CLOSED_TRADES:
         raise ModelLifecycleError(f"已平仓交易数不得少于 {MIN_CLOSED_TRADES}")
-    metrics = {k: _number(evaluation, k) for k in ("sharpe_ratio","max_drawdown","net_return","win_rate","profit_loss_ratio")}
+    metrics = {k: _number(evaluation, k) for k in (
+        "sharpe_ratio", "max_drawdown", "net_return", "win_rate",
+        "profit_loss_ratio", "positive_fold_ratio",
+    )}
+    if not MIN_POSITIVE_FOLD_RATIO <= metrics["positive_fold_ratio"] <= 1:
+        raise ModelLifecycleError("样本外正收益折次占比不足，策略稳定性未达到晋级门槛")
     if metrics["sharpe_ratio"] < MIN_SHARPE or not 0 <= metrics["max_drawdown"] <= MAX_DRAWDOWN:
         raise ModelLifecycleError("Sharpe 或最大回撤未达到晋级门槛")
     if metrics["net_return"] <= 0 or not 0 <= metrics["win_rate"] <= 1 or metrics["profit_loss_ratio"] <= 0:
