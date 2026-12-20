@@ -191,3 +191,30 @@ def test_adjustment_factor_history_requires_every_open_trade_date():
             session, code="sh600000", start_date=first, end_date=last,
             source="baostock",
         )
+
+
+def test_rollout_nav_metrics_filters_snapshots_before_rollout_start():
+    from datetime import date, timedelta
+    from unittest.mock import Mock
+    from ashare.ml.model_lifecycle_nav import load_rollout_nav_metrics
+
+    start = date(2026, 11, 1)
+    rows = [
+        {"trade_date": start + timedelta(days=index), "nav": 10000 + index * 10}
+        for index in range(20)
+    ]
+    session = Mock()
+    session.execute.side_effect = [
+        Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=rows)))),
+        Mock(scalar_one_or_none=Mock(return_value="paper-1")),
+        Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[])))),
+    ]
+
+    metrics = load_rollout_nav_metrics(
+        session, owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, candidate_version_id=123, start_date=start,
+    )
+
+    first_params = session.execute.call_args_list[0].args[1]
+    assert first_params["start_date"] == start
+    assert metrics["observation_days"] == 20
