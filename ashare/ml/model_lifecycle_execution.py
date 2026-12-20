@@ -131,6 +131,22 @@ def run_shadow_paper_execution() -> dict:
         history, latest_date = _load_recent_verified_stock_pool_bars(
             model["stock_pool"], source, adjust_type,
         )
+        deployment = model.get("deployment_params")
+        if not isinstance(deployment, dict):
+            raise ModelLifecycleError("候选模型缺少部署参数")
+        top_n = deployment.get("top_n")
+        threshold = deployment.get("min_probability")
+        if (isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+                or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+                or not 0 <= threshold <= 1):
+            raise ModelLifecycleError("候选模型部署参数无效")
+        serving_model = train_stock_pool_model(
+            history, model["stock_pool"], horizon=horizon,
+            minimum_samples=int(model.get("minimum_samples", 1000)),
+            owner_id=owner_id,
+        )
+        if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
+            raise ModelLifecycleError("自动模拟执行训练流水线与候选工件不一致")
         with SessionLocal() as session:
             active_orders = session.execute(text("""
                 SELECT DISTINCT code FROM paper_orders
@@ -149,10 +165,25 @@ def run_shadow_paper_execution() -> dict:
                 if int(available_limits or 0) != len(set(active_orders)):
                     results["skipped"] += 1
                     continue
-        executed = execute_paper_orders_for_day(
-            latest_date, bar_source=source, limit_source=limit_source,
-            account_id=account_id, slippage_rate=Decimal("0.001"),
-        )
+        # Hold the lifecycle row lock across execution so a concurrent
+        # rollback cannot race with a fill from an already-fetched shadow list.
+        with SessionLocal() as lifecycle_guard:
+            with lifecycle_guard.begin():
+                active_candidate = lifecycle_guard.execute(text("""
+                    SELECT candidate_version_id
+                    FROM ml_stock_pool_model_lifecycle
+                    WHERE owner_id=:owner AND pool_id=:pool
+                      AND horizon_days=:horizon AND rollout_state='shadow'
+                    FOR UPDATE
+                """), {"owner": owner_id, "pool": pool_id,
+                       "horizon": horizon}).scalar_one_or_none()
+                if active_candidate is None or int(active_candidate) != candidate_id:
+                    results["skipped"] += 1
+                    continue
+                executed = execute_paper_orders_for_day(
+                    latest_date, bar_source=source, limit_source=limit_source,
+                    account_id=account_id, slippage_rate=Decimal("0.001"),
+                )
         results["fills"] += sum(
             1 for item in executed.get("orders", [])
             if item.get("status") in {"filled", "partially_filled"}
@@ -199,18 +230,6 @@ def run_shadow_paper_execution() -> dict:
              for row in positions), Decimal("0")
         )
         equity = cash_balance + market_value
-        deployment = model.get("deployment_params")
-        if not isinstance(deployment, dict):
-            raise ModelLifecycleError("候选模型缺少部署参数")
-        top_n = deployment.get("top_n")
-        threshold = deployment.get("min_probability")
-        serving_model = train_stock_pool_model(
-            history, model["stock_pool"], horizon=horizon,
-            minimum_samples=int(model.get("minimum_samples", 1000)),
-            owner_id=owner_id,
-        )
-        if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
-            raise ModelLifecycleError("自动模拟执行训练流水线与候选工件不一致")
         recommendations = recommend_stock_pool(
             history, serving_model, limit=int(top_n),
             min_probability=float(threshold),
