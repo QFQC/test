@@ -48,3 +48,18 @@ def test_mysql_init_script_covers_every_orm_column():
             assert re.search(column_pattern, definition, re.IGNORECASE | re.MULTILINE), (
                 f"missing column {table_name}.{column.name} in MySQL bootstrap"
             )
+
+def test_mysql_v120_incremental_upgrade_adds_only_new_application_tables():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.0_upgrade_mysql.sql").read_text(encoding="utf-8")
+    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\\s+([a-zA-Z0-9_]+)", sql, re.IGNORECASE))
+    expected = {
+        "app_users", "app_sessions", "password_reset_tokens",
+        "user_watchlists", "user_watchlist_stocks",
+        "ml_model_versions", "ml_stock_predictions",
+        "app_user_paper_accounts",
+    }
+    assert created == expected
+    assert "0013_v1_2_0_accounts_and_ml" in sql
+    assert "DROP TABLE" not in sql.upper()
+    assert "DELETE FROM" not in sql.upper()
+    assert "CREATE TABLE IF NOT EXISTS daily_bars" not in sql
