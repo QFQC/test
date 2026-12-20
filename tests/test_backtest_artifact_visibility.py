@@ -53,6 +53,90 @@ def test_incomplete_backtest_artifacts_are_not_listed_or_downloadable(
     assert download.status_code == 404
 
 
+def test_backtest_entrypoints_cannot_bypass_stock_pool_owner_check_with_whitespace(monkeypatch):
+    from datetime import date
+    from fastapi import HTTPException
+    import ashare.web as web
+
+    calls = []
+
+    def deny(pool_id, horizon, user):
+        calls.append((pool_id, horizon, user["id"]))
+        raise HTTPException(status_code=403, detail="owner check invoked")
+
+    monkeypatch.setattr(web, "_assert_stock_pool_model_access", deny)
+    base = {
+        "start_date": date(2024, 1, 1),
+        "end_date": date(2024, 12, 31),
+        "strategy_name": " ml_stock_pool ",
+        "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+        "codes": ["sh600000"],
+    }
+    user = {"id": "owner-1"}
+
+    with pytest.raises(HTTPException) as single:
+        web.execute_backtest_api(
+            web.BacktestExecutionRequest(**base), user=user, _compute_slot=None,
+        )
+    assert single.value.status_code == 403
+
+    multi_payload = web.MultiStrategyExecutionRequest(
+        backtest=web.BacktestExecutionRequest(**{**base, "strategy_name": "other"}),
+        strategies=[
+            web.StrategySpecRequest(
+                name=" ml_stock_pool ",
+                params={"pool_id": "a" * 16, "horizon": 5},
+            ),
+            web.StrategySpecRequest(name="momentum"),
+        ],
+    )
+    with pytest.raises(HTTPException) as multi:
+        web.execute_multi_strategy_backtest_api(
+            multi_payload, user=user, _compute_slot=None,
+        )
+    assert multi.value.status_code == 403
+
+    optimization_payload = web.BacktestOptimizationRequest(
+        backtest=web.BacktestExecutionRequest(**base),
+        experiment_id="owner-check",
+        parameter_space={"min_probability": [0.5, 0.6]},
+    )
+    with pytest.raises(HTTPException) as optimization:
+        web.execute_backtest_optimization_api(
+            optimization_payload, user=user, _compute_slot=None,
+        )
+    assert optimization.value.status_code == 403
+    assert calls == [
+        ("a" * 16, 5, "owner-1"),
+        ("a" * 16, 5, "owner-1"),
+        ("a" * 16, 5, "owner-1"),
+    ]
+
+
+@pytest.mark.parametrize("identity_key", ["pool_id", " horizon ", "pool_id "])
+def test_ml_stock_pool_backtest_optimization_rejects_model_identity_override(identity_key):
+    from datetime import date
+    from fastapi import HTTPException
+    import ashare.web as web
+
+    payload = web.BacktestOptimizationRequest(
+        backtest=web.BacktestExecutionRequest(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 12, 31),
+            strategy_name="ml_stock_pool",
+            strategy_params={"pool_id": "a" * 16, "horizon": 5},
+            codes=["sh600000"],
+        ),
+        experiment_id="identity-override",
+        parameter_space={identity_key: ["b" * 16] if identity_key.strip() == "pool_id" else [10]},
+    )
+    with pytest.raises(HTTPException) as exc:
+        web.execute_backtest_optimization_api(
+            payload, user={"id": "owner-1"}, _compute_slot=None,
+        )
+    assert exc.value.status_code == 422
+
+
 def test_completed_backtest_artifacts_remain_downloadable(
     monkeypatch, tmp_path: Path
 ):
