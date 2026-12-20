@@ -47,7 +47,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
     from ashare.database import (
-        Base, DataQuality, DailyBar, PaperAccount, PaperFill,
+        Base, DataQuality, DailyBar, PaperAccount, PaperFill, PaperPosition,
         PaperLedgerEntry, PaperOrder, TradeCalendar,
     )
     from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
@@ -65,6 +65,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             initial_cash=Decimal("10000"), cash_balance=Decimal("7995"),
             reserved_cash=Decimal("0"), status="active", version=3,
             created_at=datetime(2026, 12, 17), updated_at=datetime(2026, 12, 18),
+            last_execution_date=trade_day,
         ))
         session.add(PaperLedgerEntry(
             id="ledger-open", account_id="paper-1", idempotency_key="account-opening:paper-1",
@@ -78,6 +79,11 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             average_fill_price=Decimal("10"), cumulative_fees=Decimal("5"),
             reserved_amount=Decimal("0"), reason="test",
             created_at=datetime(2026, 12, 18), updated_at=datetime(2026, 12, 18),
+        ))
+        session.add(PaperPosition(
+            account_id="paper-1", code="sh600000", quantity=100,
+            sellable_quantity=0, average_cost=Decimal("10.05"),
+            version=1, updated_at=datetime(2026, 12, 18),
         ))
         session.add(PaperFill(
             id="fill-1", account_id="paper-1", order_id="order-1",
