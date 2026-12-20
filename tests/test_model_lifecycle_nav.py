@@ -148,6 +148,11 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         with pytest.raises(ModelLifecycleError, match="成交价格"):
             reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
         fill.gross_amount = Decimal("1000")
+        fill.market_snapshot_id = "sh600000:2026-12-18:tushare:tushare"
+        session.commit()
+        with pytest.raises(ModelLifecycleError, match="数据源"):
+            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
+        fill.market_snapshot_id = "sh600000:2026-12-18:baostock:baostock"
         session.commit()
         adjusted_bar = session.query(DailyBar).filter_by(
             code="sh600000", trade_date=trade_day,
