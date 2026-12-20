@@ -1788,3 +1788,12 @@ def test_admin_reset_page_is_available_but_action_requires_admin_session():
         },
     )
     assert response.status_code == 401
+
+
+
+def test_paper_execution_request_defaults_to_free_baostock_sources():
+    from datetime import date
+
+    payload = web.PaperExecutionRequest(trade_date=date(2026, 12, 18))
+    assert payload.bar_source == "baostock"
+    assert payload.limit_source == "baostock_rule_v1"
