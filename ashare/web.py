@@ -1019,14 +1019,16 @@ def _assert_stock_pool_models_in_run_record(record: dict, user: dict | None) -> 
     if not isinstance(config, dict):
         return
     backtest_config = config.get("backtest") if isinstance(config.get("backtest"), dict) else config
-    if backtest_config.get("strategy_name") == "ml_stock_pool":
+    strategy_name = backtest_config.get("strategy_name")
+    if isinstance(strategy_name, str) and strategy_name.strip() == "ml_stock_pool":
         params = backtest_config.get("strategy_params")
         params = params if isinstance(params, dict) else {}
         _assert_stock_pool_model_access(params.get("pool_id"), params.get("horizon", 5), user)
     multi = config.get("multi_strategy")
     if isinstance(multi, dict):
         for spec in multi.get("strategies", []):
-            if isinstance(spec, dict) and spec.get("name") == "ml_stock_pool":
+            strategy_name = spec.get("name") if isinstance(spec, dict) else None
+            if isinstance(strategy_name, str) and strategy_name.strip() == "ml_stock_pool":
                 params = spec.get("params")
                 params = params if isinstance(params, dict) else {}
                 _assert_stock_pool_model_access(params.get("pool_id"), params.get("horizon", 5), user)
@@ -1039,7 +1041,7 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
     identity = batch.get("strategy_identity")
     valid_identity = isinstance(identity, dict) and isinstance(identity.get("strategy_name"), str)
-    if valid_identity and identity["strategy_name"] == "ml_stock_pool":
+    if valid_identity and identity["strategy_name"].strip() == "ml_stock_pool":
         _assert_stock_pool_model_access(identity.get("pool_id"), identity.get("horizon", 5), user)
     trial_records = batch.get("trial_records")
     if not isinstance(trial_records, list):
