@@ -71,6 +71,11 @@ def test_backtest_loader_rejects_mixed_passed_and_pending_quality(market_session
 def test_backtest_loader_excludes_unverified_valuation_snapshot(market_session):
     _bar(market_session, "sh600000", "qfq", 12.0)
     _bar(market_session, "sh600000", "none", 10.0)
+    qfq_row = market_session.query(DailyBar).filter_by(
+        code="sh600000", adjust_type="qfq"
+    ).one()
+    qfq_row.pe_ttm = qfq_row.pb_mrq = qfq_row.ps_ttm = None
+    qfq_row.pcf_ncf_ttm = qfq_row.is_st = None
     _quality(market_session, "sh600000", "passed", "qfq")
     _quality(market_session, "sh600000", "pending", "none")
     market_session.commit()
