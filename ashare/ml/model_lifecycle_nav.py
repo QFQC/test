@@ -148,16 +148,18 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         )
     cash = sum((Decimal(str(row["amount"])) for row in ledger
                 if row["event_type"] in cash_events), Decimal("0"))
-    # Compare against a balance recorded at this cutoff, not today's
-    # account balance. Multiple ledger rows can share a timestamp, so UUID
-    # ordering is not a reliable way to identify the final row in that group.
+    # Compare with a balance recorded at the latest ledger timestamp in
+    # this cutoff. Several entries may share that timestamp, so UUID order is
+    # deliberately ignored; an older matching balance must not mask a corrupt
+    # final ledger group.
     if not ledger:
         raise ModelLifecycleError("历史日期缺少模拟账户现金账本")
-    ledger_balances = {
+    latest_ledger_at = max(row["created_at"] for row in ledger)
+    latest_ledger_balances = {
         Decimal(str(row["balance_after"])).quantize(Decimal("0.0001"))
-        for row in ledger
+        for row in ledger if row["created_at"] == latest_ledger_at
     }
-    if cash.quantize(Decimal("0.0001")) not in ledger_balances:
+    if cash.quantize(Decimal("0.0001")) not in latest_ledger_balances:
         raise ModelLifecycleError("历史模拟账户现金账本余额不一致")
     if cash < 0:
         raise ModelLifecycleError("历史现金余额为负数，净值核算失败关闭")
