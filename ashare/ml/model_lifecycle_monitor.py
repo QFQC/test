@@ -190,7 +190,6 @@ def _cancel_ended_rollout_pending_orders() -> dict:
                  AND EXISTS (
                     SELECT 1 FROM paper_orders o
                     WHERE o.account_id=b.account_id
-                      AND o.reason LIKE CONCAT('%stock-pool-model:',b.candidate_version_id,'%')
                       AND o.status IN ('pending','partially_filled')
                  ))
             )
@@ -199,13 +198,9 @@ def _cancel_ended_rollout_pending_orders() -> dict:
     cancelled = 0
     failed = 0
     for binding in ended:
-        if binding["candidate_version_id"] is None:
-            result = _cancel_all_pending_account_orders(binding["account_id"])
-        else:
-            result = _cancel_candidate_pending_orders(
-                account_id=binding["account_id"],
-                candidate_version_id=binding["candidate_version_id"],
-            )
+        # Rollout accounts are dedicated and cannot be reused across
+        # candidates, so every remaining pending order is stale or suspect.
+        result = _cancel_all_pending_account_orders(binding["account_id"])
         cancelled += int(result.get("cancelled", 0))
         failed += int(result.get("failed", 0))
     return {"cancelled": cancelled, "failed": failed}
