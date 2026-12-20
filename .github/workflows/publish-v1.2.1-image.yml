@@ -35,16 +35,15 @@ jobs:
               head_sha: context.sha,
               per_page: 100,
             });
-            const successfulRun = data.workflow_runs.find((run) =>
-              run.head_sha === context.sha &&
-              run.status === "completed" &&
-              run.conclusion === "success"
-            );
-            if (!successfulRun) {
-              core.setFailed(`No successful project-ci.yml run exists for exact main commit ${context.sha}; refusing to publish.`);
+            const matchingRuns = data.workflow_runs
+              .filter((run) => run.head_sha === context.sha)
+              .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
+            const latestRun = matchingRuns[0];
+            if (!latestRun || latestRun.status !== "completed" || latestRun.conclusion !== "success") {
+              core.setFailed(`Latest project-ci.yml run for exact main commit ${context.sha} is missing or not successful; refusing to publish.`);
               return;
             }
-            core.notice(`Using successful full CI run ${successfulRun.id} for ${context.sha}; no second test suite will be run.`);
+            core.notice(`Using successful full CI run ${latestRun.id} for ${context.sha}; no second test suite will be run.`);
 
   publish:
     needs: verify-candidate
