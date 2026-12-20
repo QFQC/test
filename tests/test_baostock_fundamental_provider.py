@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from ashare.data.baostock_fundamental_provider import (
     BaostockFinancialIndicatorProvider,
     SOURCE,
