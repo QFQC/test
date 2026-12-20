@@ -204,13 +204,16 @@ def monitor_model_rollouts() -> dict:
                 continue
             started_at = rollout["rollout_started_at"]
             if started_at is None:
-                rollback_champion(
+                rollback_result = rollback_champion(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days,
                     reason="自动灰度监控失败：灰度开始时间缺失",
                     idempotency_key=f"nav-fail-closed:{candidate_id}:missing-start",
+                    expected_candidate_version_id=int(candidate_id),
                 )
                 session.commit()
+                if rollback_result.get("stale"):
+                    continue
                 cancellation = _cancel_candidate_pending_orders(
                     account_id=account_id, candidate_version_id=candidate_id,
                 )
@@ -252,13 +255,16 @@ def monitor_model_rollouts() -> dict:
                 account_status=rollout["account_status"], **stats,
             )
             if not healthy:
-                rollback_champion(
+                rollback_result = rollback_champion(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days,
                     reason=f"自动灰度监控失败：{reason}",
                     idempotency_key=f"monitor-rollback:{candidate_id}:{reason}",
+                    expected_candidate_version_id=int(candidate_id),
                 )
                 session.commit()
+                if rollback_result.get("stale"):
+                    continue
                 cancellation = _cancel_candidate_pending_orders(
                     account_id=account_id, candidate_version_id=candidate_id,
                 )
@@ -344,13 +350,16 @@ def monitor_model_rollouts() -> dict:
                 if (metrics["net_return"] <= 0
                         or metrics["sharpe_ratio"] < MIN_SHARPE
                         or metrics["max_drawdown"] > MAX_DRAWDOWN):
-                    rollback_champion(
+                    rollback_result = rollback_champion(
                         session, owner_id=owner_id, pool_id=pool_id,
                         horizon_days=horizon_days,
                         reason="自动灰度监控失败：净收益、Sharpe 或最大回撤未达标",
                         idempotency_key=f"nav-rollback:{candidate_id}:{metrics['observation_days']}",
+                        expected_candidate_version_id=int(candidate_id),
                     )
                     session.commit()
+                    if rollback_result.get("stale"):
+                        continue
                     cancellation = _cancel_candidate_pending_orders(
                         account_id=account_id, candidate_version_id=candidate_id,
                     )
@@ -372,13 +381,16 @@ def monitor_model_rollouts() -> dict:
                 promoted += 1
             except Exception as exc:
                 session.rollback()
-                rollback_champion(
+                rollback_result = rollback_champion(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days,
                     reason=f"自动灰度净值核算失败关闭：{type(exc).__name__}",
                     idempotency_key=f"nav-fail-closed:{candidate_id}:{type(exc).__name__}",
+                    expected_candidate_version_id=int(candidate_id),
                 )
                 session.commit()
+                if rollback_result.get("stale"):
+                    continue
                 cancellation = _cancel_candidate_pending_orders(
                     account_id=account_id, candidate_version_id=candidate_id,
                 )
