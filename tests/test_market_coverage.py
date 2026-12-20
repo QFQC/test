@@ -508,3 +508,18 @@ def test_market_coverage_counts_other_quality_states_and_excludes_them_from_rese
     assert result["samples"]["other_quality"] == [
         {"trade_date": day.isoformat(), "code": codes[1]}
     ]
+
+
+def test_market_coverage_api_rejects_unsupported_market():
+    from fastapi import HTTPException
+    from ashare import web
+
+    with pytest.raises(HTTPException) as error:
+        web.market_data_coverage(
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 2),
+            market="us",
+        )
+
+    assert error.value.status_code == 422
+    assert error.value.detail == "market must be cn or hk"
