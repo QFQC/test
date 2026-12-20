@@ -309,6 +309,7 @@ def test_rollout_execution_rejects_fills_without_any_rollout_orders():
     assert not healthy
     assert "成交记录" in reason
 
+
 def test_rollout_execution_rejects_fills_when_all_orders_were_rejected():
     healthy, reason = assess_rollout_execution(
         account_status="active", order_count=3, rejected_count=3,
