@@ -90,8 +90,12 @@ class StockPoolModelOptimizeRequest(BaseModel):
             raise ValueError("参数组合数量超过 max_combinations")
         if self.step_days < self.test_window_days:
             raise ValueError("step_days 不得小于 test_window_days")
-        if (self.end_date - self.start_date).days + 1 < self.train_window_days + self.test_window_days:
+        available_days = (self.end_date - self.start_date).days + 1
+        if available_days < self.train_window_days + self.test_window_days:
             raise ValueError("日期范围不足以形成 walk-forward 训练和测试窗口")
+        folds = 1 + (available_days - self.train_window_days - self.test_window_days) // self.step_days
+        if folds > 12 or folds * self.max_combinations > 200:
+            raise ValueError("walk-forward 规模超过资源上限，请缩短日期范围或减少参数组合")
         return normalized
 
 
