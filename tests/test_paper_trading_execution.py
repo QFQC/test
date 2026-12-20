@@ -554,6 +554,46 @@ def test_cancel_order_fails_closed_on_negative_buy_reservation():
     assert release_entries == []
 
 
+def test_paper_execution_fails_closed_on_invalid_buy_order_reservation():
+    from ashare.database import PaperOrder, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account,
+        get_order, list_fills, list_ledger, reconcile_paper_account,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-execution-negative-reserve", "100000")["account_id"]
+    submitted = submit_limit_order(
+        account_id, "execution-negative-reserve-001",
+        "sh600000", "buy", 500, "10.00",
+    )
+    reserved_before = Decimal(get_account(account_id)["reserved_cash"])
+    with SessionLocal() as session, session.begin():
+        order = session.get(PaperOrder, submitted["order_id"])
+        order.reserved_amount = Decimal("-1.0000")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "order_reservation_invalid"
+        and item["order_id"] == submitted["order_id"]
+        for item in report["discrepancies"]
+    )
+
+    day = date(2026, 12, 20)
+    _seed_paper_execution_market(day)
+    with pytest.raises(ValueError, match="预留金额无效"):
+        execute_paper_orders_for_day(
+            day, bar_source="paper_test_bars",
+            limit_source="paper_test_limits", account_id=account_id,
+        )
+
+    assert get_order(submitted["order_id"])["status"] == "pending"
+    assert Decimal(get_account(account_id)["reserved_cash"]) == reserved_before
+    assert list_fills(account_id) == []
+    assert not any(row["event_type"] == "buy_fill" for row in list_ledger(account_id))
+
+
 def test_paper_execution_watermark_rejects_older_date_with_active_orders():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_order,

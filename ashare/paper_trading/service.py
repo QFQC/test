@@ -1121,6 +1121,14 @@ def execute_paper_orders_for_day(
                 _assert_candidate_order_attribution(
                     order, rollout_candidate_version_id,
                 )
+                if (
+                    (order.side == "buy" and (
+                        order.reserved_amount <= 0
+                        or account.reserved_cash < order.reserved_amount
+                    ))
+                    or (order.side == "sell" and order.reserved_amount != 0)
+                ):
+                    raise ValueError("订单资金预留金额无效或与账户预留余额不一致，拒绝成交")
                 if account.last_execution_date != trade_date:
                     raise ValueError(
                         "账户执行日期已被更新的任务推进，拒绝旧日期继续入账"
@@ -1340,6 +1348,18 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             (item.reserved_amount for item in active_orders if item.side == "buy"),
             Decimal("0"),
         )
+        for item in active_orders:
+            if (
+                (item.side == "buy" and item.reserved_amount <= 0)
+                or (item.side == "sell" and item.reserved_amount != 0)
+                or item.reserved_amount < 0
+            ):
+                discrepancies.append({
+                    "code": "order_reservation_invalid",
+                    "order_id": item.id,
+                    "side": item.side,
+                    "reserved_amount": str(item.reserved_amount),
+                })
         if _money(expected_reserved_cash) != _money(account.reserved_cash):
             discrepancies.append({
                 "code": "reserved_cash_mismatch",
