@@ -72,6 +72,13 @@ class MLStockPoolStrategy(BaseStrategy):
         candidates = predict_candidates(
             history, model, limit=min(100, len(model_codes))
         )
+        # Do not treat a stale last bar from a suspended/missing session as a
+        # current-day signal. The backtest engine will apply its own status,
+        # liquidity and execution checks after this signal-date gate.
+        candidates = [
+            item for item in candidates
+            if item["trade_date"] == context.signal_date.isoformat()
+        ]
         if not candidates:
             # Insufficient warm-up history is not a sell signal.
             return []
