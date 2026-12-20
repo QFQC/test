@@ -77,3 +77,52 @@ def test_baostock_financial_provider_rejects_unsupported_exchange():
 
     with pytest.raises(ValueError, match="仅支持沪深"):
         _baostock_code("bj430047")
+
+
+
+class EmptyResult:
+    error_code = "0"
+    error_msg = ""
+    fields = []
+
+    def next(self):
+        return False
+
+
+class FakeQuarterlyBaostock:
+    def _result(self, code, year, quarter, values):
+        if quarter != 1:
+            return EmptyResult()
+        row = {
+            "code": code,
+            "pubDate": f"{year}-04-30",
+            "statDate": f"{year}-03-31",
+            **values,
+        }
+        return FakeResult(row)
+
+    def query_profit_data(self, code, year, quarter):
+        revenue = 100.0 if year == 2025 else 120.0
+        return self._result(code, year, quarter, {
+            "roeAvg": "0.08", "gpMargin": "0.30", "epsTTM": "1.0",
+            "MBRevenue": str(revenue), "netProfit": "10",
+        })
+
+    def query_growth_data(self, code, year, quarter):
+        return self._result(code, year, quarter, {"YOYPNI": "0.10"})
+
+    def query_balance_data(self, code, year, quarter):
+        return self._result(code, year, quarter, {
+            "liabilityToAsset": "0.50", "currentRatio": "1.2", "quickRatio": "0.9",
+        })
+
+    def query_cash_flow_data(self, code, year, quarter):
+        return self._result(code, year, quarter, {"CFOToOR": "0.08"})
+
+
+def test_revenue_growth_uses_same_period_prior_year_revenue():
+    provider = BaostockFinancialIndicatorProvider(client=FakeQuarterlyBaostock())
+    rows = provider.fetch_stock("sh600000", date(2025, 1, 1), date(2026, 12, 31))
+
+    current = next(row for row in rows if row["report_period"] == date(2026, 3, 31))
+    assert current["revenue_growth"] == 20.0
