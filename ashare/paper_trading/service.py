@@ -654,7 +654,7 @@ def evaluate_daily_limit_fill(
         else:
             return None
     else:
-        if high == low == lower:
+        if not no_limit and high == low == lower:
             return None
         if open_price >= limit_price:
             price = open_price
