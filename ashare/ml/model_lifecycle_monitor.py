@@ -154,6 +154,12 @@ def _cancel_ended_rollout_pending_orders() -> dict:
             WHERE b.candidate_version_id IS NOT NULL
               AND (l.owner_id IS NULL OR l.rollout_state<>'shadow'
                    OR l.candidate_version_id<>b.candidate_version_id)
+              AND EXISTS (
+                  SELECT 1 FROM paper_orders o
+                  WHERE o.account_id=b.account_id
+                    AND o.reason LIKE CONCAT('%stock-pool-model:',b.candidate_version_id,'%')
+                    AND o.status IN ('pending','partially_filled')
+              )
             ORDER BY b.created_at,b.id
         """)).mappings().all()
     cancelled = 0
