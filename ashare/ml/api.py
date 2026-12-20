@@ -158,12 +158,8 @@ def _load_bars(
 def _load_recent_verified_stock_pool_bars(codes, source: str, adjust_type: str):
     """Load the same quality-approved rolling window used by walk-forward refits."""
     today = now_shanghai_naive().date()
-    from ashare.backtest.data_loader import load_backtest_data
-
-    bars = load_backtest_data(
-        today - timedelta(days=247), today, list(codes),
-        source=source, adjust_type=adjust_type,
-        include_fundamentals=True,
+    bars = _load_bars(
+        today - timedelta(days=247), today, source, adjust_type, list(codes),
     )
     if bars.empty:
         raise ValueError("股票池没有质量审核通过的滚动行情数据")
