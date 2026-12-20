@@ -53,7 +53,7 @@ def limit_rate(code: str, trade_date: date, *, is_st: bool) -> Decimal | None:
 
 
 def ipo_no_limit_sessions(code: str, listing_date: date) -> int:
-    """Number of initial sessions without a daily price limit under the IPO regime."""
+    """Number of initial sessions with no daily price limit under the IPO regime."""
     _code(code)
     if type(listing_date) is not date:
         raise ValueError("listing_date 必须是纯 date")
@@ -64,9 +64,18 @@ def ipo_no_limit_sessions(code: str, listing_date: date) -> int:
         return 5
     if board == "main" and listing_date >= date(2023, 4, 10):
         return 5
-    # Older main-board/ChiNext IPOs had a special first-session regime
-    # (e.g. asymmetric 44%/36% bounds), not the ordinary daily rate.
-    return 1
+    return 0
+
+
+def ipo_special_limit_sessions(code: str, listing_date: date) -> int:
+    """Initial sessions with legacy IPO-specific limits that this engine cannot reconstruct."""
+    _code(code)
+    if type(listing_date) is not date:
+        raise ValueError("listing_date 必须是纯 date")
+    board = _board(code)
+    if board in {"main", "chinext"} and ipo_no_limit_sessions(code, listing_date) == 0:
+        return 1
+    return 0
 
 
 def calculate_daily_limits(code: str, trade_date: date, preclose, *, is_st: bool) -> tuple[Decimal, Decimal] | None:
