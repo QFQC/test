@@ -164,6 +164,7 @@ def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
     assert result == {"cancelled": 2, "failed": 0}
 
 
+
 def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
     from ashare.ml import model_lifecycle_monitor as monitor
 
@@ -194,25 +195,15 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
         {"cancelled": 3, "failed": 0},
     ])
     monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
-    legacy_attempts = []
-    monkeypatch.setattr(
-        monitor, "_cancel_candidate_pending_orders",
-        lambda **kwargs: attempts.append(kwargs) or next(responses),
-    )
     monkeypatch.setattr(
         monitor, "_cancel_all_pending_account_orders",
-        lambda account_id: legacy_attempts.append(account_id) or next(responses),
+        lambda account_id: attempts.append(account_id) or next(responses),
     )
 
     result = monitor._cancel_ended_rollout_pending_orders()
 
-    assert attempts == [
-        {"account_id": "paper-1", "candidate_version_id": 123},
-        {"account_id": "paper-2", "candidate_version_id": 456},
-    ]
-    assert legacy_attempts == ["paper-legacy"]
+    assert attempts == ["paper-1", "paper-2", "paper-legacy"]
     assert result == {"cancelled": 6, "failed": 1}
-
 
 def test_pending_order_cleanup_counts_non_cancelled_results_as_failures(monkeypatch):
     from ashare.ml import model_lifecycle_monitor as monitor
