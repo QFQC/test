@@ -249,6 +249,22 @@ def monitor_model_rollouts() -> dict:
             try:
                 if started_at is None:
                     raise ValueError("灰度开始时间缺失")
+                from ashare.ml.model_lifecycle_runtime import load_shadow_candidate_model
+                from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+                candidate_model = load_shadow_candidate_model(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                )
+                expected_fingerprint = stock_pool_pipeline_fingerprint(
+                    horizon=horizon_days,
+                    minimum_samples=int(candidate_model.get("minimum_samples", 1000)),
+                    data_source=rollout["market_source"],
+                    adjust_type=rollout["adjust_type"],
+                )
+                if (candidate_model.get("pipeline_fingerprint") != expected_fingerprint
+                        or candidate_model.get("data_source", "baostock") != rollout["market_source"]
+                        or candidate_model.get("adjust_type", "qfq") != rollout["adjust_type"]):
+                    raise ValueError("候选模型部署流水线与灰度账户绑定契约不一致")
                 if now_shanghai_naive() - started_at > timedelta(days=60):
                     raise ValueError("候选模型灰度超过 60 天仍未完成晋级")
                 start_date = started_at.date() if hasattr(started_at, "date") else started_at
