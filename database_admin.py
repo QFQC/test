@@ -518,6 +518,11 @@ def main() -> int:
     )
 
     args = parser.parse_args()
+    if (
+        os.getenv("STOCK1_REQUIRE_MYSQL", "false").strip().lower() in {"1", "true", "yes", "on"}
+        or os.getenv("STOCK1_DATABASE_URL", "").strip().lower().startswith("mysql")
+    ):
+        parser.error("此工具仅管理旧版 SQLite 文件；MySQL 备份由 scheduler 的 mysqldump 任务管理")
     if args.command == "backup":
         print(backup_database(args.database, args.backup_dir))
     elif args.command == "verify":
