@@ -293,6 +293,11 @@ def submit_limit_order(
         raise ValueError("limit_price 超出允许范围")
     if not isinstance(reason, str) or len(reason) > 2000:
         raise ValueError("reason 必须是字符串且不超过 2000 字符")
+    if (rollout_candidate_version_id is not None
+            and not reason.strip().startswith(
+                f"stock-pool-model:{rollout_candidate_version_id};"
+            )):
+        raise ValueError("候选模型订单必须携带精确候选版本归因标记")
     if expires_on is not None and type(expires_on) is not date:
         raise ValueError("expires_on 必须是纯 date 或 None")
     try:
