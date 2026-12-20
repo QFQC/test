@@ -23,6 +23,9 @@ from ashare.ml.point_in_time import attach_point_in_time_fundamentals
 from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
 )
+from ashare.ml.artifact_store import store_model_artifact
+from ashare.ml.model_lifecycle import ModelLifecycleError
+from ashare.ml.model_lifecycle_runtime import load_champion_model
 
 
 _MODEL_TRAIN_LOCK = threading.Lock()
@@ -490,6 +493,16 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             model["data_source"] = payload.source
             model["adjust_type"] = payload.adjust_type
             model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
+            try:
+                immutable_path, artifact_sha = store_model_artifact(
+                    model, owner_id=str(user["id"]),
+                    pool_id=model["stock_pool_id"], horizon_days=payload.horizon,
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            # Keep the pre-lifecycle file for installations that have not yet
+            # promoted a version. Once a lifecycle row exists, inference reads
+            # only the immutable, hash-verified champion artifact.
             artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
             path = _stock_pool_model_path(model["stock_pool_id"], payload.horizon)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -516,6 +529,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 "validation_metrics": model["validation_metrics"],
                 "test_metrics": model["test_metrics"],
                 "model_file": path.name,
+                "immutable_artifact_version": model["model_version"],
+                "artifact_sha256": artifact_sha,
                 "probability_note": model["probability_note"],
             }
         finally:
@@ -531,17 +546,29 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
     ):
         if user is None:
             raise HTTPException(status_code=401, detail="股票池推荐必须使用登录账户")
-        path = _stock_pool_model_path(pool_id, horizon)
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail="该股票池尚未训练模型")
+        session = SessionLocal()
         try:
-            model = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
-        if model.get("stock_pool_id") != pool_id:
-            raise HTTPException(status_code=409, detail="模型股票池标识不匹配")
-        if str(model.get("owner_id")) != str(user["id"]):
-            raise HTTPException(status_code=404, detail="股票池模型不存在")
+            try:
+                model = load_champion_model(
+                    session, owner_id=str(user["id"]),
+                    pool_id=pool_id, horizon_days=horizon,
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if model is None:
+                path = _stock_pool_model_path(pool_id, horizon)
+                if not path.is_file():
+                    raise HTTPException(status_code=404, detail="该股票池尚未训练模型")
+                try:
+                    model = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+                if model.get("stock_pool_id") != pool_id:
+                    raise HTTPException(status_code=409, detail="模型股票池标识不匹配")
+                if str(model.get("owner_id")) != str(user["id"]):
+                    raise HTTPException(status_code=404, detail="股票池模型不存在")
+        finally:
+            session.close()
         source = model.get("data_source", "baostock")
         adjust_type = model.get("adjust_type", "qfq")
         session = SessionLocal()
