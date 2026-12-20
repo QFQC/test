@@ -165,7 +165,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         raise ModelLifecycleError("历史现金余额为负数，净值核算失败关闭")
     fills = [
         dict(row) for row in session.execute(text("""
-            SELECT code,side,quantity,trade_date,order_id,id,net_cash_change
+            SELECT code,side,quantity,trade_date,order_id,id,net_cash_change,
+                   price,gross_amount,commission,stamp_duty,transfer_fee,slippage
             FROM paper_fills
             WHERE account_id=:account AND trade_date<=:trade_date
             ORDER BY trade_date,created_at,id
@@ -185,12 +186,30 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
             fill_date = fill["trade_date"]
         event_type = "buy_fill" if fill["side"] == "buy" else "sell_fill"
         key = (str(fill["order_id"]), fill_date, event_type)
-        expected_fill_ledger[key] = expected_fill_ledger.get(key, Decimal("0")) + Decimal(str(fill["net_cash_change"]))
         code = str(fill["code"])
         current = quantities.get(code, 0)
         quantity = int(fill["quantity"])
         if quantity <= 0 or fill["side"] not in ("buy", "sell"):
             raise ModelLifecycleError("模拟成交记录无效")
+        price = Decimal(str(fill["price"]))
+        gross_amount = Decimal(str(fill["gross_amount"]))
+        commission = Decimal(str(fill["commission"]))
+        stamp_duty = Decimal(str(fill["stamp_duty"]))
+        transfer_fee = Decimal(str(fill["transfer_fee"]))
+        slippage = Decimal(str(fill["slippage"]))
+        net_cash_change = Decimal(str(fill["net_cash_change"]))
+        if (price <= 0 or gross_amount <= 0
+                or abs(gross_amount - price * quantity) > Decimal("0.0001")
+                or min(commission, stamp_duty, transfer_fee, slippage) < 0):
+            raise ModelLifecycleError("模拟成交价格、金额或费用明细无效")
+        total_cost = commission + stamp_duty + transfer_fee + slippage
+        expected_cash_change = (
+            -(gross_amount + total_cost) if fill["side"] == "buy"
+            else gross_amount - total_cost
+        )
+        if abs(net_cash_change - expected_cash_change) > Decimal("0.0001"):
+            raise ModelLifecycleError("模拟成交净现金变动与费用明细不一致")
+        expected_fill_ledger[key] = expected_fill_ledger.get(key, Decimal("0")) + net_cash_change
         next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
         if next_quantity < 0:
             raise ModelLifecycleError("历史成交重建出负持仓，净值核算失败关闭")
