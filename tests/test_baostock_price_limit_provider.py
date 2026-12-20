@@ -1,0 +1,88 @@
+from datetime import date
+
+import pandas as pd
+
+from ashare.data import baostock_price_limit_provider as provider_module
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+
+class _Session:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, statement):
+        return _Rows([type("StockRow", (), {"code": "sh600000", "listing_date": date(2026, 12, 11)})()])
+
+
+class _Provider:
+    def __init__(self, is_st=0, sessions=6):
+        self.is_st = is_st
+        self.sessions = sessions
+
+    def get_daily_market_snapshot(self, trade_date):
+        return pd.DataFrame([{
+            "code": "sh600000", "trade_date": trade_date,
+            "preclose": 10.0, "tradestatus": 1, "is_st": self.is_st,
+            "open": 10.0, "high": 10.5, "low": 9.8, "close": 10.2,
+            "volume": 100000.0, "amount": 1020000.0, "turn": 1.2,
+            "pct_chg": 2.0, "pe_ttm": 10.0, "pb_mrq": 1.0,
+            "ps_ttm": 1.2, "pcf_ncf_ttm": 2.0,
+            "source": "baostock", "adjust_type": "none",
+        }])
+
+    def query_trade_dates(self, start_date, end_date):
+        days = pd.date_range("2026-12-11", periods=self.sessions, freq="B")
+        return pd.DataFrame({
+            "calendar_date": days.strftime("%Y-%m-%d"),
+            "is_trading_day": [1] * len(days),
+        })
+
+
+def test_free_provider_calculates_limits_from_same_day_st_state_and_preclose(monkeypatch):
+    day = date(2026, 12, 18)
+    monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    saved = {}
+    monkeypatch.setattr(provider_module, "save_daily_price_limits", lambda rows: saved.update(rows=rows) or {"saved": len(rows), "source": rows[0]["source"]})
+    import ashare.data.storage as storage
+    monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
+
+    result = provider_module._collect(_Provider(is_st=0, sessions=6), day)
+    assert result["saved"] == 1
+    assert saved["rows"][0]["upper_limit"].__str__() == "11.00"
+    assert saved["rows"][0]["lower_limit"].__str__() == "9.00"
+    assert saved["rows"][0]["security_status"] == "active"
+
+
+def test_free_provider_uses_historical_st_state(monkeypatch):
+    day = date(2026, 12, 18)
+    monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    saved = {}
+    monkeypatch.setattr(provider_module, "save_daily_price_limits", lambda rows: saved.update(rows=rows) or {"saved": len(rows), "source": rows[0]["source"]})
+    import ashare.data.storage as storage
+    monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
+
+    result = provider_module._collect(_Provider(is_st=1, sessions=6), day)
+    assert result["saved"] == 1
+    assert saved["rows"][0]["upper_limit"].__str__() == "10.50"
+    assert saved["rows"][0]["lower_limit"].__str__() == "9.50"
+
+
+def test_free_provider_skips_ipo_first_five_sessions(monkeypatch):
+    day = date(2026, 12, 18)
+    monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
+    saved = []
+    monkeypatch.setattr(provider_module, "save_daily_price_limits", lambda rows: saved.extend(rows) or {"saved": len(rows), "source": "baostock_rule_v1"})
+    result = provider_module._collect(_Provider(sessions=5), day)
+    assert result["saved"] == 0
+    assert saved == []
+    assert result["skipped"]["ipo_no_limit_first_five_sessions"] == 1
