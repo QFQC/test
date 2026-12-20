@@ -124,7 +124,7 @@ def _collect(provider, trade_date: date) -> dict:
             "security_status": "active" if int(raw_status) == 1 else "suspended",
         })
 
-    saved = save_daily_price_limits(records) if records else {"saved": 0, "source": RULE_SOURCE}
+    # Paper matching requires the same-date unadjusted OHLC/trading-status snapshot.\n    active_bars = snapshot[snapshot["tradestatus"].eq(1)].copy()\n    if not active_bars.empty:\n        from ashare.data.storage import upsert_daily_bars\n        upsert_daily_bars(active_bars)\n\n    saved = save_daily_price_limits(records) if records else {"saved": 0, "source": RULE_SOURCE}
     return {
         "trade_date": trade_date.isoformat(),
         "source": RULE_SOURCE,
