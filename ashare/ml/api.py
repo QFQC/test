@@ -3,24 +3,30 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 import threading
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Literal
 
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
-from ashare.database import DailyBar, SessionLocal, Stock, engine, now_shanghai_naive
+from ashare.database import DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
+from ashare.ml.point_in_time import attach_point_in_time_fundamentals
+from ashare.ml.stock_pool_pipeline import (
+    normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
+)
 
 
 _MODEL_TRAIN_LOCK = threading.Lock()
+_MODEL_OPTIMIZE_LOCK = threading.Lock()
 
 
 class ModelTrainRequest(BaseModel):
@@ -30,6 +36,73 @@ class ModelTrainRequest(BaseModel):
     horizon: int = Field(default=5, ge=1, le=60)
     source: str = Field(default="baostock", min_length=1, max_length=30)
     adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
+
+
+class StockPoolModelTrainRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    codes: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    watchlist_id: int | None = Field(default=None, ge=1)
+    start_date: date = date(2020, 1, 1)
+    end_date: date = date.today()
+    horizon: int = Field(default=5, ge=1, le=60)
+    source: str = Field(default="baostock", min_length=1, max_length=30)
+    adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
+    minimum_samples: int = Field(default=1000, ge=100, le=2_000_000)
+
+
+class StockPoolModelOptimizeRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    pool_id: str = Field(min_length=16, max_length=16)
+    horizon: int = Field(default=5, ge=1, le=60)
+    start_date: date
+    end_date: date
+    initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
+    objective: Literal["sharpe_ratio", "win_rate", "profit_loss_ratio", "total_return"] = "sharpe_ratio"
+    parameter_space: dict[str, list[Any]] = Field(default_factory=lambda: {
+        "min_probability": [0.50, 0.55, 0.60],
+        "top_n": [5, 10],
+    }, min_length=1, max_length=2)
+    max_combinations: int = Field(default=12, ge=1, le=30)
+    min_closed_trades: int = Field(default=30, ge=0, le=10000)
+    train_window_days: int = Field(default=504, ge=30, le=3650)
+    test_window_days: int = Field(default=63, ge=5, le=1000)
+    step_days: int = Field(default=63, ge=5, le=1000)
+
+    def validated_parameter_space(self) -> dict[str, list[Any]]:
+        allowed = {"min_probability", "top_n"}
+        normalized: dict[str, list[Any]] = {}
+        for name, values in self.parameter_space.items():
+            if name not in allowed or not isinstance(values, list) or not values:
+                raise ValueError("仅允许优化 min_probability 和 top_n，且候选值不能为空")
+            if len(values) > 10:
+                raise ValueError("单个参数最多 10 个候选值")
+            if name == "min_probability":
+                if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in values):
+                    raise ValueError("min_probability 候选值必须在 0 到 1 之间")
+            if name == "top_n":
+                if any(isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 100 for v in values):
+                    raise ValueError("top_n 候选值必须为 1–100 的整数")
+            normalized[name] = values
+        combinations = 1
+        for values in normalized.values():
+            combinations *= len(values)
+        if combinations > self.max_combinations:
+            raise ValueError("参数组合数量超过 max_combinations")
+        if self.step_days < self.test_window_days:
+            raise ValueError("step_days 不得小于 test_window_days")
+        available_days = (self.end_date - self.start_date).days + 1
+        if available_days < self.train_window_days + self.test_window_days:
+            raise ValueError("日期范围不足以形成 walk-forward 训练和测试窗口")
+        folds = 1 + (available_days - self.train_window_days - self.test_window_days) // self.step_days
+        if folds > 12 or folds * self.max_combinations > 200:
+            raise ValueError("walk-forward 规模超过资源上限，请缩短日期范围或减少参数组合")
+        return normalized
+
+
+def _stock_pool_model_path(pool_id: str, horizon: int) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+        raise HTTPException(status_code=422, detail="股票池模型标识无效")
+    return _model_path(horizon).parent / f"probability_pool_{pool_id}_{horizon}d.json"
 
 
 def _model_path(horizon: int | None = None) -> Path:
@@ -57,25 +130,67 @@ def _read_model(horizon: int | None = None) -> dict:
         raise HTTPException(status_code=500, detail="模型文件无法读取") from exc
 
 
-def _load_bars(start_date: date, end_date: date, source: str, adjust_type: str) -> pd.DataFrame:
+def _load_bars(
+    start_date: date,
+    end_date: date,
+    source: str,
+    adjust_type: str,
+    codes: list[str] | None = None,
+) -> pd.DataFrame:
     session = SessionLocal()
     try:
+        conditions = [
+            DailyBar.trade_date >= start_date,
+            DailyBar.trade_date <= end_date,
+            DailyBar.source == source,
+            DailyBar.adjust_type == adjust_type,
+            or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
+        ]
+        if codes is not None:
+            if not codes:
+                return pd.DataFrame()
+            conditions.append(DailyBar.code.in_(codes))
         rows = session.execute(
             select(
                 DailyBar.code, DailyBar.trade_date, DailyBar.open, DailyBar.high,
                 DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.turn,
                 DailyBar.pe_ttm, DailyBar.pb_mrq,
             )
-            .where(
-                DailyBar.trade_date >= start_date,
-                DailyBar.trade_date <= end_date,
-                DailyBar.source == source,
-                DailyBar.adjust_type == adjust_type,
-                or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
-            )
+            .where(*conditions)
             .order_by(DailyBar.trade_date, DailyBar.code)
         ).mappings().all()
-        return pd.DataFrame([dict(row) for row in rows])
+        frame = pd.DataFrame([dict(row) for row in rows])
+        if codes is not None and not frame.empty:
+            financial_rows = session.execute(
+                select(
+                    FinancialStatementSnapshot.code,
+                    FinancialStatementSnapshot.ann_date,
+                    FinancialStatementSnapshot.roe,
+                    FinancialStatementSnapshot.debt_to_assets,
+                    FinancialStatementSnapshot.revenue_growth,
+                    FinancialStatementSnapshot.profit_growth,
+                    FinancialStatementSnapshot.gross_margin,
+                    FinancialStatementSnapshot.current_ratio,
+                    FinancialStatementSnapshot.quick_ratio,
+                    FinancialStatementSnapshot.operating_cashflow_to_revenue,
+                    FinancialStatementSnapshot.eps,
+                    FinancialStatementSnapshot.bps,
+                )
+                .where(
+                    FinancialStatementSnapshot.code.in_(codes),
+                    FinancialStatementSnapshot.source == "baostock_financial",
+                    FinancialStatementSnapshot.ann_date <= end_date,
+                )
+                .order_by(
+                    FinancialStatementSnapshot.ann_date,
+                    FinancialStatementSnapshot.code,
+                    FinancialStatementSnapshot.report_period,
+                )
+            ).mappings().all()
+            if financial_rows:
+                fundamentals = pd.DataFrame([dict(row) for row in financial_rows])
+                frame = attach_point_in_time_fundamentals(frame, fundamentals)
+        return frame
     finally:
         session.close()
 
@@ -85,7 +200,7 @@ def _normalize_stock_code(value: str) -> str:
 
     code = value.strip().lower() if isinstance(value, str) else value
     if isinstance(code, str) and len(code) == 6 and code.isdigit():
-        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        prefix = "bj" if code[0] in "48" or code.startswith("92") else "sh" if code[0] in "56" else "sz" if code[0] in "0123" else ""
         if prefix:
             code = prefix + code
     return normalize_stock_code(code)
@@ -314,9 +429,246 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "code": normalized,
             "as_of_date": cutoff.isoformat(),
             "available": snapshot is not None,
-            "source": "tushare_fina_indicator",
+            "source": snapshot["source"] if snapshot else None,
             "items": snapshot,
             "note": "仅使用公告日期早于查询日期的财报数据；缺失字段保持 null，不推算或填充。",
         }
+
+
+    @router.post("/models/stock-pool/train")
+    def train_stock_pool(
+        payload: StockPoolModelTrainRequest,
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="股票池模型必须使用登录账户训练")
+        if payload.start_date >= payload.end_date:
+            raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
+        if payload.watchlist_id is None and payload.codes is None:
+            raise HTTPException(status_code=422, detail="必须提供 codes 或 watchlist_id")
+        if payload.watchlist_id is not None:
+            session = SessionLocal()
+            try:
+                owned = session.execute(
+                    text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id"),
+                    {"id": payload.watchlist_id, "user_id": user["id"]},
+                ).scalar_one_or_none()
+                if owned is None:
+                    raise HTTPException(status_code=404, detail="自选列表不存在或不属于当前账户")
+                rows = session.execute(
+                    text("SELECT stock_code FROM user_watchlist_stocks WHERE watchlist_id=:id ORDER BY stock_code"),
+                    {"id": payload.watchlist_id},
+                ).scalars().all()
+            finally:
+                session.close()
+            if not rows:
+                raise HTTPException(status_code=422, detail="所选自选列表为空")
+            if payload.codes is not None:
+                supplied = normalize_stock_pool(payload.codes)
+                if set(supplied) != set(rows):
+                    raise HTTPException(status_code=422, detail="codes 与所选自选列表内容不一致")
+            codes = normalize_stock_pool(rows)
+        else:
+            try:
+                codes = normalize_stock_pool(payload.codes or [])
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        try:
+            bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type, codes)
+            if bars.empty:
+                raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
+            try:
+                model = train_stock_pool_model(
+                    bars, codes, horizon=payload.horizon,
+                    minimum_samples=payload.minimum_samples,
+                    owner_id=str(user["id"]),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            model["data_source"] = payload.source
+            model["adjust_type"] = payload.adjust_type
+            model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
+            artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
+            path = _stock_pool_model_path(model["stock_pool_id"], payload.horizon)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(prefix="pool-model-", suffix=".tmp", dir=path.parent)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                    stream.write(artifact)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            return {
+                "model_version": model["model_version"],
+                "stock_pool": model["stock_pool"],
+                "stock_pool_id": model["stock_pool_id"],
+                "horizon": model["horizon"],
+                "trained_at": model["trained_at"],
+                "train_period": model["train_period"],
+                "validation_period": model["validation_period"],
+                "test_period": model["test_period"],
+                "sample_counts": model["sample_counts"],
+                "validation_metrics": model["validation_metrics"],
+                "test_metrics": model["test_metrics"],
+                "model_file": path.name,
+                "probability_note": model["probability_note"],
+            }
+        finally:
+            _MODEL_TRAIN_LOCK.release()
+
+    @router.get("/predictions/stock-pool")
+    def stock_pool_predictions(
+        pool_id: str = Query(min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=20, ge=1, le=100),
+        min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="股票池推荐必须使用登录账户")
+        path = _stock_pool_model_path(pool_id, horizon)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="该股票池尚未训练模型")
+        try:
+            model = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+        if model.get("stock_pool_id") != pool_id:
+            raise HTTPException(status_code=409, detail="模型股票池标识不匹配")
+        if str(model.get("owner_id")) != str(user["id"]):
+            raise HTTPException(status_code=404, detail="股票池模型不存在")
+        source = model.get("data_source", "baostock")
+        adjust_type = model.get("adjust_type", "qfq")
+        session = SessionLocal()
+        try:
+            latest_date = session.query(DailyBar.trade_date).filter(
+                DailyBar.source == source, DailyBar.adjust_type == adjust_type,
+                DailyBar.code.in_(model["stock_pool"]),
+            ).order_by(DailyBar.trade_date.desc()).limit(1).scalar()
+            stocks = session.query(Stock).filter(Stock.code.in_(model["stock_pool"])).all()
+            metadata = {
+                row.code: {"name": row.name, "market": row.market, "industry": row.industry}
+                for row in stocks
+            }
+        finally:
+            session.close()
+        if latest_date is None:
+            raise HTTPException(status_code=422, detail="股票池没有可用于预测的行情数据")
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type, model["stock_pool"])
+        try:
+            items = recommend_stock_pool(bars, model, limit=limit, min_probability=min_probability)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        for item in items:
+            item.update(metadata.get(item["code"], {}))
+        return {
+            "stock_pool": model["stock_pool"],
+            "stock_pool_id": pool_id,
+            "model_version": model["model_version"],
+            "target": model["target"],
+            "items": items,
+            "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
+        }
+
+
+    @router.post("/models/stock-pool/optimize")
+    def optimize_stock_pool_model(
+        payload: StockPoolModelOptimizeRequest,
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="模型优化必须使用登录账户")
+        if payload.start_date >= payload.end_date:
+            raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
+        path = _stock_pool_model_path(payload.pool_id, payload.horizon)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="指定股票池模型不存在")
+        try:
+            model = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+        if model.get("stock_pool_id") != payload.pool_id or str(model.get("owner_id")) != str(user["id"]):
+            raise HTTPException(status_code=404, detail="股票池模型不存在")
+        try:
+            parameter_space = payload.validated_parameter_space()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if payload.objective == "win_rate" and payload.min_closed_trades < 30:
+            raise HTTPException(status_code=422, detail="以交易胜率为目标时 min_closed_trades 至少为 30")
+        task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+        if not task_store_dir:
+            raise HTTPException(status_code=503, detail="回测任务存储目录未配置")
+        if not _MODEL_OPTIMIZE_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="模型优化任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        compute_slot_acquired = False
+        try:
+            from ashare.web import _COMPUTE_REQUEST_SLOTS
+            compute_slot_acquired = _COMPUTE_REQUEST_SLOTS.acquire(blocking=False)
+            if not compute_slot_acquired:
+                raise HTTPException(status_code=503, detail="研究计算资源繁忙，请稍后重试", headers={"Retry-After": "5"})
+            from ashare.backtest.models import BacktestConfig
+            from ashare.backtest.optimization_service import run_registered_optimization
+
+            codes = list(model["stock_pool"])
+            base_config = BacktestConfig(
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                strategy_name="ml_stock_pool",
+                strategy_params={
+                    "pool_id": payload.pool_id,
+                    "horizon": payload.horizon,
+                    "min_probability": 0.55,
+                    "top_n": 10,
+                },
+                codes=codes,
+                stock_pool=codes,
+                initial_cash=payload.initial_cash,
+                source=model.get("data_source", "baostock"),
+                signal_adjust_type=model.get("adjust_type", "qfq"),
+                execution_adjust_type="none",
+                max_position=0.95,
+                max_single_weight=0.10,
+                max_participation_rate=0.10,
+            )
+            registered = run_registered_optimization(
+                base_config,
+                parameter_space,
+                task_store_dir=task_store_dir,
+                experiment_id=f"stock-pool-user-{user['id']}-{payload.pool_id}",
+                method="walk_forward",
+                objective=payload.objective,
+                max_combinations=payload.max_combinations,
+                min_closed_trades=payload.min_closed_trades,
+                train_window_days=payload.train_window_days,
+                test_window_days=payload.test_window_days,
+                step_days=payload.step_days,
+                checkpoint_every=5,
+                tags=["stock-pool", "walk-forward"],
+                notes="Account-scoped stock-pool strategy parameter validation; no automatic model promotion.",
+            )
+            return {
+                "pool_id": payload.pool_id,
+                "method": "walk_forward",
+                "objective": payload.objective,
+                "batch": registered["batch"],
+                "result": registered["result"],
+                "promotion_status": "not_promoted",
+                "note": "优化结果仅为候选参数；必须审阅各折样本外表现后再人工决定是否采用。",
+            }
+        except HTTPException:
+            raise
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"模型 walk-forward 优化失败：{type(exc).__name__}") from exc
+        finally:
+            if compute_slot_acquired:
+                _COMPUTE_REQUEST_SLOTS.release()
+            _MODEL_OPTIMIZE_LOCK.release()
 
     return router

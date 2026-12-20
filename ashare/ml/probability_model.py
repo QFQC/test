@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-MODEL_VERSION = "logistic-baseline-1"
+MODEL_VERSION = "logistic-baseline-2"
 FEATURES = (
     "return_1d",
     "return_5d",
@@ -25,6 +25,16 @@ FEATURES = (
     "turnover_rate",
     "log_pe_ttm",
     "log_pb_mrq",
+    "roe",
+    "debt_to_assets",
+    "revenue_growth",
+    "profit_growth",
+    "gross_margin",
+    "current_ratio",
+    "quick_ratio",
+    "operating_cashflow_to_revenue",
+    "log_eps",
+    "log_bps",
 )
 
 
@@ -72,6 +82,19 @@ def _feature_frame(bars: pd.DataFrame, horizon: int) -> pd.DataFrame:
         )
         item["log_pe_ttm"] = np.log1p(pe.clip(lower=0))
         item["log_pb_mrq"] = np.log1p(pb.clip(lower=0))
+        for fundamental in (
+            "roe", "debt_to_assets", "revenue_growth", "profit_growth",
+            "gross_margin", "current_ratio", "quick_ratio",
+            "operating_cashflow_to_revenue",
+        ):
+            item[fundamental] = pd.to_numeric(
+                item.get(fundamental, pd.Series(np.nan, index=item.index)),
+                errors="coerce",
+            )
+        eps = pd.to_numeric(item.get("eps", pd.Series(np.nan, index=item.index)), errors="coerce")
+        bps = pd.to_numeric(item.get("bps", pd.Series(np.nan, index=item.index)), errors="coerce")
+        item["log_eps"] = np.sign(eps) * np.log1p(eps.abs())
+        item["log_bps"] = np.sign(bps) * np.log1p(bps.abs())
         item["target_date"] = item["trade_date"].shift(-horizon)
         item["target"] = (close.shift(-horizon) > close).astype(float)
         item.loc[item["target_date"].isna(), "target"] = np.nan
@@ -147,7 +170,12 @@ def train_probability_model(
     """Train a small logistic baseline with chronological, purged splits."""
     frame = _feature_frame(bars, horizon)
     labeled = frame.copy()
-    optional_features = ["turnover_rate", "log_pe_ttm", "log_pb_mrq"]
+    optional_features = [
+        "turnover_rate", "log_pe_ttm", "log_pb_mrq", "roe",
+        "debt_to_assets", "revenue_growth", "profit_growth", "gross_margin",
+        "current_ratio", "quick_ratio", "operating_cashflow_to_revenue",
+        "log_eps", "log_bps",
+    ]
     labeled[optional_features] = labeled[optional_features].fillna(0)
     labeled = labeled.dropna(subset=list(set(FEATURES) - set(optional_features)) + ["target", "target_date"])
     labeled = labeled.sort_values(["trade_date", "code"], kind="stable")
@@ -254,7 +282,12 @@ def predict_candidates(
         raise ValueError("limit 必须为 1–500")
     frame = _feature_frame(bars, int(model["horizon"]))
     latest = frame.sort_values("trade_date").groupby("code", as_index=False).tail(1)
-    optional_features = ["turnover_rate", "log_pe_ttm", "log_pb_mrq"]
+    optional_features = [
+        "turnover_rate", "log_pe_ttm", "log_pb_mrq", "roe",
+        "debt_to_assets", "revenue_growth", "profit_growth", "gross_margin",
+        "current_ratio", "quick_ratio", "operating_cashflow_to_revenue",
+        "log_eps", "log_bps",
+    ]
     latest[optional_features] = latest[optional_features].fillna(0)
     latest = latest.dropna(subset=list(set(FEATURES) - set(optional_features)))
     if latest.empty:
@@ -283,6 +316,16 @@ def predict_candidates(
         "turnover_rate": "换手率",
         "log_pe_ttm": "市盈率",
         "log_pb_mrq": "市净率",
+        "roe": "净资产收益率",
+        "debt_to_assets": "资产负债率",
+        "revenue_growth": "营收增长率",
+        "profit_growth": "净利润增长率",
+        "gross_margin": "毛利率",
+        "current_ratio": "流动比率",
+        "quick_ratio": "速动比率",
+        "operating_cashflow_to_revenue": "经营现金流/营收",
+        "log_eps": "每股收益",
+        "log_bps": "每股净资产",
     }
     contributions = feature_matrix * weights[1:] * slope
     drivers = []

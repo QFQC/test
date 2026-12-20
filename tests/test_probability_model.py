@@ -58,3 +58,4 @@ def test_indicator_api_normalizes_six_digit_a_share_codes():
     assert _normalize_stock_code("600000") == "sh600000"
     assert _normalize_stock_code("000001") == "sz000001"
     assert _normalize_stock_code("830799") == "bj830799"
+    assert _normalize_stock_code("920002") == "bj920002"

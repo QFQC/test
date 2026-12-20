@@ -6,6 +6,10 @@ on:
   push:
     branches:
       - main
+      - dev-1.2.0
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -16,7 +20,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev-1.2.0' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push'))
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -44,7 +48,7 @@ jobs:
             '
 
   deployment-build:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev-1.2.0' || (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push'))
     timeout-minutes: 45
     runs-on: ubuntu-latest
     services:
@@ -67,7 +71,7 @@ jobs:
       - name: Validate Docker Compose and NPM overlay configuration
         env:
           STOCK1_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
-          STOCK1_DATABASE_URL: sqlite:////app/data/ashare.db
+          STOCK1_DATABASE_URL: mysql+pymysql://root:ci-root-password@127.0.0.1:3306/stock1?charset=utf8mb4
           STOCK1_PROXY_NETWORK: ci-npm-network
         run: docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 
@@ -240,7 +244,7 @@ jobs:
           print("mysql_bootstrap_account_market_upsert_and_paper_limits=passed")
           PY
 
-      - name: Smoke-test isolated database initialization and hardened API runtime
+      - name: Smoke-test MySQL-backed API runtime
         env:
           STOCK1_CI_API_KEY: ci-only-placeholder-key-with-at-least-32-bytes
         run: |
@@ -257,16 +261,14 @@ jobs:
             -v stock1-ci-data:/app/data \
             --entrypoint chown stock1:ci -R 10001:10001 /app/data
 
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
-            python -m ashare.database_init
-          docker run --rm -v stock1-ci-data:/app/data stock1:ci \
-            python migrate.py --database data/ashare.db apply
-
-          docker run -d --name stock1-ci-smoke \
+          docker run -d --name stock1-ci-smoke --network host \
             --read-only --tmpfs /tmp --cap-drop ALL \
             --security-opt no-new-privileges:true \
-            -p 127.0.0.1:18000:8000 \
             -e STOCK1_API_KEY="$STOCK1_CI_API_KEY" \
+            -e STOCK1_API_PORT=18000 \
+            -e STOCK1_REQUIRE_MYSQL=true \
+            -e STOCK1_DATABASE_AUTO_INIT=false \
+            -e STOCK1_DATABASE_URL="mysql+pymysql://root:ci-root-password@127.0.0.1:3306/stock1?charset=utf8mb4" \
             -e STOCK1_TASK_STORE_DIR=/app/data/backtest_tasks \
             -v stock1-ci-data:/app/data \
             stock1:ci

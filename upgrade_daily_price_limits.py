@@ -1,7 +1,7 @@
 """Create point-in-time daily price-limit snapshots."""
 from pathlib import Path
 import sqlite3
-from database_admin import backup_database, verify_database
+from ashare.data.legacy_sqlite_migration_guard import backup_database, verify_database
 
 def upgrade(database: Path) -> Path:
     database = Path(database).expanduser()

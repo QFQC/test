@@ -1401,3 +1401,31 @@ def test_paper_execution_rejects_invalid_minimum_commission_as_value_error():
             limit_source="paper_test_limits",
             min_commission=True,
         )
+
+
+
+def test_no_limit_ipo_session_ignores_reference_marker_and_allows_daily_bar_fill():
+    bar = _bar(
+        open="15.00", high="16.00", low="14.00",
+        upper_limit="10.00", lower_limit="10.00",
+        security_status="no_limit",
+    )
+    result = evaluate_daily_limit_fill(
+        _order(limit="15.50"), bar, date(2026, 12, 19),
+    )
+    assert result is not None
+    assert result["price"] == "15.0000"
+    assert result["execution_policy"] == "daily_bar_no_limit_v1"
+
+
+def test_no_limit_ipo_one_price_bar_is_not_mistaken_for_locked_limit():
+    bar = _bar(
+        open="25.00", high="25.00", low="25.00",
+        upper_limit="10.00", lower_limit="10.00",
+        security_status="no_limit",
+    )
+    result = evaluate_daily_limit_fill(
+        _order(limit="25.00"), bar, date(2026, 12, 19),
+    )
+    assert result is not None
+    assert result["price"] == "25.0000"

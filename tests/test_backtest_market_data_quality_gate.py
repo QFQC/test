@@ -1,94 +1,84 @@
-import sqlite3
 from datetime import date
 
 import pandas as pd
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
+from ashare.database import Base, DailyBar, DataQuality
 from ashare.backtest import data_loader
 
 
-def _connection():
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.executescript("""
-        CREATE TABLE daily_bars (
-            code TEXT NOT NULL, trade_date TEXT NOT NULL,
-            open REAL, high REAL, low REAL, close REAL,
-            volume REAL, amount REAL, source TEXT, adjust_type TEXT,
-            pe_ttm REAL, pb_mrq REAL, ps_ttm REAL, pcf_ncf_ttm REAL,
-            is_st INTEGER
-        );
-        CREATE TABLE data_quality (
-            id INTEGER PRIMARY KEY, code TEXT NOT NULL,
-            trade_date TEXT NOT NULL, source TEXT NOT NULL,
-            adjust_type TEXT NOT NULL, quality_status TEXT NOT NULL
-        );
-    """)
-    return conn
+@pytest.fixture
+def market_session(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(data_loader, "SessionLocal", factory)
+    session = factory()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
 
 
-def _bar(conn, code, adjust_type="qfq", close=10.0):
-    conn.execute(
-        "INSERT INTO daily_bars VALUES (?, '2026-12-16', ?, ?, ?, ?, 1000, 10000, 'baostock', ?, 8, 1, 2, 3, 0)",
-        (code, close, close + 1, close - 1, close, adjust_type),
-    )
+def _bar(session, code, adjust_type="qfq", close=10.0):
+    session.add(DailyBar(
+        code=code, trade_date=date(2026, 12, 16),
+        open=close, high=close + 1, low=close - 1, close=close,
+        volume=1000, amount=10000, source="baostock",
+        adjust_type=adjust_type, pe_ttm=8, pb_mrq=1,
+        ps_ttm=2, pcf_ncf_ttm=3, is_st=0,
+    ))
 
 
-def _quality(conn, code, status, adjust_type="qfq"):
-    conn.execute(
-        "INSERT INTO data_quality (code, trade_date, source, adjust_type, quality_status) "
-        "VALUES (?, '2026-12-16', 'baostock', ?, ?)",
-        (code, adjust_type, status),
-    )
+def _quality(session, code, status, adjust_type="qfq"):
+    session.add(DataQuality(
+        code=code, trade_date=date(2026, 12, 16),
+        source="baostock", adjust_type=adjust_type,
+        quality_status=status,
+    ))
 
 
-def test_backtest_loader_requires_explicit_passed_quality(monkeypatch):
-    conn = _connection()
-    _bar(conn, "sh600000")
-    _bar(conn, "sh600001")
-    _bar(conn, "sh600002")
-    _quality(conn, "sh600000", "passed")
-    _quality(conn, "sh600001", "pending")
-    # sh600002 intentionally has no quality audit.
-    conn.commit()
-    monkeypatch.setattr(data_loader, "_readonly_connection", lambda: conn)
+def test_backtest_loader_requires_explicit_passed_quality(market_session):
+    for code in ("sh600000", "sh600001", "sh600002"):
+        _bar(market_session, code)
+    _quality(market_session, "sh600000", "passed")
+    _quality(market_session, "sh600001", "pending")
+    market_session.commit()
 
     frame = data_loader.load_backtest_data(
         date(2026, 12, 16), date(2026, 12, 16),
         source="baostock", adjust_type="qfq",
     )
     assert frame["code"].tolist() == ["sh600000"]
-    conn.close()
 
 
-def test_backtest_loader_rejects_mixed_passed_and_pending_quality(monkeypatch):
-    conn = _connection()
-    _bar(conn, "sh600000")
-    _quality(conn, "sh600000", "passed")
-    _quality(conn, "sh600000", "pending")
-    conn.commit()
-    monkeypatch.setattr(data_loader, "_readonly_connection", lambda: conn)
+def test_backtest_loader_rejects_mixed_passed_and_pending_quality(market_session):
+    _bar(market_session, "sh600000")
+    _quality(market_session, "sh600000", "passed")
+    _quality(market_session, "sh600000", "pending")
+    market_session.commit()
 
     with pytest.raises(ValueError, match="没有行情数据"):
         data_loader.load_backtest_data(
             date(2026, 12, 16), date(2026, 12, 16),
             source="baostock", adjust_type="qfq",
         )
-    conn.close()
 
 
-def test_backtest_loader_excludes_unverified_valuation_snapshot(monkeypatch):
-    conn = _connection()
-    _bar(conn, "sh600000", "qfq", 12.0)
-    _bar(conn, "sh600000", "none", 10.0)
-    conn.execute(
-        "UPDATE daily_bars SET pe_ttm=NULL, pb_mrq=NULL, ps_ttm=NULL, "
-        "pcf_ncf_ttm=NULL, is_st=NULL WHERE adjust_type='qfq'"
-    )
-    _quality(conn, "sh600000", "passed", "qfq")
-    _quality(conn, "sh600000", "pending", "none")
-    conn.commit()
-    monkeypatch.setattr(data_loader, "_readonly_connection", lambda: conn)
+def test_backtest_loader_excludes_unverified_valuation_snapshot(market_session):
+    _bar(market_session, "sh600000", "qfq", 12.0)
+    _bar(market_session, "sh600000", "none", 10.0)
+    qfq_row = market_session.query(DailyBar).filter_by(
+        code="sh600000", adjust_type="qfq"
+    ).one()
+    qfq_row.pe_ttm = qfq_row.pb_mrq = qfq_row.ps_ttm = None
+    qfq_row.pcf_ncf_ttm = qfq_row.is_st = None
+    _quality(market_session, "sh600000", "passed", "qfq")
+    _quality(market_session, "sh600000", "pending", "none")
+    market_session.commit()
 
     frame = data_loader.load_backtest_data(
         date(2026, 12, 16), date(2026, 12, 16),
@@ -97,4 +87,3 @@ def test_backtest_loader_excludes_unverified_valuation_snapshot(monkeypatch):
     assert len(frame) == 1
     assert frame.loc[0, "close"] == 12.0
     assert pd.isna(frame.loc[0, "pe_ttm"])
-    conn.close()

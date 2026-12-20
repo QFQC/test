@@ -686,7 +686,19 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "复权价格近似回测必须显式设置 allow_adjusted_execution=True。"
         )
 
-    history_start = config.start_date - timedelta(days=400)
+    uses_ml_stock_pool = (
+        config.strategy_name == "ml_stock_pool"
+        or (
+            multi_strategy_config is not None
+            and any(spec.name == "ml_stock_pool" for spec in multi_strategy_config.strategies)
+        )
+    )
+    if uses_ml_stock_pool and not (
+        isinstance(run_id, str) and run_id.startswith(("opt-", "wf-"))
+    ):
+        from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
+        clear_walk_forward_model_cache()
+    history_start = config.start_date - timedelta(days=365 * 5 if uses_ml_stock_pool else 400)
     external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(config)
     from .data_loader import backtest_read_snapshot
 
@@ -696,6 +708,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         signal_data = load_backtest_data(
             history_start, config.end_date, config.codes,
             config.source, config.signal_adjust_type,
+            include_fundamentals=uses_ml_stock_pool,
         )
         execution_data = load_backtest_data(
             history_start, config.end_date, config.codes,

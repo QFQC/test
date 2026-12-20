@@ -27,6 +27,9 @@ def run_registered_optimization(base_config: BacktestConfig, parameter_space, *,
     """
     if not isinstance(base_config, BacktestConfig):
         raise TypeError("base_config 必须是 BacktestConfig")
+    if base_config.strategy_name == "ml_stock_pool":
+        from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
+        clear_walk_forward_model_cache()
     if not isinstance(task_store_dir, (str, Path)) or not str(task_store_dir).strip():
         raise ValueError("task_store_dir 必须是非空路径")
     if not isinstance(experiment_id, str) or not experiment_id.strip():

@@ -4,12 +4,13 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 
 ## V1.2.0 功能
 
-- **普通用户账户**：注册、登录、退出、修改密码、SMTP 邮件找回密码、会话失效与登录失败锁定。
+- **普通用户账户**：注册、登录、退出、修改密码、管理员重置密码、会话失效与登录失败锁定。
 - **股票研究**：MA、EMA、MACD、RSI、CCI、KDJ、布林带、ATR、成交量指标和 OBV。
 - **市场筛选**：交易所、行业、价格、涨跌幅、换手率、PE、PB 条件筛选。
-- **基本面边界**：当前采集链路提供估值快照和行情数据；营收/利润增长率、ROE、毛利率、资产负债质量等财报指标尚未接入，不会用缺失数据伪造基本面结论。
+- **财务指标**：支持 Baostock 免费季频财务指标采集，Tushare Pro 作为可选来源；缺失字段保持为空，不伪造基本面结论。
 - **历史模型**：按 1/3/5/10/20 个交易日预测周期训练逻辑回归基线，使用时间顺序划分训练、校准、验证和测试集。
 - **概率排名**：按上涨概率、风险等级、交易所和行业筛选，显示主要模型特征贡献。
+- **自选股票池模型**：按用户提交的最多 100 只股票训练独立池内模型，结合历史行情、估值及公告日可用的免费财务指标，并提供池内概率推荐；`ml_stock_pool` 在历史模拟中按月使用当时可得数据扩展训练，支持 walk-forward 参数优化。自动候选/冠军模型晋级与回滚仍待完成验收。
 - **个人自选股**：创建自选列表，添加和移除股票。
 - **模拟交易**：多模拟账户、资金存取、限价委托、撤单、历史撮合、T+1、涨跌停、成交量参与率、费用、持仓估值和账户收益。
 - **MySQL**：使用已有 MySQL 8.0.16+，不需要新增 MySQL 容器。
@@ -18,7 +19,7 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 
 - `/register`：创建普通用户账户
 - `/login`：登录
-- `/forgot-password`：申请密码重置邮件
+- `/forgot-password`：查看管理员密码重置指引
 - `/research`：股票研究、自选股、模型训练和概率排名
 - `/paper`：模拟交易和组合估值
 
@@ -57,15 +58,41 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
   --calendar-start-date 2020-01-01
 ```
 
-初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
+初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。已有 V1.2.0 数据库需执行一次 `sql/v1.2.0_daily_price_limit_no_limit.sql` 以允许明确标记新股无涨跌幅限制日。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
 
-## 邮件找回密码
+## 免费财务指标采集
 
-需要在 `.env` 中配置 `STOCK1_PUBLIC_URL`、`STOCK1_SMTP_HOST`、`STOCK1_SMTP_FROM`，以及邮件服务需要的 SMTP 账号和密码。重置链接 30 分钟有效且只能使用一次；没有 SMTP 配置时，找回密码功能不可用。
+首次全市场历史采集（免费 Baostock，无需 Token）：
+
+```bash
+python -m ashare.data.fundamental_refresh_cli --start-date 2007-01-01 --end-date YYYY-MM-DD
+```
+
+首次采集完成后，可同时设置 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_FUNDAMENTAL_REFRESH_ENABLED=true`，每天 19:00 自动增量更新。增量任务对最近 180 天公告数据进行重查和幂等更新；单股采集可使用 `--scope one --code sh600000`。
+
+## 管理员重置密码
+
+系统不发送密码重置邮件，不需要 SMTP 服务。首次创建管理员时，先注册一个普通账户，再由数据库维护者在 MySQL 中执行一次 `UPDATE app_users SET role='admin' WHERE username='你的用户名';`。管理员登录后访问 `/admin/users`，核验用户身份并设置临时密码；重置后目标用户的全部现有会话失效。管理员不能查看用户原密码，临时密码应通过私密渠道交付。
 
 ## 模拟撮合数据
 
-模拟撮合使用 Baostock 日线和 Tushare `stk_limit` 涨跌停数据。要使用浏览器中的“执行当日模拟撮合”，需要配置具备 `stk_limit` 权限的 `TUSHARE_TOKEN`，并同时启用 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true` 以自动采集涨跌停快照；也可按交易日运行 `python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD --bar-source baostock` 手动补充。没有对应交易日的可信涨跌停快照时，系统会拒绝安全撮合。
+默认使用免费 Baostock 历史全市场快照及本地历史规则引擎计算沪深主板、创业板和科创板常规交易日涨跌停价格；按日保存对应日期的未复权行情和涨跌停快照。规则引擎使用当日历史 ST 状态、前收盘价、上市日期及板块规则。科创板、改革后的创业板/主板新股前五个无涨跌幅限制交易日会保存显式 `no_limit` 状态，撮合时校验 OHLC/成交量但不套用涨跌停边界；旧制度新股首个特殊交易日、北交所及状态不确定记录不会伪造涨跌停价格，缺少可信规则时拒绝成交。Tushare `stk_limit` 可作为可选数据源。
+
+手动刷新指定交易日：
+
+```bash
+python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD
+```
+
+首次补齐一段历史模拟撮合数据时，可一次回填整个交易日区间（同一 Baostock 会话复用）：
+
+```bash
+python -m ashare.data.daily_price_limit_cli --start-date 2020-01-01 --end-date YYYY-MM-DD
+```
+
+范围回填会按交易日逐日采集历史涨跌停和同日未复权行情；失败日期会单独汇总，重复执行可幂等更新。日常自动刷新仍由调度器更新最新已完成交易日。
+
+默认免费 Baostock；需要使用 Tushare 时显式指定 `--limit-provider tushare` 并配置对应 Token。自动刷新需要同时启用 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true`，数据源通过 `STOCK1_PRICE_LIMIT_PROVIDER=baostock`（默认）或 `tushare` 选择。
 
 ## Docker Compose 部署
 
@@ -73,19 +100,19 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 
 ```bash
 cp .env.example .env
-# 编辑 .env：配置现有 MySQL、Cookie、SMTP（可选）和 NPM 网络
+# 编辑 .env：配置现有 MySQL、Cookie 和 NPM 网络
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 docker compose -f compose.yaml -f compose.npm.yaml build
 docker compose -f compose.yaml -f compose.npm.yaml up -d
 ```
 
-生产部署前先执行 MySQL 初始化脚本。不要在开发过程中修改正在运行的生产服务、生产容器、Compose、volume 或数据库。
+生产部署前先执行 MySQL 初始化脚本。生产应用、scheduler 和历史回测统一连接同一个 MySQL 8 实例；生产环境拒绝 SQLite URL。数据库备份与高可用由所使用的 MySQL 托管服务负责。不要在开发过程中修改正在运行的生产服务、生产容器、Compose、volume 或数据库。
 
 ## 验证
 
 主分支 CI 在 Docker 容器内执行 Python 编译、依赖检查和完整测试，并验证：
 
-- SQLite 应用运行与健康检查；
+- MySQL 8 应用运行与健康检查；
 - MySQL 8 初始化脚本、schema readiness、注册/登录/密码重置和模拟账户归属；
 - Docker 镜像构建、镜像版本标识和非 root 用户；
 - API Key 兼容性、API 鉴权与容器健康检查。

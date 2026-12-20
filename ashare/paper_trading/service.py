@@ -615,8 +615,10 @@ def evaluate_daily_limit_fill(
 
     if bar.get("quality_status") != "passed" or bar.get("adjust_type") != "none":
         raise ValueError("仅允许质量检查通过的未复权日线行情")
-    if bar.get("security_status") != "active":
+    security_status = bar.get("security_status")
+    if security_status not in {"active", "no_limit"}:
         return None
+    no_limit = security_status == "no_limit"
     if bar.get("source") in (None, "", "unknown"):
         raise ValueError("行情来源未验证")
     try:
@@ -624,17 +626,26 @@ def evaluate_daily_limit_fill(
         high = _money(bar["high"])
         low = _money(bar["low"])
         volume = Decimal(str(bar["volume"]))
-        upper = _money(bar["upper_limit"])
-        lower = _money(bar["lower_limit"])
+        if no_limit:
+            upper = lower = None
+        else:
+            upper = _money(bar["upper_limit"])
+            lower = _money(bar["lower_limit"])
     except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
-        raise ValueError("行情缺少有效 OHLC、成交量或涨跌停价") from exc
-    if (not volume.is_finite() or volume <= 0 or min(open_price, high, low, lower, upper) <= 0
+        raise ValueError("行情缺少有效 OHLC、成交量或必要涨跌停数据") from exc
+    if no_limit:
+        if (not volume.is_finite() or volume <= 0
+                or min(open_price, high, low) <= 0
+                or not low <= open_price <= high):
+            raise ValueError("无涨跌幅限制行情 OHLC 或成交量无效")
+    elif (not volume.is_finite() or volume <= 0
+            or min(open_price, high, low, lower, upper) <= 0
             or not low <= open_price <= high or lower > upper
             or low < lower - Decimal("0.005") or high > upper + Decimal("0.005")):
         raise ValueError("行情 OHLC、成交量或涨跌停区间不一致")
 
     if order["side"] == "buy":
-        if high == low == upper:
+        if not no_limit and high == low == upper:
             return None
         if open_price <= limit_price:
             price = open_price
@@ -643,7 +654,7 @@ def evaluate_daily_limit_fill(
         else:
             return None
     else:
-        if high == low == lower:
+        if not no_limit and high == low == lower:
             return None
         if open_price >= limit_price:
             price = open_price
@@ -665,7 +676,7 @@ def evaluate_daily_limit_fill(
         "quantity": fill_quantity,
         "price": str(price),
         "gross_amount": str(_money(price * fill_quantity)),
-        "execution_policy": "daily_bar_limit_v1",
+        "execution_policy": "daily_bar_no_limit_v1" if no_limit else "daily_bar_limit_v1",
     }
 
 

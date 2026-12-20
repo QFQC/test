@@ -339,7 +339,7 @@ class DailyPriceLimit(Base):
     collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     __table_args__ = (
         CheckConstraint("upper_limit > 0 AND lower_limit > 0 AND upper_limit >= lower_limit", name="ck_daily_price_limits_range"),
-        CheckConstraint("security_status IN ('active', 'suspended', 'delisted', 'unknown')", name="ck_daily_price_limits_security_status"),
+        CheckConstraint("security_status IN ('active', 'suspended', 'delisted', 'unknown', 'no_limit')", name="ck_daily_price_limits_security_status"),
         Index("idx_daily_price_limits_date_source", "trade_date", "source", "code"),
     )
 
@@ -655,7 +655,7 @@ class TradeCalendar(Base):
 
 # 数据库连接工厂与兼容初始化入口
 def _resolve_database_path(database_path: str | Path) -> Path:
-    """Resolve relative SQLite database paths against the project root."""
+    """Resolve a local-development SQLite path against the project root."""
     path = Path(database_path).expanduser()
     if not path.is_absolute():
         path = PROJECT_ROOT / path
@@ -669,11 +669,10 @@ def create_database_engine(
     timeout: float = 30.0,
     create_parent: bool = False,
 ):
-    """Create a SQLAlchemy engine for SQLite paths or explicit database URLs.
+    """Create a SQLAlchemy engine for MySQL production URLs or local test SQLite.
 
-    Set STOCK1_DATABASE_URL to a SQLAlchemy URL such as
-    mysql+pymysql://user:password@host:3306/database. When no URL scheme is
-    supplied, the legacy SQLite file-path behavior is retained.
+    Production Compose sets STOCK1_REQUIRE_MYSQL=true and must use a MySQL 8
+    URL. SQLite path support remains solely for isolated tests and local dev.
     """
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
@@ -696,6 +695,10 @@ def create_database_engine(
 
     connect_args = {"timeout": timeout} if db_url.startswith("sqlite:") else {}
     db_engine = create_engine(db_url, echo=echo, connect_args=connect_args, pool_pre_ping=True)
+    require_mysql = os.getenv("STOCK1_REQUIRE_MYSQL", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if require_mysql and db_engine.dialect.name != "mysql":
+        db_engine.dispose()
+        raise RuntimeError("生产运行要求 MySQL 数据库；SQLite 仅允许用于本地开发和隔离测试")
 
     if db_engine.dialect.name == "sqlite":
         @event.listens_for(db_engine, "connect")

@@ -122,9 +122,8 @@ def test_scheduler_compose_passes_backup_capacity_and_recovery_batch_limits():
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     scheduler = compose["services"]["scheduler"]["environment"]
 
-    assert scheduler["STOCK1_BACKUP_MIN_FREE_BYTES"] == (
-        "${STOCK1_BACKUP_MIN_FREE_BYTES:-67108864}"
-    )
+    assert "STOCK1_BACKUP_MIN_FREE_BYTES" not in scheduler
+    assert not any("BACKUP" in key for key in scheduler)
     assert scheduler["STOCK1_RECOVERY_BATCH_SIZE"] == (
         "${STOCK1_RECOVERY_BATCH_SIZE:-20}"
     )

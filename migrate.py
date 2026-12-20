@@ -469,7 +469,7 @@ def _apply_migrations_locked(database: Path) -> list[str]:
     if not _registry_exists(database) or not _bootstrap_record_exists(database):
         # Preserve the exact pre-bootstrap state, including databases that
         # already have a legacy registry but predate bootstrap recovery tracking.
-        from database_admin import backup_database
+        from ashare.data.legacy_sqlite_migration_guard import backup_database
 
         bootstrap_backup = backup_database(database)
 
@@ -521,6 +521,11 @@ def main() -> int:
     parser.add_argument("--database", required=True, help="必须显式指定现有 SQLite 数据库")
     parser.add_argument("command", choices=("status", "plan", "apply"))
     args = parser.parse_args()
+    if (
+        os.getenv("STOCK1_REQUIRE_MYSQL", "false").strip().lower() in {"1", "true", "yes", "on"}
+        or os.getenv("STOCK1_DATABASE_URL", "").strip().lower().startswith("mysql")
+    ):
+        parser.error("此迁移器仅用于旧版 SQLite 开发库；MySQL 生产库使用版本化 SQL 发布脚本")
 
     database = resolve_database_path(args.database)
     # Status and plan must observe a stable schema snapshot. Apply keeps the

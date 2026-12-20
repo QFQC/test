@@ -29,7 +29,7 @@ def get_database_path():
 
 def backup_database(db_path, backup_dir=None):
     """Use the hardened shared backup publisher for schema migrations."""
-    from database_admin import backup_database as create_managed_backup
+    from ashare.data.legacy_sqlite_migration_guard import backup_database as create_managed_backup
 
     return create_managed_backup(db_path, backup_dir)
 

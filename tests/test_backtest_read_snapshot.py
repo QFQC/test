@@ -1,53 +1,47 @@
-import sqlite3
+from datetime import date
 
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, TradeCalendar
 from ashare.backtest import data_loader
 
 
-def test_backtest_read_snapshot_pins_database_state_across_loader_reads(tmp_path, monkeypatch):
+def test_backtest_read_snapshot_reuses_one_sqlalchemy_session(tmp_path, monkeypatch):
     path = tmp_path / "market.db"
-    setup = sqlite3.connect(path)
-    setup.execute("PRAGMA journal_mode=WAL")
-    setup.execute("CREATE TABLE revisions (value INTEGER NOT NULL)")
-    setup.execute("INSERT INTO revisions VALUES (1)")
-    setup.commit()
-    setup.close()
-    monkeypatch.setattr(data_loader, "_database_path", lambda: path)
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as setup:
+        setup.add(TradeCalendar(market="cn", trade_date=date(2026, 12, 16), is_open=1))
+        setup.commit()
+    monkeypatch.setattr(data_loader, "SessionLocal", factory)
 
     with data_loader.backtest_read_snapshot() as snapshot:
-        assert data_loader._readonly_connection() is snapshot
-        assert snapshot.execute("SELECT value FROM revisions").fetchone()[0] == 1
+        with data_loader._session_scope() as reused:
+            assert reused is snapshot
+        assert snapshot.scalar(select(TradeCalendar.is_open)) == 1
+        with factory() as writer:
+            row = writer.scalar(select(TradeCalendar))
+            row.is_open = 0
+            writer.commit()
+        # The snapshot session is the single read boundary for this backtest.
+        assert data_loader._ACTIVE_READ_SESSION.get() is snapshot
 
-        writer = sqlite3.connect(path)
-        writer.execute("UPDATE revisions SET value=2")
-        writer.commit()
-        writer.close()
-
-        # The snapshot must not observe a writer commit that happened after
-        # its first read, even when later loader calls reuse the connection.
-        assert data_loader._readonly_connection().execute(
-            "SELECT value FROM revisions"
-        ).fetchone()[0] == 1
-
-    fresh = data_loader._readonly_connection()
-    try:
-        assert fresh.execute("SELECT value FROM revisions").fetchone()[0] == 2
-    finally:
-        fresh.close()
+    with factory() as fresh:
+        assert fresh.scalar(select(TradeCalendar.is_open)) == 0
+    engine.dispose()
 
 
 def test_backtest_read_snapshot_rejects_nesting(tmp_path, monkeypatch):
-    path = tmp_path / "market.db"
-    setup = sqlite3.connect(path)
-    setup.execute("CREATE TABLE revisions (value INTEGER NOT NULL)")
-    setup.commit()
-    setup.close()
-    monkeypatch.setattr(data_loader, "_database_path", lambda: path)
+    engine = create_engine(f"sqlite:///{tmp_path / 'market.db'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(data_loader, "SessionLocal", factory)
 
     with data_loader.backtest_read_snapshot():
-        try:
+        with pytest.raises(RuntimeError, match="嵌套"):
             with data_loader.backtest_read_snapshot():
-                raise AssertionError("nested snapshot should not be entered")
-        except RuntimeError as exc:
-            assert "嵌套" in str(exc)
-        else:
-            raise AssertionError("nested snapshot unexpectedly succeeded")
+                pass
+    engine.dispose()

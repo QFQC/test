@@ -75,8 +75,9 @@ class PaperExecutionRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     trade_date: date
-    bar_source: str = Field(min_length=1, max_length=30)
-    limit_source: str = Field(min_length=1, max_length=30)
+    # Free Baostock snapshots are the default; Tushare can still be selected explicitly.
+    bar_source: str = Field(default="baostock", min_length=1, max_length=30)
+    limit_source: str = Field(default="baostock_rule_v1", min_length=1, max_length=30)
     account_id: str | None = Field(default=None, min_length=1, max_length=36)
     max_participation_rate: Decimal = Field(default=Decimal("0.05"), gt=0, le=1)
     commission_rate: Decimal = Field(default=Decimal("0.0003"), ge=0, le=Decimal("0.1"))
@@ -639,6 +640,12 @@ class UserPasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
 
+
+class AdminPasswordResetRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    target_account: str = Field(min_length=1, max_length=254)
+    temporary_password: str = Field(min_length=10, max_length=256)
+
 class WatchlistCreateRequest(BaseModel):
     model_config = {"extra": "forbid"}
     name: str = Field(min_length=1, max_length=100)
@@ -698,7 +705,7 @@ def _normalize_browser_stock_code(value: str) -> str:
     from ashare.data.stock_service import normalize_stock_code
     code = value.strip().lower() if isinstance(value, str) else value
     if isinstance(code, str) and len(code) == 6 and code.isdigit():
-        prefix = "sh" if code[0] in "569" else "sz" if code[0] in "0123" else "bj" if code[0] in "48" else ""
+        prefix = "bj" if code[0] in "48" or code.startswith("92") else "sh" if code[0] in "56" else "sz" if code[0] in "0123" else ""
         if prefix:
             code = prefix + code
     return normalize_stock_code(code)
@@ -837,71 +844,42 @@ def change_account_password(
     return {"status": "password_changed", "other_sessions_revoked": True}
 
 
-@app.post("/api/v1/auth/request-password-reset", tags=["account"])
-def request_account_password_reset(payload: PasswordResetRequest):
-    import smtplib
-    from email.message import EmailMessage
-    from ashare.auth.service import request_password_reset, revoke_password_reset_token
-
-    # Configuration errors are checked before account lookup so they cannot be
-    # used to distinguish registered from unregistered email addresses.
-    public_url = os.getenv("STOCK1_PUBLIC_URL", "").strip().rstrip("/")
-    smtp_host = os.getenv("STOCK1_SMTP_HOST", "").strip()
-    sender = os.getenv("STOCK1_SMTP_FROM", "").strip()
-    if not public_url.startswith("https://") or not smtp_host or not sender:
-        raise HTTPException(status_code=503, detail="密码重置邮件服务暂不可用")
-    result = request_password_reset(email=payload.email)
-    # Do not disclose whether an account exists or whether a recent request was throttled.
-    if result is None:
-        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
-    email_address, token, expires = result
-    link = public_url + "/reset-password?token=" + token
-    message = EmailMessage()
-    message["Subject"] = "Stock1 账户密码重置"
-    message["From"] = sender
-    message["To"] = email_address
-    message.set_content(
-        "你正在申请重置 Stock1 账户密码。请在 30 分钟内打开以下链接完成重置：\n"
-        + link + "\n\n如非本人操作，请忽略此邮件。"
-    )
+@app.post("/api/v1/admin/users/reset-password", tags=["account"])
+def administrator_reset_account_password(
+    payload: AdminPasswordResetRequest,
+    admin: dict = Depends(_current_user),
+):
+    if admin.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    from ashare.auth.service import admin_reset_user_password
     try:
-        port = int(os.getenv("STOCK1_SMTP_PORT", "587"))
-        timeout = float(os.getenv("STOCK1_SMTP_TIMEOUT_SECONDS", "10"))
-        username = os.getenv("STOCK1_SMTP_USER", "").strip()
-        password = os.getenv("STOCK1_SMTP_PASSWORD", "")
-        use_ssl = os.getenv("STOCK1_SMTP_SSL", "false").strip().lower() in {"1", "true", "yes"}
-        if use_ssl:
-            with smtplib.SMTP_SSL(smtp_host, port, timeout=timeout) as smtp:
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(message)
-        else:
-            with smtplib.SMTP(smtp_host, port, timeout=timeout) as smtp:
-                smtp.ehlo()
-                if os.getenv("STOCK1_SMTP_STARTTLS", "true").strip().lower() not in {"0", "false", "no"}:
-                    smtp.starttls()
-                    smtp.ehlo()
-                if username:
-                    smtp.login(username, password)
-                smtp.send_message(message)
-    except Exception as exc:
-        revoke_password_reset_token(token=token)
-        logger.error("password_reset_email_delivery_failed", extra={"error_type": type(exc).__name__})
-        # Keep the public response identical for existing and unknown accounts.
-        return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
-    return {"status": "accepted", "message": "若邮箱已注册，重置链接将发送至该邮箱。"}
+        target = admin_reset_user_password(
+            admin_user_id=admin["id"],
+            target_account=payload.target_account,
+            temporary_password=payload.temporary_password,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    logger.info(
+        "administrator_password_reset",
+        extra={"admin_user_id": admin["id"], "target_user_id": target["id"]},
+    )
+    return {"status": "password_reset", "target": {"id": target["id"], "username": target["username"]},
+            "message": "临时密码已设置，请将其通过核验后的私密渠道交给用户，并建议用户登录后立即修改密码。"}
+
+
+@app.post("/api/v1/auth/request-password-reset", tags=["account"])
+def request_account_password_reset(_payload: PasswordResetRequest):
+    raise HTTPException(status_code=410, detail="邮件找回已停用，请联系管理员重置密码")
 
 
 @app.post("/api/v1/auth/reset-password", tags=["account"])
-def confirm_account_password_reset(payload: PasswordResetConfirmRequest):
-    from ashare.auth.service import reset_user_password
-    try:
-        changed = reset_user_password(token=payload.token, new_password=payload.new_password)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if not changed:
-        raise HTTPException(status_code=400, detail="重置链接无效或已过期")
-    return {"status": "password_reset", "message": "密码已重置，请重新登录"}
+def confirm_account_password_reset(_payload: PasswordResetConfirmRequest):
+    raise HTTPException(status_code=410, detail="邮件找回已停用，请联系管理员重置密码")
 
 
 @app.get("/login", response_class=HTMLResponse, include_in_schema=False)
@@ -911,12 +889,22 @@ def login_page():
 
 @app.get("/forgot-password", response_class=HTMLResponse, include_in_schema=False)
 def forgot_password_page():
-    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>找回密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#344054;min-height:1.4em}</style><main class="panel"><h2>找回账户密码</h2><form id="request"><input name="email" type="email" placeholder="注册邮箱" required><button>发送重置邮件</button></form><p id="message"></p><a href="/login">返回登录</a></main><script>document.querySelector('#request').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/api/v1/auth/request-password-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:new FormData(e.target).get('email')})});const d=await r.json();document.querySelector('#message').textContent=d.message||d.detail||'请求失败'})</script></html>""")
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员重置密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(420px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}.muted{font-size:14px;color:#667085;line-height:1.6}</style><main class="panel"><h2>找回账户密码</h2><p class="muted">系统不使用邮箱、短信或邮件链接找回密码。请联系系统管理员，由管理员核实身份后重置密码。</p><a href="/login">返回登录</a></main></html>""")
 
 
 @app.get("/reset-password", response_class=HTMLResponse, include_in_schema=False)
 def reset_password_page():
-    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>重置密码</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(380px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}#message{color:#344054;min-height:1.4em}</style><main class="panel"><h2>设置新密码</h2><form id="reset"><input name="password" type="password" minlength="10" maxlength="256" autocomplete="new-password" placeholder="新密码（至少 10 位）" required><button>确认重置</button></form><p id="message"></p></main><script>document.querySelector('#reset').addEventListener('submit',async e=>{e.preventDefault();const token=new URLSearchParams(location.search).get('token')||'';const password=new FormData(e.target).get('password');const r=await fetch('/api/v1/auth/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,new_password:password})});const d=await r.json();document.querySelector('#message').textContent=d.message||d.detail||'重置失败';if(r.ok)setTimeout(()=>location.href='/login',900)})</script></html>""")
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>密码重置已停用</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(420px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}.muted{font-size:14px;color:#667085;line-height:1.6}</style><main class="panel"><h2>密码重置链接已停用</h2><p class="muted">本系统不使用邮件重置链接。请联系系统管理员重置账户密码。</p><a href="/login">返回登录</a></main></html>""")
+
+
+@app.get("/admin/users", response_class=HTMLResponse, include_in_schema=False)
+def administrator_users_page(admin: dict = Depends(_current_user)):
+    if admin.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员账户管理</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(440px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}.muted{font-size:13px;color:#667085;line-height:1.6}#message{min-height:1.4em;color:#175cd3}</style><main class="panel"><h2>管理员重置用户密码</h2><p class="muted">仅已登录的管理员可以执行。请先核验用户身份，设置临时密码，并通过私密渠道交付。系统不会发送邮件或短信。</p><form id="reset"><label>用户账号（用户名或注册邮箱）</label><input name="target_account" maxlength="254" autocomplete="off" required><label>临时密码（至少 10 位）</label><input name="temporary_password" type="password" minlength="10" maxlength="256" autocomplete="new-password" required><button type="submit">重置密码</button></form><p id="message" role="status"></p><a href="/research">返回研究工作台</a></main><script>document.querySelector('#reset').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.currentTarget);const m=document.querySelector('#message');m.textContent='正在提交…';try{const r=await fetch('/api/v1/admin/users/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target_account:f.get('target_account'),temporary_password:f.get('temporary_password')})});const d=await r.json();m.textContent=r.ok?d.message:(d.detail||'重置失败');if(r.ok)e.currentTarget.reset()}catch(_){m.textContent='请求失败，请稍后重试'}})</script></html>""")
+
+
+
 
 
 @app.get("/register", response_class=HTMLResponse, include_in_schema=False)
@@ -925,8 +913,8 @@ def register_page():
 
 @app.get("/research", response_class=HTMLResponse, include_in_schema=False)
 def research_dashboard(user: dict = Depends(_current_user)):
-    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 研究工作台</title><style>body{font:15px system-ui;background:#f4f6fa;color:#172033;margin:0}.top{background:#14233b;color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}.wrap{max-width:1100px;margin:24px auto;padding:0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.card{background:white;border:1px solid #e4e8ef;border-radius:12px;padding:18px;margin-bottom:16px}input,select,button{font:inherit;padding:10px;border:1px solid #cbd3df;border-radius:8px;margin:5px 0}input,select{width:100%;box-sizing:border-box}button{background:#175cd3;color:white;border:0;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px;border-radius:8px;max-height:360px;overflow:auto}.muted{color:#667085;font-size:13px}.result{overflow-x:auto;background:#f8fafc;padding:10px;border-radius:8px;max-height:420px;overflow-y:auto}a{color:#175cd3}</style><header class="top"><strong>Stock1 · A股研究工作台</strong><nav><a style="color:white" href="/paper">模拟交易</a>　<button id="logout">退出登录</button></nav></header><main class="wrap"><p class="muted">技术指标与模型概率为历史数据研究估计，不构成收益保证或投资建议。</p><div class="grid"><section class="card"><h2>个股技术指标</h2><input id="code" placeholder="股票代码，例如 600000"><button id="indicator">分析指标</button><button id="indicatorGuide" type="button">查看指标说明</button><div id="indicatorResult" class="result">输入股票代码后分析 MA、EMA、MACD、KDJ、RSI、BOLL、ATR 等指标</div></section><section class="card"><h2>财务基本面</h2><p class="muted">按公告日期进行时点匹配，展示 ROE、营收/利润增长、毛利率、负债率和现金流等数据。</p><input id="fundamentalCode" placeholder="股票代码，例如 600000"><button id="fundamentals">查询已采集财报</button><pre id="fundamentalResult">需先配置 Tushare 并采集该股票财务指标</pre></section><section class="card"><h2>历史训练模型</h2><label>开始日期</label><input id="start" type="date" value="2020-01-01"><label>结束日期</label><input id="end" type="date"><label>预测周期</label><select id="horizon"><option value="1">1 个交易日</option><option value="3">3 个交易日</option><option value="5" selected>5 个交易日</option><option value="10">10 个交易日</option><option value="20">20 个交易日</option></select><button id="train">训练模型</button><pre id="modelResult">使用历史行情训练上涨概率模型</pre></section></div><section class="card"><h2>账户安全</h2><input id="currentPassword" type="password" autocomplete="current-password" placeholder="当前密码"><input id="newPassword" type="password" minlength="10" autocomplete="new-password" placeholder="新密码（至少 10 位）"><button id="changePassword">修改密码</button><pre id="passwordResult">修改密码后其他登录会话将失效</pre></section><section class="card"><h2>我的自选股</h2><input id="watchlistName" placeholder="新自选列表名称"><button id="createWatchlist">创建列表</button><select id="watchlists" aria-label="选择自选列表"></select><input id="watchlistCode" placeholder="股票代码，例如 600000"><button id="addWatchlistStock">加入自选</button><pre id="watchlistResult">尚未加载自选股</pre></section><section class="card"><h2>市场选股筛选器</h2><div class="grid"><select id="screenMarket"><option value="">全部交易所</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><input id="screenIndustry" placeholder="行业名称"><input id="minPrice" type="number" min="0" step="0.01" placeholder="最低股价"><input id="maxPrice" type="number" min="0" step="0.01" placeholder="最高股价"><input id="minPct" type="number" step="0.01" placeholder="最低涨跌幅 %"><input id="maxPct" type="number" step="0.01" placeholder="最高涨跌幅 %"><input id="minTurn" type="number" min="0" step="0.01" placeholder="最低换手率 %"><input id="maxTurn" type="number" min="0" step="0.01" placeholder="最高换手率 %"><input id="minPe" type="number" min="0" step="0.01" placeholder="最低市盈率"><input id="maxPe" type="number" min="0" step="0.01" placeholder="最高市盈率"><input id="minPb" type="number" min="0" step="0.01" placeholder="最低市净率"><input id="maxPb" type="number" min="0" step="0.01" placeholder="最高市净率"><input id="minRoe" type="number" step="0.01" placeholder="最低 ROE %"><input id="minRevenueGrowth" type="number" step="0.01" placeholder="最低营收同比 %"><input id="minProfitGrowth" type="number" step="0.01" placeholder="最低净利润同比 %"><input id="maxDebtRatio" type="number" min="0" step="0.01" placeholder="最高资产负债率 %"></div><button id="screen">筛选股票</button><div id="screenResult" class="result">根据最新交易日数据筛选股票</div></section><section class="card"><h2>上涨概率选股筛选</h2><label>最低上涨概率（0–1）</label><input id="minProbability" type="number" min="0" max="1" step="0.05" value="0"><label>风险等级</label><select id="riskLevel"><option value="">全部</option><option value="相对较低">相对较低</option><option value="中">中</option><option value="高">高</option></select><label>市场</label><select id="predictionMarket"><option value="">全部</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><label>行业（可选）</label><input id="predictionIndustry" placeholder="行业名称关键字"><button id="predictions">刷新预测</button><div id="predictionResult" class="result">尚未加载预测结果</div></section></main><script>const $=id=>document.getElementById(id);function renderTable(id,columns,rows){const host=$(id);host.replaceChildren();if(!rows||!rows.length){host.textContent='暂无数据';return}const table=document.createElement('table');table.style.width='100%';table.style.borderCollapse='collapse';const head=document.createElement('tr');columns.forEach(([key,label])=>{const th=document.createElement('th');th.textContent=label;th.style.textAlign='left';th.style.padding='8px';head.append(th)});const thead=document.createElement('thead');thead.append(head);table.append(thead);const body=document.createElement('tbody');rows.forEach(row=>{const tr=document.createElement('tr');columns.forEach(([key])=>{const td=document.createElement('td');td.textContent=Array.isArray(row[key])?row[key].map(x=>typeof x==='object'?((x.feature||'')+'：'+(x.direction||'')+' '+(x.contribution??'')):String(x)).join('；'):String(row[key]??'—');td.style.padding='8px';td.style.borderTop='1px solid #edf0f4';tr.append(td)});body.append(tr)});table.append(body);host.append(table)}function renderText(id,value){$(id).textContent=value}
-async function api(path,options={}){const r=await fetch(path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json();if(r.status===401){location.href='/login';throw Error('请先登录')}if(!r.ok)throw Error(d.detail||'请求失败');return d} $('indicator').onclick=async()=>{try{const d=await api('/api/v1/stocks/'+encodeURIComponent($('code').value.trim())+'/indicators');renderTable('indicatorResult',[['name','指标'],['value','最新值']],Object.entries(d.indicators||{}).map(([name,value])=>({name,value})));}catch(e){renderText('indicatorResult',e.message)}};$('fundamentals').onclick=async()=>{try{const code=$('fundamentalCode').value.trim()||$('code').value.trim();const d=await api('/api/v1/stocks/'+encodeURIComponent(code)+'/fundamentals');if(!d.available){renderText('fundamentalResult','暂无已采集的财报数据。请先配置 TUSHARE_TOKEN 和 tushare 依赖，再按用户指南运行财务指标采集命令。');return}const labels={roe:'ROE %',debt_to_assets:'资产负债率 %',revenue_growth:'营业收入同比 %',profit_growth:'归母净利润同比 %',gross_margin:'毛利率 %',current_ratio:'流动比率',quick_ratio:'速动比率',operating_cashflow_to_revenue:'经营现金流/营收',eps:'每股收益',bps:'每股净资产',total_revenue:'营业总收入',net_profit_parent:'归母净利润',total_assets:'总资产',total_liabilities:'总负债'};renderText('fundamentalResult','报告期：'+d.items.report_period+'\n公告日期：'+d.items.ann_date+'\n数据来源：'+d.source+'\n'+Object.entries(labels).map(([key,label])=>label+'：'+(d.items[key]??'—')).join('\n')+'\n'+d.note)}catch(e){renderText('fundamentalResult',e.message)}};$('indicatorGuide').onclick=async()=>{try{const d=await api('/api/v1/indicators');renderTable('indicatorResult',[['label','指标'],['name','代码'],['default_periods','常用周期'],['meaning','说明']],d.guide||[])}catch(e){renderText('indicatorResult',e.message)}};$('train').onclick=async()=>{const button=$('train');button.disabled=true;button.textContent='训练中…';try{const d=await api('/api/v1/models/train',{method:'POST',body:JSON.stringify({start_date:$('start').value,end_date:$('end').value,horizon:Number($('horizon').value),source:'baostock',adjust_type:'qfq'})});renderText('modelResult','模型：'+d.model_version+'\n预测目标：'+d.target+'\n训练区间：'+d.train_period.join(' 至 ')+'\n校准区间：'+(d.calibration_period||['未启用','未启用']).join(' 至 ')+'\n验证样本：'+d.validation_metrics.samples+'\n验证 AUC：'+d.validation_metrics.roc_auc+'\n测试样本：'+d.test_metrics.samples+'\n测试 AUC：'+d.test_metrics.roc_auc+'\n说明：'+d.probability_note)}catch(e){renderText('modelResult',e.message)}finally{button.disabled=false;button.textContent='训练模型'}};$('screen').onclick=async()=>{try{const q=new URLSearchParams({limit:'100'});[['market','screenMarket'],['industry','screenIndustry'],['min_price','minPrice'],['max_price','maxPrice'],['min_pct_chg','minPct'],['max_pct_chg','maxPct'],['min_turnover','minTurn'],['max_turnover','maxTurn'],['min_pe','minPe'],['max_pe','maxPe'],['min_pb','minPb'],['max_pb','maxPb'],['min_roe','minRoe'],['min_revenue_growth','minRevenueGrowth'],['min_profit_growth','minProfitGrowth'],['max_debt_ratio','maxDebtRatio']].forEach(([key,id])=>{if($(id).value!=='')q.set(key,$(id).value)});const d=await api('/api/v1/screener?'+q.toString());renderTable('screenResult',[['code','代码'],['name','名称'],['close','收盘价'],['pct_chg','涨跌幅%'],['turnover','换手率%'],['pe_ttm','市盈率'],['pb_mrq','市净率'],['fundamental_report_period','财报期'],['fundamental_ann_date','公告日'],['roe','ROE%'],['revenue_growth','营收同比%'],['profit_growth','净利润同比%'],['debt_to_assets','负债率%']],d.items||[]);}catch(e){$('screenResult').textContent=e.message}};$('predictions').onclick=async()=>{try{const params=new URLSearchParams({limit:'50',horizon:$('horizon').value,min_probability:$('minProbability').value||'0'});if($('riskLevel').value)params.set('risk_level',$('riskLevel').value);if($('predictionMarket').value)params.set('market',$('predictionMarket').value);if($('predictionIndustry').value.trim())params.set('industry',$('predictionIndustry').value.trim());const d=await api('/api/v1/predictions?'+params.toString());renderTable('predictionResult',[['code','代码'],['name','名称'],['market','市场'],['industry','行业'],['trade_date','数据日期'],['horizon','预测周期'],['up_probability','上涨概率'],['risk_level','风险'],['drivers','主要影响因素']],d.items||[]);}catch(e){$('predictionResult').textContent=e.message}};$('changePassword').onclick=async()=>{try{const d=await api('/api/v1/auth/change-password',{method:'POST',body:JSON.stringify({current_password:$('currentPassword').value,new_password:$('newPassword').value})});$('passwordResult').textContent=JSON.stringify(d);$('currentPassword').value='';$('newPassword').value=''}catch(e){$('passwordResult').textContent=e.message}};$('createWatchlist').onclick=async()=>{try{await api('/api/v1/watchlists',{method:'POST',body:JSON.stringify({name:$('watchlistName').value.trim()})});await refreshWatchlists()}catch(e){$('watchlistResult').textContent=e.message}};$('addWatchlistStock').onclick=async()=>{try{const id=$('watchlists').value;if(!id)throw Error('请先创建自选列表');await api('/api/v1/watchlists/'+id+'/stocks',{method:'POST',body:JSON.stringify({code:$('watchlistCode').value.trim()})});await refreshWatchlists();$('watchlistResult').textContent='已加入自选'}catch(e){$('watchlistResult').textContent=e.message}};async function refreshWatchlists(){const d=await api('/api/v1/watchlists');const select=$('watchlists'),previous=select.value;select.replaceChildren();d.items.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name+' · '+item.stock_count+' 只';select.append(option)});if(d.items.some(item=>String(item.id)===previous))select.value=previous;if(select.value){const items=await api('/api/v1/watchlists/'+select.value+'/stocks');const host=$('watchlistResult');host.replaceChildren();if(!items.items.length){host.textContent='该列表暂无股票';return}items.items.forEach(stock=>{const row=document.createElement('div');row.style.display='flex';row.style.justifyContent='space-between';row.style.padding='7px 0';const label=document.createElement('span');label.textContent=stock.code+' '+(stock.name||'');const button=document.createElement('button');button.textContent='移除';button.addEventListener('click',async()=>{try{await api('/api/v1/watchlists/'+select.value+'/stocks/'+encodeURIComponent(stock.code),{method:'DELETE'});await refreshWatchlists()}catch(error){host.textContent=error.message}});row.append(label,button);host.append(row)})}else{$('watchlistResult').textContent='暂无自选列表'}};$('watchlists').onchange=()=>refreshWatchlists();refreshWatchlists().catch(e=>$('watchlistResult').textContent=e.message);$('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}finally{location.href='/login'}};$('end').value=new Date().toISOString().slice(0,10);api('/api/v1/auth/me').catch(()=>{});</script></html>""")
+    return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 研究工作台</title><style>body{font:15px system-ui;background:#f4f6fa;color:#172033;margin:0}.top{background:#14233b;color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}.wrap{max-width:1100px;margin:24px auto;padding:0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.card{background:white;border:1px solid #e4e8ef;border-radius:12px;padding:18px;margin-bottom:16px}input,select,textarea,button{font:inherit;padding:10px;border:1px solid #cbd3df;border-radius:8px;margin:5px 0}input,select,textarea{width:100%;box-sizing:border-box}button{background:#175cd3;color:white;border:0;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px;border-radius:8px;max-height:360px;overflow:auto}.muted{color:#667085;font-size:13px}.result{overflow-x:auto;background:#f8fafc;padding:10px;border-radius:8px;max-height:420px;overflow-y:auto}a{color:#175cd3}</style><header class="top"><strong>Stock1 · A股研究工作台</strong><nav><a style="color:white" href="/paper">模拟交易</a>　<button id="logout">退出登录</button></nav></header><main class="wrap"><p class="muted">技术指标与模型概率为历史数据研究估计，不构成收益保证或投资建议。</p><div class="grid"><section class="card"><h2>个股技术指标</h2><input id="code" placeholder="股票代码，例如 600000"><button id="indicator">分析指标</button><button id="indicatorGuide" type="button">查看指标说明</button><div id="indicatorResult" class="result">输入股票代码后分析 MA、EMA、MACD、KDJ、RSI、BOLL、ATR 等指标</div></section><section class="card"><h2>财务基本面</h2><p class="muted">按公告日期进行时点匹配，展示 ROE、营收/利润增长、毛利率、负债率和现金流等数据。</p><input id="fundamentalCode" placeholder="股票代码，例如 600000"><button id="fundamentals">查询已采集财报</button><pre id="fundamentalResult">可使用免费 Baostock 数据源采集该股票财务指标</pre></section><section class="card"><h2>历史训练模型</h2><label>开始日期</label><input id="start" type="date" value="2020-01-01"><label>结束日期</label><input id="end" type="date"><label>预测周期</label><select id="horizon"><option value="1">1 个交易日</option><option value="3">3 个交易日</option><option value="5" selected>5 个交易日</option><option value="10">10 个交易日</option><option value="20">20 个交易日</option></select><button id="train">训练模型</button><pre id="modelResult">使用历史行情训练上涨概率模型</pre></section></div><section class="card"><h2>自选股票池模型训练与推荐</h2><p class="muted">输入一批 A 股代码（逗号、空格或换行分隔，最多 100 只）。模型使用历史行情与公告日前已公开的免费财务数据训练；训练完成后仅在该股票池内推荐。</p><label>股票代码列表</label><textarea id="poolCodes" rows="4" placeholder="600000, 000001, 300750"></textarea><button id="poolFromWatchlist" type="button">从当前自选列表载入股票</button><div class="grid"><div><label>历史开始日期</label><input id="poolStart" type="date" value="2020-01-01"></div><div><label>历史结束日期</label><input id="poolEnd" type="date"></div><div><label>预测周期</label><select id="poolHorizon"><option value="5" selected>5 个交易日</option><option value="10">10 个交易日</option><option value="20">20 个交易日</option></select></div><div><label>最低上涨概率</label><input id="poolMinProbability" type="number" min="0" max="1" step="0.05" value="0.55"></div></div><button id="poolTrain">训练股票池模型</button><button id="poolRecommend" type="button" disabled>生成股票池推荐</button><div class="grid"><div><label>样本外优化开始日期</label><input id="poolOptimizeStart" type="date" value="2023-01-01"></div><div><label>样本外优化结束日期</label><input id="poolOptimizeEnd" type="date"></div><div><label>优化目标</label><select id="poolObjective"><option value="sharpe_ratio" selected>风险调整后收益（Sharpe）</option><option value="win_rate">模拟交易胜率（至少 30 笔平仓）</option><option value="profit_loss_ratio">盈亏比</option><option value="total_return">总收益率</option></select></div></div><button id="poolOptimize" type="button" disabled>执行 Walk-forward 模拟优化</button><pre id="poolModelResult">等待提交股票池</pre><div id="poolRecommendationResult" class="result">训练完成后可查看池内推荐</div><pre id="poolOptimizationResult">样本外优化结果将在这里显示；优化不会自动晋级模型</pre></section><section class="card"><h2>账户安全</h2><input id="currentPassword" type="password" autocomplete="current-password" placeholder="当前密码"><input id="newPassword" type="password" minlength="10" autocomplete="new-password" placeholder="新密码（至少 10 位）"><button id="changePassword">修改密码</button><pre id="passwordResult">修改密码后其他登录会话将失效</pre></section><section class="card"><h2>我的自选股</h2><input id="watchlistName" placeholder="新自选列表名称"><button id="createWatchlist">创建列表</button><select id="watchlists" aria-label="选择自选列表"></select><input id="watchlistCode" placeholder="股票代码，例如 600000"><button id="addWatchlistStock">加入自选</button><pre id="watchlistResult">尚未加载自选股</pre></section><section class="card"><h2>市场选股筛选器</h2><div class="grid"><select id="screenMarket"><option value="">全部交易所</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><input id="screenIndustry" placeholder="行业名称"><input id="minPrice" type="number" min="0" step="0.01" placeholder="最低股价"><input id="maxPrice" type="number" min="0" step="0.01" placeholder="最高股价"><input id="minPct" type="number" step="0.01" placeholder="最低涨跌幅 %"><input id="maxPct" type="number" step="0.01" placeholder="最高涨跌幅 %"><input id="minTurn" type="number" min="0" step="0.01" placeholder="最低换手率 %"><input id="maxTurn" type="number" min="0" step="0.01" placeholder="最高换手率 %"><input id="minPe" type="number" min="0" step="0.01" placeholder="最低市盈率"><input id="maxPe" type="number" min="0" step="0.01" placeholder="最高市盈率"><input id="minPb" type="number" min="0" step="0.01" placeholder="最低市净率"><input id="maxPb" type="number" min="0" step="0.01" placeholder="最高市净率"><input id="minRoe" type="number" step="0.01" placeholder="最低 ROE %"><input id="minRevenueGrowth" type="number" step="0.01" placeholder="最低营收同比 %"><input id="minProfitGrowth" type="number" step="0.01" placeholder="最低净利润同比 %"><input id="maxDebtRatio" type="number" min="0" step="0.01" placeholder="最高资产负债率 %"></div><button id="screen">筛选股票</button><div id="screenResult" class="result">根据最新交易日数据筛选股票</div></section><section class="card"><h2>上涨概率选股筛选</h2><label>最低上涨概率（0–1）</label><input id="minProbability" type="number" min="0" max="1" step="0.05" value="0"><label>风险等级</label><select id="riskLevel"><option value="">全部</option><option value="相对较低">相对较低</option><option value="中">中</option><option value="高">高</option></select><label>市场</label><select id="predictionMarket"><option value="">全部</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><label>行业（可选）</label><input id="predictionIndustry" placeholder="行业名称关键字"><button id="predictions">刷新预测</button><div id="predictionResult" class="result">尚未加载预测结果</div></section></main><script>const $=id=>document.getElementById(id);function renderTable(id,columns,rows){const host=$(id);host.replaceChildren();if(!rows||!rows.length){host.textContent='暂无数据';return}const table=document.createElement('table');table.style.width='100%';table.style.borderCollapse='collapse';const head=document.createElement('tr');columns.forEach(([key,label])=>{const th=document.createElement('th');th.textContent=label;th.style.textAlign='left';th.style.padding='8px';head.append(th)});const thead=document.createElement('thead');thead.append(head);table.append(thead);const body=document.createElement('tbody');rows.forEach(row=>{const tr=document.createElement('tr');columns.forEach(([key])=>{const td=document.createElement('td');td.textContent=Array.isArray(row[key])?row[key].map(x=>typeof x==='object'?((x.feature||'')+'：'+(x.direction||'')+' '+(x.contribution??'')):String(x)).join('；'):String(row[key]??'—');td.style.padding='8px';td.style.borderTop='1px solid #edf0f4';tr.append(td)});body.append(tr)});table.append(body);host.append(table)}function renderText(id,value){$(id).textContent=value}
+async function api(path,options={}){const r=await fetch(path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json();if(r.status===401){location.href='/login';throw Error('请先登录')}if(!r.ok)throw Error(d.detail||'请求失败');return d} $('indicator').onclick=async()=>{try{const d=await api('/api/v1/stocks/'+encodeURIComponent($('code').value.trim())+'/indicators');renderTable('indicatorResult',[['name','指标'],['value','最新值']],Object.entries(d.indicators||{}).map(([name,value])=>({name,value})));}catch(e){renderText('indicatorResult',e.message)}};$('fundamentals').onclick=async()=>{try{const code=$('fundamentalCode').value.trim()||$('code').value.trim();const d=await api('/api/v1/stocks/'+encodeURIComponent(code)+'/fundamentals');if(!d.available){renderText('fundamentalResult','暂无已采集的财报数据。请先按用户指南运行免费 Baostock 财务指标采集命令；也可选用 Tushare 数据源。');return}const labels={roe:'ROE %',debt_to_assets:'资产负债率 %',revenue_growth:'营业收入同比 %',profit_growth:'归母净利润同比 %',gross_margin:'毛利率 %',current_ratio:'流动比率',quick_ratio:'速动比率',operating_cashflow_to_revenue:'经营现金流/营收',eps:'每股收益',bps:'每股净资产',total_revenue:'营业总收入',net_profit_parent:'归母净利润',total_assets:'总资产',total_liabilities:'总负债'};renderText('fundamentalResult','报告期：'+d.items.report_period+'\n公告日期：'+d.items.ann_date+'\n数据来源：'+d.source+'\n'+Object.entries(labels).map(([key,label])=>label+'：'+(d.items[key]??'—')).join('\n')+'\n'+d.note)}catch(e){renderText('fundamentalResult',e.message)}};$('indicatorGuide').onclick=async()=>{try{const d=await api('/api/v1/indicators');renderTable('indicatorResult',[['label','指标'],['name','代码'],['default_periods','常用周期'],['meaning','说明']],d.guide||[])}catch(e){renderText('indicatorResult',e.message)}};$('train').onclick=async()=>{const button=$('train');button.disabled=true;button.textContent='训练中…';try{const d=await api('/api/v1/models/train',{method:'POST',body:JSON.stringify({start_date:$('start').value,end_date:$('end').value,horizon:Number($('horizon').value),source:'baostock',adjust_type:'qfq'})});renderText('modelResult','模型：'+d.model_version+'\n预测目标：'+d.target+'\n训练区间：'+d.train_period.join(' 至 ')+'\n校准区间：'+(d.calibration_period||['未启用','未启用']).join(' 至 ')+'\n验证样本：'+d.validation_metrics.samples+'\n验证 AUC：'+d.validation_metrics.roc_auc+'\n测试样本：'+d.test_metrics.samples+'\n测试 AUC：'+d.test_metrics.roc_auc+'\n说明：'+d.probability_note)}catch(e){renderText('modelResult',e.message)}finally{button.disabled=false;button.textContent='训练模型'}};$('screen').onclick=async()=>{try{const q=new URLSearchParams({limit:'100'});[['market','screenMarket'],['industry','screenIndustry'],['min_price','minPrice'],['max_price','maxPrice'],['min_pct_chg','minPct'],['max_pct_chg','maxPct'],['min_turnover','minTurn'],['max_turnover','maxTurn'],['min_pe','minPe'],['max_pe','maxPe'],['min_pb','minPb'],['max_pb','maxPb'],['min_roe','minRoe'],['min_revenue_growth','minRevenueGrowth'],['min_profit_growth','minProfitGrowth'],['max_debt_ratio','maxDebtRatio']].forEach(([key,id])=>{if($(id).value!=='')q.set(key,$(id).value)});const d=await api('/api/v1/screener?'+q.toString());renderTable('screenResult',[['code','代码'],['name','名称'],['close','收盘价'],['pct_chg','涨跌幅%'],['turnover','换手率%'],['pe_ttm','市盈率'],['pb_mrq','市净率'],['fundamental_report_period','财报期'],['fundamental_ann_date','公告日'],['roe','ROE%'],['revenue_growth','营收同比%'],['profit_growth','净利润同比%'],['debt_to_assets','负债率%']],d.items||[]);}catch(e){$('screenResult').textContent=e.message}};$('predictions').onclick=async()=>{try{const params=new URLSearchParams({limit:'50',horizon:$('horizon').value,min_probability:$('minProbability').value||'0'});if($('riskLevel').value)params.set('risk_level',$('riskLevel').value);if($('predictionMarket').value)params.set('market',$('predictionMarket').value);if($('predictionIndustry').value.trim())params.set('industry',$('predictionIndustry').value.trim());const d=await api('/api/v1/predictions?'+params.toString());renderTable('predictionResult',[['code','代码'],['name','名称'],['market','市场'],['industry','行业'],['trade_date','数据日期'],['horizon','预测周期'],['up_probability','上涨概率'],['risk_level','风险'],['drivers','主要影响因素']],d.items||[]);}catch(e){$('predictionResult').textContent=e.message}};let selectedPoolWatchlistId=null;$('poolCodes').oninput=()=>{selectedPoolWatchlistId=null};$('poolFromWatchlist').onclick=async()=>{try{const id=$('watchlists').value;if(!id)throw Error('请先创建或选择自选列表');const d=await api('/api/v1/watchlists/'+id+'/stocks');$('poolCodes').value=(d.items||[]).map(item=>item.code).join(String.fromCharCode(10));selectedPoolWatchlistId=Number(id);if(!d.items||!d.items.length)throw Error('当前自选列表暂无股票')}catch(e){renderText('poolModelResult',e.message)}};let trainedPoolId=null;$('poolEnd').value=new Date().toISOString().slice(0,10);$('poolOptimizeEnd').value=new Date().toISOString().slice(0,10);$('poolTrain').onclick=async()=>{const button=$('poolTrain');button.disabled=true;button.textContent='训练中…';trainedPoolId=null;$('poolRecommend').disabled=true;$('poolOptimize').disabled=true;try{const codes=$('poolCodes').value.split(/[\s,，;；]+/).map(x=>x.trim()).filter(Boolean);if(!codes.length)throw Error('请先输入股票代码');const d=await api('/api/v1/models/stock-pool/train',{method:'POST',body:JSON.stringify({codes,watchlist_id:selectedPoolWatchlistId,start_date:$('poolStart').value,end_date:$('poolEnd').value,horizon:Number($('poolHorizon').value),source:'baostock',adjust_type:'qfq'})});trainedPoolId=d.stock_pool_id;$('poolRecommend').disabled=false;$('poolOptimize').disabled=false;renderText('poolModelResult','股票池模型训练完成\n模型标识：'+trainedPoolId+'\n股票数量：'+d.stock_pool.length+'\n训练样本：'+d.sample_counts.train+'\n验证样本：'+d.sample_counts.validation_evaluation+'\n测试样本：'+d.sample_counts.test+'\n测试分类准确率（非交易胜率）：'+d.test_metrics.accuracy+'\n测试 AUC：'+d.test_metrics.roc_auc+'\n测试 Brier：'+d.test_metrics.brier_score+'\n说明：'+d.probability_note);$('poolRecommend').click()}catch(e){renderText('poolModelResult',e.message)}finally{button.disabled=false;button.textContent='训练股票池模型'}};$('poolRecommend').onclick=async()=>{if(!trainedPoolId)return;try{const q=new URLSearchParams({pool_id:trainedPoolId,horizon:$('poolHorizon').value,limit:'20',min_probability:$('poolMinProbability').value||'0'});const d=await api('/api/v1/predictions/stock-pool?'+q.toString());renderTable('poolRecommendationResult',[['code','代码'],['name','名称'],['industry','行业'],['trade_date','数据日期'],['up_probability','上涨概率估计'],['risk_level','风险等级'],['drivers','主要影响因素']],d.items||[])}catch(e){renderText('poolRecommendationResult',e.message)}};$('poolOptimize').onclick=async()=>{if(!trainedPoolId)return;const button=$('poolOptimize');button.disabled=true;button.textContent='正在进行样本外模拟优化…';try{const d=await api('/api/v1/models/stock-pool/optimize',{method:'POST',body:JSON.stringify({pool_id:trainedPoolId,horizon:Number($('poolHorizon').value),start_date:$('poolOptimizeStart').value,end_date:$('poolOptimizeEnd').value,objective:$('poolObjective').value,parameter_space:{min_probability:[0.55,0.6],top_n:[5,10]},max_combinations:4,min_closed_trades:30,train_window_days:504,test_window_days:180,step_days:180})});renderText('poolOptimizationResult',['优化批次：'+d.batch.batch_id,'目标：'+d.objective,'晋级状态：未自动晋级',JSON.stringify(d.result,null,2)].join(String.fromCharCode(10)))}catch(e){renderText('poolOptimizationResult',e.message)}finally{button.disabled=false;button.textContent='执行 Walk-forward 模拟优化'}};$('changePassword').onclick=async()=>{try{const d=await api('/api/v1/auth/change-password',{method:'POST',body:JSON.stringify({current_password:$('currentPassword').value,new_password:$('newPassword').value})});$('passwordResult').textContent=JSON.stringify(d);$('currentPassword').value='';$('newPassword').value=''}catch(e){$('passwordResult').textContent=e.message}};$('createWatchlist').onclick=async()=>{try{await api('/api/v1/watchlists',{method:'POST',body:JSON.stringify({name:$('watchlistName').value.trim()})});await refreshWatchlists()}catch(e){$('watchlistResult').textContent=e.message}};$('addWatchlistStock').onclick=async()=>{try{const id=$('watchlists').value;if(!id)throw Error('请先创建自选列表');await api('/api/v1/watchlists/'+id+'/stocks',{method:'POST',body:JSON.stringify({code:$('watchlistCode').value.trim()})});await refreshWatchlists();$('watchlistResult').textContent='已加入自选'}catch(e){$('watchlistResult').textContent=e.message}};async function refreshWatchlists(){const d=await api('/api/v1/watchlists');const select=$('watchlists'),previous=select.value;select.replaceChildren();d.items.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name+' · '+item.stock_count+' 只';select.append(option)});if(d.items.some(item=>String(item.id)===previous))select.value=previous;if(select.value){const items=await api('/api/v1/watchlists/'+select.value+'/stocks');const host=$('watchlistResult');host.replaceChildren();if(!items.items.length){host.textContent='该列表暂无股票';return}items.items.forEach(stock=>{const row=document.createElement('div');row.style.display='flex';row.style.justifyContent='space-between';row.style.padding='7px 0';const label=document.createElement('span');label.textContent=stock.code+' '+(stock.name||'');const button=document.createElement('button');button.textContent='移除';button.addEventListener('click',async()=>{try{await api('/api/v1/watchlists/'+select.value+'/stocks/'+encodeURIComponent(stock.code),{method:'DELETE'});await refreshWatchlists()}catch(error){host.textContent=error.message}});row.append(label,button);host.append(row)})}else{$('watchlistResult').textContent='暂无自选列表'}};$('watchlists').onchange=()=>refreshWatchlists();refreshWatchlists().catch(e=>$('watchlistResult').textContent=e.message);$('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}finally{location.href='/login'}};$('end').value=new Date().toISOString().slice(0,10);api('/api/v1/auth/me').catch(()=>{});</script></html>""")
 
 
 
@@ -977,7 +965,7 @@ def _ensure_paper_order_access(order_id: str, user: dict | None) -> None:
 
 from ashare.paper_trading.web_ui import build_router as build_paper_dashboard_router
 
-app.include_router(build_paper_dashboard_router(_current_user))
+app.include_router(build_paper_dashboard_router())
 
 from ashare.ml.api import build_router as build_stock_analysis_router
 
@@ -1158,190 +1146,10 @@ def readiness():
     }
 
 
-def _latest_backup_export_status(
-    export_dir: Path | None,
-    database_stem: str | None,
-    max_age_hours: int | None = 36,
-) -> dict:
-    """Expose safe backup freshness metadata without reading database contents."""
-    if export_dir is None or not database_stem or not export_dir.is_dir():
-        return {
-            "available": False,
-            "filename": None,
-            "age_seconds": None,
-            "manifest_present": False,
-            "freshness_status": "missing",
-            "max_age_hours": max_age_hours,
-        }
-
-    candidates = []
-    for candidate in export_dir.glob(f"{database_stem}_backup_*.db"):
-        if candidate.is_symlink() or not candidate.is_file():
-            continue
-        try:
-            stat = candidate.stat()
-        except OSError:
-            continue
-        candidates.append((stat.st_mtime, candidate))
-    if not candidates:
-        return {
-            "available": False,
-            "filename": None,
-            "age_seconds": None,
-            "manifest_present": False,
-            "freshness_status": "missing",
-            "max_age_hours": max_age_hours,
-        }
-
-    modified_at, latest = max(candidates, key=lambda item: item[0])
-    age_seconds = max(
-        0, int(datetime.now(timezone.utc).timestamp() - modified_at)
-    )
-    manifest = latest.with_name(latest.name + ".sha256")
-    manifest_present = (
-        manifest.is_file() and not manifest.is_symlink()
-    )
-    if max_age_hours is None:
-        freshness_status = "invalid_threshold"
-        manifest_valid = False
-    elif not manifest_present:
-        freshness_status = "manifest_missing"
-        manifest_valid = False
-    else:
-        from ashare.data.backup_manifest import verify_backup_manifest
-        manifest_check = verify_backup_manifest(latest, manifest)
-        manifest_valid = manifest_check["valid"]
-        if not manifest_valid:
-            freshness_status = "corrupt"
-        elif age_seconds > max_age_hours * 3600:
-            freshness_status = "stale"
-        else:
-            freshness_status = "fresh"
-    return {
-        "available": True,
-        "filename": latest.name,
-        "age_seconds": age_seconds,
-        "manifest_present": manifest_present,
-        "manifest_valid": manifest_valid,
-        "freshness_status": freshness_status,
-        "max_age_hours": max_age_hours,
-    }
-
-
 @app.get("/api/v1/system/status", dependencies=[Depends(require_api_key)])
 def system_status():
-    database_value = engine.url.database
-    database_path = (
-        Path(database_value).expanduser().resolve()
-        if database_value and database_value != ":memory:"
-        else None
-    )
-    database_exists = bool(database_path and database_path.is_file())
-    database_size = database_path.stat().st_size if database_exists else None
-    wal_path = Path(str(database_path) + "-wal") if database_path else None
-    wal_size = wal_path.stat().st_size if wal_path and wal_path.is_file() else 0
-    storage_path = database_path.parent if database_path else Path.cwd()
-    try:
-        free_disk = shutil.disk_usage(storage_path).free
-    except OSError:
-        free_disk = None
-
-    export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
-    export_dir = (
-        Path(export_dir_value).expanduser().resolve()
-        if export_dir_value else None
-    )
-    raw_backup_age = os.getenv("STOCK1_BACKUP_MAX_AGE_HOURS", "36").strip()
-    try:
-        backup_max_age_hours = int(raw_backup_age)
-        if not 1 <= backup_max_age_hours <= 168:
-            backup_max_age_hours = None
-    except ValueError:
-        backup_max_age_hours = None
-    latest_backup = _latest_backup_export_status(
-        export_dir,
-        database_path.stem if database_path else None,
-        max_age_hours=backup_max_age_hours,
-    )
-    export_free_disk = None
-    export_capacity_status = "unconfigured" if not export_dir_value else "unknown"
-    backup_min_free_bytes = None
-    backup_required_free_bytes = None
-    try:
-        raw_min_free = int(os.getenv(
-            "STOCK1_BACKUP_MIN_FREE_BYTES", "67108864"
-        ).strip())
-        if 0 <= raw_min_free <= 1099511627776:
-            backup_min_free_bytes = raw_min_free
-    except (TypeError, ValueError):
-        backup_min_free_bytes = None
-    if export_dir_value:
-        export_probe = export_dir
-        while not export_probe.exists() and export_probe != export_probe.parent:
-            export_probe = export_probe.parent
-        try:
-            if export_probe.is_dir():
-                export_free_disk = shutil.disk_usage(export_probe).free
-        except OSError:
-            export_free_disk = None
-        if database_size is not None and backup_min_free_bytes is not None:
-            backup_required_free_bytes = (
-                database_size + max(database_size // 4, 16777216)
-                + backup_min_free_bytes
-            )
-        if export_free_disk is not None and backup_required_free_bytes is not None:
-            export_capacity_status = (
-                "sufficient" if export_free_disk >= backup_required_free_bytes
-                else "insufficient"
-            )
-        elif backup_min_free_bytes is None:
-            export_capacity_status = "invalid_threshold"
-
-    # Report local backup capacity independently from the optional export
-    # destination. Both destinations are preflighted by the scheduler; exposing
-    # both here prevents a healthy export disk from masking a full local disk.
-    local_backup_value = os.getenv(
-        "STOCK1_BACKUP_DIR",
-        str(database_path.parent / "backups") if database_path else "backups",
-    ).strip()
-    local_backup_dir = Path(local_backup_value).expanduser().resolve()
-    local_probe = local_backup_dir
-    while not local_probe.exists() and local_probe != local_probe.parent:
-        local_probe = local_probe.parent
-    local_backup_free_disk = None
-    local_backup_capacity_status = "unknown"
-    local_backup_required_free_bytes = None
-    if backup_min_free_bytes is None:
-        local_backup_capacity_status = "invalid_threshold"
-    elif database_size is not None:
-        local_backup_required_free_bytes = (
-            database_size + max(database_size // 4, 16777216)
-            + backup_min_free_bytes
-        )
-        try:
-            if local_probe.is_dir():
-                local_backup_free_disk = shutil.disk_usage(local_probe).free
-        except OSError:
-            local_backup_free_disk = None
-        if local_backup_free_disk is not None:
-            local_backup_capacity_status = (
-                "sufficient"
-                if local_backup_free_disk >= local_backup_required_free_bytes
-                else "insufficient"
-            )
-
-    export_filesystem_differs = None
-    if export_dir and database_path and export_dir.is_dir():
-        try:
-            export_filesystem_differs = (
-                export_dir.stat().st_dev != database_path.parent.stat().st_dev
-            )
-        except OSError:
-            export_filesystem_differs = None
-
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
-
     from ashare.data.operations_status_service import summarize_refresh_operations
     session = SessionLocal()
     try:
@@ -1357,22 +1165,6 @@ def system_status():
             return {"value": None, "valid": False}
         return {"value": parsed, "valid": minimum <= parsed <= maximum}
 
-    schedule = {
-        "timezone": "Asia/Shanghai",
-        "market_refresh": {
-            "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
-            "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
-            "days": "mon-fri",
-        },
-        "database_backup": {
-            "hour": _schedule_value("STOCK1_BACKUP_HOUR", 2, 0, 23),
-            "minute": _schedule_value("STOCK1_BACKUP_MINUTE", 30, 0, 59),
-        },
-        "recovery_interval_seconds": _schedule_value(
-            "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
-        ),
-    }
-
     return {
         "service": {"name": "stock1", "version": app.version},
         "runtime": {
@@ -1382,30 +1174,25 @@ def system_status():
             ).strip().lower() not in {"0", "false", "no", "off"},
         },
         "database": {
-            "available": database_exists,
-            "size_bytes": database_size,
-            "wal_size_bytes": wal_size,
-            "free_disk_bytes": free_disk,
+            "available": True,
+            "dialect": engine.dialect.name,
         },
         "scheduler": {
             "configured": os.getenv(
                 "STOCK1_SCHEDULER_ENABLED", "false"
             ).strip().lower() in {"1", "true", "yes", "on"},
-            "backup_export_configured": bool(export_dir_value),
-            "schedule": schedule,
+            "schedule": {
+                "timezone": "Asia/Shanghai",
+                "market_refresh": {
+                    "hour": _schedule_value("STOCK1_SCHEDULER_HOUR", 16, 0, 23),
+                    "minute": _schedule_value("STOCK1_SCHEDULER_MINUTE", 30, 0, 59),
+                    "days": "mon-fri",
+                },
+                "recovery_interval_seconds": _schedule_value(
+                    "STOCK1_RECOVERY_INTERVAL_SECONDS", 60, 15, 3600
+                ),
+            },
             "refresh_operations": refresh_operations,
-        },
-        "backup": {
-            "export_configured": bool(export_dir_value),
-            "storage_filesystem_differs_from_database": export_filesystem_differs,
-            "export_free_disk_bytes": export_free_disk,
-            "minimum_free_disk_bytes": backup_min_free_bytes,
-            "required_free_disk_bytes": backup_required_free_bytes,
-            "export_capacity_status": export_capacity_status,
-            "local_backup_free_disk_bytes": local_backup_free_disk,
-            "local_backup_required_free_bytes": local_backup_required_free_bytes,
-            "local_backup_capacity_status": local_backup_capacity_status,
-            "latest_export": latest_backup,
         },
     }
 
@@ -1820,10 +1607,10 @@ def screen_stocks(
             FinancialStatementSnapshot.debt_to_assets.label("debt_to_assets"),
             func.row_number().over(
                 partition_by=FinancialStatementSnapshot.code,
-                order_by=(FinancialStatementSnapshot.report_period.desc(), FinancialStatementSnapshot.ann_date.desc()),
+                order_by=(FinancialStatementSnapshot.report_period.desc(), FinancialStatementSnapshot.ann_date.desc(), FinancialStatementSnapshot.source.asc()),
             ).label("row_number"),
         ).filter(
-            FinancialStatementSnapshot.source == "tushare_fina_indicator",
+            FinancialStatementSnapshot.source.in_(["baostock_financial", "tushare_fina_indicator"]),
             FinancialStatementSnapshot.ann_date < latest,
         ).subquery()
         query = session.query(
@@ -3205,12 +2992,8 @@ async function refresh(){
   el("stocks").textContent=stocks.total.toLocaleString();el("tasks").textContent=tasks.items.length;
   el("sources").textContent=sources.items.length;el("runs").textContent=runs.items.length;el("qualityFailures").textContent=quality.total;
   el("latestDate").textContent=latest.latest_trade_date||"无数据";
-  el("runtimeStatus").textContent="DB "+formatBytes(system.database.size_bytes);
-  const backup=system.backup.latest_export;
-  const backupState={fresh:"正常",stale:"已过期",manifest_missing:"缺少SHA256清单",corrupt:"校验失败",missing:"未发现导出备份",invalid_threshold:"新鲜度阈值配置无效"}[backup.freshness_status]||"状态未知";
-  const backupAge=backup.available?("备份 "+Math.floor(backup.age_seconds/3600)+" 小时前 · "+backupState):backupState;
-  const capacity="备份空间 "+(system.backup.local_backup_capacity_status||"未知")+"/"+(system.backup.export_capacity_status||"未配置");
-  el("runtimeDetail").textContent="可用空间 "+formatBytes(system.database.free_disk_bytes)+" · WAL "+formatBytes(system.database.wal_size_bytes)+" · "+backupAge+" · "+capacity+" · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
+  el("runtimeStatus").textContent="DB "+(system.database.dialect||"unknown");
+  el("runtimeDetail").textContent="数据库连接正常 · 调度器 "+(system.scheduler.configured?"已配置":"未配置")+" · Python "+system.runtime.python_version;
   el("valuationCoverage").textContent=valuation.days_available.toLocaleString()+" 个交易日";
   el("valuationDetail").textContent="最新 "+(valuation.latest_returned_date||"尚未回填")+" · 展示 "+valuation.days_returned+" 日"+(valuation.truncated?"（结果已截断）":"");
   if(latest.latest_trade_date){if(!el("signalDate").value)el("signalDate").value=latest.latest_trade_date;if(!el("factorDate").value)el("factorDate").value=latest.latest_trade_date;}

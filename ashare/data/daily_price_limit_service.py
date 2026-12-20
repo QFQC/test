@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from ashare.database import DailyPriceLimit, SessionLocal, now_shanghai_naive
 
-_ALLOWED = {"active", "suspended", "delisted", "unknown"}
+_ALLOWED = {"active", "suspended", "delisted", "unknown", "no_limit"}
 
 def _price(value, field):
     if isinstance(value, bool):

@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS daily_price_limits (
  PRIMARY KEY(code,trade_date,source),
  KEY idx_daily_price_limits_date_source(trade_date,source,code),
  CONSTRAINT ck_daily_price_limits_range CHECK(upper_limit > 0 AND lower_limit > 0 AND upper_limit >= lower_limit),
- CONSTRAINT ck_daily_price_limits_security_status CHECK(security_status IN ('active','suspended','delisted','unknown'))
+ CONSTRAINT ck_daily_price_limits_security_status CHECK(security_status IN ('active','suspended','delisted','unknown','no_limit'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS data_sources (

@@ -270,63 +270,6 @@ def test_factor_api_rejects_when_all_symbols_are_stale(monkeypatch):
 
 
 
-def test_system_status_reports_export_capacity_warning(monkeypatch, tmp_path):
-    database = tmp_path / "status-capacity.db"
-    engine = create_database_engine(database)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
-        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
-
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    monkeypatch.setattr(web, "engine", engine)
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
-    monkeypatch.setenv("STOCK1_BACKUP_MIN_FREE_BYTES", "100")
-    monkeypatch.setattr(
-        web.shutil, "disk_usage",
-        lambda path: type("Usage", (), {"free": 1})(),
-    )
-    try:
-        result = web.system_status()
-    finally:
-        engine.dispose()
-
-    assert result["backup"]["export_free_disk_bytes"] == 1
-    assert result["backup"]["minimum_free_disk_bytes"] == 100
-    assert result["backup"]["required_free_disk_bytes"] >= 100 + 16777216
-    assert result["backup"]["export_capacity_status"] == "insufficient"
-    assert result["backup"]["local_backup_free_disk_bytes"] == 1
-    assert result["backup"]["local_backup_required_free_bytes"] >= 100 + 16777216
-    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
-    assert str(export_dir) not in str(result)
-    assert str(database) not in str(result)
-
-
-def test_system_status_reports_local_backup_capacity_without_export(
-    monkeypatch, tmp_path
-):
-    database = tmp_path / "local-capacity.db"
-    engine = create_database_engine(database)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
-        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
-
-    monkeypatch.setattr(web, "engine", engine)
-    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
-    monkeypatch.setenv("STOCK1_BACKUP_MIN_FREE_BYTES", "100")
-    monkeypatch.setattr(
-        web.shutil, "disk_usage",
-        lambda path: type("Usage", (), {"free": 1})(),
-    )
-    try:
-        result = web.system_status()
-    finally:
-        engine.dispose()
-
-    assert result["backup"]["export_capacity_status"] == "unconfigured"
-    assert result["backup"]["local_backup_free_disk_bytes"] == 1
-    assert result["backup"]["local_backup_capacity_status"] == "insufficient"
-    assert str(database) not in str(result)
 
 
 def test_system_status_reports_storage_without_exposing_database_path(
@@ -338,11 +281,9 @@ def test_system_status_reports_storage_without_exposing_database_path(
         connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
         connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
 
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
     monkeypatch.setattr(web, "engine", engine)
     monkeypatch.setenv("STOCK1_SCHEDULER_ENABLED", "true")
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
+    monkeypatch.delenv("STOCK1_BACKUP_EXPORT_DIR", raising=False)
 
     try:
         result = web.system_status()
@@ -351,14 +292,11 @@ def test_system_status_reports_storage_without_exposing_database_path(
 
     assert result["service"]["name"] == "stock1"
     assert result["database"]["available"] is True
-    assert result["database"]["size_bytes"] > 0
-    assert result["database"]["free_disk_bytes"] > 0
+    assert result["database"]["dialect"] == "sqlite"
     assert result["scheduler"]["configured"] is True
-    assert result["scheduler"]["backup_export_configured"] is True
-    assert result["backup"]["storage_filesystem_differs_from_database"] is False
+    assert "backup" not in result
+    assert "backup_export_configured" not in result["scheduler"]
     assert str(database) not in str(result)
-
-
 
 def test_market_frame_preserves_historical_st_flag_without_current_name_override(
     monkeypatch,
@@ -639,125 +577,8 @@ def test_system_status_endpoint_requires_api_key_and_hides_storage_path(
 
 
 
-def test_system_status_reports_latest_exported_backup_without_exposing_path(
-    monkeypatch, tmp_path
-):
-    database = tmp_path / "private-status.db"
-    engine = create_database_engine(database)
-    with engine.begin() as connection:
-        connection.exec_driver_sql("CREATE TABLE status_probe (id INTEGER)")
-        connection.exec_driver_sql("INSERT INTO status_probe VALUES (1)")
-
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
-    backup.write_bytes(b"not a real database; status only reads metadata")
-    import hashlib
-    manifest = backup.with_name(backup.name + ".sha256")
-    manifest.write_text(
-        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\n",
-        encoding="ascii",
-    )
-
-    monkeypatch.setattr(web, "engine", engine)
-    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
-    monkeypatch.setenv("STOCK1_BACKUP_EXPORT_DIR", str(export_dir))
-    client = TestClient(web.app)
-    try:
-        response = client.get(
-            "/api/v1/system/status",
-            headers={"X-API-Key": API_KEY},
-        )
-    finally:
-        engine.dispose()
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["backup"]["export_configured"] is True
-    assert payload["backup"]["latest_export"]["available"] is True
-    assert payload["backup"]["latest_export"]["filename"] == backup.name
-    assert payload["backup"]["latest_export"]["manifest_present"] is True
-    assert payload["backup"]["latest_export"]["freshness_status"] == "fresh"
-    assert payload["backup"]["latest_export"]["max_age_hours"] == 36
-    assert payload["backup"]["latest_export"]["age_seconds"] >= 0
-    assert str(export_dir) not in response.text
 
 
-def test_latest_backup_status_ignores_symlinked_backup_files(tmp_path):
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    outside = tmp_path / "outside.db"
-    outside.write_bytes(b"private")
-    link = export_dir / "private-status_backup_20261218_010000_000001.db"
-    try:
-        link.symlink_to(outside)
-    except OSError:
-        pytest.skip("symlink creation is unavailable on this platform")
-
-    result = web._latest_backup_export_status(export_dir, "private-status")
-
-    assert result == {
-        "available": False,
-        "filename": None,
-        "age_seconds": None,
-        "manifest_present": False,
-        "freshness_status": "missing",
-        "max_age_hours": 36,
-    }
-
-
-@pytest.mark.parametrize(
-    ("age_hours", "manifest_present", "expected"),
-    [
-        (1, True, "fresh"),
-        (37, True, "stale"),
-        (1, False, "manifest_missing"),
-        (37, False, "manifest_missing"),
-    ],
-)
-def test_latest_backup_status_classifies_freshness(
-    tmp_path, age_hours, manifest_present, expected
-):
-    import os
-    import time
-
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
-    backup.write_bytes(b"metadata-only fixture")
-    if manifest_present:
-        import hashlib
-        backup.with_name(backup.name + ".sha256").write_text(
-            f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\n",
-            encoding="ascii",
-        )
-    timestamp = time.time() - age_hours * 3600
-    os.utime(backup, (timestamp, timestamp))
-
-    result = web._latest_backup_export_status(
-        export_dir, "private-status", max_age_hours=36
-    )
-
-    assert result["freshness_status"] == expected
-    assert result["max_age_hours"] == 36
-
-
-def test_latest_backup_status_fails_closed_for_invalid_age_threshold(tmp_path):
-    export_dir = tmp_path / "external-backups"
-    export_dir.mkdir()
-    backup = export_dir / "private-status_backup_20261218_010000_000001.db"
-    backup.write_bytes(b"metadata-only fixture")
-    import hashlib
-    backup.with_name(backup.name + ".sha256").write_text(
-        f"{hashlib.sha256(backup.read_bytes()).hexdigest()}  {backup.name}\n",
-        encoding="ascii",
-    )
-
-    result = web._latest_backup_export_status(
-        export_dir, "private-status", max_age_hours=None
-    )
-
-    assert result["freshness_status"] == "invalid_threshold"
 
 
 def test_strategy_api_coverage_summary_counts_excluded_stale_symbols(monkeypatch):
@@ -878,11 +699,10 @@ def test_compute_slot_rejects_concurrent_heavy_request_and_releases():
     third.close()
 
 
-def test_dashboard_runtime_panel_includes_backup_freshness_and_capacity():
-    assert "system.backup.latest_export" in web.DASHBOARD_HTML
-    assert "local_backup_capacity_status" in web.DASHBOARD_HTML
-    assert "export_capacity_status" in web.DASHBOARD_HTML
-
+def test_dashboard_runtime_panel_does_not_expose_application_backup_controls():
+    assert "system.backup.latest_export" not in web.DASHBOARD_HTML
+    assert "local_backup_capacity_status" not in web.DASHBOARD_HTML
+    assert "export_capacity_status" not in web.DASHBOARD_HTML
 
 def test_backtest_execution_api_requires_authentication_and_task_store(
     monkeypatch, tmp_path,
@@ -1704,3 +1524,136 @@ def test_paper_order_rejection_api_requires_authentication_and_forwards_reason(m
         "reason": "simulation risk rejection",
     }
     assert response.json()["status"] == "rejected"
+
+
+
+def test_admin_password_reset_api_requires_admin_and_calls_service(monkeypatch):
+    from ashare.auth import service
+
+    captured = {}
+    monkeypatch.setattr(
+        service,
+        "admin_reset_user_password",
+        lambda **kwargs: captured.update(kwargs) or {
+            "id": "user-1", "username": "alice", "email": "alice@example.test",
+        },
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {
+        "id": "admin-1", "role": "admin",
+    }
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/admin/users/reset-password",
+            json={
+                "target_account": "alice",
+                "temporary_password": "temporary-password-123",
+            },
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    assert captured == {
+        "admin_user_id": "admin-1",
+        "target_account": "alice",
+        "temporary_password": "temporary-password-123",
+    }
+    assert response.json()["target"]["username"] == "alice"
+
+
+def test_non_admin_cannot_call_admin_password_reset_api(monkeypatch):
+    web.app.dependency_overrides[web._current_user] = lambda: {
+        "id": "user-1", "role": "user",
+    }
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/admin/users/reset-password",
+            json={
+                "target_account": "alice",
+                "temporary_password": "temporary-password-123",
+            },
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 403
+
+
+def test_email_password_recovery_endpoints_are_disabled():
+    client = TestClient(web.app)
+    assert "联系系统管理员" in client.get("/forgot-password").text
+    assert client.post(
+        "/api/v1/auth/request-password-reset",
+        json={"email": "alice@example.test"},
+    ).status_code == 410
+    assert client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": "x" * 40, "new_password": "temporary-password-123"},
+    ).status_code == 410
+
+
+
+def test_admin_reset_page_and_action_require_admin_session():
+    client = TestClient(web.app)
+    page = client.get("/admin/users")
+    assert page.status_code == 401
+
+    response = client.post(
+        "/api/v1/admin/users/reset-password",
+        json={
+            "target_account": "alice",
+            "temporary_password": "temporary-password-123",
+        },
+    )
+    assert response.status_code == 401
+
+
+
+def test_paper_execution_request_defaults_to_free_baostock_sources():
+    from datetime import date
+
+    payload = web.PaperExecutionRequest(trade_date=date(2026, 12, 18))
+    assert payload.bar_source == "baostock"
+    assert payload.limit_source == "baostock_rule_v1"
+
+
+
+def test_stock_pool_model_training_requires_an_authenticated_user_session(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/models/stock-pool/train",
+        headers={"X-API-Key": API_KEY},
+        json={"codes": ["600000"], "start_date": "2020-01-01", "end_date": "2026-12-18"},
+    )
+    assert response.status_code == 401
+
+
+def test_research_page_exposes_watchlist_backed_stock_pool_model_workflow():
+    client = TestClient(web.app)
+    page = client.get("/research")
+    assert page.status_code == 200
+    assert "poolFromWatchlist" in page.text
+    assert "/api/v1/models/stock-pool/train" in page.text
+    assert "/api/v1/predictions/stock-pool" in page.text
+
+
+
+def test_stock_pool_walk_forward_optimization_requires_an_authenticated_user_session(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/models/stock-pool/optimize",
+        headers={"X-API-Key": API_KEY},
+        json={
+            "pool_id": "a" * 16,
+            "start_date": "2023-01-01",
+            "end_date": "2026-12-20",
+        },
+    )
+    assert response.status_code == 401
+
+
+
+def test_browser_watchlist_code_normalization_supports_new_beijing_codes():
+    assert web._normalize_browser_stock_code("920002") == "bj920002"
