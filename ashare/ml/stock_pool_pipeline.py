@@ -51,10 +51,11 @@ def normalize_stock_pool(codes: Iterable[str]) -> list[str]:
     return normalized
 
 
-def stock_pool_id(codes: Iterable[str]) -> str:
-    """Stable non-reversible identifier for a normalized pool."""
+def stock_pool_id(codes: Iterable[str], owner_id: str | None = None) -> str:
+    """Stable identifier scoped to an authenticated account when supplied."""
     normalized = normalize_stock_pool(codes)
-    payload = "\n".join(sorted(normalized)).encode("utf-8")
+    owner = str(owner_id or "shared").strip()
+    payload = (owner + "\n" + "\n".join(sorted(normalized))).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()[:16]
 
 
@@ -76,6 +77,7 @@ def train_stock_pool_model(
     *,
     horizon: int = 5,
     minimum_samples: int = 1000,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     """Train an independent model for exactly the selected pool."""
     normalized = normalize_stock_pool(codes)
@@ -86,7 +88,8 @@ def train_stock_pool_model(
         minimum_samples=minimum_samples,
     )
     model["stock_pool"] = normalized
-    model["stock_pool_id"] = stock_pool_id(normalized)
+    model["owner_id"] = str(owner_id) if owner_id is not None else None
+    model["stock_pool_id"] = stock_pool_id(normalized, owner_id)
     model["universe_scope"] = "user_selected_stock_pool"
     model["probability_note"] = (
         "仅针对用户选定股票池的历史样本训练；概率为研究估计。"
@@ -106,7 +109,7 @@ def recommend_stock_pool(
     if model.get("universe_scope") != "user_selected_stock_pool":
         raise ValueError("模型不是用户股票池专属模型")
     codes = normalize_stock_pool(model.get("stock_pool", []))
-    if model.get("stock_pool_id") != stock_pool_id(codes):
+    if model.get("stock_pool_id") != stock_pool_id(codes, model.get("owner_id")):
         raise ValueError("模型股票池标识校验失败")
     if not 1 <= limit <= MAX_STOCK_POOL_SIZE:
         raise ValueError(f"推荐数量必须为 1–{MAX_STOCK_POOL_SIZE}")
