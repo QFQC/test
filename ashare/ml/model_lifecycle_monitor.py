@@ -142,6 +142,28 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
     return {"cancelled": cancelled, "failed": failed}
 
 
+def _cancel_all_pending_account_orders(account_id: str) -> dict:
+    """Cancel legacy pending orders when a rollout binding has no candidate ID."""
+    from ashare.paper_trading.service import cancel_order
+
+    with SessionLocal() as session:
+        order_ids = session.execute(text("""
+            SELECT id FROM paper_orders
+            WHERE account_id=:account AND status IN ('pending','partially_filled')
+            ORDER BY created_at,id
+        """), {"account": account_id}).scalars().all()
+    cancelled = 0
+    failed = 0
+    for order_id in order_ids:
+        try:
+            result = cancel_order(str(order_id))
+            if result is not None and result.get("status") == "cancelled":
+                cancelled += 1
+        except Exception:
+            failed += 1
+    return {"cancelled": cancelled, "failed": failed}
+
+
 def _cancel_ended_rollout_pending_orders() -> dict:
     """Retry cancellation of tagged orders left behind by a completed rollout."""
     with SessionLocal() as session:
@@ -151,24 +173,35 @@ def _cancel_ended_rollout_pending_orders() -> dict:
             LEFT JOIN ml_stock_pool_model_lifecycle l
               ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
              AND l.horizon_days=b.horizon_days
-            WHERE b.candidate_version_id IS NOT NULL
-              AND (l.owner_id IS NULL OR l.rollout_state<>'shadow'
-                   OR l.candidate_version_id<>b.candidate_version_id)
-              AND EXISTS (
-                  SELECT 1 FROM paper_orders o
-                  WHERE o.account_id=b.account_id
-                    AND o.reason LIKE CONCAT('%stock-pool-model:',b.candidate_version_id,'%')
-                    AND o.status IN ('pending','partially_filled')
-              )
+            WHERE (
+                (b.candidate_version_id IS NULL AND EXISTS (
+                    SELECT 1 FROM paper_orders o
+                    WHERE o.account_id=b.account_id
+                      AND o.status IN ('pending','partially_filled')
+                ))
+                OR
+                (b.candidate_version_id IS NOT NULL
+                 AND (l.owner_id IS NULL OR l.rollout_state<>'shadow'
+                      OR l.candidate_version_id<>b.candidate_version_id)
+                 AND EXISTS (
+                    SELECT 1 FROM paper_orders o
+                    WHERE o.account_id=b.account_id
+                      AND o.reason LIKE CONCAT('%stock-pool-model:',b.candidate_version_id,'%')
+                      AND o.status IN ('pending','partially_filled')
+                 ))
+            )
             ORDER BY b.created_at,b.id
         """)).mappings().all()
     cancelled = 0
     failed = 0
     for binding in ended:
-        result = _cancel_candidate_pending_orders(
-            account_id=binding["account_id"],
-            candidate_version_id=binding["candidate_version_id"],
-        )
+        if binding["candidate_version_id"] is None:
+            result = _cancel_all_pending_account_orders(binding["account_id"])
+        else:
+            result = _cancel_candidate_pending_orders(
+                account_id=binding["account_id"],
+                candidate_version_id=binding["candidate_version_id"],
+            )
         cancelled += int(result.get("cancelled", 0))
         failed += int(result.get("failed", 0))
     return {"cancelled": cancelled, "failed": failed}
