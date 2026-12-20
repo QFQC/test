@@ -282,7 +282,12 @@ def predict_candidates(
         raise ValueError("limit 必须为 1–500")
     frame = _feature_frame(bars, int(model["horizon"]))
     latest = frame.sort_values("trade_date").groupby("code", as_index=False).tail(1)
-    optional_features = ["turnover_rate", "log_pe_ttm", "log_pb_mrq"]
+    optional_features = [
+        "turnover_rate", "log_pe_ttm", "log_pb_mrq", "roe",
+        "debt_to_assets", "revenue_growth", "profit_growth", "gross_margin",
+        "current_ratio", "quick_ratio", "operating_cashflow_to_revenue",
+        "log_eps", "log_bps",
+    ]
     latest[optional_features] = latest[optional_features].fillna(0)
     latest = latest.dropna(subset=list(set(FEATURES) - set(optional_features)))
     if latest.empty:
