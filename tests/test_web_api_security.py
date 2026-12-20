@@ -465,7 +465,7 @@ def test_only_explicit_health_and_dashboard_routes_are_public():
     assert public_routes == {
         "/", "/health/live", "/health/ready",
         "/login", "/register", "/forgot-password", "/reset-password",
-        "/research", "/paper",
+        "/paper",
         "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout",
         "/api/v1/auth/request-password-reset", "/api/v1/auth/reset-password",
     }
@@ -1631,7 +1631,14 @@ def test_stock_pool_model_training_requires_an_authenticated_user_session(monkey
 
 def test_research_page_exposes_watchlist_backed_stock_pool_model_workflow():
     client = TestClient(web.app)
-    page = client.get("/research")
+    assert client.get("/research").status_code == 401
+
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": 1, "username": "research-test"}
+    try:
+        page = client.get("/research")
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
     assert page.status_code == 200
     assert "poolFromWatchlist" in page.text
     assert "/api/v1/models/stock-pool/train" in page.text
