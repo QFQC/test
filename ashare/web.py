@@ -972,6 +972,30 @@ from ashare.ml.api import build_router as build_stock_analysis_router
 app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key))
 
 
+def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
+    """Require an authenticated owner before a backtest can load a private pool model."""
+    if user is None:
+        raise HTTPException(status_code=401, detail="股票池模型回测必须使用模型所属账户登录")
+    if not isinstance(pool_id, str) or not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+        raise HTTPException(status_code=422, detail="股票池模型标识无效")
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or not 1 <= horizon <= 60:
+        raise HTTPException(status_code=422, detail="股票池模型预测周期无效")
+    from ashare.ml.api import _stock_pool_model_path
+    path = _stock_pool_model_path(pool_id, horizon)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="股票池模型不存在")
+    try:
+        model = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+    if (
+        model.get("stock_pool_id") != pool_id
+        or str(model.get("owner_id")) != str(user["id"])
+        or model.get("universe_scope") != "user_selected_stock_pool"
+    ):
+        raise HTTPException(status_code=404, detail="股票池模型不存在")
+
+
 def _json_safe(value):
     if value is None or isinstance(value, (str, int, bool)):
         return value
@@ -2299,9 +2323,16 @@ def execute_paper_orders_api(payload: PaperExecutionRequest, user: dict | None =
 @app.post("/api/v1/backtests/runs", dependencies=[Depends(require_api_key)])
 def execute_backtest_api(
     payload: BacktestExecutionRequest,
+    user: dict | None = Depends(require_user_or_api_key),
     _compute_slot: None = Depends(require_compute_slot),
 ):
     """Execute a historical simulation; never connects to a broker or live account."""
+    if payload.strategy_name == "ml_stock_pool":
+        _assert_stock_pool_model_access(
+            (payload.strategy_params or {}).get("pool_id"),
+            (payload.strategy_params or {}).get("horizon", 5),
+            user,
+        )
     task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
     if not task_store_dir:
         raise HTTPException(
@@ -2358,9 +2389,17 @@ def execute_backtest_api(
 @app.post("/api/v1/backtests/multi-strategy-runs", dependencies=[Depends(require_api_key)])
 def execute_multi_strategy_backtest_api(
     payload: MultiStrategyExecutionRequest,
+    user: dict | None = Depends(require_user_or_api_key),
     _compute_slot: None = Depends(require_compute_slot),
 ):
     """Execute a shared-account, multi-strategy historical simulation."""
+    for spec in payload.strategies:
+        if spec.name == "ml_stock_pool":
+            _assert_stock_pool_model_access(
+                spec.params.get("pool_id"),
+                spec.params.get("horizon", 5),
+                user,
+            )
     task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
     if not task_store_dir:
         raise HTTPException(
@@ -2705,9 +2744,16 @@ def download_backtest_artifact(run_id: str, artifact_name: str):
 @app.post("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_api_key)])
 def execute_backtest_optimization_api(
     payload: BacktestOptimizationRequest,
+    user: dict | None = Depends(require_user_or_api_key),
     _compute_slot: None = Depends(require_compute_slot),
 ):
     """Run a bounded grid/holdout/walk-forward search and register its trials."""
+    if payload.backtest.strategy_name == "ml_stock_pool":
+        _assert_stock_pool_model_access(
+            (payload.backtest.strategy_params or {}).get("pool_id"),
+            (payload.backtest.strategy_params or {}).get("horizon", 5),
+            user,
+        )
     task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
     if not task_store_dir:
         raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
