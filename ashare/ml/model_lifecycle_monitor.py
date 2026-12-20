@@ -105,6 +105,34 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
                "horizon": horizon_days, "candidate": candidate_id})
 
 
+
+def _cancel_candidate_pending_orders(*, account_id: str | None,
+                                     candidate_version_id: int | None) -> dict:
+    """Release all unexecuted candidate orders after promotion or rollback."""
+    if not account_id or candidate_version_id is None:
+        return {"cancelled": 0, "failed": 0}
+    from ashare.paper_trading.service import cancel_order
+
+    with SessionLocal() as session:
+        order_ids = session.execute(text("""
+            SELECT id FROM paper_orders
+            WHERE account_id=:account AND reason LIKE :tag
+              AND status IN ('pending','partially_filled')
+            ORDER BY created_at,id
+        """), {"account": account_id,
+               "tag": f"%stock-pool-model:{candidate_version_id}%"}).scalars().all()
+    cancelled = 0
+    failed = 0
+    for order_id in order_ids:
+        try:
+            result = cancel_order(str(order_id))
+            if result is not None and result.get("status") == "cancelled":
+                cancelled += 1
+        except Exception:
+            failed += 1
+    return {"cancelled": cancelled, "failed": failed}
+
+
 def assess_rollout_execution(*, account_status: str | None, order_count: int,
                              rejected_count: int, fill_count: int,
                              invalid_fee_count: int, unattributed_order_count: int = 0,
@@ -131,6 +159,8 @@ def monitor_model_rollouts() -> dict:
     rolled_back = 0
     promoted = 0
     monitored = 0
+    cancelled_orders = 0
+    cancellation_failures = 0
     session = SessionLocal()
     try:
         rollouts = session.execute(text("""
@@ -162,6 +192,11 @@ def monitor_model_rollouts() -> dict:
                     idempotency_key=f"nav-fail-closed:{candidate_id}:missing-start",
                 )
                 session.commit()
+                cancellation = _cancel_candidate_pending_orders(
+                    account_id=account_id, candidate_version_id=candidate_id,
+                )
+                cancelled_orders += cancellation["cancelled"]
+                cancellation_failures += cancellation["failed"]
                 rolled_back += 1
                 continue
             if not account_id:
@@ -204,6 +239,11 @@ def monitor_model_rollouts() -> dict:
                     idempotency_key=f"monitor-rollback:{candidate_id}:{reason}",
                 )
                 session.commit()
+                cancellation = _cancel_candidate_pending_orders(
+                    account_id=account_id, candidate_version_id=candidate_id,
+                )
+                cancelled_orders += cancellation["cancelled"]
+                cancellation_failures += cancellation["failed"]
                 rolled_back += 1
                 continue
             try:
@@ -280,6 +320,11 @@ def monitor_model_rollouts() -> dict:
                     reason="灰度净值、风险收益和模拟执行完整性全部通过",
                 )
                 session.commit()
+                cancellation = _cancel_candidate_pending_orders(
+                    account_id=account_id, candidate_version_id=candidate_id,
+                )
+                cancelled_orders += cancellation["cancelled"]
+                cancellation_failures += cancellation["failed"]
                 promoted += 1
             except Exception as exc:
                 session.rollback()
@@ -290,7 +335,16 @@ def monitor_model_rollouts() -> dict:
                     idempotency_key=f"nav-fail-closed:{candidate_id}:{type(exc).__name__}",
                 )
                 session.commit()
+                cancellation = _cancel_candidate_pending_orders(
+                    account_id=account_id, candidate_version_id=candidate_id,
+                )
+                cancelled_orders += cancellation["cancelled"]
+                cancellation_failures += cancellation["failed"]
                 rolled_back += 1
     finally:
         session.close()
-    return {"monitored": monitored, "rolled_back": rolled_back, "promoted": promoted}
+    return {
+        "monitored": monitored, "rolled_back": rolled_back, "promoted": promoted,
+        "cancelled_orders": cancelled_orders,
+        "cancellation_failures": cancellation_failures,
+    }

@@ -724,6 +724,12 @@ def run_model_lifecycle_monitor_job() -> dict:
             "候选模型通过模拟账户净值灰度验证并晋级为冠军模型",
             result,
         )
+    if result.get("cancellation_failures"):
+        _send_alert(
+            "model_rollout_order_cancellation_failed",
+            "模型灰度结束后仍有模拟订单未能自动撤销",
+            result,
+        )
     logger.info("model_lifecycle_rollout_monitor_finished", extra=result)
     return result
 
