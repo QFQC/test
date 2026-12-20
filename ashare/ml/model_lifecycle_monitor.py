@@ -76,7 +76,7 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             SELECT
               (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
               (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
-              (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account AND quantity>0) AS positions,
+              (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account) AS positions,
               (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
                  AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movements,
               (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
