@@ -665,6 +665,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 "promotion_status": "not_promoted",
                 "note": "优化结果仅为候选参数；必须审阅各折样本外表现后再人工决定是否采用。",
             }
+        except HTTPException:
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:
