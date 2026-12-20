@@ -1250,7 +1250,13 @@ def test_backtest_optimization_batch_detail_is_authenticated(
             assert str(root) == str(tmp_path)
 
         def get_optimization_batch(self, batch_id):
-            return {"batch": {"batch_id": batch_id}, "result": {"results": []}}
+            return {
+                "batch": {
+                    "batch_id": batch_id,
+                    "strategy_identity": {"strategy_name": "momentum"},
+                },
+                "result": {"results": []},
+            }
 
     monkeypatch.setattr(
         "ashare.backtest.run_registry.BacktestRunRegistry",
