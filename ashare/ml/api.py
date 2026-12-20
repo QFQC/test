@@ -53,6 +53,13 @@ class StockPoolModelTrainRequest(BaseModel):
     minimum_samples: int = Field(default=1000, ge=100, le=2_000_000)
 
 
+class StockPoolRolloutAccountRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    pool_id: str = Field(min_length=16, max_length=16)
+    horizon: int = Field(default=5, ge=1, le=60)
+    account_id: str = Field(min_length=1, max_length=36)
+
+
 class StockPoolModelOptimizeRequest(BaseModel):
     model_config = {"extra": "forbid"}
     pool_id: str = Field(min_length=16, max_length=16)
@@ -603,6 +610,31 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
         }
 
+
+    @router.post("/models/stock-pool/rollout-account")
+    def bind_stock_pool_rollout_account(
+        payload: StockPoolRolloutAccountRequest,
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="绑定模拟账户必须使用登录账户")
+        from ashare.ml.model_lifecycle_monitor import bind_rollout_account
+
+        try:
+            bind_rollout_account(
+                owner_id=str(user["id"]),
+                pool_id=payload.pool_id,
+                horizon_days=payload.horizon,
+                account_id=payload.account_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "pool_id": payload.pool_id,
+            "horizon": payload.horizon,
+            "account_id": payload.account_id,
+            "binding_status": "bound",
+        }
 
     @router.post("/models/stock-pool/optimize")
     def optimize_stock_pool_model(
