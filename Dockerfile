@@ -25,8 +25,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends default-mysql-client && rm -rf /var/lib/apt/lists/* && \
-    groupadd --gid 10001 stock1 && \
+RUN groupadd --gid 10001 stock1 && \
     useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app --shell /usr/sbin/nologin stock1 && \
     mkdir -p /app/data && chown -R 10001:10001 /app
 
