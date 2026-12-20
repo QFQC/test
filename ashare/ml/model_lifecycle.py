@@ -62,7 +62,9 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
       "owner":str(owner_id),"pool":pool_id,"horizon":horizon_days,"version":model_version,
       "path":str(Path(artifact_path).resolve()),"sha":sha,
       "evaluation":json.dumps(checked,ensure_ascii=False,allow_nan=False),"trades":closed_trades})
-    if inserted.lastrowid is None:\n        raise ModelLifecycleError("模型版本登记未返回数据库主键")\n    return int(inserted.lastrowid)
+    if inserted.lastrowid is None:
+        raise ModelLifecycleError("模型版本登记未返回数据库主键")
+    return int(inserted.lastrowid)
 
 def _lifecycle(session: Session, owner_id: str, pool_id: str, horizon_days: int):
     return session.execute(text("""SELECT * FROM ml_stock_pool_model_lifecycle
