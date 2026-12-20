@@ -1067,8 +1067,8 @@ def build_scheduler() -> BlockingScheduler:
         misfire_grace_time=3600,
         replace_existing=True,
     )
-    # Tushare collection is an independently opt-in integration. Enabling the
-    # scheduler must not implicitly activate a paid/permission-gated data source.
+    # Price-limit collection is independently opt-in; Baostock is the free default
+    # provider, while Tushare is available only when explicitly selected.
     price_limit_enabled = os.getenv(
         "STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "false"
     ).strip().lower() in {"1", "true", "yes", "on"}
