@@ -706,6 +706,22 @@ def _release_scheduler_lock(stream) -> None:
         stream.close()
 
 
+def run_model_lifecycle_monitor_job() -> dict:
+    """Monitor model shadow rollouts against their explicitly bound paper accounts."""
+    assert_schema_migrated()
+    from ashare.ml.model_lifecycle_monitor import monitor_model_rollouts
+
+    result = monitor_model_rollouts()
+    if result["rolled_back"]:
+        _send_alert(
+            "model_rollout_auto_rollback",
+            "模型灰度模拟交易监控触发自动回滚",
+            result,
+        )
+    logger.info("model_lifecycle_rollout_monitor_finished", extra=result)
+    return result
+
+
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
@@ -774,6 +790,19 @@ def build_scheduler() -> BlockingScheduler:
             misfire_grace_time=3600,
             replace_existing=True,
         )
+    lifecycle_monitor_interval = _bounded_int(
+        "STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS", 300, 60, 3600
+    )
+    scheduler.add_job(
+        run_model_lifecycle_monitor_job,
+        IntervalTrigger(seconds=lifecycle_monitor_interval, timezone=TZ),
+        id="model_lifecycle_rollout_monitor",
+        name="模型灰度模拟交易监控与异常回滚",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=lifecycle_monitor_interval,
+        replace_existing=True,
+    )
     scheduler.add_job(
         recover_stale_market_refreshes,
         IntervalTrigger(seconds=recovery_interval, timezone=TZ),
