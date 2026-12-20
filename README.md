@@ -83,6 +83,14 @@ python -m ashare.data.fundamental_refresh_cli --start-date 2007-01-01 --end-date
 python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD
 ```
 
+首次补齐一段历史模拟撮合数据时，可一次回填整个交易日区间（同一 Baostock 会话复用）：
+
+```bash
+python -m ashare.data.daily_price_limit_cli --start-date 2020-01-01 --end-date YYYY-MM-DD
+```
+
+范围回填会按交易日逐日采集历史涨跌停和同日未复权行情；失败日期会单独汇总，重复执行可幂等更新。日常自动刷新仍由调度器更新最新已完成交易日。
+
 默认免费 Baostock；需要使用 Tushare 时显式指定 `--limit-provider tushare` 并配置对应 Token。自动刷新需要同时启用 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true`，数据源通过 `STOCK1_PRICE_LIMIT_PROVIDER=baostock`（默认）或 `tushare` 选择。
 
 ## Docker Compose 部署
