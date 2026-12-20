@@ -538,7 +538,7 @@ def test_stock_schema_helpers_reject_database_symlinks(tmp_path, monkeypatch):
 def test_collect_log_migration_uses_shared_backup_publisher_and_rejects_symlink(
     tmp_path, monkeypatch
 ):
-    import database_admin
+    from ashare.data import legacy_sqlite_migration_guard
     import upgrade_collect_log_index
 
     target = tmp_path / "market.db"
@@ -550,7 +550,7 @@ def test_collect_log_migration_uses_shared_backup_publisher_and_rejects_symlink(
         calls.append((Path(source), backup_dir))
         return expected_backup
 
-    monkeypatch.setattr(database_admin, "backup_database", managed_backup)
+    monkeypatch.setattr(legacy_sqlite_migration_guard, "backup_database", managed_backup)
     assert upgrade_collect_log_index.backup_database(target) == expected_backup
     assert calls == [(target, None)]
 
