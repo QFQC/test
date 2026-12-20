@@ -423,7 +423,7 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
             }),
         },
     ])
-    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: next(calls))
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: next(calls))
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
         "rollout_state": "active",
         "candidate_version_id": None,
