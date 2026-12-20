@@ -50,6 +50,7 @@ def test_pool_recommendations_exclude_stale_last_bars(monkeypatch):
     model = {
         "model_version": "logistic-baseline-2",
         "horizon": 5,
+        "universe_scope": "user_selected_stock_pool",
         "stock_pool": codes,
         "owner_id": None,
         "stock_pool_id": stock_pool_id(codes),
