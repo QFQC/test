@@ -16,6 +16,8 @@ def main(argv=None) -> int:
         help="Optional database path; relative paths are resolved from the project root.",
     )
     args = parser.parse_args(argv)
+    if os.getenv("STOCK1_REQUIRE_MYSQL", "false").strip().lower() in {"1", "true", "yes", "on"}:
+        parser.error("生产环境请执行 sql/v1.2.0_init_mysql.sql；不得使用 SQLite ORM 初始化器")
 
     # This command is an explicit initializer: importing the database module
     # must not create the configured default database as a side effect.
