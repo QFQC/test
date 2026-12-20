@@ -107,15 +107,35 @@ def _collect(provider, trade_date: date) -> dict:
         if not sessions:
             skipped["missing_listing_date"] += 1
             continue
-        # IPO no-limit sessions and legacy first-day special pricing are not
-        # represented by fabricated numeric bounds; they remain unmatchable.
+        session_number = len(sessions)
         no_limit_sessions = ipo_no_limit_sessions(code, listing_date)
-        if len(sessions) <= no_limit_sessions:
-            skipped["ipo_no_limit_first_five_sessions"] += 1
-            continue
         special_limit_sessions = ipo_special_limit_sessions(code, listing_date)
-        if special_limit_sessions and len(sessions) <= special_limit_sessions:
-            skipped["ipo_legacy_special_first_session"] += 1
+        raw_status = row.get("tradestatus")
+        if pd.isna(raw_status) or int(raw_status) not in (0, 1):
+            skipped["unknown_st_state"] += 1
+            continue
+        if session_number <= no_limit_sessions:
+            # These IPO sessions have no exchange price limit. The previous
+            # close is stored only as a non-limit reference marker; the paper
+            # matcher ignores it when security_status == "no_limit".
+            try:
+                reference_price = Decimal(str(row.get("preclose"))).quantize(Decimal("0.0001"))
+            except Exception:
+                reference_price = Decimal("0")
+            if not reference_price.is_finite() or reference_price <= 0:
+                skipped["invalid_previous_close"] += 1
+                continue
+            records.append({
+                "code": code,
+                "trade_date": trade_date,
+                "source": RULE_SOURCE,
+                "upper_limit": reference_price,
+                "lower_limit": reference_price,
+                "security_status": "no_limit" if int(raw_status) == 1 else "suspended",
+            })
+            continue
+        if session_number <= no_limit_sessions + special_limit_sessions:
+            skipped["ipo_special_limit_unsupported"] += 1
             continue
         raw_st = row.get("is_st")
         if pd.isna(raw_st) or int(raw_st) not in (0, 1):
@@ -131,10 +151,6 @@ def _collect(provider, trade_date: date) -> dict:
             continue
         if limits is None:
             skipped["unsupported_board"] += 1
-            continue
-        raw_status = row.get("tradestatus")
-        if pd.isna(raw_status) or int(raw_status) not in (0, 1):
-            skipped["unknown_st_state"] += 1
             continue
         records.append({
             "code": code,
