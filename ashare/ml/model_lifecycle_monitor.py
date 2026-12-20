@@ -238,6 +238,10 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
         return False, "模拟交易监控数据无效"
     if rejected_count > order_count:
         return False, "模拟交易拒绝订单数超过订单总数"
+    if fill_count > 0 and order_count == 0:
+        return False, "存在成交记录但灰度期没有对应订单"
+    if order_count > 0 and rejected_count == order_count and fill_count > 0:
+        return False, "灰度期全部订单均被拒绝但仍存在成交记录"
     if unattributed_order_count:
         return False, "灰度账户出现未标记候选模型版本的订单"
     if cash_movement_count:
