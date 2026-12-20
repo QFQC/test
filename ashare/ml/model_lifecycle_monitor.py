@@ -312,6 +312,11 @@ def monitor_model_rollouts() -> dict:
                         idempotency_key=f"nav-rollback:{candidate_id}:{metrics['observation_days']}",
                     )
                     session.commit()
+                    cancellation = _cancel_candidate_pending_orders(
+                        account_id=account_id, candidate_version_id=candidate_id,
+                    )
+                    cancelled_orders += cancellation["cancelled"]
+                    cancellation_failures += cancellation["failed"]
                     rolled_back += 1
                     continue
                 complete_shadow_rollout(
