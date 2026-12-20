@@ -44,7 +44,7 @@ def artifact_path(owner_id: str, pool_id: str, horizon_days: int, model_version:
 
 def store_model_artifact(
     model: Mapping[str, Any], *, owner_id: str, pool_id: str, horizon_days: int,
-) -> tuple[Path, str]:
+) -> tuple[Path, str, str]:
     """Atomically create a new immutable artifact; never replace an existing version."""
     algorithm_version = str(model.get("model_version", ""))
     if not algorithm_version:
