@@ -250,7 +250,11 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         if len(actual_amounts) != 1 or actual_amounts[0].quantize(Decimal("0.0001")) != expected_amount.quantize(Decimal("0.0001")):
             raise ModelLifecycleError("模拟成交金额与现金账本金额不一致")
     held = {code: qty for code, qty in quantities.items() if qty > 0}
-    if account["last_execution_date"] is not None and _as_date(account["last_execution_date"]) == trade_date:
+    last_execution_date = (
+        _as_date(account["last_execution_date"])
+        if account["last_execution_date"] is not None else None
+    )
+    if last_execution_date is None or last_execution_date <= trade_date:
         persisted_positions = session.execute(text("""
             SELECT code,quantity FROM paper_positions
             WHERE account_id=:account AND quantity>0
