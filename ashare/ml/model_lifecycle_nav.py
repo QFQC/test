@@ -238,19 +238,20 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     held = {code: qty for code, qty in quantities.items() if qty > 0}
     market_value = Decimal("0")
     price_evidence = []
-    first_fill_date = {
-        code: min(fill["trade_date"] for fill in fills if fill["code"] == code)
+    fill_dates = {
+        code: [fill["trade_date"] for fill in fills if fill["code"] == code]
         for code in {fill["code"] for fill in fills}
     }
     # Validate source quality and corporate-action continuity for every traded
-    # code, including positions already closed before this NAV date.
+    # code, including closed positions, through its last holding-related fill.
     historical_price_evidence = []
-    for code, first_date in sorted(first_fill_date.items()):
+    for code, dates in sorted(fill_dates.items()):
+        last_relevant_date = trade_date if code in held else max(dates)
         historical_price_evidence.append((
             code,
             _assert_no_unhandled_adjustment_event(
-                session, code=code, start_date=first_date,
-                end_date=trade_date, source=source,
+                session, code=code, start_date=min(dates),
+                end_date=last_relevant_date, source=source,
             ),
         ))
     for code, quantity in sorted(held.items()):
