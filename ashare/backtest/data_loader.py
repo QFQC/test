@@ -179,6 +179,25 @@ def load_backtest_data(start_date, end_date, codes=None,
         for col in ("preclose", "turn"):
             if col in frame.columns and (frame[col].dropna() < 0).any():
                 raise ValueError(f"行情字段 {col} 不能为负数")
+        if codes is not None:
+            snapshot_table = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='financial_statement_snapshots'"
+            ).fetchone()
+            if snapshot_table is not None:
+                snapshot_rows = conn.execute(
+                    "SELECT code, ann_date, report_period, roe, debt_to_assets, "
+                    "revenue_growth, profit_growth, gross_margin, current_ratio, "
+                    "quick_ratio, operating_cashflow_to_revenue, eps, bps "
+                    "FROM financial_statement_snapshots "
+                    "WHERE source = ? AND ann_date <= ? AND code IN ("
+                    + ",".join("?" for _ in codes)
+                    + ") ORDER BY ann_date, code, report_period",
+                    ["baostock_financial", end_date.isoformat(), *codes],
+                ).fetchall()
+                if snapshot_rows:
+                    from ashare.ml.point_in_time import attach_point_in_time_fundamentals
+                    snapshots = pd.DataFrame([dict(row) for row in snapshot_rows])
+                    frame = attach_point_in_time_fundamentals(frame, snapshots)
         if frame["trade_date"].isna().any():
             raise ValueError("行情存在无效交易日期")
         if frame.duplicated(["code", "trade_date", "source", "adjust_type"]).any():
