@@ -1429,3 +1429,24 @@ def test_no_limit_ipo_one_price_bar_is_not_mistaken_for_locked_limit():
     )
     assert result is not None
     assert result["price"] == "25.0000"
+
+
+def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, get_account,
+        list_fills, submit_limit_order,
+    )
+    account_id = create_account("paper-execution-slippage", "100000")["account_id"]
+    submit_limit_order(
+        account_id, "buy-slippage-001", "sh600000", "buy", 500, "10.00",
+        slippage_rate=Decimal("0.001"),
+    )
+    day = date(2026, 12, 22)
+    _seed_paper_execution_market(day)
+    execute_paper_orders_for_day(
+        day, bar_source="paper_test_bars", limit_source="paper_test_limits",
+        account_id=account_id, slippage_rate=Decimal("0.001"),
+    )
+    fill = list_fills(account_id)[0]
+    assert Decimal(fill["slippage"]) == Decimal("5.0000")
+    assert Decimal(get_account(account_id)["cash_balance"]) == Decimal("94989.9500")

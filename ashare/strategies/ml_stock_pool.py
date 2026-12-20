@@ -10,6 +10,7 @@ from ashare.ml.probability_model import predict_candidates
 from ashare.ml.stock_pool_pipeline import (
     stock_pool_pipeline_fingerprint,
     train_stock_pool_model,
+    rolling_training_history,
 )
 from ashare.strategies.strategy_base import BaseStrategy
 from ashare.strategies.strategy_models import StrategySignal
@@ -68,6 +69,8 @@ class MLStockPoolStrategy(BaseStrategy):
         expected_fingerprint = stock_pool_pipeline_fingerprint(
             horizon=self.params["horizon"],
             minimum_samples=self.params["minimum_samples"],
+            data_source=model.get("data_source", "baostock"),
+            adjust_type=model.get("adjust_type", "qfq"),
         )
         if model.get("pipeline_fingerprint") != expected_fingerprint:
             raise ValueError("股票池模型训练流水线指纹不匹配，拒绝回测")
@@ -91,16 +94,18 @@ class MLStockPoolStrategy(BaseStrategy):
         history = history[history["code"].astype(str).isin(model_codes)].copy()
         if history.empty:
             return []
-        # Refit once per calendar month using only observations available by
-        # the first signal date of that month. The static artifact identifies
-        # the account-owned universe; its full-history weights are never used
-        # to score earlier backtest dates.
+        # Refit every signal date using the same rolling 240-calendar-day
+        # as-of window as the live serving endpoint. The stored artifact is a
+        # versioned pipeline/universe contract, never a future-trained weight set.
+        history = rolling_training_history(history, context.signal_date)
+        if history.empty:
+            return []
         history_start = pd.to_datetime(history["trade_date"]).min().date().isoformat()
         source_key = str(history["source"].iloc[-1]) if "source" in history.columns else ""
         adjust_key = str(history["adjust_type"].iloc[-1]) if "adjust_type" in history.columns else ""
         cache_key = (
             self.params["pool_id"],
-            context.signal_date.strftime("%Y-%m"),
+            context.signal_date.isoformat(),
             history_start,
             source_key,
             adjust_key,

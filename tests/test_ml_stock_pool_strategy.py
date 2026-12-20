@@ -102,7 +102,7 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
     module._WALK_FORWARD_MODEL_CACHE.clear()
 
     def context(day):
-        dates = pd.date_range("2024-01-02", day, freq="B")
+        dates = pd.date_range(day - timedelta(days=300), day, freq="B")
         bars = pd.DataFrame({
             "code": ["sh600000"] * len(dates),
             "trade_date": dates,
@@ -124,15 +124,61 @@ def test_ml_stock_pool_strategy_refits_only_with_asof_history_once_per_month(mon
     second_day = date(2024, 1, 11)
     second = strategy.generate_signals(context(second_day))
     assert len(first) == len(second) == 1
-    assert trained_through == [first_day]
+    assert trained_through == [first_day, second_day]
 
     # A separate earlier backtest must not reuse a model cached from Jan 10.
     earlier_day = date(2024, 1, 8)
     earlier = strategy.generate_signals(context(earlier_day))
     assert len(earlier) == 1
-    assert trained_through == [first_day, earlier_day]
+    assert trained_through == [first_day, second_day, earlier_day]
 
     next_month = date(2024, 2, 1)
     third = strategy.generate_signals(context(next_month))
     assert len(third) == 1
-    assert trained_through == [first_day, earlier_day, next_month]
+    assert trained_through == [first_day, second_day, earlier_day, next_month]
+
+
+def test_ml_stock_pool_strategy_uses_daily_asof_retraining(monkeypatch):
+    from datetime import date, timedelta
+    import pandas as pd
+    import ashare.strategies.ml_stock_pool as module
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    from ashare.strategies.strategy_context import StrategyContext
+
+    pool_id = "b" * 16
+    strategy = MLStockPoolStrategy(pool_id=pool_id, minimum_samples=100)
+    strategy._load_model = lambda: {
+        "stock_pool_id": pool_id, "universe_scope": "user_selected_stock_pool",
+        "horizon": 5, "stock_pool": ["sh600000"], "owner_id": "user-1",
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=100),
+    }
+    fitted_dates = []
+    monkeypatch.setattr(module, "train_stock_pool_model", lambda bars, codes, **kwargs: (
+        fitted_dates.append(pd.to_datetime(bars["trade_date"]).max().date()) or {
+            "pipeline_fingerprint": stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=100)
+        }
+    ))
+    monkeypatch.setattr(module, "predict_candidates", lambda bars, model, *, limit: [{
+        "code": "sh600000", "trade_date": pd.to_datetime(bars["trade_date"]).max().date().isoformat(),
+        "up_probability": 0.8, "risk_level": "中", "drivers": [],
+    }])
+    module._WALK_FORWARD_MODEL_CACHE.clear()
+
+    def context(day):
+        dates = pd.date_range(day - timedelta(days=300), day, freq="B")
+        return StrategyContext(
+            signal_date=day, execute_date=day + timedelta(days=1),
+            stock_pool=["sh600000"],
+            market_data=pd.DataFrame({
+                "code": ["sh600000"] * len(dates), "trade_date": dates,
+                "open": [10.0] * len(dates), "high": [10.2] * len(dates),
+                "low": [9.8] * len(dates), "close": [10.0] * len(dates),
+                "volume": [100000.0] * len(dates),
+            }),
+        )
+
+    first_day = date(2024, 6, 3)
+    second_day = date(2024, 6, 4)
+    assert strategy.generate_signals(context(first_day))
+    assert strategy.generate_signals(context(second_day))
+    assert fitted_dates == [first_day, second_day]

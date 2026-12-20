@@ -82,7 +82,15 @@ def store_model_artifact(
         finally:
             os.close(directory_fd)
     except FileExistsError as exc:
-        raise ModelLifecycleError("该模型版本工件已存在，禁止覆盖") from exc
+        # Identical content is an idempotent replay, not an overwrite. A
+        # different payload under the same immutable version remains forbidden.
+        try:
+            existing_payload = target.read_bytes()
+        except OSError:
+            raise ModelLifecycleError("已存在的模型工件无法核验") from exc
+        if existing_payload != payload:
+            raise ModelLifecycleError("该模型版本工件已存在且内容不同，禁止覆盖") from exc
+        return target, digest, artifact_version
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

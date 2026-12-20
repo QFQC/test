@@ -796,6 +796,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "ml_model_versions", "ml_stock_predictions",
                 "ml_stock_pool_model_versions", "ml_stock_pool_model_lifecycle",
                 "ml_stock_pool_model_audit", "ml_stock_pool_rollout_accounts",
+                "ml_stock_pool_rollout_nav_snapshots",
             })
         missing = sorted(required_tables - table_names)
         if missing:
@@ -828,6 +829,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "0013_v1_2_0_accounts_and_ml",
                 "0014_v1_2_1_model_lifecycle",
                 "0015_v1_2_1_rollout_account_binding",
+                "0016_v1_2_1_rollout_nav_snapshots",
             })
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:

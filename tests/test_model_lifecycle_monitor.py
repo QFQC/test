@@ -37,3 +37,21 @@ def test_rollout_execution_does_not_infer_profitability_from_fills():
     )
     assert healthy
     assert "完整性" in reason
+
+
+def test_rollout_execution_rejects_unattributed_orders():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=4, rejected_count=0,
+        fill_count=3, invalid_fee_count=0, unattributed_order_count=1,
+    )
+    assert not healthy
+    assert "未标记" in reason
+
+
+def test_rollout_execution_rejects_cash_flows_that_distort_nav():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=4, rejected_count=0,
+        fill_count=3, invalid_fee_count=0, cash_movement_count=1,
+    )
+    assert not healthy
+    assert "资金存取" in reason

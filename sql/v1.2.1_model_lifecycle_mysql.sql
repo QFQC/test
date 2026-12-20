@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS ml_stock_pool_rollout_accounts (
  pool_id CHAR(16) NOT NULL,
  horizon_days SMALLINT UNSIGNED NOT NULL,
  account_id CHAR(36) NOT NULL,
+ market_source VARCHAR(30) NOT NULL DEFAULT 'baostock',
+ adjust_type VARCHAR(10) NOT NULL DEFAULT 'qfq',
  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
  PRIMARY KEY(owner_id,pool_id,horizon_days),
  UNIQUE KEY uq_pool_rollout_account(account_id),

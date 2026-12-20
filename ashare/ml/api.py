@@ -16,12 +16,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select, text
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
-from ashare.database import DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, engine, now_shanghai_naive
+from ashare.database import DailyBar, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
-from ashare.ml.point_in_time import attach_point_in_time_fundamentals
 from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
+    rolling_training_history,
 )
 from ashare.ml.artifact_store import store_model_artifact
 from ashare.ml.model_lifecycle import ModelLifecycleError
@@ -147,62 +147,28 @@ def _load_bars(
     adjust_type: str,
     codes: list[str] | None = None,
 ) -> pd.DataFrame:
-    session = SessionLocal()
-    try:
-        conditions = [
-            DailyBar.trade_date >= start_date,
-            DailyBar.trade_date <= end_date,
-            DailyBar.source == source,
-            DailyBar.adjust_type == adjust_type,
-            or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
-        ]
-        if codes is not None:
-            if not codes:
-                return pd.DataFrame()
-            conditions.append(DailyBar.code.in_(codes))
-        rows = session.execute(
-            select(
-                DailyBar.code, DailyBar.trade_date, DailyBar.open, DailyBar.high,
-                DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.turn,
-                DailyBar.pe_ttm, DailyBar.pb_mrq,
-            )
-            .where(*conditions)
-            .order_by(DailyBar.trade_date, DailyBar.code)
-        ).mappings().all()
-        frame = pd.DataFrame([dict(row) for row in rows])
-        if codes is not None and not frame.empty:
-            financial_rows = session.execute(
-                select(
-                    FinancialStatementSnapshot.code,
-                    FinancialStatementSnapshot.ann_date,
-                    FinancialStatementSnapshot.roe,
-                    FinancialStatementSnapshot.debt_to_assets,
-                    FinancialStatementSnapshot.revenue_growth,
-                    FinancialStatementSnapshot.profit_growth,
-                    FinancialStatementSnapshot.gross_margin,
-                    FinancialStatementSnapshot.current_ratio,
-                    FinancialStatementSnapshot.quick_ratio,
-                    FinancialStatementSnapshot.operating_cashflow_to_revenue,
-                    FinancialStatementSnapshot.eps,
-                    FinancialStatementSnapshot.bps,
-                )
-                .where(
-                    FinancialStatementSnapshot.code.in_(codes),
-                    FinancialStatementSnapshot.source == "baostock_financial",
-                    FinancialStatementSnapshot.ann_date <= end_date,
-                )
-                .order_by(
-                    FinancialStatementSnapshot.ann_date,
-                    FinancialStatementSnapshot.code,
-                    FinancialStatementSnapshot.report_period,
-                )
-            ).mappings().all()
-            if financial_rows:
-                fundamentals = pd.DataFrame([dict(row) for row in financial_rows])
-                frame = attach_point_in_time_fundamentals(frame, fundamentals)
-        return frame
-    finally:
-        session.close()
+    """Use the exact quality/PIT data loader shared with walk-forward backtests."""
+    from ashare.backtest.data_loader import load_backtest_data
+
+    return load_backtest_data(
+        start_date, end_date, codes=codes, source=source,
+        adjust_type=adjust_type, include_fundamentals=codes is not None,
+    )
+
+def _load_recent_verified_stock_pool_bars(codes, source: str, adjust_type: str):
+    """Load the same quality-approved rolling window used by walk-forward refits."""
+    today = now_shanghai_naive().date()
+    bars = _load_bars(
+        today - timedelta(days=247), today, source, adjust_type, list(codes),
+    )
+    if bars.empty:
+        raise ValueError("股票池没有质量审核通过的滚动行情数据")
+    latest_date = pd.to_datetime(bars["trade_date"], errors="coerce").max().date()
+    history = rolling_training_history(bars, latest_date)
+    if history.empty:
+        raise ValueError("当前行情不足完整的 240 日滚动训练窗口")
+    return history, latest_date
+
 
 
 def _normalize_stock_code(value: str) -> str:
@@ -412,6 +378,10 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             filtered.append(item)
         return {
             "model_version": model["model_version"],
+            "artifact_version": model.get("artifact_version"),
+            "inference_trained_through": latest_date.isoformat(),
+            "training_policy": serving_model["training_policy"],
+            "deployment_params": deployment or None,
             "target": model["target"],
             "items": filtered[:limit],
             "filters": {
@@ -548,8 +518,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
     def stock_pool_predictions(
         pool_id: str = Query(min_length=16, max_length=16),
         horizon: int = Query(default=5, ge=1, le=60),
-        limit: int = Query(default=20, ge=1, le=100),
-        min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
+        limit: int | None = Query(default=None, ge=1, le=100),
+        min_probability: float | None = Query(default=None, ge=0.0, le=1.0),
         user: dict | None = Depends(auth_dependency),
     ):
         if user is None:
@@ -581,10 +551,6 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         adjust_type = model.get("adjust_type", "qfq")
         session = SessionLocal()
         try:
-            latest_date = session.query(DailyBar.trade_date).filter(
-                DailyBar.source == source, DailyBar.adjust_type == adjust_type,
-                DailyBar.code.in_(model["stock_pool"]),
-            ).order_by(DailyBar.trade_date.desc()).limit(1).scalar()
             stocks = session.query(Stock).filter(Stock.code.in_(model["stock_pool"])).all()
             metadata = {
                 row.code: {"name": row.name, "market": row.market, "industry": row.industry}
@@ -592,11 +558,31 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             }
         finally:
             session.close()
-        if latest_date is None:
-            raise HTTPException(status_code=422, detail="股票池没有可用于预测的行情数据")
-        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type, model["stock_pool"])
         try:
-            items = recommend_stock_pool(bars, model, limit=limit, min_probability=min_probability)
+            serving_history, latest_date = _load_recent_verified_stock_pool_bars(
+                model["stock_pool"], source, adjust_type,
+            )
+            serving_model = train_stock_pool_model(
+                serving_history, model["stock_pool"],
+                horizon=horizon,
+                minimum_samples=int(model.get("minimum_samples", 1000)),
+                owner_id=str(user["id"]),
+            )
+            if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="当前服务端训练流水线与冠军模型契约不一致",
+                )
+            deployment = model.get("deployment_params") or {}
+            effective_limit = limit if limit is not None else int(deployment.get("top_n", 20))
+            effective_threshold = (
+                min_probability if min_probability is not None
+                else float(deployment.get("min_probability", 0.0))
+            )
+            items = recommend_stock_pool(
+                serving_history, serving_model, limit=effective_limit,
+                min_probability=effective_threshold,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         for item in items:
@@ -608,6 +594,85 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "target": model["target"],
             "items": items,
             "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
+        }
+
+
+    @router.get("/models/stock-pool/shadow-predictions")
+    def stock_pool_shadow_predictions(
+        pool_id: str = Query(min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=20, ge=1, le=100),
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="候选模型推荐必须使用登录账户")
+        session = SessionLocal()
+        try:
+            from ashare.ml.model_lifecycle_runtime import load_shadow_candidate_model
+            try:
+                model = load_shadow_candidate_model(
+                    session, owner_id=str(user["id"]),
+                    pool_id=pool_id, horizon_days=horizon,
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        finally:
+            session.close()
+        source = model.get("data_source", "baostock")
+        adjust_type = model.get("adjust_type", "qfq")
+        session = SessionLocal()
+        try:
+            stocks = session.query(Stock).filter(Stock.code.in_(model["stock_pool"])).all()
+            metadata = {
+                row.code: {"name": row.name, "market": row.market, "industry": row.industry}
+                for row in stocks
+            }
+        finally:
+            session.close()
+        try:
+            serving_history, latest_date = _load_recent_verified_stock_pool_bars(
+                model["stock_pool"], source, adjust_type,
+            )
+            serving_model = train_stock_pool_model(
+                serving_history, model["stock_pool"],
+                horizon=horizon,
+                minimum_samples=int(model.get("minimum_samples", 1000)),
+                owner_id=str(user["id"]),
+            )
+            if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="当前服务端训练流水线与冠军模型契约不一致",
+                )
+            deployment = model.get("deployment_params")
+            if not isinstance(deployment, dict):
+                raise ValueError("候选模型缺少经 walk-forward 选择的部署参数")
+            threshold = deployment.get("min_probability")
+            top_n = deployment.get("top_n")
+            if (isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+                    or not 0 <= threshold <= 1 or isinstance(top_n, bool)
+                    or not isinstance(top_n, int) or not 1 <= top_n <= 100):
+                raise ValueError("候选模型部署参数无效")
+            items = recommend_stock_pool(
+                serving_history, serving_model,
+                limit=min(limit, top_n), min_probability=float(threshold),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        for item in items:
+            item.update(metadata.get(item["code"], {}))
+        candidate_id = int(model["_candidate_version_id"])
+        return {
+            "pool_id": pool_id,
+            "horizon": horizon,
+            "candidate_version_id": candidate_id,
+            "model_version": model["model_version"],
+            "artifact_version": model.get("artifact_version"),
+            "inference_trained_through": latest_date.isoformat(),
+            "deployment_params": model["deployment_params"],
+            "paper_order_reason": f"stock-pool-model:{candidate_id}",
+            "items": items,
+            "note": "仅供绑定模拟账户进行候选模型灰度验证；该结果尚非冠军模型推荐。",
         }
 
 
@@ -645,15 +710,27 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             raise HTTPException(status_code=401, detail="模型优化必须使用登录账户")
         if payload.start_date >= payload.end_date:
             raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
-        path = _stock_pool_model_path(payload.pool_id, payload.horizon)
-        if not path.is_file():
-            raise HTTPException(status_code=404, detail="指定股票池模型不存在")
+        session = SessionLocal()
         try:
-            model = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
-        if model.get("stock_pool_id") != payload.pool_id or str(model.get("owner_id")) != str(user["id"]):
-            raise HTTPException(status_code=404, detail="股票池模型不存在")
+            try:
+                model = load_champion_model(
+                    session, owner_id=str(user["id"]),
+                    pool_id=payload.pool_id, horizon_days=payload.horizon,
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        finally:
+            session.close()
+        if model is None:
+            path = _stock_pool_model_path(payload.pool_id, payload.horizon)
+            if not path.is_file():
+                raise HTTPException(status_code=404, detail="指定股票池模型不存在")
+            try:
+                model = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+            if model.get("stock_pool_id") != payload.pool_id or str(model.get("owner_id")) != str(user["id"]):
+                raise HTTPException(status_code=404, detail="股票池模型不存在")
         try:
             parameter_space = payload.validated_parameter_space()
         except ValueError as exc:
@@ -696,6 +773,23 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 max_single_weight=0.10,
                 max_participation_rate=0.10,
             )
+            base_config.commission_rate = 0.0003
+            base_config.min_commission = 5.0
+            base_config.stamp_duty_rate = 0.0005
+            base_config.transfer_fee_rate = 0.00001
+            base_config.slippage_rate = 0.001
+            from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+            minimum_samples = int(model.get("minimum_samples", 1000))
+            expected_fingerprint = stock_pool_pipeline_fingerprint(
+                horizon=payload.horizon, minimum_samples=minimum_samples,
+                data_source=model.get("data_source", "baostock"),
+                adjust_type=model.get("adjust_type", "qfq"),
+            )
+            if model.get("pipeline_fingerprint") != expected_fingerprint:
+                raise HTTPException(
+                    status_code=409,
+                    detail="模型训练流水线版本已更新，请先重新训练股票池模型再执行晋级评估",
+                )
             registered = run_registered_optimization(
                 base_config,
                 parameter_space,
@@ -709,17 +803,94 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 test_window_days=payload.test_window_days,
                 step_days=payload.step_days,
                 checkpoint_every=5,
-                tags=["stock-pool", "walk-forward"],
-                notes="Account-scoped stock-pool strategy parameter validation; no automatic model promotion.",
+                tags=["stock-pool", "walk-forward", "promotion-evidence"],
+                notes="Account-scoped rolling-as-of model evaluation with explicit trading costs.",
             )
+            result = registered["result"]
+            try:
+                from statistics import median
+                from ashare.ml.model_lifecycle_evaluation import evaluation_from_walk_forward
+                from ashare.ml.artifact_store import store_model_artifact
+                from ashare.ml.model_lifecycle import register_candidate, begin_shadow_rollout
+
+                successful = [fold for fold in result.get("folds", [])
+                              if fold.get("status") == "ok" and isinstance(fold.get("selected_params"), dict)]
+                if not successful:
+                    raise ModelLifecycleError("没有成功的样本外折次可用于候选模型登记")
+                deployment_params = {
+                    "min_probability": float(median(
+                        float(fold["selected_params"].get("min_probability", 0.55))
+                        for fold in successful
+                    )),
+                    "top_n": int(round(median(
+                        int(fold["selected_params"].get("top_n", 10))
+                        for fold in successful
+                    ))),
+                }
+                evaluation = evaluation_from_walk_forward(
+                    result,
+                    data_quality_passed=True,
+                    # The backtest loader attaches only financial statements
+                    # announced strictly before each signal date.
+                    point_in_time_fundamentals=True,
+                    costs_included=all(value > 0 for value in (
+                        base_config.commission_rate, base_config.min_commission,
+                        base_config.stamp_duty_rate, base_config.transfer_fee_rate,
+                        base_config.slippage_rate,
+                    )),
+                    pipeline_fingerprint=expected_fingerprint,
+                )
+                deployment_model = dict(model)
+                deployment_model.pop("artifact_version", None)
+                deployment_model["deployment_params"] = deployment_params
+                deployment_model["deployment_policy"] = "median_of_successful_walk_forward_fold_params"
+                # Bind the exact OOS evidence into the immutable deployment
+                # artifact so a changed evaluation cannot reuse the same version.
+                deployment_model["oos_evaluation"] = evaluation
+                immutable_path, artifact_sha, artifact_version = store_model_artifact(
+                    deployment_model, owner_id=str(user["id"]),
+                    pool_id=payload.pool_id, horizon_days=payload.horizon,
+                )
+                lifecycle_session = SessionLocal()
+                try:
+                    with lifecycle_session.begin():
+                        candidate_id = register_candidate(
+                            lifecycle_session, owner_id=str(user["id"]),
+                            pool_id=payload.pool_id, horizon_days=payload.horizon,
+                            model_version=artifact_version,
+                            artifact_path=str(immutable_path),
+                            evaluation=evaluation,
+                            closed_trades=int(evaluation["closed_trades"]),
+                        )
+                        begin_shadow_rollout(
+                            lifecycle_session, owner_id=str(user["id"]),
+                            pool_id=payload.pool_id, horizon_days=payload.horizon,
+                            candidate_version_id=candidate_id,
+                            reason="walk-forward OOS 证据通过，进入模拟账户灰度",
+                        )
+                finally:
+                    lifecycle_session.close()
+                promotion = {
+                    "promotion_status": "shadow",
+                    "candidate_version_id": candidate_id,
+                    "artifact_version": artifact_version,
+                    "artifact_sha256": artifact_sha,
+                    "deployment_params": deployment_params,
+                    "evaluation": evaluation,
+                }
+            except ModelLifecycleError as exc:
+                promotion = {
+                    "promotion_status": "not_eligible",
+                    "promotion_block_reason": str(exc),
+                }
             return {
                 "pool_id": payload.pool_id,
                 "method": "walk_forward",
                 "objective": payload.objective,
                 "batch": registered["batch"],
-                "result": registered["result"],
-                "promotion_status": "not_promoted",
-                "note": "优化结果仅为候选参数；必须审阅各折样本外表现后再人工决定是否采用。",
+                "result": result,
+                **promotion,
+                "note": "候选模型必须完成绑定模拟账户的净值灰度验证后才可晋级为冠军模型。",
             }
         except HTTPException:
             raise

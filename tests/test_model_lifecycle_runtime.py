@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from ashare.ml.model_lifecycle import ModelLifecycleError
-from ashare.ml.model_lifecycle_runtime import load_champion_model
+from ashare.ml.model_lifecycle_runtime import load_champion_model, load_shadow_candidate_model
 
 
 class _Rows:
@@ -32,7 +32,7 @@ def test_missing_lifecycle_row_allows_legacy_compatibility():
 
 @pytest.mark.parametrize("lifecycle", [
     {"champion_version_id": None, "rollout_state": "inactive"},
-    {"champion_version_id": 7, "rollout_state": "shadow"},
+    {"champion_version_id": None, "rollout_state": "shadow"},
 ])
 def test_existing_lifecycle_without_active_champion_fails_closed(lifecycle):
     session = Mock()
@@ -101,3 +101,50 @@ def test_active_champion_loads_verified_immutable_artifact(monkeypatch):
     assert result is expected
     loader.assert_called_once_with("/models/champion.json", "b" * 64)
 
+
+
+def test_shadow_candidate_loads_only_scoped_candidate_artifact(monkeypatch):
+    import ashare.ml.model_lifecycle_runtime as runtime
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"candidate_version_id": 12, "rollout_state": "shadow"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": 5, "model_version": "candidate-v1",
+            "artifact_path": "/models/candidate.json", "artifact_sha256": "c" * 64,
+            "state": "candidate",
+        }),
+    ]
+    model = {
+        "owner_id": "account-1", "stock_pool_id": "0123456789abcdef",
+        "horizon": 5, "artifact_version": "candidate-v1",
+        "deployment_params": {"min_probability": 0.55, "top_n": 10},
+    }
+    monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value=model))
+    result = load_shadow_candidate_model(
+        session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
+    )
+    assert result["_candidate_version_id"] == 12
+    assert result["deployment_params"]["top_n"] == 10
+
+
+def test_existing_champion_remains_served_during_shadow_rollout(monkeypatch):
+    import ashare.ml.model_lifecycle_runtime as runtime
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 7, "rollout_state": "shadow"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": 5, "model_version": "champion-v1",
+            "artifact_path": "/models/champion.json", "artifact_sha256": "d" * 64,
+            "state": "champion",
+        }),
+    ]
+    champion = {
+        "owner_id": "account-1", "stock_pool_id": "0123456789abcdef",
+        "horizon": 5, "artifact_version": "champion-v1",
+    }
+    monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value=champion))
+    assert load_champion_model(
+        session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
+    ) is champion

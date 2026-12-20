@@ -64,17 +64,38 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
         artifact = json.loads(Path(artifact_path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ModelLifecycleError("候选模型工件无法读取或不是有效 JSON") from exc
-    if artifact.get("pipeline_fingerprint") != checked["pipeline_fingerprint"]:
-        raise ModelLifecycleError("样本外评估与候选模型训练流水线指纹不一致")
+    if (artifact.get("pipeline_fingerprint") != checked["pipeline_fingerprint"]
+            or str(artifact.get("owner_id")) != str(owner_id)
+            or artifact.get("stock_pool_id") != pool_id
+            or artifact.get("horizon") != horizon_days
+            or artifact.get("artifact_version") != model_version
+            or artifact.get("oos_evaluation") != checked):
+        raise ModelLifecycleError("样本外评估与候选模型工件身份或训练流水线不一致")
+    evaluation_json = json.dumps(checked, ensure_ascii=False, allow_nan=False, sort_keys=True)
     inserted = session.execute(text("""INSERT INTO ml_stock_pool_model_versions
       (owner_id,pool_id,horizon_days,model_version,artifact_path,artifact_sha256,evaluation_json,closed_trades,state)
-      VALUES (:owner,:pool,:horizon,:version,:path,:sha,:evaluation,:trades,'candidate')"""), {
+      VALUES (:owner,:pool,:horizon,:version,:path,:sha,:evaluation,:trades,'candidate')
+      ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)"""), {
       "owner":str(owner_id),"pool":pool_id,"horizon":horizon_days,"version":model_version,
       "path":str(Path(artifact_path).resolve()),"sha":sha,
-      "evaluation":json.dumps(checked,ensure_ascii=False,allow_nan=False),"trades":closed_trades})
-    if inserted.lastrowid is None:
+      "evaluation":evaluation_json,"trades":closed_trades})
+    version_id = inserted.lastrowid
+    if version_id is None:
         raise ModelLifecycleError("模型版本登记未返回数据库主键")
-    return int(inserted.lastrowid)
+    existing = session.execute(text("""SELECT artifact_sha256,evaluation_json,state
+      FROM ml_stock_pool_model_versions WHERE id=:id FOR UPDATE"""),
+      {"id": int(version_id)}).mappings().one()
+    stored_evaluation = existing["evaluation_json"]
+    if isinstance(stored_evaluation, str):
+        try:
+            stored_evaluation = json.loads(stored_evaluation)
+        except ValueError as exc:
+            raise ModelLifecycleError("已登记候选评估 JSON 损坏") from exc
+    if (existing["artifact_sha256"] != sha
+            or stored_evaluation != checked
+            or existing["state"] not in {"candidate", "champion", "previous"}):
+        raise ModelLifecycleError("重复模型版本与已登记候选证据冲突")
+    return int(version_id)
 
 def _lifecycle(session: Session, owner_id: str, pool_id: str, horizon_days: int):
     return session.execute(text("""SELECT * FROM ml_stock_pool_model_lifecycle

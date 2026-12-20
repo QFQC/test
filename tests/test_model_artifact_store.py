@@ -29,12 +29,20 @@ def test_store_and_load_immutable_artifact(tmp_path, monkeypatch):
     assert path.is_file()
 
 
-def test_store_refuses_to_overwrite_existing_model_version(tmp_path, monkeypatch):
+def test_store_identical_model_version_is_an_idempotent_replay(tmp_path, monkeypatch):
     monkeypatch.setenv("STOCK1_MODEL_DIR", str(tmp_path / "models"))
     kwargs = {"owner_id": "account-123", "pool_id": "0123456789abcdef", "horizon_days": 5}
-    store_model_artifact(_model(), **kwargs)
-    with pytest.raises(ModelLifecycleError, match="禁止覆盖"):
-        store_model_artifact(_model(), **kwargs)
+    first = store_model_artifact(_model(), **kwargs)
+    second = store_model_artifact(_model(), **kwargs)
+    assert second == first
+
+
+def test_store_refuses_different_payload_under_existing_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("STOCK1_MODEL_DIR", str(tmp_path / "models"))
+    kwargs = {"owner_id": "account-123", "pool_id": "0123456789abcdef", "horizon_days": 5}
+    _, _, version = store_model_artifact(_model(), **kwargs)
+    with pytest.raises(ModelLifecycleError, match="内容不同"):
+        store_model_artifact(_model(artifact_version=version, deployment_params={"top_n": 5}), **kwargs)
 
 
 def test_store_rejects_identity_mismatch(tmp_path, monkeypatch):

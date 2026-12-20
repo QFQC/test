@@ -1019,3 +1019,33 @@ def test_model_lifecycle_monitor_interval_rejects_out_of_bounds(monkeypatch, val
     monkeypatch.setenv("STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS", value)
     with pytest.raises(ValueError, match="STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS"):
         scheduler.build_scheduler()
+
+
+def test_rollout_auto_execution_requires_price_limit_refresh(monkeypatch):
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.delenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", raising=False)
+    with pytest.raises(ValueError, match="PRICE_LIMIT_REFRESH_ENABLED"):
+        scheduler.build_scheduler()
+
+
+def test_rollout_auto_execution_is_scheduled_after_price_limit_refresh(monkeypatch):
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    built = scheduler.build_scheduler()
+    job = built.get_job("model_rollout_paper_execution")
+    assert job is not None
+    assert job.max_instances == 1
+    assert job.coalesce is True
+
+
+def test_model_lifecycle_monitor_job_alerts_on_promotion(monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monitor = Mock(return_value={"monitored": 1, "rolled_back": 0, "promoted": 1})
+    monkeypatch.setattr("ashare.ml.model_lifecycle_monitor.monitor_model_rollouts", monitor)
+    alert = Mock(return_value=True)
+    monkeypatch.setattr(scheduler, "_send_alert", alert)
+    result = scheduler.run_model_lifecycle_monitor_job()
+    assert result["promoted"] == 1
+    alert.assert_called_once()
+    assert alert.call_args.args[0] == "model_rollout_auto_promoted"

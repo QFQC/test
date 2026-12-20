@@ -6,6 +6,7 @@ from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool,
     stock_pool_id,
     stock_pool_pipeline_fingerprint,
+    rolling_training_history,
 )
 
 
@@ -82,3 +83,35 @@ def test_pipeline_fingerprint_is_deterministic_and_parameter_scoped():
     assert baseline == stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1000)
     assert baseline != stock_pool_pipeline_fingerprint(horizon=10, minimum_samples=1000)
     assert baseline != stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=1200)
+
+
+def test_rolling_training_history_enforces_full_asof_window_and_excludes_future():
+    from datetime import date
+    bars = pd.DataFrame({
+        "code": ["sh600000"] * 300,
+        "trade_date": pd.date_range("2024-01-01", periods=300, freq="D"),
+        "close": [10.0] * 300,
+    })
+    as_of = date(2024, 10, 26)
+    window = rolling_training_history(bars, as_of)
+    assert not window.empty
+    assert pd.to_datetime(window["trade_date"]).max().date() == as_of
+    assert (pd.to_datetime(window["trade_date"]) >= pd.Timestamp(as_of) - pd.Timedelta(days=240)).all()
+    assert rolling_training_history(bars.iloc[-20:], as_of).empty
+
+    future = pd.concat([bars, pd.DataFrame([{
+        "code": "sh600000", "trade_date": pd.Timestamp("2024-10-27"), "close": 10.0,
+    }])], ignore_index=True)
+    with pytest.raises(ValueError, match="之后"):
+        rolling_training_history(future, as_of)
+
+
+def test_pipeline_fingerprint_binds_market_source_and_adjustment_contract():
+    default = stock_pool_pipeline_fingerprint(horizon=5, minimum_samples=100)
+    tushare = stock_pool_pipeline_fingerprint(
+        horizon=5, minimum_samples=100, data_source="tushare", adjust_type="qfq",
+    )
+    hfq = stock_pool_pipeline_fingerprint(
+        horizon=5, minimum_samples=100, data_source="baostock", adjust_type="hfq",
+    )
+    assert len({default, tushare, hfq}) == 3

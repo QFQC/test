@@ -718,7 +718,30 @@ def run_model_lifecycle_monitor_job() -> dict:
             "模型灰度模拟交易监控触发自动回滚",
             result,
         )
+    if result.get("promoted"):
+        _send_alert(
+            "model_rollout_auto_promoted",
+            "候选模型通过模拟账户净值灰度验证并晋级为冠军模型",
+            result,
+        )
     logger.info("model_lifecycle_rollout_monitor_finished", extra=result)
+    return result
+
+
+
+def run_model_rollout_paper_execution_job() -> dict:
+    """Place and match candidate orders only in bound simulation accounts."""
+    assert_schema_migrated()
+    from ashare.ml.model_lifecycle_execution import run_shadow_paper_execution
+
+    result = run_shadow_paper_execution()
+    logger.info("model_rollout_paper_execution_finished", extra=result)
+    if result.get("skipped"):
+        _send_alert(
+            "model_rollout_paper_execution_skipped",
+            "部分模型灰度模拟交易因行情或涨跌停数据不完整而跳过",
+            result,
+        )
     return result
 
 
@@ -790,6 +813,36 @@ def build_scheduler() -> BlockingScheduler:
             misfire_grace_time=3600,
             replace_existing=True,
         )
+    rollout_auto_execution_enabled = os.getenv(
+        "STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if rollout_auto_execution_enabled:
+        if not price_limit_enabled:
+            raise ValueError(
+                "模型灰度自动模拟交易要求 STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true"
+            )
+        execution_hour = _bounded_int(
+            "STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR", 17, 0, 23
+        )
+        execution_minute = _bounded_int(
+            "STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE", 45, 0, 59
+        )
+        scheduler.add_job(
+            run_model_rollout_paper_execution_job,
+            CronTrigger(
+                day_of_week="mon-fri",
+                hour=execution_hour,
+                minute=execution_minute,
+                timezone=TZ,
+            ),
+            id="model_rollout_paper_execution",
+            name="模型候选自动模拟交易与次日订单准备",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
+        )
+
     lifecycle_monitor_interval = _bounded_int(
         "STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS", 300, 60, 3600
     )
