@@ -18,6 +18,9 @@ from ashare.analysis.indicator_service import calculate_indicators, list_indicat
 from ashare.database import DailyBar, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
+from ashare.ml.stock_pool_pipeline import (
+    normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
+)
 
 
 _MODEL_TRAIN_LOCK = threading.Lock()
@@ -30,6 +33,23 @@ class ModelTrainRequest(BaseModel):
     horizon: int = Field(default=5, ge=1, le=60)
     source: str = Field(default="baostock", min_length=1, max_length=30)
     adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
+
+
+class StockPoolModelTrainRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    codes: list[str] = Field(min_length=1, max_length=100)
+    start_date: date = date(2020, 1, 1)
+    end_date: date = date.today()
+    horizon: int = Field(default=5, ge=1, le=60)
+    source: str = Field(default="baostock", min_length=1, max_length=30)
+    adjust_type: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
+    minimum_samples: int = Field(default=1000, ge=100, le=2_000_000)
+
+
+def _stock_pool_model_path(pool_id: str, horizon: int) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+        raise HTTPException(status_code=422, detail="股票池模型标识无效")
+    return _model_path(horizon).parent / f"probability_pool_{pool_id}_{horizon}d.json"
 
 
 def _model_path(horizon: int | None = None) -> Path:
@@ -317,6 +337,111 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "source": snapshot["source"] if snapshot else None,
             "items": snapshot,
             "note": "仅使用公告日期早于查询日期的财报数据；缺失字段保持 null，不推算或填充。",
+        }
+
+
+    @router.post("/models/stock-pool/train")
+    def train_stock_pool(payload: StockPoolModelTrainRequest):
+        if payload.start_date >= payload.end_date:
+            raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
+        try:
+            codes = normalize_stock_pool(payload.codes)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
+            raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        try:
+            bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type)
+            if bars.empty:
+                raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
+            try:
+                model = train_stock_pool_model(
+                    bars, codes, horizon=payload.horizon,
+                    minimum_samples=payload.minimum_samples,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            model["data_source"] = payload.source
+            model["adjust_type"] = payload.adjust_type
+            model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
+            artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
+            path = _stock_pool_model_path(model["stock_pool_id"], payload.horizon)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(prefix="pool-model-", suffix=".tmp", dir=path.parent)
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                    stream.write(artifact)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            return {
+                "model_version": model["model_version"],
+                "stock_pool": model["stock_pool"],
+                "stock_pool_id": model["stock_pool_id"],
+                "horizon": model["horizon"],
+                "trained_at": model["trained_at"],
+                "train_period": model["train_period"],
+                "validation_period": model["validation_period"],
+                "test_period": model["test_period"],
+                "sample_counts": model["sample_counts"],
+                "validation_metrics": model["validation_metrics"],
+                "test_metrics": model["test_metrics"],
+                "model_file": path.name,
+                "probability_note": model["probability_note"],
+            }
+        finally:
+            _MODEL_TRAIN_LOCK.release()
+
+    @router.get("/predictions/stock-pool")
+    def stock_pool_predictions(
+        pool_id: str = Query(min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=20, ge=1, le=100),
+        min_probability: float = Query(default=0.0, ge=0.0, le=1.0),
+    ):
+        path = _stock_pool_model_path(pool_id, horizon)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="该股票池尚未训练模型")
+        try:
+            model = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+        if model.get("stock_pool_id") != pool_id:
+            raise HTTPException(status_code=409, detail="模型股票池标识不匹配")
+        source = model.get("data_source", "baostock")
+        adjust_type = model.get("adjust_type", "qfq")
+        session = SessionLocal()
+        try:
+            latest_date = session.query(DailyBar.trade_date).filter(
+                DailyBar.source == source, DailyBar.adjust_type == adjust_type,
+                DailyBar.code.in_(model["stock_pool"]),
+            ).order_by(DailyBar.trade_date.desc()).limit(1).scalar()
+            stocks = session.query(Stock).filter(Stock.code.in_(model["stock_pool"])).all()
+            metadata = {
+                row.code: {"name": row.name, "market": row.market, "industry": row.industry}
+                for row in stocks
+            }
+        finally:
+            session.close()
+        if latest_date is None:
+            raise HTTPException(status_code=422, detail="股票池没有可用于预测的行情数据")
+        bars = _load_bars(latest_date - timedelta(days=240), latest_date, source, adjust_type)
+        try:
+            items = recommend_stock_pool(bars, model, limit=limit, min_probability=min_probability)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        for item in items:
+            item.update(metadata.get(item["code"], {}))
+        return {
+            "stock_pool": model["stock_pool"],
+            "stock_pool_id": pool_id,
+            "model_version": model["model_version"],
+            "target": model["target"],
+            "items": items,
+            "note": model.get("probability_note", "模型概率为研究估计，不构成收益保证。"),
         }
 
     return router
