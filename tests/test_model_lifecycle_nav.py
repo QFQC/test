@@ -154,3 +154,25 @@ def test_reconstruct_daily_nav_fails_closed_on_corporate_action():
                 session, account_id="paper-2", trade_date=date(2026, 12, 18),
             )
     engine.dispose()
+
+
+def test_adjustment_factor_history_requires_every_open_trade_date():
+    from unittest.mock import Mock
+    from ashare.ml.model_lifecycle_nav import _assert_no_unhandled_adjustment_event
+
+    first = date(2026, 12, 14)
+    middle = date(2026, 12, 15)
+    last = date(2026, 12, 16)
+    session = Mock()
+    session.execute.side_effect = [
+        Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=[first, middle, last])))),
+        Mock(mappings=Mock(return_value=Mock(all=Mock(return_value=[
+            {"trade_date": first, "adjusted_close": 10, "raw_close": 10},
+            {"trade_date": last, "adjusted_close": 10, "raw_close": 10},
+        ])))),
+    ]
+    with pytest.raises(ModelLifecycleError, match="覆盖不完整"):
+        _assert_no_unhandled_adjustment_event(
+            session, code="sh600000", start_date=first, end_date=last,
+            source="baostock",
+        )

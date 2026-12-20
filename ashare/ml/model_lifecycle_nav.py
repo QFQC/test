@@ -65,6 +65,12 @@ def calculate_nav_metrics(rows: Iterable[Mapping], *, closed_trades: int) -> dic
 def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: date,
                                            end_date: date, source: str) -> None:
     """Detect split/dividend adjustment-factor changes while a position is held."""
+    expected_dates = session.execute(text("""
+        SELECT trade_date FROM trade_calendar
+        WHERE market='cn' AND is_open=1
+          AND trade_date>=:start_date AND trade_date<=:end_date
+        ORDER BY trade_date
+    """), {"start_date": start_date, "end_date": end_date}).scalars().all()
     pairs = session.execute(text("""
         SELECT q.trade_date,q.close AS adjusted_close,n.close AS raw_close
         FROM daily_bars q
@@ -76,8 +82,10 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
         ORDER BY q.trade_date
     """), {"code": code, "source": source,
            "start_date": start_date, "end_date": end_date}).mappings().all()
-    if not pairs or _as_date(pairs[0]["trade_date"]) != start_date:
-        raise ModelLifecycleError(f"{code} 持仓期间缺少完整复权因子历史")
+    expected = [_as_date(day) for day in expected_dates]
+    observed = [_as_date(row["trade_date"]) for row in pairs]
+    if not expected or observed != expected:
+        raise ModelLifecycleError(f"{code} 持仓期间复权因子交易日覆盖不完整")
     factors = []
     for row in pairs:
         pair_date = _as_date(row["trade_date"])
