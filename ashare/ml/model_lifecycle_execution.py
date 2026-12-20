@@ -226,6 +226,17 @@ def run_shadow_paper_execution() -> dict:
             if item.get("status") in {"filled", "partially_filled"}
         )
         with SessionLocal() as session:
+            remaining_active_orders = session.execute(text("""
+                SELECT COUNT(*) FROM paper_orders
+                WHERE account_id=:account
+                  AND status IN ('pending','partially_filled')
+            """), {"account": account_id}).scalar_one()
+        if int(remaining_active_orders or 0) > 0:
+            # Do not stack a new rebalance on top of unresolved prior-session
+            # orders; their reservations and eventual fills must settle first.
+            results["skipped"] += 1
+            continue
+        with SessionLocal() as session:
             next_date = session.execute(text("""
                 SELECT MIN(trade_date) FROM trade_calendar
                 WHERE is_open=1 AND trade_date>:latest_date
