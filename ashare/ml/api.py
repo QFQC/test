@@ -151,7 +151,7 @@ def _load_bars(
                     right_on="ann_date",
                     by="code",
                     direction="backward",
-                    allow_exact_matches=True,
+                    allow_exact_matches=False,
                 )
                 frame = frame.drop(columns=["ann_date"], errors="ignore")
         return frame
