@@ -78,12 +78,17 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
               (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
               (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account AND quantity>0) AS positions,
               (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
-                 AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movements
-        """), {"account": account_id}).mappings().one()
+                 AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movements,
+              (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
+                 AND event_type='deposit'
+                 AND idempotency_key=CONCAT('account-opening:',:account)
+                 AND amount=:initial_cash AND balance_after=:initial_cash) AS opening_ledger_count
+        """), {"account": account_id, "initial_cash": initial_cash}).mappings().one()
         if (int(prior_activity["orders"] or 0) or int(prior_activity["fills"] or 0)
                 or int(prior_activity["positions"] or 0)
-                or int(prior_activity["cash_movements"] or 0)):
-            raise ValueError("灰度模拟账户必须是无历史订单和成交的专用账户")
+                or int(prior_activity["cash_movements"] or 0)
+                or int(prior_activity["opening_ledger_count"] or 0) != 1):
+            raise ValueError("灰度模拟账户必须是账本完整且无历史订单和成交的专用账户")
         candidate = session.execute(text("""
             SELECT artifact_path,artifact_sha256 FROM ml_stock_pool_model_versions
             WHERE id=:candidate AND owner_id=:owner AND pool_id=:pool
