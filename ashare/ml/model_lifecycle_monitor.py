@@ -318,7 +318,7 @@ def monitor_model_rollouts() -> dict:
                          AND trade_date>=:start_date
                          AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
                       (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
-                         AND created_at>=:started_at AND reason NOT LIKE :tag) AS unattributed_order_count,
+                         AND created_at>=:started_at AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
                       (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
                          AND created_at>=:started_at AND event_type IN ('deposit','withdrawal')
                          AND idempotency_key<>CONCAT('account-opening:',:account)) AS cash_movement_count
