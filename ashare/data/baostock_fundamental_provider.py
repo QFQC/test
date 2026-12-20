@@ -173,3 +173,73 @@ def refresh_stock_baostock_financial_indicators(code: str, start_date: date, end
         "fetched": len(rows),
         "saved": saved,
     }
+
+def refresh_market_baostock_financial_indicators(
+    start_date: date,
+    end_date: date,
+    *,
+    incremental: bool = True,
+    batch_size: int = 500,
+) -> dict:
+    """Refresh all listed stocks, reusing one Baostock session and bounded DB batches."""
+    from datetime import timedelta
+    from sqlalchemy import func, select
+    from ashare.database import FinancialStatementSnapshot, SessionLocal, Stock
+
+    if type(start_date) is not date or type(end_date) is not date or start_date > end_date:
+        raise ValueError("公告日期范围无效")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 2000:
+        raise ValueError("batch_size 必须在 1 至 2000 之间")
+
+    with SessionLocal() as session:
+        codes = session.scalars(
+            select(Stock.code)
+            .where(Stock.listing_status == "listed")
+            .order_by(Stock.code)
+        ).all()
+        latest_rows = session.execute(
+            select(
+                FinancialStatementSnapshot.code,
+                func.max(FinancialStatementSnapshot.ann_date),
+            )
+            .where(FinancialStatementSnapshot.source == SOURCE)
+            .group_by(FinancialStatementSnapshot.code)
+        ).all()
+    latest_by_code = {code: last_date for code, last_date in latest_rows}
+
+    fetched = 0
+    saved = 0
+    failed = []
+    batch = []
+    with BaostockFinancialIndicatorProvider() as source:
+        for code in codes:
+            lower_bound = start_date
+            last_date = latest_by_code.get(code)
+            if incremental and last_date is not None:
+                lower_bound = max(start_date, last_date - timedelta(days=180))
+            try:
+                rows = source.fetch_stock(code, lower_bound, end_date)
+                fetched += len(rows)
+                batch.extend(rows)
+                if len(batch) >= batch_size:
+                    saved += upsert_financial_snapshots(batch)
+                    batch.clear()
+            except Exception as exc:
+                failed.append({
+                    "code": code,
+                    "exception_type": type(exc).__name__,
+                })
+    if batch:
+        saved += upsert_financial_snapshots(batch)
+
+    return {
+        "source": SOURCE,
+        "scope": "all_listed_stocks",
+        "stocks": len(codes),
+        "fetched": fetched,
+        "saved": saved,
+        "failed_count": len(failed),
+        "failed": failed[:100],
+        "incremental": incremental,
+        "requested_announcement_period": [start_date.isoformat(), end_date.isoformat()],
+    }
