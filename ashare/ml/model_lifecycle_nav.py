@@ -315,7 +315,10 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),
              row["side"], int(row["quantity"]), row["trade_date"].isoformat(),
-             str(row["net_cash_change"]))
+             str(row["price"]), str(row["gross_amount"]),
+             str(row["commission"]), str(row["stamp_duty"]),
+             str(row["transfer_fee"]), str(row["slippage"]),
+             str(row["net_cash_change"]), str(row["market_snapshot_id"]))
             for row in fills
         ],
         "ledger": [
