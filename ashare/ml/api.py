@@ -829,10 +829,12 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 }
                 evaluation = evaluation_from_walk_forward(
                     result,
-                    data_quality_passed=True,
-                    # The backtest loader attaches only financial statements
-                    # announced strictly before each signal date.
-                    point_in_time_fundamentals=True,
+                    data_quality_passed=result.get("data_quality_passed") is True,
+                    # Each successful fold carries loader-derived provenance:
+                    # quality-approved bars and strictly earlier PIT snapshots.
+                    point_in_time_fundamentals=(
+                        result.get("point_in_time_fundamentals") is True
+                    ),
                     costs_included=all(value > 0 for value in (
                         base_config.commission_rate, base_config.min_commission,
                         base_config.stamp_duty_rate, base_config.transfer_fee_rate,
