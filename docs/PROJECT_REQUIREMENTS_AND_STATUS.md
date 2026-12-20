@@ -310,7 +310,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 上述 run 都发生在后续 CI gating、模型 shadow rollback 修复和文档变更合并之前，不能作为当前 main 已验证的证据。
 - 尝试读取 run `50614967790` 的 job logs 时，GitHub 返回 404 BlobNotFound；失败根因当前未知，不能臆测。
 - 当前 `.github/workflows/project-ci.yml` 使用 `workflow_dispatch`，仅允许 `main` 上手动触发。
-- 当前 main SHA 为 `d45405460f93cb80e142a5a8755c74a3f5a344b2`；尚无该 SHA 上成功运行完整 CI 的证据。
+- 当前 main SHA 为 `b548bbb12f00dcfd41d2fd3f2a859dc67f53402d`；尚无该 SHA 上成功运行完整 CI 的证据。
 
 ### 6.4 发布与部署证据
 
