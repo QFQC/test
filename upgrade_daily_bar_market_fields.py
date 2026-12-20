@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from database_admin import backup_database, verify_database
+from ashare.data.legacy_sqlite_migration_guard import backup_database, verify_database
 
 
 COLUMNS = {
