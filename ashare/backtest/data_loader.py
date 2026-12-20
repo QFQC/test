@@ -73,7 +73,8 @@ def backtest_read_snapshot():
         session.close()
 
 
-def _quality_approved(session, rows, *, source, adjust_type):
+def _quality_approved(session, rows, *, source, adjust_type,
+                      require_complete=False):
     if not rows:
         return []
     keys = {(row.code, row.trade_date) for row in rows}
@@ -91,11 +92,16 @@ def _quality_approved(session, rows, *, source, adjust_type):
     statuses = {}
     for item in quality_rows:
         statuses.setdefault((item.code, item.trade_date), set()).add(item.quality_status)
-    return [
+    approved = [
         row for row in rows
-        if "passed" in statuses.get((row.code, row.trade_date), set())
-        and not (statuses.get((row.code, row.trade_date), set()) - {"passed"})
+        if statuses.get((row.code, row.trade_date), set()) == {"passed"}
     ]
+    if require_complete and len(approved) != len(rows):
+        rejected = len(rows) - len(approved)
+        raise ValueError(
+            f"模型晋级所需行情质量覆盖不完整：{rejected}/{len(rows)} 条行情缺少唯一 passed 质量记录"
+        )
+    return approved
 
 
 def _rows_frame(rows):
@@ -127,7 +133,8 @@ def _rows_frame(rows):
 
 def load_backtest_data(start_date, end_date, codes=None,
                        source="baostock", adjust_type="qfq", session=None,
-                       include_fundamentals=False):
+                       include_fundamentals=False,
+                       require_complete_quality=False):
     """Load quality-approved daily bars from the configured MySQL database."""
     codes = _validate_codes(codes)
     if not isinstance(source, str) or not source.strip():
@@ -147,7 +154,10 @@ def load_backtest_data(start_date, end_date, codes=None,
         if codes is not None:
             statement = statement.where(DailyBar.code.in_(codes))
         bars = db.scalars(statement.order_by(DailyBar.trade_date, DailyBar.code)).all()
-        bars = _quality_approved(db, bars, source=source, adjust_type=adjust_type)
+        bars = _quality_approved(
+            db, bars, source=source, adjust_type=adjust_type,
+            require_complete=require_complete_quality,
+        )
         if not bars:
             raise ValueError(
                 f"没有行情数据：{start_date} 至 {end_date}, "
@@ -167,7 +177,10 @@ def load_backtest_data(start_date, end_date, codes=None,
             if codes is not None:
                 raw_statement = raw_statement.where(DailyBar.code.in_(codes))
             raw_rows = db.scalars(raw_statement).all()
-            raw_rows = _quality_approved(db, raw_rows, source=source, adjust_type="none")
+            raw_rows = _quality_approved(
+                db, raw_rows, source=source, adjust_type="none",
+                require_complete=require_complete_quality,
+            )
             valuation = {
                 (row.code, row.trade_date): row for row in raw_rows
             }
