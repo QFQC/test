@@ -108,6 +108,10 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
                             observation: Mapping[str, Any], reason: str = "灰度观察通过") -> dict:
     if observation.get("data_quality_passed") is not True or observation.get("execution_healthy") is not True:
         raise ModelLifecycleError("灰度数据质量或模拟执行监控未通过")
+    if isinstance(observation.get("closed_trades"), bool) or not isinstance(observation.get("closed_trades"), int) or observation["closed_trades"] < MIN_CLOSED_TRADES:
+        raise ModelLifecycleError("灰度观察期已平仓交易数不足")
+    if _number(observation, "sharpe_ratio") < MIN_SHARPE or _number(observation, "net_return") <= 0:
+        raise ModelLifecycleError("灰度期风险收益表现未达到晋级门槛")
     if not 0 <= _number(observation,"max_drawdown") <= MAX_DRAWDOWN:
         raise ModelLifecycleError("灰度期最大回撤触发回滚阈值")
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
@@ -144,6 +148,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
     if new is not None:
         previous=_version(session,new,owner_id,pool_id,horizon_days)
         if previous["state"] not in {"previous","champion"}: raise ModelLifecycleError("前一 champion 状态异常")
+        session.execute(text("UPDATE ml_stock_pool_model_versions SET state='champion' WHERE id=:id"),{"id":new})
     if old is not None:
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rolled_back' WHERE id=:id"),{"id":old})
     if state["candidate_version_id"] is not None:
