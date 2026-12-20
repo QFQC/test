@@ -109,6 +109,7 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
                 return Result({
                     "orders": 0, "fills": 0, "positions": 0,
                     "cash_movements": self.cash_movements,
+                    "opening_ledger_count": 1,
                 })
             if "FROM ml_stock_pool_model_versions" in sql:
                 return Result({"artifact_path": "/immutable/model.json", "artifact_sha256": "a" * 64})
