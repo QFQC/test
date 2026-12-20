@@ -314,7 +314,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             "code": normalized,
             "as_of_date": cutoff.isoformat(),
             "available": snapshot is not None,
-            "source": "tushare_fina_indicator",
+            "source": snapshot["source"] if snapshot else None,
             "items": snapshot,
             "note": "仅使用公告日期早于查询日期的财报数据；缺失字段保持 null，不推算或填充。",
         }
