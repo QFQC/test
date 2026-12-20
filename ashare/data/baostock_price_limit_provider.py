@@ -15,7 +15,8 @@ from sqlalchemy import select
 from ashare.data.baostock_provider import BaostockProvider
 from ashare.data.daily_price_limit_service import save_daily_price_limits
 from ashare.data.historical_price_limit_rules import (
-    RULE_SOURCE, calculate_daily_limits, ipo_no_limit_sessions,\n    ipo_special_limit_sessions,
+    RULE_SOURCE, calculate_daily_limits, ipo_no_limit_sessions,
+    ipo_special_limit_sessions,
 )
 from ashare.database import SessionLocal, Stock
 
@@ -82,7 +83,8 @@ def _collect(provider, trade_date: date) -> dict:
         "missing_listing_date": 0,
         "missing_delisting_date": 0,
         "after_delisting_date": 0,
-        "ipo_no_limit_first_five_sessions": 0,\n        "ipo_legacy_special_first_session": 0,
+        "ipo_no_limit_first_five_sessions": 0,
+        "ipo_legacy_special_first_session": 0,
         "unknown_st_state": 0,
         "unsupported_board": 0,
         "invalid_previous_close": 0,
