@@ -1541,3 +1541,34 @@ def test_candidate_paper_execution_requires_an_account_scope():
             date(2026, 12, 21), bar_source="baostock",
             limit_source="baostock", rollout_candidate_version_id=123,
         )
+
+
+def test_unscoped_execution_cannot_process_active_shadow_account(monkeypatch):
+    from types import SimpleNamespace
+    from datetime import date
+    from ashare.paper_trading import service
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            if "COALESCE(candidate_version_id,0)" in str(statement):
+                return Result(123)
+            return Result(123)
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session())
+    with pytest.raises(ValueError, match="禁止手动"):
+        service.execute_paper_orders_for_day(
+            date(2026, 12, 21), bar_source="baostock",
+            limit_source="baostock", account_id="paper-1",
+        )
