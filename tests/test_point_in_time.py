@@ -34,8 +34,8 @@ def test_point_in_time_fundamentals_excludes_same_day_announcement():
 
     result = attach_point_in_time_fundamentals(bars, snapshots)
 
-    assert result.loc[0, PIT_SNAPSHOT_MARKER] == False
-    assert result.loc[1, PIT_SNAPSHOT_MARKER] == True
+    assert not bool(result.loc[0, PIT_SNAPSHOT_MARKER])
+    assert bool(result.loc[1, PIT_SNAPSHOT_MARKER])
     assert pd.isna(result.loc[0, "roe"])
     assert result.loc[1, "roe"] == 0.12
 
