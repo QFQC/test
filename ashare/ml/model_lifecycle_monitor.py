@@ -310,7 +310,7 @@ def monitor_model_rollouts() -> dict:
                      "unattributed_order_count": 0, "cash_movement_count": 0}
             if account_id:
                 start_date = started_at.date() if hasattr(started_at, "date") else started_at
-                tag = f"%stock-pool-model:{rollout['candidate_version_id']}%"
+                tag = f"stock-pool-model:{rollout['candidate_version_id']};%"
                 row = session.execute(text("""
                     SELECT
                       (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
