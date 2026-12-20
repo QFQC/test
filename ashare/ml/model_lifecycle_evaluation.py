@@ -34,6 +34,24 @@ def _maximum_fold_drawdown(result: Mapping[str, Any], folds: int) -> float:
     return max(values)
 
 
+def _positive_fold_ratio(result: Mapping[str, Any], folds: int) -> float:
+    fold_rows = result.get("folds")
+    if not isinstance(fold_rows, list) or len(fold_rows) != folds:
+        raise ModelLifecycleError("样本外折次明细缺失，无法核验收益稳定性")
+    positive = 0
+    for fold in fold_rows:
+        if not isinstance(fold, Mapping) or fold.get("status") != "ok":
+            raise ModelLifecycleError("样本外折次状态无效，无法核验收益稳定性")
+        metrics = fold.get("test_metrics")
+        value = metrics.get("total_return") if isinstance(metrics, Mapping) else None
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(float(value)) or float(value) <= -1.0):
+            raise ModelLifecycleError("样本外折次收益缺失或无效，无法核验收益稳定性")
+        if float(value) > 0:
+            positive += 1
+    return positive / folds
+
+
 def evaluation_from_walk_forward(
     result: Mapping[str, Any],
     *,
@@ -102,6 +120,8 @@ def evaluation_from_walk_forward(
         "net_return": float(compounded_return),
         "win_rate": _median(summary, "win_rate", folds),
         "profit_loss_ratio": _median(summary, "profit_loss_ratio", folds),
+        # Require at least two thirds of chronological OOS folds to be profitable.
+        "positive_fold_ratio": _positive_fold_ratio(result, folds),
         "closed_trades": trades,
         **({
             "deployment_params": dict(deployment_params),

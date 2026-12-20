@@ -15,6 +15,7 @@ def _evaluation(**overrides):
         "net_return": 0.18,
         "win_rate": 0.56,
         "profit_loss_ratio": 1.4,
+        "positive_fold_ratio": 0.75,
         "costs_included": True,
         "pipeline_fingerprint": "a" * 64,
     }
