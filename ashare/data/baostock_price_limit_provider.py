@@ -91,7 +91,8 @@ def _collect(provider, trade_date: date) -> dict:
         code = row["code"]
         stock = stock_by_code.get(code)
         listing_date = stock.listing_date if stock is not None else None
-        if type(listing_date) is not date or listing_date > trade_date:
+        if (stock is None or stock.listing_status not in {"listed", "delisted"}
+                or type(listing_date) is not date or listing_date > trade_date):
             skipped["missing_listing_date"] += 1
             continue
         if stock.listing_status == "delisted" and type(stock.delisting_date) is not date:
