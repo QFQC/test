@@ -209,25 +209,29 @@ def refresh_stock_financial_indicators(
     }
 
 
-def get_fundamental_snapshot(code: str, as_of_date: date, *, source: str = SOURCE) -> dict | None:
+def get_fundamental_snapshot(code: str, as_of_date: date, *, source: str | None = None) -> dict | None:
     if type(as_of_date) is not date:
         raise ValueError("as_of_date 必须是纯 date")
     normalized = _normalize_code(code)
     with SessionLocal() as session:
+        statement = select(FinancialStatementSnapshot).where(
+            FinancialStatementSnapshot.code == normalized,
+            # Date-only announcement timestamps cannot prove same-day
+            # pre-close availability; use strictly earlier announcements.
+            FinancialStatementSnapshot.ann_date < as_of_date,
+        )
+        if source is not None:
+            statement = statement.where(FinancialStatementSnapshot.source == source)
+        else:
+            statement = statement.where(FinancialStatementSnapshot.source.in_(ALLOWED_SOURCES))
         row = session.scalar(
-            select(FinancialStatementSnapshot)
-            .where(
-                FinancialStatementSnapshot.code == normalized,
-                FinancialStatementSnapshot.source == source,
-                # Date-only announcement timestamps cannot prove same-day
-                # pre-close availability; use strictly earlier announcements.
-                FinancialStatementSnapshot.ann_date < as_of_date,
-            )
-            .order_by(
+            statement.order_by(
                 FinancialStatementSnapshot.report_period.desc(),
                 FinancialStatementSnapshot.ann_date.desc(),
-            )
-            .limit(1)
+                # Prefer the no-token Baostock feed when both providers have
+                # the same report period and publication date.
+                FinancialStatementSnapshot.source.asc(),
+            ).limit(1)
         )
         if row is None:
             return None
