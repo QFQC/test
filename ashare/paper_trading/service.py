@@ -233,7 +233,7 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
         FOR UPDATE
     """), {"account": account_id}).scalar_one_or_none()
     if bound_candidate is not None and rollout_candidate_version_id != int(bound_candidate):
-        raise ValueError("该模拟账户已绑定模型灰度候选，禁止手动或跨候选下单：候选版本不匹配")
+        raise ValueError("该模拟账户已绑定模型灰度候选，禁止手动或跨候选操作：候选版本不匹配")
     if rollout_candidate_version_id is not None and bound_candidate != rollout_candidate_version_id:
         raise ValueError("候选模型与模拟账户灰度绑定不匹配")
 
