@@ -51,6 +51,11 @@ def evaluation_from_walk_forward(
     """
     if not isinstance(result, Mapping) or result.get("method") != "walk_forward":
         raise ModelLifecycleError("晋级评估必须来自 walk-forward 回测")
+    if (result.get("data_quality_passed") is not True
+            or result.get("point_in_time_fundamentals") is not True
+            or data_quality_passed is not True
+            or point_in_time_fundamentals is not True):
+        raise ModelLifecycleError("walk-forward 全部样本外折次缺少可信行情质量或 PIT 财务数据证明")
     if (not isinstance(pipeline_fingerprint, str) or len(pipeline_fingerprint) != 64
             or any(char not in "0123456789abcdef" for char in pipeline_fingerprint)):
         raise ModelLifecycleError("缺少可信的模型训练流水线指纹")
