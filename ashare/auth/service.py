@@ -241,3 +241,48 @@ def revoke_password_reset_token(*, token: str) -> None:
         session.commit()
     finally:
         session.close()
+
+def admin_reset_user_password(*, admin_user_id: str, target_account: str, temporary_password: str) -> dict:
+    """Reset an account password only when the acting account is an active admin."""
+    if not isinstance(target_account, str) or not target_account.strip():
+        raise ValueError("目标账号不能为空")
+    new_hash = hash_password(temporary_password)
+    normalized = target_account.strip().lower()
+    session = SessionLocal()
+    try:
+        admin = session.execute(
+            text("SELECT role,is_active FROM app_users WHERE id=:id"),
+            {"id": admin_user_id},
+        ).mappings().first()
+        if admin is None or not admin["is_active"] or admin["role"] != "admin":
+            raise PermissionError("需要有效的管理员账户")
+        target = session.execute(
+            text("SELECT id,username,email FROM app_users WHERE (username=:account OR email=:account) AND is_active=1 LIMIT 1"),
+            {"account": normalized},
+        ).mappings().first()
+        if target is None:
+            raise LookupError("目标用户不存在或已停用")
+        if target["id"] == admin_user_id:
+            raise ValueError("管理员不能通过此接口重置自己的密码，请使用修改密码功能")
+        session.execute(
+            text("""UPDATE app_users
+                SET password_hash=:password_hash, failed_login_count=0, locked_until=NULL
+                WHERE id=:user_id"""),
+            {"password_hash": new_hash, "user_id": target["id"]},
+        )
+        session.execute(
+            text("""UPDATE app_sessions SET revoked_at=UTC_TIMESTAMP(6)
+                WHERE user_id=:user_id AND revoked_at IS NULL"""),
+            {"user_id": target["id"]},
+        )
+        session.execute(
+            text("DELETE FROM password_reset_tokens WHERE user_id=:user_id"),
+            {"user_id": target["id"]},
+        )
+        session.commit()
+        return {"id": target["id"], "username": target["username"], "email": target["email"]}
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
