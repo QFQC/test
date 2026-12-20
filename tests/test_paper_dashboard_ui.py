@@ -17,3 +17,19 @@ def test_paper_dashboard_shows_portfolio_return_and_simulation_only_notice():
 def test_paper_matching_uses_supported_historical_price_limit_source():
     assert 'limit_source:"tushare_stk_limit"' in PAPER_DASHBOARD_HTML
     assert "需要先配置 Tushare" in PAPER_DASHBOARD_HTML
+
+def test_paper_dashboard_requires_authenticated_user_dependency():
+    from ashare.paper_trading.web_ui import build_router
+
+    def require_user():
+        return {"id": "test-user"}
+
+    route = next(route for route in build_router(require_user).routes if route.path == "/paper")
+    assert any(dependency.call is require_user for dependency in route.dependant.dependencies)
+
+
+def test_research_dashboard_requires_authenticated_user():
+    from ashare.web import app, _current_user
+
+    route = next(route for route in app.routes if getattr(route, "path", None) == "/research")
+    assert any(dependency.call is _current_user for dependency in route.dependant.dependencies)
