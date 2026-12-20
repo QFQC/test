@@ -4,7 +4,7 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 
 ## V1.2.0 功能
 
-- **普通用户账户**：注册、登录、退出、修改密码、SMTP 邮件找回密码、会话失效与登录失败锁定。
+- **普通用户账户**：注册、登录、退出、修改密码、管理员重置密码、会话失效与登录失败锁定。
 - **股票研究**：MA、EMA、MACD、RSI、CCI、KDJ、布林带、ATR、成交量指标和 OBV。
 - **市场筛选**：交易所、行业、价格、涨跌幅、换手率、PE、PB 条件筛选。
 - **基本面边界**：当前采集链路提供估值快照和行情数据；营收/利润增长率、ROE、毛利率、资产负债质量等财报指标尚未接入，不会用缺失数据伪造基本面结论。
@@ -18,7 +18,7 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 
 - `/register`：创建普通用户账户
 - `/login`：登录
-- `/forgot-password`：申请密码重置邮件
+- `/forgot-password`：查看管理员密码重置指引
 - `/research`：股票研究、自选股、模型训练和概率排名
 - `/paper`：模拟交易和组合估值
 
@@ -59,9 +59,9 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 
 初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
 
-## 邮件找回密码
+## 管理员重置密码
 
-需要在 `.env` 中配置 `STOCK1_PUBLIC_URL`、`STOCK1_SMTP_HOST`、`STOCK1_SMTP_FROM`，以及邮件服务需要的 SMTP 账号和密码。重置链接 30 分钟有效且只能使用一次；没有 SMTP 配置时，找回密码功能不可用。
+系统不发送密码重置邮件，不需要 SMTP 服务。用户忘记密码时联系管理员；管理员通过受保护的管理 API 重置用户密码。重置后目标用户的全部现有会话失效，用户使用临时密码重新登录。管理员不能查看用户原密码。
 
 ## 模拟撮合数据
 
@@ -73,7 +73,7 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 
 ```bash
 cp .env.example .env
-# 编辑 .env：配置现有 MySQL、Cookie、SMTP（可选）和 NPM 网络
+# 编辑 .env：配置现有 MySQL、Cookie 和 NPM 网络
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 docker compose -f compose.yaml -f compose.npm.yaml build
 docker compose -f compose.yaml -f compose.npm.yaml up -d
