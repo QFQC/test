@@ -2074,3 +2074,39 @@ def test_paper_account_reconciliation_detects_corrupted_order_status():
         item["code"] == "order_status_invalid"
         for item in report["discrepancies"]
     )
+
+
+def test_paper_account_reconciliation_detects_nonpositive_order_quantity():
+    from ashare.database import engine
+    from ashare.paper_trading.service import (
+        create_account, reconcile_paper_account, submit_limit_order,
+    )
+
+    account_id = create_account("paper-invalid-order-quantity", "100000")["account_id"]
+    order = submit_limit_order(
+        account_id, "invalid-quantity-order", "sh600000", "buy", 100, "10.00",
+    )
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+        connection.commit()
+        try:
+            with connection.begin():
+                connection.exec_driver_sql(
+                    "UPDATE paper_orders SET quantity = 0, status = 'cancelled', "
+                    "reserved_amount = 0 WHERE id = ?",
+                    (order["order_id"],),
+                )
+                connection.exec_driver_sql(
+                    "UPDATE paper_accounts SET reserved_cash = 0 WHERE id = ?",
+                    (account_id,),
+                )
+        finally:
+            connection.exec_driver_sql("PRAGMA ignore_check_constraints=OFF")
+            connection.commit()
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "order_quantity_invalid"
+        for item in report["discrepancies"]
+    )
