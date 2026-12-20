@@ -14,7 +14,9 @@ from sqlalchemy import select
 
 from ashare.data.baostock_provider import BaostockProvider
 from ashare.data.daily_price_limit_service import save_daily_price_limits
-from ashare.data.historical_price_limit_rules import (\n    RULE_SOURCE, calculate_daily_limits, ipo_no_limit_sessions,\n)
+from ashare.data.historical_price_limit_rules import (
+    RULE_SOURCE, calculate_daily_limits, ipo_no_limit_sessions,
+)
 from ashare.database import SessionLocal, Stock
 
 
@@ -124,7 +126,13 @@ def _collect(provider, trade_date: date) -> dict:
             "security_status": "active" if int(raw_status) == 1 else "suspended",
         })
 
-    # Paper matching requires the same-date unadjusted OHLC/trading-status snapshot.\n    active_bars = snapshot[snapshot["tradestatus"].eq(1)].copy()\n    if not active_bars.empty:\n        from ashare.data.storage import upsert_daily_bars\n        upsert_daily_bars(active_bars)\n\n    saved = save_daily_price_limits(records) if records else {"saved": 0, "source": RULE_SOURCE}
+    # Paper matching requires the same-date unadjusted OHLC/trading-status snapshot.
+    active_bars = snapshot[snapshot["tradestatus"].eq(1)].copy()
+    if not active_bars.empty:
+        from ashare.data.storage import upsert_daily_bars
+        upsert_daily_bars(active_bars)
+
+    saved = save_daily_price_limits(records) if records else {"saved": 0, "source": RULE_SOURCE}
     return {
         "trade_date": trade_date.isoformat(),
         "source": RULE_SOURCE,
