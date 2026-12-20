@@ -3,7 +3,9 @@ from decimal import Decimal
 
 import pytest
 
-from ashare.data.historical_price_limit_rules import (\n    calculate_daily_limits, limit_rate, ipo_no_limit_sessions,\n)
+from ashare.data.historical_price_limit_rules import (
+    calculate_daily_limits, limit_rate, ipo_no_limit_sessions,
+)
 
 
 def test_main_board_standard_and_st_rates():
