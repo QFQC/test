@@ -315,6 +315,7 @@ jobs:
           candidate_binding_column_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name='candidate_version_id'")"
           candidate_binding_primary_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND constraint_name='PRIMARY' AND column_name='id'")"
           candidate_binding_unique_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND index_name='uq_pool_rollout_candidate_account'")"
+          legacy_account_unique_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND index_name='uq_pool_rollout_account'")"
 
           binding_columns="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name IN ('market_source','adjust_type')")"
           foreign_keys="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='stock1' AND constraint_name IN ('fk_pool_lifecycle_champion','fk_pool_lifecycle_previous','fk_pool_lifecycle_candidate','fk_pool_model_audit_from','fk_pool_model_audit_to','fk_pool_rollout_lifecycle','fk_pool_rollout_account_owner','fk_pool_rollout_account','fk_pool_rollout_nav_lifecycle','fk_pool_rollout_nav_candidate','fk_pool_rollout_nav_account','fk_pool_rollout_candidate','fk_pool_rollout_nav_binding')")"
@@ -327,6 +328,7 @@ jobs:
           test "$candidate_binding_column_count" = "1"
           test "$candidate_binding_primary_count" = "1"
           test "$candidate_binding_unique_count" = "5"
+          test "$legacy_account_unique_count" = "0"
           test "$binding_columns" = "2"
           test "$foreign_keys" = "13"
           echo "mysql_v121_lifecycle_migration_and_idempotency=passed"

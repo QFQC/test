@@ -41,6 +41,37 @@ SET b.candidate_version_id=COALESCE(
 )
 WHERE b.candidate_version_id IS NULL;
 
+SET @stock1_drop_legacy_account_unique = IF(
+  (SELECT COUNT(*) FROM information_schema.statistics
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND index_name='uq_pool_rollout_account') > 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts DROP INDEX uq_pool_rollout_account',
+  'SELECT 1'
+);
+PREPARE stock1_drop_legacy_account_unique_stmt FROM @stock1_drop_legacy_account_unique;
+EXECUTE stock1_drop_legacy_account_unique_stmt;
+DEALLOCATE PREPARE stock1_drop_legacy_account_unique_stmt;
+
+-- Older releases allowed a dedicated account to be rebound after a rollout
+-- with no orders/fills. Preserve every candidate represented in its NAV history.
+INSERT INTO ml_stock_pool_rollout_accounts
+  (owner_id,pool_id,horizon_days,candidate_version_id,account_id,
+   market_source,adjust_type,created_at)
+SELECT DISTINCT b.owner_id,b.pool_id,b.horizon_days,n.candidate_version_id,
+       b.account_id,b.market_source,b.adjust_type,b.created_at
+FROM ml_stock_pool_rollout_accounts b
+JOIN ml_stock_pool_rollout_nav_snapshots n
+  ON n.owner_id=b.owner_id AND n.pool_id=b.pool_id
+ AND n.horizon_days=b.horizon_days AND n.account_id=b.account_id
+WHERE n.candidate_version_id IS NOT NULL
+  AND n.candidate_version_id<>b.candidate_version_id
+  AND NOT EXISTS (
+    SELECT 1 FROM ml_stock_pool_rollout_accounts x
+    WHERE x.owner_id=b.owner_id AND x.pool_id=b.pool_id
+      AND x.horizon_days=b.horizon_days
+      AND x.candidate_version_id=n.candidate_version_id
+  );
+
 SET @stock1_rekey_binding = IF(
   (SELECT COUNT(*) FROM information_schema.key_column_usage
    WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'

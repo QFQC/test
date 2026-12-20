@@ -55,8 +55,8 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
                 raise ValueError("candidate is already bound to another paper account")
             return
         account_use = session.execute(text("""
-            SELECT id,candidate_version_id FROM ml_stock_pool_rollout_accounts
-            WHERE account_id=:account FOR UPDATE
+            SELECT id FROM ml_stock_pool_rollout_accounts
+            WHERE account_id=:account LIMIT 1 FOR UPDATE
         """), {"account": account_id}).mappings().one_or_none()
         if account_use is not None:
             raise ValueError("专用模拟账户已用于其他候选版本，必须创建新账户")

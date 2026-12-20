@@ -62,6 +62,9 @@ def test_v121_candidate_scoped_rollout_account_migration_is_idempotent():
     assert "REFERENCES ml_stock_pool_model_versions(owner_id,pool_id,horizon_days,id)" in sql
     assert "uq_pool_model_version_identity(owner_id,pool_id,horizon_days,id)" in sql
     assert "uq_pool_rollout_candidate_account(owner_id,pool_id,horizon_days,candidate_version_id,account_id)" in sql
+    assert "DROP INDEX uq_pool_rollout_account" in sql
+    assert "INSERT INTO ml_stock_pool_rollout_accounts" in sql
+    assert "ml_stock_pool_rollout_nav_snapshots n" in sql
     assert "a.action='shadow_started'" in sql
     assert "a.created_at<=b.created_at" in sql
     assert "fk_pool_rollout_nav_binding" in sql
