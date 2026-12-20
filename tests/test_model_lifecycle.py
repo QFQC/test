@@ -94,3 +94,26 @@ def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observatio
             object(), owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, observation=observation,
         )
+
+
+def test_rollback_does_not_mutate_a_newer_candidate_rollout(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(
+        model_lifecycle, "_lifecycle",
+        lambda *args: {
+            "rollout_state": "shadow",
+            "candidate_version_id": 202,
+            "champion_version_id": 101,
+            "previous_version_id": 99,
+        },
+    )
+    result = model_lifecycle.rollback_champion(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, reason="stale monitor",
+        idempotency_key="stale-monitor-101",
+        expected_candidate_version_id=101,
+    )
+    assert result["stale"] is True
+    assert result["champion_version_id"] == 101
