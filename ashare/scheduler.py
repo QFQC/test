@@ -522,8 +522,46 @@ def _ensure_backup_capacity(database: Path, destinations: list[tuple[str, Path]]
 
 
 def run_database_backup_job() -> dict:
-    """Create and verify a local online backup, then prune expired local copies."""
+    """Create and verify a MySQL logical backup in production."""
     assert_schema_migrated()
+    from ashare.database import engine as configured_engine
+    if configured_engine.dialect.name == "mysql":
+        from ashare.data.mysql_backup import backup_mysql_database
+
+        database_url = os.getenv("STOCK1_DATABASE_URL", "").strip()
+        if not database_url:
+            raise RuntimeError("MySQL 备份任务缺少 STOCK1_DATABASE_URL")
+        backup_dir = Path(
+            os.getenv("STOCK1_BACKUP_DIR", "/app/data/backups")
+        ).expanduser()
+        export_dir_value = os.getenv("STOCK1_BACKUP_EXPORT_DIR", "").strip()
+        export_dir = Path(export_dir_value).expanduser() if export_dir_value else None
+        retention_days = _bounded_int(
+            "STOCK1_BACKUP_RETENTION_DAYS", 30, 1, 3650
+        )
+        min_free_bytes = _bounded_int(
+            "STOCK1_BACKUP_MIN_FREE_BYTES", 64 * 1024 * 1024,
+            1024 * 1024, 1024 * 1024 * 1024,
+        )
+        result = backup_mysql_database(
+            database_url,
+            backup_dir,
+            export_dir=export_dir,
+            retention_days=retention_days,
+            min_free_bytes=min_free_bytes,
+        )
+        logger.info(
+            "mysql_database_backup_finished",
+            extra={
+                "backup_filename": Path(result["backup_path"]).name,
+                "size_bytes": result["size_bytes"],
+                "exported": bool(result["exported_backup_path"]),
+                "local_removed": result["local_removed"],
+                "exported_removed": result["exported_removed"],
+            },
+        )
+        return result
+
     from database_admin import (
         _fsync_directory,
         _restrict_file_permissions,
