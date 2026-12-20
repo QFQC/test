@@ -70,3 +70,34 @@ def test_champion_owner_pool_horizon_and_state_are_checked():
         load_champion_model(
             session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
         )
+
+def test_active_champion_loads_verified_immutable_artifact(monkeypatch):
+    import ashare.ml.model_lifecycle_runtime as runtime
+
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 9, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": 5, "model_version": "model-v1-a1b2c3d4e5f60718",
+            "artifact_path": "/models/champion.json", "artifact_sha256": "b" * 64,
+            "state": "champion",
+        }),
+    ]
+    expected = {
+        "owner_id": "account-1",
+        "stock_pool_id": "0123456789abcdef",
+        "horizon": 5,
+        "artifact_version": "model-v1-a1b2c3d4e5f60718",
+        "model_version": "model-v1",
+    }
+    loader = Mock(return_value=expected)
+    monkeypatch.setattr(runtime, "load_model_artifact", loader)
+
+    result = load_champion_model(
+        session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
+    )
+
+    assert result is expected
+    loader.assert_called_once_with("/models/champion.json", "b" * 64)
+
