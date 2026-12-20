@@ -693,9 +693,17 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     # All SQLite-backed inputs are read before releasing the transaction; the
     # CPU-heavy simulation and artifact persistence do not pin the WAL snapshot.
     with backtest_read_snapshot():
+        uses_ml_stock_pool = (
+            config.strategy_name == "ml_stock_pool"
+            or (
+                multi_strategy_config is not None
+                and any(spec.name == "ml_stock_pool" for spec in multi_strategy_config.strategies)
+            )
+        )
         signal_data = load_backtest_data(
             history_start, config.end_date, config.codes,
             config.source, config.signal_adjust_type,
+            include_fundamentals=uses_ml_stock_pool,
         )
         execution_data = load_backtest_data(
             history_start, config.end_date, config.codes,
