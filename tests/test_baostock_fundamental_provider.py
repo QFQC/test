@@ -126,3 +126,11 @@ def test_revenue_growth_uses_same_period_prior_year_revenue():
 
     current = next(row for row in rows if row["report_period"] == date(2026, 3, 31))
     assert current["revenue_growth"] == 20.0
+
+
+def test_numeric_beijing_92_series_code_is_not_misclassified_as_shanghai():
+    from ashare.data.baostock_fundamental_provider import _internal_code, _baostock_code
+
+    assert _internal_code("920002") == "bj920002"
+    with pytest.raises(ValueError, match="仅支持沪深"):
+        _baostock_code("920002")
