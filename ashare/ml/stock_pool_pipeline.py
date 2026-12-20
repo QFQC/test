@@ -8,6 +8,7 @@ with the paper backtester before promoting a model.
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any, Iterable
 
 import pandas as pd
@@ -16,6 +17,22 @@ from ashare.ml.probability_model import predict_candidates, train_probability_mo
 
 
 MAX_STOCK_POOL_SIZE = 100
+PIPELINE_CONTRACT_VERSION = "stock-pool-pipeline-v1"
+
+
+def stock_pool_pipeline_fingerprint(*, horizon: int, minimum_samples: int) -> str:
+    """Fingerprint the exact training/feature contract shared by OOS and serving."""
+    from ashare.ml.probability_model import FEATURES, MODEL_VERSION
+
+    payload = {
+        "contract_version": PIPELINE_CONTRACT_VERSION,
+        "model_version": MODEL_VERSION,
+        "features": list(FEATURES),
+        "horizon": horizon,
+        "minimum_samples": minimum_samples,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def normalize_stock_pool(codes: Iterable[str]) -> list[str]:
@@ -91,6 +108,9 @@ def train_stock_pool_model(
     model["owner_id"] = str(owner_id) if owner_id is not None else None
     model["stock_pool_id"] = stock_pool_id(normalized, owner_id)
     model["universe_scope"] = "user_selected_stock_pool"
+    model["pipeline_fingerprint"] = stock_pool_pipeline_fingerprint(
+        horizon=horizon, minimum_samples=minimum_samples,
+    )
     model["probability_note"] = (
         "仅针对用户选定股票池的历史样本训练；概率为研究估计。"
         "上线前仍须通过独立样本外测试及计入交易成本的模拟交易验证。"
