@@ -7,7 +7,10 @@ import re
 import pandas as pd
 
 from ashare.ml.probability_model import predict_candidates
-from ashare.ml.stock_pool_pipeline import train_stock_pool_model
+from ashare.ml.stock_pool_pipeline import (
+    stock_pool_pipeline_fingerprint,
+    train_stock_pool_model,
+)
 from ashare.strategies.strategy_base import BaseStrategy
 from ashare.strategies.strategy_models import StrategySignal
 
@@ -62,6 +65,12 @@ class MLStockPoolStrategy(BaseStrategy):
             model = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise ValueError("股票池模型文件无法读取") from exc
+        expected_fingerprint = stock_pool_pipeline_fingerprint(
+            horizon=self.params["horizon"],
+            minimum_samples=self.params["minimum_samples"],
+        )
+        if model.get("pipeline_fingerprint") != expected_fingerprint:
+            raise ValueError("股票池模型训练流水线指纹不匹配，拒绝回测")
         if (
             model.get("stock_pool_id") != self.params["pool_id"]
             or model.get("universe_scope") != "user_selected_stock_pool"
@@ -157,6 +166,7 @@ class MLStockPoolStrategy(BaseStrategy):
                 ),
                 metadata={
                     "pool_id": self.params["pool_id"],
+                    "pipeline_fingerprint": walk_forward_model.get("pipeline_fingerprint"),
                     "risk_level": item.get("risk_level"),
                     "drivers": item.get("drivers", []),
                 },
