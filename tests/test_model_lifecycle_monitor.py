@@ -78,8 +78,9 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
 
     inserted = []
     class Session:
-        def __init__(self, candidate_id):
+        def __init__(self, candidate_id, account_use=None):
             self.candidate_id = candidate_id
+            self.account_use = account_use
         def __enter__(self):
             return self
         def __exit__(self, *args):
@@ -96,7 +97,7 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
             if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
                 return Result(None)
             if "SELECT id,candidate_version_id FROM ml_stock_pool_rollout_accounts" in sql:
-                return Result(None)
+                return Result(self.account_use)
             if "FROM paper_orders WHERE account_id" in sql and "AS orders" in sql:
                 return Result({"orders": 0, "fills": 0, "positions": 0})
             if "FROM ml_stock_pool_model_versions" in sql:
@@ -106,7 +107,10 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
                 return Result()
             return Result()
 
-    sessions = iter([Session(101), Session(102)])
+    sessions = iter([
+        Session(101), Session(102),
+        Session(103, account_use={"id": 99, "candidate_version_id": 101}),
+    ])
     monkeypatch.setattr(monitor, "SessionLocal", lambda: next(sessions))
     monkeypatch.setattr(
         "ashare.ml.artifact_store.load_model_artifact",
@@ -119,6 +123,10 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
     monitor.bind_rollout_account(
         owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-b",
     )
+    with pytest.raises(ValueError, match="已用于其他候选版本"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-a",
+        )
 
     assert [item["candidate"] for item in inserted] == [101, 102]
     assert [item["account"] for item in inserted] == ["paper-a", "paper-b"]
