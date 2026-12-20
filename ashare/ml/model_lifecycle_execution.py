@@ -150,6 +150,34 @@ def _record_rollout_failure(results: dict, rollout: dict, error: Exception) -> N
         })
 
 
+def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
+                            candidate_version_id: int, account_id: str | None,
+                            reason: str) -> dict:
+    """Fail closed and cancel unfilled orders after a candidate execution error."""
+    from ashare.ml.model_lifecycle import rollback_champion
+
+    with SessionLocal() as session, session.begin():
+        rollback = rollback_champion(
+            session, owner_id=owner_id, pool_id=pool_id,
+            horizon_days=horizon_days,
+            reason=reason[:1000],
+            idempotency_key=f"execution-failed:{candidate_version_id}",
+            expected_candidate_version_id=candidate_version_id,
+        )
+    if rollback.get("stale"):
+        return {"rolled_back": False, "cancelled": 0, "cancellation_failures": 0}
+
+    from ashare.ml.model_lifecycle_monitor import _cancel_candidate_pending_orders
+    cancellation = _cancel_candidate_pending_orders(
+        account_id=account_id, candidate_version_id=candidate_version_id,
+    )
+    return {
+        "rolled_back": True,
+        "cancelled": int(cancellation.get("cancelled", 0)),
+        "cancellation_failures": int(cancellation.get("failed", 0)),
+    }
+
+
 def run_shadow_paper_execution() -> dict:
     """Execute yesterday's tagged orders and stage next-session candidate orders."""
     from sqlalchemy import select
@@ -164,7 +192,8 @@ def run_shadow_paper_execution() -> dict:
     limit_source = os.getenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock").strip().lower()
     bar_limit_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip().lower()
     results = {"rollouts": 0, "orders_created": 0, "fills": 0,
-               "skipped": 0, "deferred": 0, "failed": 0, "failures": []}
+               "skipped": 0, "deferred": 0, "failed": 0, "failures": [],
+               "rolled_back": 0, "cancellation_failures": 0}
     with SessionLocal() as session:
         rollouts = session.execute(text("""
             SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
@@ -326,4 +355,12 @@ def run_shadow_paper_execution() -> dict:
 
         except (ModelLifecycleError, ValueError, KeyError, TypeError) as exc:
             _record_rollout_failure(results, rollout, exc)
+            rollback = _rollback_failed_rollout(
+                owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
+                candidate_version_id=candidate_id, account_id=account_id,
+                reason=f"自动灰度模拟执行失败：{type(exc).__name__}",
+            )
+            if rollback["rolled_back"]:
+                results["rolled_back"] += 1
+            results["cancellation_failures"] += rollback["cancellation_failures"]
     return results

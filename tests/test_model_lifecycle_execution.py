@@ -225,3 +225,69 @@ def test_rollout_failure_details_are_capped_while_total_count_is_preserved():
     assert results["failed"] == 105
     assert len(results["failures"]) == 100
 
+def test_failed_rollout_is_rolled_back_and_candidate_orders_are_cancelled(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    import ashare.ml.model_lifecycle as lifecycle
+    import ashare.ml.model_lifecycle_execution as execution
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+
+    rollback = Mock(return_value={"state": "safe_disabled", "stale": False})
+    cancel = Mock(return_value={"cancelled": 2, "failed": 1})
+    monkeypatch.setattr(execution, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(lifecycle, "rollback_champion", rollback)
+    monkeypatch.setattr(monitor, "_cancel_candidate_pending_orders", cancel)
+
+    result = execution._rollback_failed_rollout(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+        candidate_version_id=42, account_id="paper-1",
+        reason="invalid candidate execution",
+    )
+
+    assert result == {
+        "rolled_back": True, "cancelled": 2, "cancellation_failures": 1,
+    }
+    rollback.assert_called_once()
+    assert rollback.call_args.kwargs["expected_candidate_version_id"] == 42
+    cancel.assert_called_once_with(account_id="paper-1", candidate_version_id=42)
+
+
+def test_stale_failed_rollout_does_not_cancel_orders_again(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    import ashare.ml.model_lifecycle as lifecycle
+    import ashare.ml.model_lifecycle_execution as execution
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+
+    rollback = Mock(return_value={"state": "active", "stale": True})
+    cancel = Mock()
+    monkeypatch.setattr(execution, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(lifecycle, "rollback_champion", rollback)
+    monkeypatch.setattr(monitor, "_cancel_candidate_pending_orders", cancel)
+
+    result = execution._rollback_failed_rollout(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+        candidate_version_id=42, account_id="paper-1",
+        reason="late candidate error",
+    )
+
+    assert result == {
+        "rolled_back": False, "cancelled": 0, "cancellation_failures": 0,
+    }
+    cancel.assert_not_called()
