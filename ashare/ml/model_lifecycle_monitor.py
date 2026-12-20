@@ -91,6 +91,7 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         market_source = candidate_model.get("data_source", "baostock")
         adjust_type = candidate_model.get("adjust_type", "qfq")
         if (not isinstance(market_source, str) or not market_source.strip()
+                or not isinstance(adjust_type, str)
                 or adjust_type not in {"qfq", "hfq", "none"}):
             raise ValueError("candidate market data source or adjustment type is invalid")
         try:
