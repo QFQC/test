@@ -334,7 +334,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         "ledger": [
             (str(row["id"]), row["event_type"], str(row["amount"]),
              str(row["balance_after"]), row["created_at"].isoformat(),
-             str(row["reference_id"]) if row["reference_id"] is not None else None)
+             str(row["reference_id"]) if row["reference_id"] is not None else None,
+             row["idempotency_key"])
             for row in ledger
         ],
     }
