@@ -461,6 +461,8 @@ def cancel_order(order_id: str) -> dict | None:
             if order.status not in _ACTIVE_ORDER_STATUSES:
                 return _order_dict(order)
             account = session.get(PaperAccount, order.account_id)
+            if account is None:
+                raise ValueError("模拟账户不存在，拒绝撤销订单")
             order_changed = session.execute(update(PaperOrder).where(
                 PaperOrder.id == order.id,
                 PaperOrder.version == order.version,
@@ -469,10 +471,11 @@ def cancel_order(order_id: str) -> dict | None:
                 version=PaperOrder.version + 1,
                 updated_at=now,
             ).execution_options(synchronize_session=False))
+            # Cancellation is risk-reducing and remains permitted for a
+            # disabled account so rollout cleanup can release stale reservations.
             changed = session.execute(update(PaperAccount).where(
                 PaperAccount.id == account.id,
                 PaperAccount.version == account.version,
-                PaperAccount.status == "active",
             ).values(
                 version=PaperAccount.version + 1,
                 updated_at=now,
