@@ -138,6 +138,8 @@ def test_walk_forward_does_not_compound_across_failed_folds(monkeypatch):
     assert result["failed_folds"] >= 1
     assert result["oos_compounded_return_complete"] is False
     assert result["oos_compounded_return"] is None
+    assert result["all_folds_successful"] is False
+    assert result["oos_closed_trade_count"] == result["successful_folds"]
 
 
 def test_walk_forward_does_not_compound_across_gapped_test_windows(monkeypatch):
