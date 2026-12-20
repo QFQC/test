@@ -203,6 +203,8 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
     prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
     if prior is not None:
+        if prior["action"] != "rollback":
+            raise ModelLifecycleError("回滚幂等键与既有操作冲突")
         restored=prior["to_version_id"]
         return {"state":"rolled_back" if restored is not None else "safe_disabled",
                 "champion_version_id":restored,"idempotent_replay":True}
