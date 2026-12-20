@@ -75,8 +75,9 @@ class PaperExecutionRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     trade_date: date
-    bar_source: str = Field(min_length=1, max_length=30)
-    limit_source: str = Field(min_length=1, max_length=30)
+    # Free Baostock snapshots are the default; Tushare can still be selected explicitly.
+    bar_source: str = Field(default="baostock", min_length=1, max_length=30)
+    limit_source: str = Field(default="baostock_rule_v1", min_length=1, max_length=30)
     account_id: str | None = Field(default=None, min_length=1, max_length=36)
     max_participation_rate: Decimal = Field(default=Decimal("0.05"), gt=0, le=1)
     commission_rate: Decimal = Field(default=Decimal("0.0003"), ge=0, le=Decimal("0.1"))
