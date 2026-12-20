@@ -337,3 +337,24 @@ def test_shadow_rollback_without_incumbent_enters_safe_disabled(monkeypatch):
     )
 
     assert result == {"state": "safe_disabled", "champion_version_id": None}
+
+
+def test_shadow_start_rejects_missing_candidate_version(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "active",
+        "candidate_version_id": None,
+        "champion_version_id": 3,
+        "previous_version_id": 2,
+    })
+    monkeypatch.setattr(model_lifecycle, "_version", lambda *args: None)
+
+    from unittest.mock import Mock
+    session = Mock()
+    with pytest.raises(ModelLifecycleError, match="候选状态无效"):
+        model_lifecycle.begin_shadow_rollout(
+            session, owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, candidate_version_id=999,
+        )
