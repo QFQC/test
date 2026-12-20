@@ -233,6 +233,8 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
     """), {"account": account_id}).scalar_one_or_none()
     if bound_candidate == 0:
         raise ValueError("灰度模拟账户缺少候选版本绑定，已安全锁定，禁止操作")
+    if bound_candidate is None and rollout_candidate_version_id is not None:
+        raise ValueError("候选模型与模拟账户灰度绑定不匹配")
     active_candidate = None
     if bound_candidate is not None:
         active_candidate = session.execute(text("""

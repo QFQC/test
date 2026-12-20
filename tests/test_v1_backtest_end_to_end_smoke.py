@@ -54,7 +54,7 @@ def test_managed_backtest_cli_runs_deterministic_isolated_baseline(
 
     def fake_load_backtest_data(start_date, end_date, codes=None,
                                 source="baostock", adjust_type="qfq", session=None,
-                                include_fundamentals=False):
+                                include_fundamentals=False, **kwargs):
         frame = signal_bars if adjust_type == "qfq" else execution_bars
         return frame[
             (frame["trade_date"].dt.date >= start_date)
