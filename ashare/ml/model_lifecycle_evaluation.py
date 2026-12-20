@@ -65,6 +65,12 @@ def evaluation_from_walk_forward(
     summary = result.get("oos_fold_metric_summary")
     if not isinstance(summary, Mapping):
         raise ModelLifecycleError("缺少样本外跨折指标汇总")
+    compounded_return = result.get("oos_compounded_return")
+    if (isinstance(compounded_return, bool)
+            or not isinstance(compounded_return, (int, float))
+            or not math.isfinite(float(compounded_return))
+            or float(compounded_return) <= -1.0):
+        raise ModelLifecycleError("样本外复合收益缺失或无效")
     return {
         "evaluation_scope": "walk_forward_oos",
         "pipeline_fingerprint": pipeline_fingerprint,
@@ -76,7 +82,9 @@ def evaluation_from_walk_forward(
         # Use the worst OOS fold for risk gating, not the median that can
         # hide a single catastrophic validation window.
         "max_drawdown": _maximum_fold_drawdown(result, folds),
-        "net_return": _median(summary, "total_return", folds),
+        # Use the complete chronological OOS compounding, not a median fold
+        # return that could mask a negative overall sequence.
+        "net_return": float(compounded_return),
         "win_rate": _median(summary, "win_rate", folds),
         "profit_loss_ratio": _median(summary, "profit_loss_ratio", folds),
         "closed_trades": trades,
