@@ -110,6 +110,7 @@ jobs:
             sleep 2
           done
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.0_init_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_model_lifecycle_mysql.sql
           docker run --rm -i --network host \
             -e STOCK1_DATABASE_URL="$STOCK1_DATABASE_URL" \
             -e STOCK1_DATABASE_AUTO_INIT=false \
