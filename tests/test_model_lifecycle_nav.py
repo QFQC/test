@@ -341,3 +341,49 @@ def test_reconstruct_daily_nav_does_not_accept_an_older_matching_ledger_balance(
                 trade_date=date(2026, 12, 18),
             )
     engine.dispose()
+
+
+def test_reconstruct_daily_nav_rejects_unbalanced_non_opening_cash_event():
+    from datetime import datetime
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from ashare.database import Base, PaperAccount, PaperLedgerEntry
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as session:
+        session.add(PaperAccount(
+            id="paper-opening-drift", name="NAV opening ledger drift",
+            currency="CNY", initial_cash=Decimal("1000"),
+            cash_balance=Decimal("1000"), reserved_cash=Decimal("0"),
+            status="active", version=1,
+            created_at=datetime(2026, 12, 17),
+            updated_at=datetime(2026, 12, 18),
+        ))
+        session.add_all([
+            PaperLedgerEntry(
+                id="ledger-opening-valid", account_id="paper-opening-drift",
+                idempotency_key="account-opening:paper-opening-drift",
+                event_type="deposit", reference_id="paper-opening-drift",
+                amount=Decimal("1000"), balance_after=Decimal("1000"),
+                created_at=datetime(2026, 12, 17),
+            ),
+            PaperLedgerEntry(
+                id="ledger-unexplained-deposit", account_id="paper-opening-drift",
+                idempotency_key="manual-deposit-without-approved-flow",
+                event_type="deposit", reference_id="external-adjustment",
+                amount=Decimal("50"), balance_after=Decimal("1050"),
+                created_at=datetime(2026, 12, 18),
+            ),
+        ])
+        session.commit()
+
+        with pytest.raises(ModelLifecycleError, match="现金账本余额不一致"):
+            reconstruct_daily_nav(
+                session, account_id="paper-opening-drift",
+                trade_date=date(2026, 12, 18),
+            )
+    engine.dispose()
