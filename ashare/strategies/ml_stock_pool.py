@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 
+import pandas as pd
+
 from ashare.ml.probability_model import predict_candidates
 from ashare.ml.stock_pool_pipeline import train_stock_pool_model
 from ashare.strategies.strategy_base import BaseStrategy
@@ -11,6 +13,10 @@ from ashare.strategies.strategy_models import StrategySignal
 
 
 _WALK_FORWARD_MODEL_CACHE: dict[tuple, dict] = {}
+
+
+def clear_walk_forward_model_cache() -> None:
+    _WALK_FORWARD_MODEL_CACHE.clear()
 
 
 class MLStockPoolStrategy(BaseStrategy):
@@ -96,7 +102,6 @@ class MLStockPoolStrategy(BaseStrategy):
             self.params["pool_id"],
             context.signal_date.strftime("%Y-%m"),
             history_start,
-            len(history),
             self.params["horizon"],
             self.params["minimum_samples"],
         )
