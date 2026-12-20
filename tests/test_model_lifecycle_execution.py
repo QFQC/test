@@ -225,6 +225,7 @@ def test_rollout_failure_details_are_capped_while_total_count_is_preserved():
     assert results["failed"] == 105
     assert len(results["failures"]) == 100
 
+
 def test_failed_rollout_is_rolled_back_and_candidate_orders_are_cancelled(monkeypatch):
     from contextlib import nullcontext
     from unittest.mock import Mock
@@ -291,6 +292,7 @@ def test_stale_failed_rollout_does_not_cancel_orders_again(monkeypatch):
         "rolled_back": False, "cancelled": 0, "cancellation_failures": 0,
     }
     cancel.assert_not_called()
+
 
 def test_failed_rollout_without_candidate_id_only_rolls_back_matching_shadow_state(monkeypatch):
     from contextlib import nullcontext
