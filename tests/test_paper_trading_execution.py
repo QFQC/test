@@ -1572,3 +1572,24 @@ def test_unscoped_execution_cannot_process_active_shadow_account(monkeypatch):
             date(2026, 12, 21), bar_source="baostock",
             limit_source="baostock", account_id="paper-1",
         )
+
+
+def test_pending_order_can_be_cancelled_after_account_is_disabled():
+    from ashare.paper_trading.service import (
+        cancel_order, create_account, get_account, get_order,
+        set_account_enabled, submit_limit_order,
+    )
+
+    account_id = create_account("paper-disabled-cancel", "100000")["account_id"]
+    order = submit_limit_order(
+        account_id, "disabled-cancel-001", "sh600000",
+        "buy", 100, "10.00",
+    )
+    set_account_enabled(account_id, False)
+
+    cancelled = cancel_order(order["order_id"])
+
+    assert cancelled["status"] == "cancelled"
+    assert get_order(order["order_id"])["status"] == "cancelled"
+    account = get_account(account_id)
+    assert Decimal(account["reserved_cash"]) == Decimal("0")
