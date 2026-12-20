@@ -868,7 +868,7 @@ def administrator_reset_account_password(
         extra={"admin_user_id": admin["id"], "target_user_id": target["id"]},
     )
     return {"status": "password_reset", "target": {"id": target["id"], "username": target["username"]},
-            "message": "临时密码已设置，用户下次登录后应立即修改密码。"}
+            "message": "临时密码已设置，请将其通过核验后的私密渠道交给用户，并建议用户登录后立即修改密码。"}
 
 
 @app.post("/api/v1/auth/request-password-reset", tags=["account"])
