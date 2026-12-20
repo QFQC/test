@@ -1797,7 +1797,7 @@ def screen_stocks(
             FinancialStatementSnapshot.debt_to_assets.label("debt_to_assets"),
             func.row_number().over(
                 partition_by=FinancialStatementSnapshot.code,
-                order_by=(FinancialStatementSnapshot.report_period.desc(), FinancialStatementSnapshot.ann_date.desc()),
+                order_by=(FinancialStatementSnapshot.report_period.desc(), FinancialStatementSnapshot.ann_date.desc(), FinancialStatementSnapshot.source.asc()),
             ).label("row_number"),
         ).filter(
             FinancialStatementSnapshot.source.in_(["baostock_financial", "tushare_fina_indicator"]),
