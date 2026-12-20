@@ -224,16 +224,17 @@ def refresh_market_baostock_financial_indicators(
                 lower_bound = max(start_date, last_date - timedelta(days=180))
             try:
                 rows = source.fetch_stock(code, lower_bound, end_date)
-                fetched += len(rows)
-                batch.extend(rows)
-                if len(batch) >= batch_size:
-                    saved += upsert_financial_snapshots(batch)
-                    batch.clear()
             except Exception as exc:
                 failed.append({
                     "code": code,
                     "exception_type": type(exc).__name__,
                 })
+                continue
+            fetched += len(rows)
+            batch.extend(rows)
+            if len(batch) >= batch_size:
+                saved += upsert_financial_snapshots(batch)
+                batch.clear()
     if batch:
         saved += upsert_financial_snapshots(batch)
 
