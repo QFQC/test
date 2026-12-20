@@ -41,7 +41,7 @@ class _Provider:
         }])
 
     def query_trade_dates(self, start_date, end_date):
-        days = pd.date_range("2026-12-11", periods=self.sessions, freq="B")
+        days = pd.bdate_range(end=end_date, periods=self.sessions)
         return pd.DataFrame({
             "calendar_date": days.strftime("%Y-%m-%d"),
             "is_trading_day": [1] * len(days),
