@@ -409,6 +409,7 @@ def test_shadow_start_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
 
 
 def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
+    import json
     from ashare.ml import model_lifecycle
 
     calls = iter([
