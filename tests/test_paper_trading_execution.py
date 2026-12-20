@@ -758,6 +758,61 @@ def test_paper_order_cancellation_does_not_mislabel_rejection_and_is_idempotent(
 
 
 
+def test_concurrent_cash_movement_same_idempotency_key_replays_after_account_lock(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from ashare.database import engine
+    import ashare.paper_trading.service as service
+    from ashare.paper_trading.service import apply_cash_movement, create_account, get_account, list_ledger
+
+    if engine.dialect.name != "mysql":
+        pytest.skip("并发 current-read 语义需要 MySQL 8/InnoDB")
+
+    account_id = create_account("paper-cash-idempotency-race", "100000")["account_id"]
+    barrier = Barrier(2)
+    original_session_local = service.SessionLocal
+
+    class FirstReadBarrierSession:
+        def __init__(self):
+            self.inner = original_session_local()
+            self.waited = False
+
+        def __enter__(self):
+            self.inner.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.inner.__exit__(*args)
+
+        def scalar(self, statement, *args, **kwargs):
+            result = self.inner.scalar(statement, *args, **kwargs)
+            if not self.waited:
+                self.waited = True
+                barrier.wait(timeout=10)
+            return result
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    monkeypatch.setattr(service, "SessionLocal", FirstReadBarrierSession)
+
+    def submit():
+        return apply_cash_movement(
+            account_id, "cash-race-key-001", "deposit", "25.00"
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: submit(), range(2)))
+
+    assert sorted(item["idempotent_replay"] for item in results) == [False, True]
+    assert Decimal(get_account(account_id)["cash_balance"]) == Decimal("100025.0000")
+    deposits = [
+        item for item in list_ledger(account_id)
+        if item["event_type"] == "deposit" and item["reference_id"] == "cash-race-key-001"
+    ]
+    assert len(deposits) == 1
+
+
 def test_paper_account_can_be_frozen_and_only_resumed_after_clean_reconciliation():
     from ashare.paper_trading.service import (
         create_account, get_account, set_account_enabled,

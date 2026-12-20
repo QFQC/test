@@ -1746,9 +1746,31 @@ def apply_cash_movement(
                     "idempotent_replay": True,
                 }
 
-            account = session.get(PaperAccount, account_id)
+            # Serialize cash mutations on the account row. After waiting for
+            # this lock, repeat the idempotency lookup as a locking/current read:
+            # a concurrent request with the same client key may have committed
+            # while this transaction was waiting (MySQL REPEATABLE READ).
+            account = session.execute(
+                select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()
+            ).scalar_one_or_none()
             if account is None:
                 raise LookupError("模拟账户不存在")
+
+            concurrent_existing = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.idempotency_key == idempotency_key
+            ).with_for_update())
+            if concurrent_existing is not None:
+                if concurrent_existing.event_type != event_type or concurrent_existing.amount != signed_amount:
+                    raise ValueError("client_transaction_id 已用于不同资金操作")
+                return {
+                    "account_id": account_id,
+                    "transaction_id": client_transaction_id.strip(),
+                    "event_type": event_type,
+                    "amount": str(value),
+                    "cash_balance": str(account.cash_balance),
+                    "idempotent_replay": True,
+                }
+
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
             _assert_rollout_manual_mutation_scope(session, account_id, None)
