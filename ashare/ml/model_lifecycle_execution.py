@@ -89,7 +89,7 @@ def run_shadow_paper_execution() -> dict:
     from ashare.database import DailyBar
     from ashare.ml.model_lifecycle_runtime import load_shadow_candidate_model
     from ashare.ml.stock_pool_pipeline import (
-        recommend_stock_pool, train_stock_pool_model,
+        recommend_stock_pool, stock_pool_pipeline_fingerprint,
     )
     from ashare.ml.api import _load_recent_verified_stock_pool_bars
     from ashare.paper_trading.service import (
@@ -140,13 +140,22 @@ def run_shadow_paper_execution() -> dict:
                 or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
                 or not 0 <= threshold <= 1):
             raise ModelLifecycleError("候选模型部署参数无效")
-        serving_model = train_stock_pool_model(
-            history, model["stock_pool"], horizon=horizon,
-            minimum_samples=int(model.get("minimum_samples", 1000)),
-            owner_id=owner_id,
+        minimum_samples = model.get("minimum_samples", 1000)
+        expected_fingerprint = stock_pool_pipeline_fingerprint(
+            horizon=horizon,
+            minimum_samples=minimum_samples,
+            data_source=source,
+            adjust_type=adjust_type,
         )
-        if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
-            raise ModelLifecycleError("自动模拟执行训练流水线与候选工件不一致")
+        if (model.get("pipeline_fingerprint") != expected_fingerprint
+                or str(model.get("owner_id")) != owner_id
+                or model.get("stock_pool_id") != pool_id
+                or model.get("horizon") != horizon):
+            raise ModelLifecycleError("候选模型工件身份或训练流水线与灰度范围不一致")
+        # Inference must use the exact immutable artifact that passed walk-forward
+        # OOS validation. Re-training here would silently replace its fitted
+        # parameters with an unvalidated model while retaining the old OOS proof.
+        serving_model = model
         with SessionLocal() as session:
             active_orders = session.execute(text("""
                 SELECT DISTINCT code FROM paper_orders
