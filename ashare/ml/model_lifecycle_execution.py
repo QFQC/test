@@ -151,7 +151,8 @@ def run_shadow_paper_execution() -> dict:
 
     limit_source = os.getenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock").strip().lower()
     bar_limit_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip().lower()
-    results = {"rollouts": 0, "orders_created": 0, "fills": 0, "skipped": 0}
+    results = {"rollouts": 0, "orders_created": 0, "fills": 0,
+               "skipped": 0, "deferred": 0}
     with SessionLocal() as session:
         rollouts = session.execute(text("""
             SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
@@ -237,7 +238,7 @@ def run_shadow_paper_execution() -> dict:
         if int(remaining_active_orders or 0) > 0:
             # Do not stack a new rebalance on top of unresolved prior-session
             # orders; their reservations and eventual fills must settle first.
-            results["skipped"] += 1
+            results["deferred"] += 1
             continue
         with SessionLocal() as session:
             next_date = session.execute(text("""
