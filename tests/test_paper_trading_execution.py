@@ -1929,3 +1929,39 @@ def test_concurrent_duplicate_order_is_replayed_after_account_lock(monkeypatch):
     assert result == {"replayed": True}
     assert len(scalar_calls) == 2
     assert scalar_calls[1]._for_update_arg is not None
+
+
+
+def test_paper_account_reconciliation_detects_same_day_fill_t_plus_one_violation():
+    from ashare.database import PaperFill, PaperOrder, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, reconcile_paper_account,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-t1-reconcile", "100000")["account_id"]
+    submit_limit_order(
+        account_id, "t1-reconcile-buy", "sh600000", "buy", 100, "10.00",
+    )
+    trade_day = date(2026, 12, 20)
+    _seed_paper_execution_market(trade_day)
+    result = execute_paper_orders_for_day(
+        trade_day, bar_source="paper_test_bars",
+        limit_source="paper_test_limits", account_id=account_id,
+    )
+    assert result["orders"][0]["status"] == "filled"
+
+    with SessionLocal() as session, session.begin():
+        fill = session.query(PaperFill).filter_by(account_id=account_id).one()
+        order = session.get(PaperOrder, fill.order_id)
+        assert order is not None
+        fill.trade_date = order.created_at.date()
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "fill_violates_t_plus_one"
+        for item in report["discrepancies"]
+    )
+
+

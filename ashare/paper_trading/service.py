@@ -1471,6 +1471,14 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_side": fill.side,
                     "order_side": linked_order.side,
                 })
+            elif fill.trade_date <= linked_order.created_at.date():
+                discrepancies.append({
+                    "code": "fill_violates_t_plus_one",
+                    "fill_id": fill.id,
+                    "order_id": fill.order_id,
+                    "order_created_date": linked_order.created_at.date().isoformat(),
+                    "fill_trade_date": fill.trade_date.isoformat(),
+                })
 
         # Rebuild total position quantity independently from immutable fills.
         # Paper trading has no manual position-adjustment path; corporate-action
