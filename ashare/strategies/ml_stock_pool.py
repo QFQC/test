@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 
 from ashare.ml.probability_model import predict_candidates
+from ashare.ml.stock_pool_pipeline import train_stock_pool_model
 from ashare.strategies.strategy_base import BaseStrategy
 from ashare.strategies.strategy_models import StrategySignal
+
+
+_WALK_FORWARD_MODEL_CACHE: dict[tuple, dict] = {}
 
 
 class MLStockPoolStrategy(BaseStrategy):
@@ -19,6 +22,7 @@ class MLStockPoolStrategy(BaseStrategy):
         "horizon": 5,
         "min_probability": 0.55,
         "top_n": 10,
+        "minimum_samples": 1000,
     }
 
     def validate_params(self):
@@ -35,6 +39,9 @@ class MLStockPoolStrategy(BaseStrategy):
         top_n = self.params.get("top_n")
         if isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100:
             raise ValueError("top_n 必须为 1–100")
+        minimum_samples = self.params.get("minimum_samples")
+        if isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int) or not 100 <= minimum_samples <= 2_000_000:
+            raise ValueError("minimum_samples 必须为 100–2,000,000")
 
     def _load_model(self):
         # Resolve through the same artifact-path helper used by the training API.
@@ -80,8 +87,36 @@ class MLStockPoolStrategy(BaseStrategy):
         history = history[history["code"].astype(str).isin(model_codes)].copy()
         if history.empty:
             return []
+        # Refit once per calendar month using only observations available by
+        # the first signal date of that month. The static artifact identifies
+        # the account-owned universe; its full-history weights are never used
+        # to score earlier backtest dates.
+        history_start = pd.to_datetime(history["trade_date"]).min().date().isoformat()
+        cache_key = (
+            self.params["pool_id"],
+            context.signal_date.strftime("%Y-%m"),
+            history_start,
+            len(history),
+            self.params["horizon"],
+            self.params["minimum_samples"],
+        )
+        walk_forward_model = _WALK_FORWARD_MODEL_CACHE.get(cache_key)
+        if walk_forward_model is None:
+            try:
+                walk_forward_model = train_stock_pool_model(
+                    history,
+                    sorted(model_codes),
+                    horizon=self.params["horizon"],
+                    minimum_samples=self.params["minimum_samples"],
+                    owner_id=model.get("owner_id"),
+                )
+            except ValueError:
+                return []
+            _WALK_FORWARD_MODEL_CACHE[cache_key] = walk_forward_model
+            if len(_WALK_FORWARD_MODEL_CACHE) > 128:
+                _WALK_FORWARD_MODEL_CACHE.pop(next(iter(_WALK_FORWARD_MODEL_CACHE)))
         candidates = predict_candidates(
-            history, model, limit=min(100, len(model_codes))
+            history, walk_forward_model, limit=min(100, len(model_codes))
         )
         # Do not treat a stale last bar from a suspended/missing session as a
         # current-day signal. The backtest engine will apply its own status,
