@@ -696,6 +696,10 @@ def create_database_engine(
 
     connect_args = {"timeout": timeout} if db_url.startswith("sqlite:") else {}
     db_engine = create_engine(db_url, echo=echo, connect_args=connect_args, pool_pre_ping=True)
+    require_mysql = os.getenv("STOCK1_REQUIRE_MYSQL", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if require_mysql and db_engine.dialect.name != "mysql":
+        db_engine.dispose()
+        raise RuntimeError("生产运行要求 MySQL 数据库；SQLite 仅允许用于本地开发和隔离测试")
 
     if db_engine.dialect.name == "sqlite":
         @event.listens_for(db_engine, "connect")
