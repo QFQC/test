@@ -1014,21 +1014,33 @@ def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | Non
 
 
 def _assert_stock_pool_models_in_run_record(record: dict, user: dict | None) -> None:
-    """Enforce model ownership for every ML stock-pool strategy in a stored run."""
-    config = record.get("config") if isinstance(record, dict) else None
+    """Enforce model ownership and reject incomplete persisted run identities."""
+    if not isinstance(record, dict):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    config = record.get("config")
     if not isinstance(config, dict):
-        return
-    backtest_config = config.get("backtest") if isinstance(config.get("backtest"), dict) else config
+        # A missing/corrupt config cannot prove that a shared run is not tied to
+        # another account's private stock-pool model.
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    nested = config.get("backtest")
+    if "backtest" in config and not isinstance(nested, dict):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    backtest_config = nested if isinstance(nested, dict) else config
     strategy_name = backtest_config.get("strategy_name")
-    if isinstance(strategy_name, str) and strategy_name.strip() == "ml_stock_pool":
+    if not isinstance(strategy_name, str) or not strategy_name.strip():
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    if strategy_name.strip() == "ml_stock_pool":
         params = backtest_config.get("strategy_params")
         params = params if isinstance(params, dict) else {}
         _assert_stock_pool_model_access(params.get("pool_id"), params.get("horizon", 5), user)
-    multi = config.get("multi_strategy")
-    if isinstance(multi, dict):
-        for spec in multi.get("strategies", []):
-            strategy_name = spec.get("name") if isinstance(spec, dict) else None
-            if isinstance(strategy_name, str) and strategy_name.strip() == "ml_stock_pool":
+    if "multi_strategy" in config:
+        multi = config.get("multi_strategy")
+        if not isinstance(multi, dict) or not isinstance(multi.get("strategies"), list) or not multi["strategies"]:
+            raise HTTPException(status_code=404, detail="Backtest run not found.")
+        for spec in multi["strategies"]:
+            if not isinstance(spec, dict) or not isinstance(spec.get("name"), str) or not spec["name"].strip():
+                raise HTTPException(status_code=404, detail="Backtest run not found.")
+            if spec["name"].strip() == "ml_stock_pool":
                 params = spec.get("params")
                 params = params if isinstance(params, dict) else {}
                 _assert_stock_pool_model_access(params.get("pool_id"), params.get("horizon", 5), user)

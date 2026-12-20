@@ -43,8 +43,7 @@ def test_incomplete_backtest_artifacts_are_not_listed_or_downloadable(
     headers = {"X-API-Key": API_KEY}
 
     detail = client.get("/api/v1/backtests/runs/run-123", headers=headers)
-    assert detail.status_code == 200
-    assert detail.json()["artifacts"] == []
+    assert detail.status_code == 404
 
     download = client.get(
         "/api/v1/backtests/runs/run-123/artifacts/summary.json",
@@ -204,6 +203,7 @@ def test_completed_backtest_artifacts_remain_downloadable(
             return {
                 "run_id": run_id,
                 "status": "completed",
+                "config": {"strategy_name": "momentum", "strategy_params": {}},
                 "output_dir": str(report_dir),
             }
 
@@ -270,3 +270,131 @@ def test_optimization_batch_ownership_normalizes_strategy_identity(monkeypatch):
     }, Registry(), {"id": "requesting-user"})
 
     assert checks == [("c" * 16, 15, "requesting-user")]
+
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/api/v1/backtests/runs/run-private",
+        "/api/v1/backtests/runs/run-private/artifacts/summary.json",
+    ],
+)
+def test_backtest_run_routes_deny_cross_account_stock_pool_artifacts(
+    monkeypatch, tmp_path: Path, endpoint: str
+):
+    import json
+
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    report_dir = tmp_path / "reports" / "run-private"
+    report_dir.mkdir(parents=True)
+    (report_dir / "summary.json").write_text('{"private": true}', encoding="utf-8")
+    model_path = tmp_path / "private-model.json"
+    model_path.write_text(json.dumps({
+        "stock_pool_id": "a" * 16,
+        "owner_id": "real-owner",
+        "universe_scope": "user_selected_stock_pool",
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        "ashare.ml.api._stock_pool_model_path",
+        lambda pool_id, horizon: model_path,
+    )
+
+    class FakeRegistry:
+        def __new__(cls, *args, **kwargs):
+            return super().__new__(cls)
+
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id,
+                "status": "completed",
+                "config": {
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+                },
+                "output_dir": str(report_dir),
+            }
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "other-account"}
+    try:
+        response = client.get(endpoint)
+        assert response.status_code == 404
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+
+def test_optimization_batch_route_denies_cross_account_stock_pool_model(
+    monkeypatch, tmp_path: Path
+):
+    import json
+
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    model_path = tmp_path / "private-model.json"
+    model_path.write_text(json.dumps({
+        "stock_pool_id": "b" * 16,
+        "owner_id": "real-owner",
+        "universe_scope": "user_selected_stock_pool",
+    }), encoding="utf-8")
+    monkeypatch.setattr(
+        "ashare.ml.api._stock_pool_model_path",
+        lambda pool_id, horizon: model_path,
+    )
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_optimization_batch(self, batch_id):
+            return {
+                "batch": {
+                    "strategy_identity": {
+                        "strategy_name": "ml_stock_pool",
+                        "pool_id": "b" * 16,
+                        "horizon": 10,
+                    },
+                    "trial_records": [],
+                },
+                "result": {},
+            }
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "other-account"}
+    try:
+        response = client.get("/api/v1/backtests/optimization-batches/private-batch")
+        assert response.status_code == 404
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+
+def test_shared_api_key_without_user_identity_cannot_load_private_stock_pool_model():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        web._assert_stock_pool_model_access("a" * 16, 5, None)
+    assert exc.value.status_code == 401
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {},
+        {"config": None},
+        {"config": {}},
+        {"config": {"backtest": None}},
+        {"config": {"strategy_name": "momentum", "multi_strategy": {"strategies": []}}},
+        {"config": {"strategy_name": "momentum", "multi_strategy": {"strategies": [None]}}},
+    ],
+)
+def test_persisted_run_ownership_rejects_missing_or_corrupt_identity(record):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc:
+        web._assert_stock_pool_models_in_run_record(record, {"id": "requesting-user"})
+    assert exc.value.status_code == 404
