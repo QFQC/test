@@ -106,7 +106,7 @@ docker compose -f compose.yaml -f compose.npm.yaml build
 docker compose -f compose.yaml -f compose.npm.yaml up -d
 ```
 
-生产部署前先执行 MySQL 初始化脚本。不要在开发过程中修改正在运行的生产服务、生产容器、Compose、volume 或数据库。
+生产部署前先执行 MySQL 初始化脚本。生产应用、scheduler、历史回测和自动备份统一连接同一个 MySQL 8 实例；生产环境拒绝 SQLite URL。scheduler 通过 mysqldump 生成压缩 SQL 逻辑备份并校验 SHA-256。不要在开发过程中修改正在运行的生产服务、生产容器、Compose、volume 或数据库。
 
 ## 验证
 
