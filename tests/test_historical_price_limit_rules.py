@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from ashare.data.historical_price_limit_rules import calculate_daily_limits, limit_rate
+from ashare.data.historical_price_limit_rules import (\n    calculate_daily_limits, limit_rate, ipo_no_limit_sessions,\n)
 
 
 def test_main_board_standard_and_st_rates():
@@ -37,3 +37,12 @@ def test_unsupported_board_is_not_guessed():
 def test_invalid_previous_close_rejected(preclose):
     with pytest.raises(ValueError):
         calculate_daily_limits("sh600000", date(2026, 12, 18), preclose, is_st=False)
+
+
+
+def test_ipo_no_limit_window_uses_board_reform_dates():
+    assert ipo_no_limit_sessions("sh688001", date(2019, 7, 22)) == 5
+    assert ipo_no_limit_sessions("sz300999", date(2020, 8, 24)) == 5
+    assert ipo_no_limit_sessions("sh601999", date(2023, 4, 10)) == 5
+    assert ipo_no_limit_sessions("sh600000", date(2010, 1, 1)) == 1
+    assert ipo_no_limit_sessions("sz300001", date(2010, 1, 1)) == 1
