@@ -89,6 +89,13 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
         "as_of_cutoff": "signal_date_inclusive",
         "future_rows": "forbidden",
     }
+    from ashare.ml.stock_pool_pipeline import stock_pool_id
+    try:
+        calculated_pool_id = stock_pool_id(artifact.get("stock_pool", []), owner_id)
+    except (TypeError, ValueError) as exc:
+        raise ModelLifecycleError("候选模型股票池内容无效") from exc
+    if calculated_pool_id != pool_id:
+        raise ModelLifecycleError("候选模型股票池内容与生命周期范围不一致")
     if (artifact.get("pipeline_fingerprint") != expected_fingerprint
             or artifact.get("training_policy") != expected_policy
             or str(artifact.get("owner_id")) != str(owner_id)
