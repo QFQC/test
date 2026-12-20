@@ -175,7 +175,7 @@ def run_shadow_paper_execution() -> dict:
             )
         source = str(model.get("data_source", "baostock"))
         adjust_type = str(model.get("adjust_type", "qfq"))
-        if bar_limit_source != source:
+        if limit_source != bar_limit_source or bar_limit_source != source:
             results["skipped"] += 1
             continue
         history, latest_date = _load_recent_verified_stock_pool_bars(
