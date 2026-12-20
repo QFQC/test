@@ -397,3 +397,9 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 2026-12-20 | 并行开发 PR #499 合并：增加 SQLite 账本重建回归，验证非开户现金流水无法在缺乏一致账本余额时进入 NAV；PR #500 合并：模型生命周期启动 Shadow 时，候选版本记录缺失改为显式领域异常失败关闭。两项定向测试尚未执行。 | PR #499 merge SHA `20cbd71b167536ed97941fb7446adc88e905b481`；PR #500 merge SHA `2be64fb35ab57a9185da261743eaec528f5b1982`。 |
 | 2026-12-20 | 并行开发 PR #501 合并：Shadow 回滚/冠军回滚在冠军、候选或 previous 版本记录缺失时统一失败关闭，避免空记录解引用导致非预期 TypeError；新增缺失 incumbent 回归测试。测试尚未执行。最新 main SHA `bb78de1f5efd02fc0d01c31c6f3359d4ab421a32`。 | PR #501 merge SHA `bb78de1f5efd02fc0d01c31c6f3359d4ab421a32`。 |
 | 2026-12-20 | 并行任务验证状态：PR #499/#500/#501 均已合并；定向测试、完整 CI 和集成回归仍待执行。开发期间未触发 CI。仓库仍有 9 条分支，已合并分支未删除（当前 GitHub 工具没有分支删除操作）；仓库仍为 Public；未发布镜像、未部署生产。 | GitHub PR #499–#501；branches API；repository metadata。 |
+
+
+| 2026-12-20 | 并行开发 PR #503 合并：模拟订单首次幂等查询未命中后，取得账户行锁，再通过锁定读重新查询相同 `client_order_id`；若并发事务已提交相同参数订单则返回原订单，参数冲突则拒绝，避免并发重试泄漏唯一键异常或重复预留资金。新增并发窗口回归测试。定向测试尚未执行。 | PR #503；merge SHA `8d3e0a4660d4da67d056ca7b8533069c4d20a791`。 |
+| 2026-12-20 | 并行开发 PR #504 合并：候选模拟账户绑定 API 增加身份/权限回归，验证共享 API Key 不能单独绑定账户，且绑定操作使用登录用户 owner ID 与请求中的 pool/horizon/account 身份。定向测试尚未执行。 | PR #504；merge SHA `ece82036e7cd6137faf6f18bd450b20267db9f33`。 |
+| 2026-12-20 | 并行开发 PR #505 合并：灰度执行完整性监控严格验证所有计数器必须为非 bool 非负整数，并拒绝拒绝订单数超过订单总数的矛盾统计；新增参数化回归测试。定向测试尚未执行。 | PR #505；merge SHA `ea1f76f83f46a545c4c5e770e5afd1f72b2f242c`。 |
+| 2026-12-20 | 本轮三条并行任务 PR #503–#505 均已合并 main；未触发 CI。当前 main SHA `ea1f76f83f46a545c4c5e770e5afd1f72b2f242c`。所有 parallel 分支引用已同步至 main 以供复用；历史非规范分支 `docs/project-status` 仍存在。仓库仍为 Public；未发布镜像、未部署生产。 | PR #503–#505；GitHub branches API；repository metadata。 |
