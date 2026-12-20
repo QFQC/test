@@ -610,7 +610,12 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
             raise HTTPException(status_code=503, detail="回测任务存储目录未配置")
         if not _MODEL_OPTIMIZE_LOCK.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="模型优化任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        compute_slot_acquired = False
         try:
+            from ashare.web import _COMPUTE_REQUEST_SLOTS
+            compute_slot_acquired = _COMPUTE_REQUEST_SLOTS.acquire(blocking=False)
+            if not compute_slot_acquired:
+                raise HTTPException(status_code=503, detail="研究计算资源繁忙，请稍后重试", headers={"Retry-After": "5"})
             from ashare.backtest.models import BacktestConfig
             from ashare.backtest.optimization_service import run_registered_optimization
 
@@ -665,6 +670,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"模型 walk-forward 优化失败：{type(exc).__name__}") from exc
         finally:
+            if compute_slot_acquired:
+                _COMPUTE_REQUEST_SLOTS.release()
             _MODEL_OPTIMIZE_LOCK.release()
 
     return router
