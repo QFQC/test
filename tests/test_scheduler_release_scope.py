@@ -15,6 +15,7 @@ def test_v1_scheduler_preserves_market_refresh_and_recovery_jobs(monkeypatch):
     assert {job.id for job in built.get_jobs()} == {
         "daily_market_refresh",
         "recover_stale_market_refreshes",
+        "model_lifecycle_rollout_monitor",
     }
 
 
