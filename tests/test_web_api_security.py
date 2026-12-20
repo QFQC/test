@@ -1797,3 +1797,24 @@ def test_paper_execution_request_defaults_to_free_baostock_sources():
     payload = web.PaperExecutionRequest(trade_date=date(2026, 12, 18))
     assert payload.bar_source == "baostock"
     assert payload.limit_source == "baostock_rule_v1"
+
+
+
+def test_stock_pool_model_training_requires_an_authenticated_user_session(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    client = TestClient(web.app)
+    response = client.post(
+        "/api/v1/models/stock-pool/train",
+        headers={"X-API-Key": API_KEY},
+        json={"codes": ["600000"], "start_date": "2020-01-01", "end_date": "2026-12-18"},
+    )
+    assert response.status_code == 401
+
+
+def test_research_page_exposes_watchlist_backed_stock_pool_model_workflow():
+    client = TestClient(web.app)
+    page = client.get("/research")
+    assert page.status_code == 200
+    assert "poolFromWatchlist" in page.text
+    assert "/api/v1/models/stock-pool/train" in page.text
+    assert "/api/v1/predictions/stock-pool" in page.text
