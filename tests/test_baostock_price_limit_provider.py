@@ -77,7 +77,7 @@ def test_free_provider_uses_historical_st_state(monkeypatch):
     assert saved["rows"][0]["lower_limit"].__str__() == "9.50"
 
 
-def test_free_provider_skips_ipo_first_five_sessions(monkeypatch):
+def test_free_provider_persists_ipo_no_limit_sessions_explicitly(monkeypatch):
     day = date(2026, 12, 18)
     monkeypatch.setattr(provider_module, "SessionLocal", lambda: _Session())
     import ashare.data.storage as storage
@@ -85,9 +85,28 @@ def test_free_provider_skips_ipo_first_five_sessions(monkeypatch):
     saved = []
     monkeypatch.setattr(provider_module, "save_daily_price_limits", lambda rows: saved.extend(rows) or {"saved": len(rows), "source": "baostock_rule_v1"})
     result = provider_module._collect(_Provider(sessions=5), day)
+    assert result["saved"] == 1
+    assert saved[0]["security_status"] == "no_limit"
+    assert saved[0]["upper_limit"] == saved[0]["lower_limit"]
+
+
+def test_free_provider_skips_legacy_first_day_special_limit_without_guessing(monkeypatch):
+    day = date(2020, 1, 3)
+    class OldStockSession(_Session):
+        def execute(self, statement):
+            return _Rows([type("StockRow", (), {
+                "code": "sh600000", "listing_date": date(2010, 1, 1),
+                "delisting_date": None, "listing_status": "listed",
+            })()])
+    monkeypatch.setattr(provider_module, "SessionLocal", lambda: OldStockSession())
+    import ashare.data.storage as storage
+    monkeypatch.setattr(storage, "upsert_daily_bars", lambda frame: len(frame))
+    saved = []
+    monkeypatch.setattr(provider_module, "save_daily_price_limits", lambda rows: saved.extend(rows) or {"saved": len(rows), "source": "baostock_rule_v1"})
+    result = provider_module._collect(_Provider(sessions=1), day)
     assert result["saved"] == 0
     assert saved == []
-    assert result["skipped"]["ipo_no_limit_first_five_sessions"] == 1
+    assert result["skipped"]["ipo_special_limit_unsupported"] == 1
 
 
 
