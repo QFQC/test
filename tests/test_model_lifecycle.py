@@ -168,6 +168,12 @@ def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkey
         {"deployment_params": {"top_n": 0, "min_probability": 0.5}},
         {"deployment_params": {"top_n": 10, "min_probability": 1.5}},
         {"training_policy": {"frequency": "weekly"}},
+        {"training_policy": {
+            "frequency": "daily",
+            "window_calendar_days": 240,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+        }},
         {"adjust_type": []},
     ],
 )
