@@ -1,4 +1,4 @@
-# V1.2.0 production acceptance gate
+# V1.2.1 production acceptance gate
 
 This checklist applies to Docker-only deployments. Docker Compose is the application runtime. Nginx Proxy Manager (NPM) exclusively manages public domains, HTTPS, certificates, renewal and reverse-proxy rules. The project does not deploy or maintain its own Nginx/TLS layer.
 
@@ -29,7 +29,7 @@ This checklist applies to Docker-only deployments. Docker Compose is the applica
 - Factor/strategy APIs preserve point-in-time/no-lookahead rules, failed-quality bar exclusion, coverage visibility and deterministic ranking.
 - Historical valuation/ST snapshot coverage, monitoring, webhook alert routing, deduplication and secret/path-safe logs remain integrated and tested.
 
-## V1.2.0 functional acceptance
+## V1.2.1 functional acceptance
 
 - Ordinary users can register, log in, recover/change passwords and use browser sessions without supplying an API key.
 - Watchlists and paper accounts are isolated by authenticated user ownership.
@@ -41,14 +41,17 @@ This checklist applies to Docker-only deployments. Docker Compose is the applica
 - Historical statement growth/quality analysis is limited to fields available from the configured data sources; missing fundamental fields must remain null.
 - Optional Tushare financial snapshots preserve report period and announcement date; research and screener joins must use only reports announced strictly before the signal date, and select the latest available report period. Missing statement fields remain null.
 
+
+- V1.2.1 model lifecycle: fixed-parameter walk-forward OOS evidence, immutable candidate artifact identity, owner/pool isolation, dedicated unused paper-account binding, shadow execution attribution, ledger-reconstructed NAV, minimum observation/trade gates, automatic champion promotion and fail-closed rollback must be covered. Scheduler auto-execution remains opt-in and is not enabled by CI.
+
 ## Database cutover
 
 - Use the existing MySQL database on MySQL 8.0.16 or newer.
-- Execute `sql/v1.2.0_init_mysql.sql` against the designated empty application database before upgrading the service.
+- For a fresh empty application database, execute `sql/v1.2.0_init_mysql.sql` once, then apply `sql/v1.2.1_model_lifecycle_mysql.sql`, `sql/v1.2.1_rollout_nav_mysql.sql`, `sql/v1.2.1_rollout_account_source_mysql.sql` and `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql` in order. For an existing V1.2.0 database, apply only migrations not already recorded.
 - The SQL script creates the application schema only; it does not create a database, database user or MySQL container.
 - Keep `STOCK1_DATABASE_AUTO_INIT=false` and configure the same `STOCK1_DATABASE_URL` for app and scheduler.
 - Old SQLite business data is intentionally not migrated. After upgrade, refresh the security master and industry classification, then run the historical market-data refresh into MySQL before using research and ML features.
-- Password recovery requires the optional SMTP configuration. Paper daily matching requires Tushare price-limit snapshots; configure `TUSHARE_TOKEN` and refresh the required dates.
+- Password recovery uses the administrator reset workflow and does not require SMTP. Paper daily matching uses Baostock price-limit snapshots by default; Tushare is an optional provider.
 
 ## Docker-only validation
 
@@ -71,4 +74,4 @@ Example Compose validation and image build:
 
 ## Evidence record
 
-Record the validated main candidate SHA and CI run URL, Docker image labels/digest, MySQL integration result, full test summary, NPM HTTPS/browser-login check, historical data bootstrap status, optional SMTP/Tushare readiness and any unresolved limitations.
+Record the validated main candidate SHA and CI run URL, Docker image labels/digest, MySQL integration result, full test summary, NPM HTTPS/browser-login check, historical data bootstrap status, optional Tushare readiness and any unresolved limitations.
