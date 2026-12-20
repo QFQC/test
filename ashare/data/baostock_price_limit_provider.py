@@ -44,7 +44,7 @@ def _trade_calendar(provider, start_date: date, end_date: date) -> list[date]:
     return sorted(dates)
 
 
-def _collect(provider, trade_date: date) -> dict:
+def _collect(provider, trade_date: date, *, calendar: list[date] | None = None) -> dict:
     snapshot = provider.get_daily_market_snapshot(trade_date)
     if not isinstance(snapshot, pd.DataFrame):
         raise ValueError("Baostock 全市场快照返回值不是 DataFrame")
@@ -73,7 +73,8 @@ def _collect(provider, trade_date: date) -> dict:
     if not listing_dates:
         raise ValueError("缺少可验证的证券上市日期，不能计算历史涨跌停")
 
-    calendar = _trade_calendar(provider, min(listing_dates), trade_date)
+    if calendar is None:
+        calendar = _trade_calendar(provider, min(listing_dates), trade_date)
     calendar_set = set(calendar)
     if trade_date not in calendar_set:
         raise ValueError("请求日期不是 Baostock 交易日")
@@ -183,3 +184,63 @@ def fetch_and_store_baostock_daily_price_limits(trade_date: date, *, provider=No
         return _collect(provider, trade_date)
     with BaostockProvider() as source:
         return _collect(source, trade_date)
+
+
+
+def refresh_baostock_daily_price_limits(
+    start_date: date,
+    end_date: date,
+    *,
+    provider=None,
+) -> dict:
+    """Backfill every Baostock trading day in a requested historical range."""
+    if type(start_date) is not date or type(end_date) is not date or start_date > end_date:
+        raise ValueError("历史涨跌停刷新日期范围无效")
+
+    def run(source):
+        with SessionLocal() as session:
+            listing_dates = session.scalars(
+                select(Stock.listing_date).where(
+                    Stock.listing_date.is_not(None),
+                    Stock.code.like("sh%") | Stock.code.like("sz%"),
+                )
+            ).all()
+        valid_listing_dates = [day for day in listing_dates if type(day) is date]
+        if not valid_listing_dates:
+            raise ValueError("缺少可验证的证券上市日期，不能执行历史涨跌停回填")
+        calendar = _trade_calendar(source, min(valid_listing_dates), end_date)
+        days = [day for day in calendar if start_date <= day <= end_date]
+        results = []
+        failed = []
+        totals = {"fetched": 0, "saved": 0}
+        skipped_totals = {}
+        for day in days:
+            try:
+                result = _collect(source, day, calendar=calendar)
+            except Exception as exc:
+                failed.append({
+                    "trade_date": day.isoformat(),
+                    "exception_type": type(exc).__name__,
+                })
+                continue
+            results.append(result)
+            totals["fetched"] += result.get("fetched", 0)
+            totals["saved"] += result.get("saved", 0)
+            for key, value in result.get("skipped", {}).items():
+                skipped_totals[key] = skipped_totals.get(key, 0) + value
+        return {
+            "source": RULE_SOURCE,
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "trading_days": len(days),
+            "completed_days": len(results),
+            "failed_count": len(failed),
+            "failed": failed[:100],
+            **totals,
+            "skipped": skipped_totals,
+        }
+
+    if provider is not None:
+        return run(provider)
+    with BaostockProvider() as source:
+        return run(source)
