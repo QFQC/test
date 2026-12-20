@@ -1739,6 +1739,7 @@ def test_daily_price_limit_job_uses_latest_verified_qfq_bar_date(monkeypatch):
     ).datetime(2026, 12, 19, 18, 0))
     monkeypatch.setattr("ashare.database.SessionLocal", FakeSession)
     monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "tushare")
 
     captured = {}
 
