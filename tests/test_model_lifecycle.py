@@ -65,3 +65,32 @@ def test_rollback_rejects_idempotency_key_used_by_another_lifecycle_action(monke
             horizon_days=5, reason="rollback test",
             idempotency_key="promote:7",
         )
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        {
+            "data_quality_passed": True, "execution_healthy": True,
+            "observation_days": 19, "closed_trades": 30,
+            "sharpe_ratio": 1.0, "net_return": 0.1,
+            "max_drawdown": 0.1, "mark_to_market": True,
+            "source": "verified_paper_ledger_and_daily_bars",
+        },
+        {
+            "data_quality_passed": True, "execution_healthy": True,
+            "observation_days": 20, "closed_trades": 30,
+            "sharpe_ratio": 1.0, "net_return": 0.1,
+            "max_drawdown": 0.1, "mark_to_market": False,
+            "source": "caller_supplied_metrics",
+        },
+    ],
+)
+def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observation):
+    from ashare.ml.model_lifecycle import complete_shadow_rollout
+
+    with pytest.raises(ModelLifecycleError):
+        complete_shadow_rollout(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, observation=observation,
+        )
