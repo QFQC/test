@@ -168,6 +168,7 @@ def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkey
         {"deployment_params": {"top_n": 0, "min_probability": 0.5}},
         {"deployment_params": {"top_n": 10, "min_probability": 1.5}},
         {"training_policy": {"frequency": "weekly"}},
+        {"adjust_type": []},
     ],
 )
 def test_candidate_registration_rejects_invalid_deployment_or_training_contract(tmp_path, override):
