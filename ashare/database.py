@@ -339,7 +339,7 @@ class DailyPriceLimit(Base):
     collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     __table_args__ = (
         CheckConstraint("upper_limit > 0 AND lower_limit > 0 AND upper_limit >= lower_limit", name="ck_daily_price_limits_range"),
-        CheckConstraint("security_status IN ('active', 'suspended', 'delisted', 'unknown')", name="ck_daily_price_limits_security_status"),
+        CheckConstraint("security_status IN ('active', 'suspended', 'delisted', 'unknown', 'no_limit')", name="ck_daily_price_limits_security_status"),
         Index("idx_daily_price_limits_date_source", "trade_date", "source", "code"),
     )
 
