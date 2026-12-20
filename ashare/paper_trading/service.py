@@ -764,6 +764,12 @@ def expire_paper_orders_for_day(
     """
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0 or account_id is None
+    ):
+        raise ValueError("候选灰度到期处理必须提供有效候选版本和专用账户")
     with SessionLocal() as calendar_session:
         calendar_open = calendar_session.scalar(select(TradeCalendar.is_open).where(
             TradeCalendar.market == "cn",
