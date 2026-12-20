@@ -453,6 +453,7 @@ def test_resume_backtest_route_denies_other_accounts_private_stock_pool_model(
 def test_backtest_run_listing_hides_other_accounts_private_stock_pool_runs(
     monkeypatch, tmp_path: Path
 ):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
     monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
     (tmp_path / "runs").mkdir()
     _write_private_pool_model(monkeypatch, tmp_path, "d" * 16, 10)
@@ -481,6 +482,7 @@ def test_backtest_run_listing_hides_other_accounts_private_stock_pool_runs(
 def test_optimization_batch_listing_hides_other_accounts_private_models(
     monkeypatch, tmp_path: Path
 ):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
     monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
     (tmp_path / "optimization_batches").mkdir()
     _write_private_pool_model(monkeypatch, tmp_path, "e" * 16, 15)
