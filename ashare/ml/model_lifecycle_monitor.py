@@ -379,7 +379,7 @@ def monitor_model_rollouts() -> dict:
                     continue
                 trade_dates = session.execute(text("""
                     SELECT DISTINCT trade_date FROM trade_calendar
-                    WHERE is_open=1 AND trade_date>=:start_date
+                    WHERE market='cn' AND is_open=1 AND trade_date>=:start_date
                       AND trade_date<=:latest_completed_date
                     ORDER BY trade_date
                 """), {"start_date": start_date,
