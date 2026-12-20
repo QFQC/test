@@ -1214,6 +1214,17 @@ def execute_paper_orders_for_day(
                         + remaining_notional * slippage_rate
                     )
 
+                if order.side == "buy":
+                    # Unreserved account cash must not subsidize an order whose
+                    # own reservation cannot cover this fill and its remainder.
+                    required_order_reserve = _money(
+                        gross + commission + transfer + slippage + new_reserved
+                    )
+                    if required_order_reserve > order.reserved_amount:
+                        raise ValueError(
+                            "买入成交成本及剩余订单预留超过订单原始预留金额，拒绝入账"
+                        )
+
                 # Compare-and-swap both account and order versions before
                 # touching balances or positions. A concurrent executor must
                 # retry rather than double-book a fill.
