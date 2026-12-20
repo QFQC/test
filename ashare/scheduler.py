@@ -748,6 +748,12 @@ def run_model_rollout_paper_execution_job() -> dict:
             "部分模型灰度模拟交易因行情或涨跌停数据不完整而跳过",
             result,
         )
+    if result.get("failed"):
+        _send_alert(
+            "model_rollout_paper_execution_failed",
+            "部分模型候选灰度模拟执行失败，其他账户已继续处理；请检查失败明细",
+            result,
+        )
     return result
 
 

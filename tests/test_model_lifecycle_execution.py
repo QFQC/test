@@ -178,3 +178,37 @@ def test_shadow_execution_rejects_candidate_pipeline_contract_mismatch(field, va
             horizon_days=5, as_of_date=pd.Timestamp("2026-12-18"),
             source="baostock", adjust_type="qfq",
         )
+
+def test_rollout_failure_is_recorded_without_losing_other_rollout_results():
+    from ashare.ml.model_lifecycle_execution import _record_rollout_failure
+
+    results = {"failed": 0, "failures": [], "orders_created": 2}
+    rollout = {
+        "owner_id": "owner-2",
+        "pool_id": "a" * 16,
+        "candidate_version_id": 42,
+    }
+    _record_rollout_failure(
+        results, rollout, ModelLifecycleError("candidate artifact failed validation"),
+    )
+
+    assert results["failed"] == 1
+    assert results["orders_created"] == 2
+    assert results["failures"] == [{
+        "owner_id": "owner-2",
+        "pool_id": "a" * 16,
+        "candidate_version_id": 42,
+        "reason": "candidate artifact failed validation",
+    }]
+
+
+def test_rollout_failure_detail_is_bounded():
+    from ashare.ml.model_lifecycle_execution import _record_rollout_failure
+
+    results = {"failed": 0, "failures": []}
+    _record_rollout_failure(
+        results,
+        {"owner_id": "owner-1", "pool_id": "b" * 16, "candidate_version_id": 9},
+        ModelLifecycleError("x" * 1000),
+    )
+    assert len(results["failures"][0]["reason"]) == 500
