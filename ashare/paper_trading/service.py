@@ -1351,6 +1351,27 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             return None
 
         discrepancies = []
+        # Cash must never be negative, and reserved buying power must be
+        # covered by the account's cash balance. Check these independently
+        # from the order-sum comparison below: a corrupted account and a
+        # matching corrupted order total must not appear internally consistent.
+        if account.cash_balance < 0:
+            discrepancies.append({
+                "code": "cash_balance_negative",
+                "cash_balance": str(account.cash_balance),
+            })
+        if account.reserved_cash < 0:
+            discrepancies.append({
+                "code": "reserved_cash_negative",
+                "reserved_cash": str(account.reserved_cash),
+            })
+        if account.reserved_cash > account.cash_balance:
+            discrepancies.append({
+                "code": "reserved_cash_exceeds_cash_balance",
+                "cash_balance": str(account.cash_balance),
+                "reserved_cash": str(account.reserved_cash),
+            })
+
         active_orders = session.scalars(select(PaperOrder).where(
             PaperOrder.account_id == account_id,
             PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES),
@@ -1570,6 +1591,20 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 discrepancies.append({
                     "code": "filled_status_quantity_mismatch",
                     "order_id": order.id,
+                })
+            if (order.status == "partially_filled"
+                    and not 0 < order.filled_quantity < order.quantity):
+                discrepancies.append({
+                    "code": "partial_status_quantity_mismatch",
+                    "order_id": order.id,
+                    "quantity": order.quantity,
+                    "filled_quantity": order.filled_quantity,
+                })
+            if order.status == "pending" and order.filled_quantity != 0:
+                discrepancies.append({
+                    "code": "pending_order_has_fills",
+                    "order_id": order.id,
+                    "filled_quantity": order.filled_quantity,
                 })
             if order.status in ("pending", "cancelled", "rejected", "expired") and order.filled_quantity == order.quantity and order.quantity > 0:
                 discrepancies.append({
