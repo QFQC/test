@@ -2171,6 +2171,17 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
                     DailyBar.source == "baostock",
                     DailyBar.adjust_type == "qfq",
                 ),
+            ).join(
+                DataQuality,
+                and_(
+                    DataQuality.code == DailyBar.code,
+                    DataQuality.trade_date == DailyBar.trade_date,
+                    DataQuality.source == DailyBar.source,
+                    DataQuality.adjust_type == DailyBar.adjust_type,
+                ),
+            ).filter(
+                DailyBar.quality_status == "passed",
+                DataQuality.quality_status == "passed",
             ).all()
             latest_prices = {
                 row.code: {"price": Decimal(str(row.close)), "trade_date": row.trade_date.isoformat()}
