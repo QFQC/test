@@ -59,6 +59,16 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 
 初始化脚本只创建应用表和版本登记，不创建 MySQL 服务、容器、数据库或数据库账号。它面向空应用数据库，不应直接对包含其他业务表的共享数据库执行。MySQL 模式下不要运行 SQLite 的 `database_init` 或 `migrate.py` 命令。
 
+## 免费财务指标采集
+
+首次全市场历史采集（免费 Baostock，无需 Token）：
+
+```bash
+python -m ashare.data.fundamental_refresh_cli --start-date 2007-01-01 --end-date YYYY-MM-DD
+```
+
+首次采集完成后，可同时设置 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_FUNDAMENTAL_REFRESH_ENABLED=true`，每天 19:00 自动增量更新。增量任务对最近 180 天公告数据进行重查和幂等更新；单股采集可使用 `--scope one --code sh600000`。
+
 ## 管理员重置密码
 
 系统不发送密码重置邮件，不需要 SMTP 服务。用户忘记密码时联系管理员；管理员通过受保护的管理 API 重置用户密码。重置后目标用户的全部现有会话失效，用户使用临时密码重新登录。管理员不能查看用户原密码。
@@ -73,7 +83,7 @@ docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \
 python -m ashare.data.daily_price_limit_cli --trade-date YYYY-MM-DD
 ```
 
-默认免费 Baostock；需要使用 Tushare 时显式指定 `--limit-provider tushare` 并配置对应 Token。自动刷新由 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true` 启用，数据源通过 `STOCK1_PRICE_LIMIT_PROVIDER=baostock`（默认）或 `tushare` 选择。
+默认免费 Baostock；需要使用 Tushare 时显式指定 `--limit-provider tushare` 并配置对应 Token。自动刷新需要同时启用 `STOCK1_SCHEDULER_ENABLED=true` 和 `STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true`，数据源通过 `STOCK1_PRICE_LIMIT_PROVIDER=baostock`（默认）或 `tushare` 选择。
 
 ## Docker Compose 部署
 
