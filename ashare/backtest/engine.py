@@ -1952,6 +1952,27 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
             "data_fingerprint": data_fingerprint,
+            # The database loader returns only rows with an unambiguous,
+            # passed DataQuality record. PIT fundamentals are marked present
+            # only when strictly earlier announcement snapshots were attached.
+            "data_quality_passed": bool(
+                uses_ml_stock_pool and not signal_data.empty and not execution_data.empty
+            ),
+            "point_in_time_fundamentals": bool(
+                uses_ml_stock_pool
+                and any(name in signal_data.columns for name in (
+                    "roe", "debt_to_assets", "revenue_growth", "profit_growth",
+                    "gross_margin", "current_ratio", "quick_ratio",
+                    "operating_cashflow_to_revenue", "eps", "bps",
+                ))
+                and signal_data[[
+                    name for name in (
+                        "roe", "debt_to_assets", "revenue_growth", "profit_growth",
+                        "gross_margin", "current_ratio", "quick_ratio",
+                        "operating_cashflow_to_revenue", "eps", "bps",
+                    ) if name in signal_data.columns
+                ]].notna().any().any()
+            ),
             "external_input_manifest": external_csv_manifest,
             "ending_cash": float(portfolio.cash),
             "ending_dividend_receivables": float(portfolio.total_dividend_receivables),
