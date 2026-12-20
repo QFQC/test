@@ -2,16 +2,12 @@
 from __future__ import annotations
 
 import argparse
-import errno
 import hashlib
 import json
 import logging
 import math
 import os
-import shutil
 import signal
-import stat
-import tempfile
 import threading
 import time
 from pathlib import Path
