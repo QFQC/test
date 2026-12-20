@@ -2004,6 +2004,7 @@ def test_paper_reconciliation_detects_impossible_account_cash_invariants(
         for item in report["discrepancies"]
     )
 
+
 def test_paper_account_reconciliation_rejects_fully_filled_order_marked_partial():
     from ashare.database import PaperOrder, SessionLocal
     from ashare.paper_trading.service import (
