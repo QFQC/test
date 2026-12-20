@@ -49,3 +49,19 @@ def test_artifact_hash_is_stable_and_rejects_symlink(tmp_path):
     link.symlink_to(artifact)
     with pytest.raises(ModelLifecycleError):
         artifact_sha256(str(link))
+
+
+def test_rollback_rejects_idempotency_key_used_by_another_lifecycle_action(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(
+        model_lifecycle,
+        "_prior_action",
+        lambda *args: {"action": "promoted", "to_version_id": 7},
+    )
+    with pytest.raises(ModelLifecycleError, match="幂等键"):
+        model_lifecycle.rollback_champion(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, reason="rollback test",
+            idempotency_key="promote:7",
+        )
