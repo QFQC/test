@@ -393,3 +393,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 | 2026-12-20 | CI run `50625806547`（head `2b0a8905f5980448fd34f8779ab1e9fe55ba8132`）完成：`deployment-build` 成功（MySQL 8 初始化、V1.1→V1.2.0升级、V1.2.1迁移和API冒烟均通过）；`compile-and-test` 失败，1,659 passed、12 failed。失败分类已逐项核对：CI触发与版本号断言过期；market coverage测试未提供合法source；晋级测试使用无效object会话；PIT测试在证据转换阶段即失败关闭；SQLite账本时间字段字符串兼容；公司行动测试缺开户账本；候选账户缺绑定未拒绝；测试mock和回测测试桩与现有接口不一致。此次run早于main SHA `f84e4016`，不得作为最新main完整CI通过证据。未重跑CI。 | Actions run `50625806547`；job `156213364629` / `156213364469`；完整job日志。 |
 | 2026-12-20 | PR #497 合并：修正 CI 测试与 main-only 手动触发及 V1.2.1 版本基线的偏差；修正 market coverage 输入、生命周期/PIT 测试预期、NAV 时间字段序列化和公司行动测试开户账本；候选执行请求缺少有效账户绑定时失败关闭；更新回测数据加载测试桩。merge SHA `0568441fa54ec7af706eab53a627de64aa198c00`。定向测试尚未执行，完整 CI 未重跑，功能验收仍待验证。 | PR #497；Actions run `50625806547` 失败日志。 |
+
+| 2026-12-20 | 并行开发 PR #499 合并：增加 SQLite 账本重建回归，验证非开户现金流水无法在缺乏一致账本余额时进入 NAV；PR #500 合并：模型生命周期启动 Shadow 时，候选版本记录缺失改为显式领域异常失败关闭。两项定向测试尚未执行。 | PR #499 merge SHA `20cbd71b167536ed97941fb7446adc88e905b481`；PR #500 merge SHA `2be64fb35ab57a9185da261743eaec528f5b1982`。 |
+| 2026-12-20 | 并行开发 PR #501 合并：Shadow 回滚/冠军回滚在冠军、候选或 previous 版本记录缺失时统一失败关闭，避免空记录解引用导致非预期 TypeError；新增缺失 incumbent 回归测试。测试尚未执行。最新 main SHA `bb78de1f5efd02fc0d01c31c6f3359d4ab421a32`。 | PR #501 merge SHA `bb78de1f5efd02fc0d01c31c6f3359d4ab421a32`。 |
+| 2026-12-20 | 并行任务验证状态：PR #499/#500/#501 均已合并；定向测试、完整 CI 和集成回归仍待执行。开发期间未触发 CI。仓库仍有 9 条分支，已合并分支未删除（当前 GitHub 工具没有分支删除操作）；仓库仍为 Public；未发布镜像、未部署生产。 | GitHub PR #499–#501；branches API；repository metadata。 |
