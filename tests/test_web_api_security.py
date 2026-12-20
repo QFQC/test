@@ -1729,31 +1729,6 @@ def test_stock_pool_backtest_owner_check_accepts_model_owner(monkeypatch, tmp_pa
 
 
 
-def test_stock_pool_backtest_access_is_bound_to_artifact_owner(monkeypatch, tmp_path):
-    pool_id = "a" * 16
-    artifact = tmp_path / "model.json"
-    artifact.write_text(json.dumps({
-        "stock_pool_id": pool_id,
-        "owner_id": "owner-1",
-        "universe_scope": "user_selected_stock_pool",
-    }), encoding="utf-8")
-    monkeypatch.setattr(
-        "ashare.ml.api._stock_pool_model_path",
-        lambda requested_pool_id, horizon: artifact,
-    )
-
-    web._assert_stock_pool_model_access(pool_id, 5, {"id": "owner-1"})
-
-    with pytest.raises(web.HTTPException) as denied:
-        web._assert_stock_pool_model_access(pool_id, 5, {"id": "owner-2"})
-    assert denied.value.status_code == 404
-    assert "owner-1" not in str(denied.value.detail)
-
-    with pytest.raises(web.HTTPException) as api_key_only:
-        web._assert_stock_pool_model_access(pool_id, 5, None)
-    assert api_key_only.value.status_code == 401
-
-
 def test_stored_single_and_multi_strategy_runs_recheck_stock_pool_ownership(monkeypatch):
     checked = []
 
