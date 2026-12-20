@@ -321,7 +321,7 @@ def monitor_model_rollouts() -> dict:
                          AND created_at>=:started_at AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
                       (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
                          AND created_at>=:started_at AND event_type IN ('deposit','withdrawal')
-                         AND idempotency_key<>CONCAT('account-opening:',:account)) AS cash_movement_count
+                         AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count
                 """), {"account": account_id, "started_at": started_at,
                        "start_date": start_date, "tag": tag}).mappings().one()
                 stats = {key: int(row[key] or 0) for key in stats}
