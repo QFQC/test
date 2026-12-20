@@ -9,6 +9,7 @@ def test_v121_mysql_migration_creates_scoped_lifecycle_tables():
         "ml_stock_pool_model_versions",
         "ml_stock_pool_model_lifecycle",
         "ml_stock_pool_model_audit",
+        "ml_stock_pool_rollout_accounts",
     }
     assert "PRIMARY KEY(owner_id,pool_id,horizon_days)" in sql
     assert "UNIQUE KEY uq_pool_model_version(owner_id,pool_id,horizon_days,model_version)" in sql
@@ -20,5 +21,8 @@ def test_v121_mysql_migration_has_state_constraints_and_foreign_keys():
         assert state in sql
     assert "REFERENCES ml_stock_pool_model_versions(id)" in sql
     assert "0014_v1_2_1_model_lifecycle" in sql
+    assert "0015_v1_2_1_rollout_account_binding" in sql
+    assert "REFERENCES app_user_paper_accounts(user_id,account_id)" in sql
+    assert "UNIQUE KEY uq_pool_rollout_account(account_id)" in sql
     assert "DROP TABLE" not in sql.upper()
     assert "DELETE FROM" not in sql.upper()
