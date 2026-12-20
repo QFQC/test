@@ -1620,3 +1620,17 @@ def test_ended_rollout_account_stays_locked_until_candidate_orders_are_cancelled
 
     with pytest.raises(ValueError, match="候选挂单正在清理"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
+
+
+def test_candidate_executor_rejects_unattributed_order():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_candidate_order_attribution
+
+    with pytest.raises(ValueError, match="未归因订单"):
+        _assert_candidate_order_attribution(
+            SimpleNamespace(reason="manual order"), 123,
+        )
+    _assert_candidate_order_attribution(
+        SimpleNamespace(reason="stock-pool-model:123; automated candidate rebalance"),
+        123,
+    )
