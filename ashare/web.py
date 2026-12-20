@@ -2967,9 +2967,10 @@ def list_optimization_batches(
     return {"items": items, "configured": True}
 
 
-@app.get("/api/v1/backtests/experiments", dependencies=[Depends(require_api_key)])
+@app.get("/api/v1/backtests/experiments", dependencies=[Depends(require_user_or_api_key)])
 def list_backtest_experiments(
     limit: int = Query(default=50, ge=1, le=200),
+    user: dict | None = Depends(require_user_or_api_key),
 ):
     configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
     if not configured_dir:
@@ -2985,21 +2986,30 @@ def list_backtest_experiments(
     registry.runs_dir = root / "runs"
     registry.experiments_dir = experiments_dir
     registry.optimization_batches_dir = root / "optimization_batches"
-    rows = registry.list_experiments()[:limit]
-    return {
-        "items": [
-            {
-                "experiment_id": row.get("experiment_id"),
-                "description": row.get("description"),
-                "tags": row.get("tags", []),
-                "run_count": len(row.get("run_ids", [])),
-                "created_at": row.get("created_at"),
-                "updated_at": row.get("updated_at"),
-            }
-            for row in rows
-        ],
-        "configured": True,
-    }
+    rows = registry.list_experiments()
+    items = []
+    for row in rows:
+        accessible_run_count = 0
+        for run_id in row.get("run_ids", []):
+            try:
+                run = registry.get_run(run_id)
+                _assert_stock_pool_models_in_run_record(run, user)
+                accessible_run_count += 1
+            except (FileNotFoundError, ValueError, HTTPException):
+                continue
+        if not accessible_run_count:
+            continue
+        if len(items) >= limit:
+            break
+        items.append({
+            "experiment_id": row.get("experiment_id"),
+            "description": row.get("description"),
+            "tags": row.get("tags", []),
+            "run_count": accessible_run_count,
+            "created_at": row.get("created_at"),
+            "updated_at": row.get("updated_at"),
+        })
+    return {"items": items, "configured": True}
 
 
 DASHBOARD_HTML = """<!doctype html>
