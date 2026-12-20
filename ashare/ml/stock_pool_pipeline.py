@@ -117,7 +117,13 @@ def recommend_stock_pool(
         raise ValueError("min_probability 必须在 0 到 1 之间")
     scoped = filter_stock_pool_bars(bars, codes)
     candidates = predict_candidates(scoped, model, limit=MAX_STOCK_POOL_SIZE)
+    # A pool member without a bar on the latest pool session may be suspended
+    # or missing data; do not rank its stale last close as a current signal.
+    latest_session = pd.to_datetime(scoped["trade_date"]).max().date().isoformat()
+    current_candidates = [
+        item for item in candidates if item.get("trade_date") == latest_session
+    ]
     return [
-        item for item in candidates
+        item for item in current_candidates
         if float(item.get("up_probability", 0.0)) >= min_probability
     ][:limit]
