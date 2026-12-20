@@ -327,6 +327,39 @@ def run_daily_price_limit_refresh_job() -> dict:
         )
     return {"status": "completed", **result}
 
+def run_daily_fundamental_refresh_job() -> dict:
+    """Incrementally refresh published financial indicators for listed A shares."""
+    assert_schema_migrated()
+    from datetime import date as date_type
+    from ashare.data.baostock_fundamental_provider import (
+        refresh_market_baostock_financial_indicators,
+    )
+
+    today = now_shanghai_naive().date()
+    result = refresh_market_baostock_financial_indicators(
+        date_type(2007, 1, 1), today, incremental=True,
+    )
+    logger.info(
+        "daily_fundamental_refresh_finished",
+        extra={
+            "stocks": result["stocks"],
+            "fetched": result["fetched"],
+            "saved": result["saved"],
+            "failed_count": result["failed_count"],
+        },
+    )
+    if result["failed_count"]:
+        _send_alert(
+            "daily_fundamental_refresh_partial",
+            "部分股票财务指标采集失败，已记录失败证券并继续处理其他股票",
+            {
+                "failed_count": result["failed_count"],
+                "source": result["source"],
+            },
+        )
+    return {"status": "completed", **result}
+
+
 def _load_stale_refresh_task_ids(after_task_id, stale_before, limit):
     """Load one bounded keyset page of stale refresh IDs."""
     from ashare.database import CollectTask, SessionLocal
@@ -1014,6 +1047,8 @@ def build_scheduler() -> BlockingScheduler:
     )
     price_limit_hour = _bounded_int("STOCK1_PRICE_LIMIT_HOUR", 17, 0, 23)
     price_limit_minute = _bounded_int("STOCK1_PRICE_LIMIT_MINUTE", 15, 0, 59)
+    fundamental_hour = _bounded_int("STOCK1_FUNDAMENTAL_REFRESH_HOUR", 19, 0, 23)
+    fundamental_minute = _bounded_int("STOCK1_FUNDAMENTAL_REFRESH_MINUTE", 0, 0, 59)
 
     scheduler = BlockingScheduler(timezone=TZ)
     scheduler.add_listener(_job_listener, EVENT_JOB_ERROR | EVENT_JOB_MISSED)
@@ -1048,6 +1083,25 @@ def build_scheduler() -> BlockingScheduler:
             ),
             id="daily_price_limit_refresh",
             name="A股历史涨跌停价格刷新",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+            replace_existing=True,
+        )
+    fundamental_enabled = os.getenv(
+        "STOCK1_FUNDAMENTAL_REFRESH_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if fundamental_enabled:
+        scheduler.add_job(
+            run_daily_fundamental_refresh_job,
+            CronTrigger(
+                day_of_week="mon-fri",
+                hour=fundamental_hour,
+                minute=fundamental_minute,
+                timezone=TZ,
+            ),
+            id="daily_fundamental_refresh",
+            name="免费财务指标增量刷新",
             max_instances=1,
             coalesce=True,
             misfire_grace_time=3600,
