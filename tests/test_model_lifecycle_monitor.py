@@ -265,14 +265,37 @@ def test_rollout_execution_rejects_failed_paper_account_reconciliation():
     assert "对账失败" in reason
 
 
-def test_rollout_execution_rejects_invalid_negative_and_boolean_counters():
-    for order_count, rejected_count, fill_count in [
-        (-1, 0, 0), (1, -1, 1), (1, 0, -1), (True, 0, 1),
-    ]:
-        healthy, reason = assess_rollout_execution(
-            account_status="active", order_count=order_count,
-            rejected_count=rejected_count, fill_count=fill_count,
-            invalid_fee_count=0,
-        )
-        assert not healthy
-        assert reason
+@pytest.mark.parametrize("field,value", [
+    ("order_count", True),
+    ("rejected_count", False),
+    ("fill_count", 1.5),
+    ("invalid_fee_count", -1),
+    ("unattributed_order_count", "1"),
+    ("cash_movement_count", True),
+    ("reconciliation_failed", -1),
+])
+def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(field, value):
+    counters = {
+        "order_count": 12,
+        "rejected_count": 1,
+        "fill_count": 11,
+        "invalid_fee_count": 0,
+        "unattributed_order_count": 0,
+        "cash_movement_count": 0,
+        "reconciliation_failed": 0,
+    }
+    counters[field] = value
+    healthy, reason = assess_rollout_execution(
+        account_status="active", **counters,
+    )
+    assert not healthy
+    assert "数据无效" in reason
+
+
+def test_rollout_execution_rejects_rejected_count_above_total_orders():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=2, rejected_count=3,
+        fill_count=0, invalid_fee_count=0,
+    )
+    assert not healthy
+    assert "超过订单总数" in reason
