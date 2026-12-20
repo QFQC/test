@@ -503,7 +503,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ## 9.10 MySQL 8 REPEATABLE READ 并发灰度启动集成回归（2026-12-21）
 
-- 新增独立 MySQL 集成测试：使用两个真实 SQLAlchemy 会话，在两边首次审计查询都完成且未命中后同步放行，验证并发 begin_shadow_rollout 只有一个实际写入、另一个通过锁后 current-read 幂等重放。
+- 新增独立 MySQL 集成测试：使用两个真实 SQLAlchemy 会话，在两边首次审计查询都完成且未命中后同步放行，分别验证并发 begin_shadow_rollout 和 rollback_champion 只有一个实际状态变更，另一个通过锁后 current-read 幂等重放。
 - 测试使用独立 UUID owner / pool 数据，仅清理本测试创建的审计、生命周期和候选版本行；未设置测试 MySQL URL 时在普通 SQLite 单测阶段跳过。
 - project-ci workflow 的 MySQL 8 deployment-build job 增加专用步骤，在 V1.2.1 migrations 后运行该集成回归。
 - 本项为 PR #548 开发内容；尚未执行测试或 CI，不能视为 MySQL 并发验证已通过。
