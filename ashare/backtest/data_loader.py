@@ -59,8 +59,11 @@ def backtest_read_snapshot():
     session = SessionLocal()
     token = None
     try:
-        # MySQL InnoDB uses REPEATABLE READ by default; the first consistent
-        # SELECT establishes the snapshot for subsequent reads in this session.
+        # Pin MySQL to REPEATABLE READ explicitly so every subsequent query
+        # observes the same committed database snapshot, even if server defaults
+        # have been customized by the operator.
+        if session.get_bind().dialect.name == "mysql":
+            session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         session.execute(select(TradeCalendar.id).limit(1)).first()
         token = _ACTIVE_READ_SESSION.set(session)
         yield session
