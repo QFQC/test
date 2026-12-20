@@ -48,7 +48,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
     from sqlalchemy.orm import sessionmaker
     from ashare.database import (
         Base, DataQuality, DailyBar, PaperAccount, PaperFill,
-        PaperLedgerEntry, PaperOrder,
+        PaperLedgerEntry, PaperOrder, TradeCalendar,
     )
     from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
 
@@ -57,6 +57,9 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     trade_day = date(2026, 12, 18)
     with factory() as session:
+        session.add(TradeCalendar(
+            market="cn", trade_date=trade_day, is_open=1, source="test",
+        ))
         session.add(PaperAccount(
             id="paper-1", name="NAV test", currency="CNY",
             initial_cash=Decimal("10000"), cash_balance=Decimal("7995"),
@@ -127,7 +130,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         ).one()
         adjusted_bar.quality_status = "failed"
         session.commit()
-        with pytest.raises(ModelLifecycleError, match="质量审核通过"):
+        with pytest.raises(ModelLifecycleError, match="质量未通过"):
             reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
     engine.dispose()
 
