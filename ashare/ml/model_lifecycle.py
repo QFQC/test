@@ -205,7 +205,8 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
     return {"state":"active","champion_version_id":candidate["id"],"previous_version_id":old}
 
 def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
-                      reason: str, idempotency_key: str) -> dict:
+                      reason: str, idempotency_key: str,
+                      expected_candidate_version_id: int | None = None) -> dict:
     if not reason.strip() or not idempotency_key.strip():
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
     prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
@@ -217,6 +218,12 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
                 "champion_version_id":restored,"idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
+    if expected_candidate_version_id is not None:
+        if (state["rollout_state"] != "shadow"
+                or state["candidate_version_id"] is None
+                or int(state["candidate_version_id"]) != int(expected_candidate_version_id)):
+            return {"state": state["rollout_state"], "stale": True,
+                    "champion_version_id": state["champion_version_id"]}
     old,new=state["champion_version_id"],state["previous_version_id"]
     if new is not None:
         previous=_version(session,new,owner_id,pool_id,horizon_days)
