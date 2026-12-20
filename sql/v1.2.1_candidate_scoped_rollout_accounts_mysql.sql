@@ -41,6 +41,19 @@ SET b.candidate_version_id=COALESCE(
 )
 WHERE b.candidate_version_id IS NULL;
 
+-- The lifecycle FK uses the original composite PRIMARY index as its child index.
+-- Preserve an equivalent supporting index before replacing that PRIMARY key.
+SET @stock1_add_lifecycle_supporting_index = IF(
+  (SELECT COUNT(*) FROM information_schema.statistics
+   WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'
+     AND index_name='ix_pool_rollout_account_lifecycle') = 0,
+  'ALTER TABLE ml_stock_pool_rollout_accounts ADD KEY ix_pool_rollout_account_lifecycle(owner_id,pool_id,horizon_days)',
+  'SELECT 1'
+);
+PREPARE stock1_add_lifecycle_supporting_index_stmt FROM @stock1_add_lifecycle_supporting_index;
+EXECUTE stock1_add_lifecycle_supporting_index_stmt;
+DEALLOCATE PREPARE stock1_add_lifecycle_supporting_index_stmt;
+
 SET @stock1_rekey_binding = IF(
   (SELECT COUNT(*) FROM information_schema.key_column_usage
    WHERE table_schema=DATABASE() AND table_name='ml_stock_pool_rollout_accounts'

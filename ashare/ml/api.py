@@ -182,9 +182,14 @@ def _normalize_stock_code(value: str) -> str:
     return normalize_stock_code(code)
 
 
-def build_router(require_api_key: Callable, require_user_or_api_key: Callable | None = None):
+def build_router(
+    require_api_key: Callable,
+    require_user_or_api_key: Callable | None = None,
+    current_user: Callable | None = None,
+):
     # Browser sessions and legacy API-key clients share the same protected analysis API.
     auth_dependency = require_user_or_api_key or require_api_key
+    current_user_dependency = current_user or auth_dependency
     router = APIRouter(
         prefix="/api/v1",
         dependencies=[Depends(auth_dependency)],
@@ -602,7 +607,7 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
         pool_id: str = Query(..., min_length=16, max_length=16),
         horizon: int = Query(default=5, ge=1, le=60),
         limit: int = Query(default=20, ge=1, le=100),
-        user: dict = Depends(_current_user),
+        user: dict = Depends(current_user_dependency),
     ):
         """Return only the signed-in owner's lifecycle, immutable versions and audit trail."""
         if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
