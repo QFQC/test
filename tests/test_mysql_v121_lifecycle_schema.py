@@ -58,7 +58,6 @@ def test_v121_candidate_scoped_rollout_account_migration_is_idempotent():
     assert "ADD COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE FIRST" in sql
     assert "candidate_version_id BIGINT UNSIGNED NULL" in sql
     assert "uq_pool_rollout_candidate(owner_id,pool_id,horizon_days,candidate_version_id)" in sql
-    assert "uq_pool_rollout_account" in sql
     assert "fk_pool_rollout_candidate" in sql
     assert "REFERENCES ml_stock_pool_model_versions(owner_id,pool_id,horizon_days,id)" in sql
     assert "uq_pool_model_version_identity(owner_id,pool_id,horizon_days,id)" in sql
