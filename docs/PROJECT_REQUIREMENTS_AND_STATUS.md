@@ -285,8 +285,8 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 正式分支 | `main` |
 | main SHA | `d61f39d2afaeeedd4af7064e8cf0f5193ef26cc4`（PR #489 合并后；CI run `50620777444` 对应提交） |
 | 辅助并行分支 | `parallel/v120-v121-final-validation`（PR #488 已合并，复用更新台账）；`parallel/v120-v121-release-readiness`（PR #487 已合并待清理）；`parallel/v120-v121-ownership-hardening`（PR #485 已合并待清理）；`parallel/v121-lifecycle-status-audit`（PR #486 已合并待清理）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
-| 分支数量 | 当前 8 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`、`parallel/v120-v121-final-validation`；1 条旧类型分支待清理 |
-| 开放 PR | 0 |
+| 分支数量 | 当前 9 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`、`parallel/v121-lifecycle-status-audit`、`parallel/v120-v121-release-readiness`、`parallel/v120-v121-final-validation`、`parallel/v120-v121-ci-failure-followup`；1 条旧类型分支待清理 |
+| 开放 PR | 1（PR #490，CI 失败状态台账更新） |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
