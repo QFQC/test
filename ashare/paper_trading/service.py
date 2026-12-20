@@ -236,12 +236,14 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
     active_candidate = None
     if bound_candidate is not None:
         active_candidate = session.execute(text("""
-            SELECT candidate_version_id
-            FROM ml_stock_pool_model_lifecycle
-            WHERE owner_id=(SELECT owner_id FROM ml_stock_pool_rollout_accounts WHERE account_id=:account)
-              AND pool_id=(SELECT pool_id FROM ml_stock_pool_rollout_accounts WHERE account_id=:account)
-              AND horizon_days=(SELECT horizon_days FROM ml_stock_pool_rollout_accounts WHERE account_id=:account)
-              AND rollout_state='shadow' AND candidate_version_id=:candidate
+            SELECT l.candidate_version_id
+            FROM ml_stock_pool_rollout_accounts b
+            JOIN ml_stock_pool_model_lifecycle l
+              ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
+             AND l.horizon_days=b.horizon_days
+             AND l.candidate_version_id=b.candidate_version_id
+            WHERE b.account_id=:account AND b.candidate_version_id=:candidate
+              AND l.rollout_state='shadow'
             FOR UPDATE
         """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
     if active_candidate is not None and rollout_candidate_version_id != int(active_candidate):
