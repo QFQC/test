@@ -305,6 +305,7 @@ def run_daily_price_limit_refresh_job() -> dict:
         sum(skipped.get(key, 0) for key in (
             "missing_listing_date", "missing_delisting_date",
             "unknown_st_state", "unsupported_board", "invalid_previous_close",
+            "ipo_special_limit_unsupported",
         )),
     )
     logger.info(
@@ -319,7 +320,7 @@ def run_daily_price_limit_refresh_job() -> dict:
     if unknown_status:
         _send_alert(
             "daily_price_limit_status_incomplete",
-            "部分历史涨跌停记录缺少可核验的证券状态，相关证券不会参与模拟撮合",
+            "部分证券缺少可核验的历史涨跌停规则或状态，相关证券不会参与模拟撮合",
             {
                 "trade_date": result["trade_date"],
                 "unknown_status": unknown_status,
