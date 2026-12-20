@@ -94,7 +94,7 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
                 return Result({"candidate_version_id": self.candidate_id})
             if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
                 return Result(None)
-            if "SELECT id,candidate_version_id FROM ml_stock_pool_rollout_accounts" in sql:
+            if "SELECT id FROM ml_stock_pool_rollout_accounts" in sql and "WHERE account_id=:account" in sql:
                 return Result(self.account_use)
             if "FROM paper_orders WHERE account_id" in sql and "AS orders" in sql:
                 return Result({"orders": 0, "fills": 0, "positions": 0, "cash_movements": 0})
