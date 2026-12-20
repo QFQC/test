@@ -1,0 +1,51 @@
+from pathlib import Path
+import pytest
+from ashare.ml.model_lifecycle import (
+    ModelLifecycleError, artifact_sha256, validate_candidate_evaluation,
+)
+
+def _evaluation(**overrides):
+    value = {
+        "evaluation_scope": "walk_forward_oos",
+        "data_quality_passed": True,
+        "point_in_time_fundamentals": True,
+        "fold_count": 4,
+        "sharpe_ratio": 1.1,
+        "max_drawdown": 0.12,
+        "net_return": 0.18,
+        "win_rate": 0.56,
+        "profit_loss_ratio": 1.4,
+        "costs_included": True,
+        "pipeline_fingerprint": "a" * 64,
+    }
+    value.update(overrides)
+    return value
+
+def test_candidate_evaluation_accepts_valid_oos_evidence():
+    result = validate_candidate_evaluation(_evaluation(), 35)
+    assert result["closed_trades"] == 35
+    assert result["sharpe_ratio"] == 1.1
+
+@pytest.mark.parametrize("evaluation,trades", [
+    (_evaluation(evaluation_scope="in_sample"), 50),
+    (_evaluation(data_quality_passed=False), 50),
+    (_evaluation(point_in_time_fundamentals=False), 50),
+    (_evaluation(fold_count=2), 50),
+    (_evaluation(sharpe_ratio=float("nan")), 50),
+    (_evaluation(max_drawdown=0.4), 50),
+    (_evaluation(costs_included=False), 50),
+    (_evaluation(), 29),
+])
+def test_candidate_evaluation_fails_closed(evaluation, trades):
+    with pytest.raises(ModelLifecycleError):
+        validate_candidate_evaluation(evaluation, trades)
+
+def test_artifact_hash_is_stable_and_rejects_symlink(tmp_path):
+    artifact = tmp_path / "model.json"
+    artifact.write_text('{"model":"v1"}', encoding="utf-8")
+    first = artifact_sha256(str(artifact))
+    assert first == artifact_sha256(str(artifact))
+    link = tmp_path / "link.json"
+    link.symlink_to(artifact)
+    with pytest.raises(ModelLifecycleError):
+        artifact_sha256(str(link))

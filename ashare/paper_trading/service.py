@@ -199,11 +199,12 @@ def _order_dict(order: PaperOrder) -> dict:
     }
 
 
-def _buy_reservation(quantity: int, price: Decimal) -> Decimal:
+def _buy_reservation(quantity: int, price: Decimal, slippage_rate=Decimal("0")) -> Decimal:
     gross = Decimal(quantity) * price
     commission = max(gross * _BUY_COMMISSION_RATE, _BUY_MIN_COMMISSION)
     transfer_fee = gross * _TRANSFER_FEE_RATE
-    return (gross + commission + transfer_fee).quantize(
+    slippage = gross * _rate_decimal(slippage_rate, "滑点费率")
+    return (gross + commission + transfer_fee + slippage).quantize(
         _CENT, rounding=ROUND_HALF_UP
     )
 
@@ -217,6 +218,7 @@ def submit_limit_order(
     limit_price,
     reason: str = "",
     expires_on: date | None = None,
+    slippage_rate=Decimal("0"),
 ) -> dict:
     """Create a simulation-only limit order and reserve its buying power."""
     if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
@@ -239,7 +241,10 @@ def submit_limit_order(
     if side == "buy" and quantity % 100:
         raise ValueError("A 股买入数量必须为 100 股的整数倍")
 
-    reserve = _buy_reservation(quantity, price) if side == "buy" else Decimal("0")
+    slippage = _rate_decimal(slippage_rate, "滑点费率")
+    if slippage < 0 or slippage > Decimal("0.1"):
+        raise ValueError("滑点费率必须在 0 到 0.1 之间")
+    reserve = _buy_reservation(quantity, price, slippage) if side == "buy" else Decimal("0")
     now = now_shanghai_naive()
     with SessionLocal() as session:
         with session.begin():
@@ -792,6 +797,7 @@ def execute_paper_orders_for_day(
     min_commission=Decimal("5"),
     stamp_duty_rate=Decimal("0.0005"),
     transfer_fee_rate=Decimal("0.00001"),
+    slippage_rate=Decimal("0"),
 ) -> dict:
     """Execute eligible paper limit orders against persisted daily snapshots.
 
@@ -810,9 +816,10 @@ def execute_paper_orders_for_day(
     min_commission = _money(min_commission)
     stamp_duty_rate = _rate_decimal(stamp_duty_rate, "印花税率")
     transfer_fee_rate = _rate_decimal(transfer_fee_rate, "过户费率")
+    slippage_rate = _rate_decimal(slippage_rate, "滑点费率")
     if (not participation.is_finite() or not Decimal("0") < participation <= Decimal("1")
             or any(not x.is_finite() or x < 0 or x > Decimal("0.1")
-                   for x in (commission_rate, stamp_duty_rate, transfer_fee_rate))
+                   for x in (commission_rate, stamp_duty_rate, transfer_fee_rate, slippage_rate))
             or min_commission < 0):
         raise ValueError("成交参与率或费用参数无效")
 
@@ -1005,6 +1012,7 @@ def execute_paper_orders_for_day(
                 )))
                 stamp = _money(gross * stamp_duty_rate) if order.side == "sell" else Decimal("0")
                 transfer = _money(gross * transfer_fee_rate)
+                slippage = _money(gross * slippage_rate)
                 remaining = order.quantity - order.filled_quantity - quantity
                 now_filled = order.filled_quantity + quantity
                 new_reserved = Decimal("0")
@@ -1015,7 +1023,11 @@ def execute_paper_orders_for_day(
                         min_commission,
                     )
                     remaining_commission = max(Decimal("0"), remaining_total_commission - total_commission)
-                    new_reserved = _money(remaining_notional + remaining_commission + remaining_notional * transfer_fee_rate)
+                    new_reserved = _money(
+                        remaining_notional + remaining_commission
+                        + remaining_notional * transfer_fee_rate
+                        + remaining_notional * slippage_rate
+                    )
 
                 # Compare-and-swap both account and order versions before
                 # touching balances or positions. A concurrent executor must
@@ -1034,7 +1046,7 @@ def execute_paper_orders_for_day(
                     raise ValueError("订单或账户状态已变化，成交事务需要重试")
 
                 if order.side == "buy":
-                    cash_change = -(gross + commission + transfer)
+                    cash_change = -(gross + commission + transfer + slippage)
                     if account.cash_balance + cash_change < account.reserved_cash - order.reserved_amount + new_reserved:
                         raise ValueError("买入成交将突破资金预留，拒绝入账")
                     position = session.get(PaperPosition, (account.id, order.code))
@@ -1049,7 +1061,7 @@ def execute_paper_orders_for_day(
                     new_qty = old_qty + quantity
                     old_cost = position.average_cost * old_qty
                     position.quantity = new_qty
-                    position.average_cost = _money((old_cost + gross + commission + transfer) / new_qty)
+                    position.average_cost = _money((old_cost + gross + commission + transfer + slippage) / new_qty)
                     position.version += 1
                     position.updated_at = now
                     account.cash_balance = _money(account.cash_balance + cash_change)
@@ -1070,7 +1082,7 @@ def execute_paper_orders_for_day(
                     )) or 0
                     if quantity > position.sellable_quantity - int(reserved_sells):
                         raise ValueError("卖出成交超过可卖持仓，拒绝入账")
-                    cash_change = gross - commission - stamp - transfer
+                    cash_change = gross - commission - stamp - transfer - slippage
                     position.quantity -= quantity
                     position.sellable_quantity -= quantity
                     if position.quantity == 0:
@@ -1082,7 +1094,7 @@ def execute_paper_orders_for_day(
 
                 account.version += 1
                 account.updated_at = now
-                total_fees = commission + stamp + transfer
+                total_fees = commission + stamp + transfer + slippage
                 # Rebuild from immutable fill gross amounts instead of
                 # recursively weighting the already-rounded stored average.
                 # Repeated partial fills can otherwise accumulate 0.0001 drift.
@@ -1100,7 +1112,7 @@ def execute_paper_orders_for_day(
                     idempotency_key=fill_key, code=order.code, side=order.side,
                     trade_date=trade_date, quantity=quantity, price=price,
                     gross_amount=gross, commission=commission, stamp_duty=stamp,
-                    transfer_fee=transfer, slippage=Decimal("0"),
+                    transfer_fee=transfer, slippage=slippage,
                     net_cash_change=_money(cash_change),
                     market_snapshot_id=snapshot_id, created_at=now,
                 ))

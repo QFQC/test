@@ -629,7 +629,7 @@ def walk_forward_validation(base_config: BacktestConfig,
     if not valid:
         raise BacktestError("Walk-forward 所有窗口均失败，无法汇总样本外表现")
 
-    metric_names = ("total_return", "annualized_return", "max_drawdown", "sharpe_ratio", "win_rate")
+    metric_names = ("total_return", "annualized_return", "max_drawdown", "sharpe_ratio", "win_rate", "profit_loss_ratio")
     summary = {}
     for name in metric_names:
         values = [float(f["test_metrics"][name]) for f in valid
@@ -640,6 +640,13 @@ def walk_forward_validation(base_config: BacktestConfig,
             "median": statistics.median(values) if values else None,
             "observations": len(values),
         }
+    closed_trade_count = sum(
+        int(f["test_metrics"].get("closed_trade_count") or 0)
+        for f in valid
+        if isinstance(f["test_metrics"].get("closed_trade_count"), int)
+        and not isinstance(f["test_metrics"].get("closed_trade_count"), bool)
+        and f["test_metrics"].get("closed_trade_count", 0) >= 0
+    )
     compounded = 1.0
     compoundable = len(valid) == len(folds) == len(windows)
     if compoundable:
@@ -675,6 +682,8 @@ def walk_forward_validation(base_config: BacktestConfig,
         "oos_compounded_return": compounded - 1.0 if compoundable else None,
         "oos_compounded_return_complete": compoundable,
         "oos_fold_metric_summary": summary,
+        "oos_closed_trade_count": closed_trade_count,
+        "all_folds_successful": len(valid) == len(folds) == len(windows),
         "folds": folds,
         "warning": (
             "窗口长度按自然日计算，回测引擎按数据库交易日历执行；"

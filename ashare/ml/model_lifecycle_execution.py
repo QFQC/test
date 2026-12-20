@@ -1,0 +1,240 @@
+"""Automated paper-only execution for model shadow candidates."""
+from __future__ import annotations
+
+import os
+from decimal import Decimal, ROUND_FLOOR
+
+from sqlalchemy import bindparam, text
+
+from ashare.database import SessionLocal, now_shanghai_naive
+from ashare.ml.model_lifecycle import ModelLifecycleError
+
+
+def build_rollout_order_plan(*, recommendations, positions, prices,
+                             equity, available_cash, top_n: int) -> list[dict]:
+    """Build deterministic, lot-sized rebalance orders from verified close prices."""
+    if isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100:
+        raise ModelLifecycleError("候选模型 top_n 参数无效")
+    equity = Decimal(str(equity))
+    cash = Decimal(str(available_cash))
+    if not equity.is_finite() or equity <= 0 or not cash.is_finite() or cash < 0:
+        raise ModelLifecycleError("模拟账户净值或可用现金无效")
+    selected = []
+    for item in recommendations:
+        code = str(item.get("code", ""))
+        if code and code not in selected:
+            selected.append(code)
+    selected = selected[:top_n]
+    selected_set = set(selected)
+    current = {str(item["code"]): item for item in positions}
+    price_map = {str(code): Decimal(str(value)) for code, value in prices.items()}
+    for code in set(current) | selected_set:
+        price = price_map.get(code)
+        if price is None or not price.is_finite() or price <= 0:
+            raise ModelLifecycleError(f"{code} 缺少质量审核通过的未复权收盘价")
+    plan = []
+    for code, position in sorted(current.items()):
+        if code in selected_set:
+            continue
+        quantity = int(position.get("sellable_quantity", 0))
+        if quantity > 0:
+            plan.append({"code": code, "side": "sell", "quantity": quantity,
+                         "limit_price": price_map[code]})
+    # Cap any one name at 20% even when walk-forward selects top_n=1.
+    target_weight = min(Decimal("0.20"), Decimal("0.95") / Decimal(top_n))
+    target_value = equity * target_weight
+    for code in selected:
+        position = current.get(code, {})
+        held = int(position.get("quantity", 0))
+        target_quantity = int(
+            (target_value / price_map[code] / Decimal("100")).to_integral_value(
+                rounding=ROUND_FLOOR
+            )
+        ) * 100
+        if held > target_quantity:
+            excess = ((held - target_quantity) // 100) * 100
+            sell_quantity = min(excess, int(position.get("sellable_quantity", 0)))
+            sell_quantity = (sell_quantity // 100) * 100
+            if sell_quantity > 0:
+                plan.append({"code": code, "side": "sell", "quantity": sell_quantity,
+                             "limit_price": price_map[code]})
+            continue
+        delta = max(0, target_quantity - held)
+        if delta <= 0:
+            continue
+        lots = min(delta // 100, int((cash / (price_map[code] * Decimal("100"))).to_integral_value(
+            rounding=ROUND_FLOOR
+        )))
+        while lots > 0:
+            gross = price_map[code] * Decimal(lots * 100)
+            commission = max(gross * Decimal("0.0003"), Decimal("5"))
+            transfer = gross * Decimal("0.00001")
+            slippage = gross * Decimal("0.001")
+            estimated_cost = gross + commission + transfer + slippage
+            if estimated_cost <= cash:
+                break
+            lots -= 1
+        quantity = lots * 100
+        if quantity <= 0:
+            continue
+        plan.append({"code": code, "side": "buy", "quantity": quantity,
+                     "limit_price": price_map[code]})
+        cash -= estimated_cost
+    return plan
+
+
+def run_shadow_paper_execution() -> dict:
+    """Execute yesterday's tagged orders and stage next-session candidate orders."""
+    from sqlalchemy import select
+    from ashare.database import DailyBar
+    from ashare.ml.model_lifecycle_runtime import load_shadow_candidate_model
+    from ashare.ml.stock_pool_pipeline import (
+        recommend_stock_pool, train_stock_pool_model,
+    )
+    from ashare.ml.api import _load_recent_verified_stock_pool_bars
+    from ashare.paper_trading.service import (
+        execute_paper_orders_for_day, submit_limit_order,
+    )
+
+    limit_source = os.getenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock").strip().lower()
+    bar_limit_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip().lower()
+    results = {"rollouts": 0, "orders_created": 0, "fills": 0, "skipped": 0}
+    with SessionLocal() as session:
+        rollouts = session.execute(text("""
+            SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
+                   b.account_id
+            FROM ml_stock_pool_model_lifecycle l
+            JOIN ml_stock_pool_rollout_accounts b
+              ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
+             AND b.horizon_days=l.horizon_days
+            JOIN paper_accounts a ON a.id=b.account_id AND a.status='active'
+            WHERE l.rollout_state='shadow'
+            ORDER BY l.owner_id,l.pool_id,l.horizon_days
+        """)).mappings().all()
+    for rollout in rollouts:
+        results["rollouts"] += 1
+        owner_id = str(rollout["owner_id"])
+        pool_id = rollout["pool_id"]
+        horizon = int(rollout["horizon_days"])
+        candidate_id = int(rollout["candidate_version_id"])
+        account_id = rollout["account_id"]
+        with SessionLocal() as session:
+            model = load_shadow_candidate_model(
+                session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
+            )
+        source = str(model.get("data_source", "baostock"))
+        adjust_type = str(model.get("adjust_type", "qfq"))
+        if bar_limit_source != source:
+            results["skipped"] += 1
+            continue
+        history, latest_date = _load_recent_verified_stock_pool_bars(
+            model["stock_pool"], source, adjust_type,
+        )
+        with SessionLocal() as session:
+            active_orders = session.execute(text("""
+                SELECT DISTINCT code FROM paper_orders
+                WHERE account_id=:account AND status IN ('pending','partially_filled')
+            """), {"account": account_id}).scalars().all()
+            if active_orders:
+                limit_statement = text("""
+                    SELECT COUNT(DISTINCT code) FROM daily_price_limits
+                    WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+                """).bindparams(bindparam("codes", expanding=True))
+                available_limits = session.execute(
+                    limit_statement, {"codes": list(active_orders),
+                                      "trade_date": latest_date,
+                                      "source": limit_source}
+                ).scalar_one()
+                if int(available_limits or 0) != len(set(active_orders)):
+                    results["skipped"] += 1
+                    continue
+        executed = execute_paper_orders_for_day(
+            latest_date, bar_source=source, limit_source=limit_source,
+            account_id=account_id, slippage_rate=Decimal("0.001"),
+        )
+        results["fills"] += sum(
+            1 for item in executed.get("orders", [])
+            if item.get("status") in {"filled", "partially_filled"}
+        )
+        with SessionLocal() as session:
+            next_date = session.execute(text("""
+                SELECT MIN(trade_date) FROM trade_calendar
+                WHERE is_open=1 AND trade_date>:latest_date
+            """), {"latest_date": latest_date}).scalar_one_or_none()
+            account = session.execute(text("""
+                SELECT cash_balance,reserved_cash,status FROM paper_accounts
+                WHERE id=:account
+            """), {"account": account_id}).mappings().one_or_none()
+            positions = session.execute(text("""
+                SELECT code,quantity,sellable_quantity FROM paper_positions
+                WHERE account_id=:account AND quantity>0
+            """), {"account": account_id}).mappings().all()
+        if (next_date is None or next_date <= now_shanghai_naive().date()
+                or account is None or account["status"] != "active"):
+            results["skipped"] += 1
+            continue
+        codes = sorted(set(model["stock_pool"]) | {row["code"] for row in positions})
+        with SessionLocal() as session:
+            raw_rows = session.execute(
+                select(DailyBar.code, DailyBar.close).where(
+                    DailyBar.code.in_(codes),
+                    DailyBar.trade_date == latest_date,
+                    DailyBar.source == source,
+                    DailyBar.adjust_type == "none",
+                    DailyBar.quality_status == "passed",
+                )
+            ).mappings().all()
+        raw_prices = {
+            str(row["code"]): Decimal(str(row["close"]))
+            for row in raw_rows
+        }
+        if set(codes) - set(raw_prices):
+            results["skipped"] += 1
+            continue
+        cash_balance = Decimal(str(account["cash_balance"]))
+        reserved_cash = Decimal(str(account["reserved_cash"]))
+        market_value = sum(
+            (Decimal(str(row["quantity"])) * raw_prices[str(row["code"])]
+             for row in positions), Decimal("0")
+        )
+        equity = cash_balance + market_value
+        deployment = model.get("deployment_params")
+        if not isinstance(deployment, dict):
+            raise ModelLifecycleError("候选模型缺少部署参数")
+        top_n = deployment.get("top_n")
+        threshold = deployment.get("min_probability")
+        serving_model = train_stock_pool_model(
+            history, model["stock_pool"], horizon=horizon,
+            minimum_samples=int(model.get("minimum_samples", 1000)),
+            owner_id=owner_id,
+        )
+        if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
+            raise ModelLifecycleError("自动模拟执行训练流水线与候选工件不一致")
+        recommendations = recommend_stock_pool(
+            history, serving_model, limit=int(top_n),
+            min_probability=float(threshold),
+        )
+        plan = build_rollout_order_plan(
+            recommendations=recommendations, positions=positions,
+            prices=raw_prices, equity=equity,
+            available_cash=cash_balance - reserved_cash, top_n=int(top_n),
+        )
+        tag = f"stock-pool-model:{candidate_id}"
+        for item in plan:
+            client_order_id = (
+                f"rollout-{candidate_id}-{next_date.isoformat()}-"
+                f"{item['code']}-{item['side']}"
+            )
+            submit_limit_order(
+                account_id=account_id,
+                client_order_id=client_order_id,
+                code=item["code"],
+                side=item["side"],
+                quantity=int(item["quantity"]),
+                limit_price=item["limit_price"],
+                reason=f"{tag}; automated candidate rebalance",
+                expires_on=next_date,
+                slippage_rate=Decimal("0.001"),
+            )
+            results["orders_created"] += 1
+    return results

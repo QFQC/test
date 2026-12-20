@@ -8,6 +8,7 @@ with the paper backtester before promoting a model.
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any, Iterable
 
 import pandas as pd
@@ -16,7 +17,57 @@ from ashare.ml.probability_model import predict_candidates, train_probability_mo
 
 
 MAX_STOCK_POOL_SIZE = 100
+PIPELINE_CONTRACT_VERSION = "stock-pool-pipeline-v3-daily-rolling-240d-source-adjust"
+TRAINING_WINDOW_CALENDAR_DAYS = 240
+RETRAIN_FREQUENCY = "daily"
 
+
+def stock_pool_pipeline_fingerprint(*, horizon: int, minimum_samples: int,
+                                    data_source: str = "baostock",
+                                    adjust_type: str = "qfq") -> str:
+    """Fingerprint the exact training/feature contract shared by OOS and serving."""
+    from ashare.ml.probability_model import FEATURES, MODEL_VERSION
+
+    payload = {
+        "contract_version": PIPELINE_CONTRACT_VERSION,
+        "model_version": MODEL_VERSION,
+        "features": list(FEATURES),
+        "horizon": horizon,
+        "minimum_samples": minimum_samples,
+        "data_source": data_source,
+        "adjust_type": adjust_type,
+        "retraining_policy": {
+            "frequency": RETRAIN_FREQUENCY,
+            "window_calendar_days": TRAINING_WINDOW_CALENDAR_DAYS,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+        },
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+
+def rolling_training_history(bars: pd.DataFrame, as_of_date) -> pd.DataFrame:
+    """Return the exact rolling window shared by historical and live inference."""
+    if not isinstance(bars, pd.DataFrame) or bars.empty:
+        return pd.DataFrame()
+    cutoff = pd.Timestamp(as_of_date).normalize() - pd.Timedelta(
+        days=TRAINING_WINDOW_CALENDAR_DAYS
+    )
+    frame = bars.copy()
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+    frame = frame.dropna(subset=["trade_date"])
+    as_of = pd.Timestamp(as_of_date).normalize()
+    if frame.empty or frame["trade_date"].max().normalize() > as_of:
+        raise ValueError("模型训练历史包含预测时点之后的数据")
+    # A full calendar window is mandatory; silently training on a shorter
+    # backtest warm-up would differ from the serving pipeline.
+    if frame["trade_date"].min().normalize() > cutoff + pd.Timedelta(days=7):
+        return frame.iloc[0:0].copy()
+    return frame[
+        (frame["trade_date"] >= cutoff) & (frame["trade_date"].dt.normalize() <= as_of)
+    ].sort_values(["trade_date", "code"], kind="stable").reset_index(drop=True)
 
 def normalize_stock_pool(codes: Iterable[str]) -> list[str]:
     """Normalize and validate an explicit stock pool without silently dropping entries."""
@@ -88,9 +139,28 @@ def train_stock_pool_model(
         minimum_samples=minimum_samples,
     )
     model["stock_pool"] = normalized
+    model["minimum_samples"] = minimum_samples
     model["owner_id"] = str(owner_id) if owner_id is not None else None
     model["stock_pool_id"] = stock_pool_id(normalized, owner_id)
     model["universe_scope"] = "user_selected_stock_pool"
+    sources = sorted(set(bars["source"].dropna().astype(str))) if "source" in bars.columns else []
+    adjustments = sorted(set(bars["adjust_type"].dropna().astype(str))) if "adjust_type" in bars.columns else []
+    if len(sources) > 1 or len(adjustments) > 1:
+        raise ValueError("模型训练数据必须使用单一行情来源和复权口径")
+    data_source = sources[0] if sources else "baostock"
+    adjust_type = adjustments[0] if adjustments else "qfq"
+    model["data_source"] = data_source
+    model["adjust_type"] = adjust_type
+    model["pipeline_fingerprint"] = stock_pool_pipeline_fingerprint(
+        horizon=horizon, minimum_samples=minimum_samples,
+        data_source=data_source, adjust_type=adjust_type,
+    )
+    model["training_policy"] = {
+        "frequency": RETRAIN_FREQUENCY,
+        "window_calendar_days": TRAINING_WINDOW_CALENDAR_DAYS,
+        "as_of_cutoff": "signal_date_inclusive",
+        "future_rows": "forbidden",
+    }
     model["probability_note"] = (
         "仅针对用户选定股票池的历史样本训练；概率为研究估计。"
         "上线前仍须通过独立样本外测试及计入交易成本的模拟交易验证。"

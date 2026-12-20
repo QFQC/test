@@ -1,0 +1,311 @@
+"""Verified daily mark-to-market NAV for model shadow rollouts.
+
+The service rebuilds historical cash and positions from immutable paper ledger
+and fill rows. It never carries stale prices forward. Unsupported corporate
+actions or missing/ambiguous quality-approved prices fail closed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Iterable, Mapping
+
+from sqlalchemy import text
+
+from ashare.ml.model_lifecycle import ModelLifecycleError
+
+
+MIN_NAV_OBSERVATIONS = 20
+
+
+def _as_date(value) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def calculate_nav_metrics(rows: Iterable[Mapping], *, closed_trades: int) -> dict:
+    """Calculate net return, annualized Sharpe and maximum drawdown."""
+    ordered = sorted(rows, key=lambda item: item["trade_date"])
+    if len(ordered) < MIN_NAV_OBSERVATIONS:
+        raise ModelLifecycleError("灰度期有效净值交易日不足")
+    values = [float(item["nav"]) for item in ordered]
+    if any(not math.isfinite(value) or value <= 0 for value in values):
+        raise ModelLifecycleError("净值序列包含非正数或非有限值")
+    returns = [values[i] / values[i - 1] - 1.0 for i in range(1, len(values))]
+    if not returns or any(not math.isfinite(value) for value in returns):
+        raise ModelLifecycleError("净值收益序列无效")
+    mean_return = sum(returns) / len(returns)
+    variance = sum((value - mean_return) ** 2 for value in returns) / max(1, len(returns) - 1)
+    deviation = math.sqrt(variance)
+    sharpe = mean_return / deviation * math.sqrt(252) if deviation > 0 else 0.0
+    peak = values[0]
+    max_drawdown = 0.0
+    for value in values:
+        peak = max(peak, value)
+        if peak > 0:
+            max_drawdown = max(max_drawdown, (peak - value) / peak)
+    if isinstance(closed_trades, bool) or not isinstance(closed_trades, int) or closed_trades < 0:
+        raise ModelLifecycleError("灰度期平仓交易数无效")
+    return {
+        "net_return": values[-1] / values[0] - 1.0,
+        "sharpe_ratio": sharpe,
+        "max_drawdown": max_drawdown,
+        "closed_trades": closed_trades,
+        "observation_days": len(values),
+    }
+
+
+
+def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: date,
+                                           end_date: date, source: str) -> None:
+    """Detect split/dividend adjustment-factor changes while a position is held."""
+    pairs = session.execute(text("""
+        SELECT q.trade_date,q.close AS adjusted_close,n.close AS raw_close
+        FROM daily_bars q
+        LEFT JOIN daily_bars n
+          ON n.code=q.code AND n.trade_date=q.trade_date
+         AND n.source=q.source AND n.adjust_type='none' AND n.quality_status='passed'
+        WHERE q.code=:code AND q.source=:source AND q.adjust_type='qfq'
+          AND q.trade_date>=:start_date AND q.trade_date<=:end_date
+        ORDER BY q.trade_date
+    """), {"code": code, "source": source,
+           "start_date": start_date, "end_date": end_date}).mappings().all()
+    if not pairs or _as_date(pairs[0]["trade_date"]) != start_date:
+        raise ModelLifecycleError(f"{code} 持仓期间缺少完整复权因子历史")
+    factors = []
+    for row in pairs:
+        pair_date = _as_date(row["trade_date"])
+        if row["raw_close"] is None:
+            raise ModelLifecycleError(f"{code} 持仓期间缺少未复权行情，无法核验公司行动")
+        adjusted = Decimal(str(row["adjusted_close"]))
+        raw = Decimal(str(row["raw_close"]))
+        if not adjusted.is_finite() or not raw.is_finite() or adjusted <= 0 or raw <= 0:
+            raise ModelLifecycleError(f"{code} 复权因子输入无效")
+        quality = session.execute(text("""
+            SELECT quality_status FROM data_quality
+            WHERE code=:code AND trade_date=:trade_date
+              AND source=:source AND adjust_type='qfq'
+        """), {"code": code, "trade_date": pair_date,
+               "source": source}).scalars().all()
+        if set(quality) != {"passed"}:
+            raise ModelLifecycleError(f"{code} 持仓期间复权行情质量未通过")
+        factors.append(adjusted / raw)
+    if not factors:
+        raise ModelLifecycleError(f"{code} 复权因子历史为空")
+    baseline = factors[0]
+    if any(abs(value - baseline) > Decimal("0.0001") for value in factors[1:]):
+        raise ModelLifecycleError(f"{code} 持仓期间检测到未处理的公司行动调整")
+
+
+
+def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
+                          source: str = "baostock", adjust_type: str = "qfq") -> dict:
+    """Rebuild one day's cash and long-only holdings using point-in-time rows."""
+    account = session.execute(text("""
+        SELECT id,status,cash_balance FROM paper_accounts WHERE id=:account
+    """), {"account": account_id}).mappings().one_or_none()
+    if account is None or account["status"] != "active":
+        raise ModelLifecycleError("灰度模拟账户不存在或已停用")
+    cutoff = datetime.combine(trade_date, time.max)
+    ledger = session.execute(text("""
+        SELECT id,event_type,amount,created_at,reference_id
+        FROM paper_ledger_entries
+        WHERE account_id=:account AND created_at<=:cutoff
+        ORDER BY created_at,id
+    """), {"account": account_id, "cutoff": cutoff}).mappings().all()
+    unsupported = [row["event_type"] for row in ledger
+                   if row["event_type"] in ("corporate_action", "fee_adjustment")]
+    if unsupported:
+        raise ModelLifecycleError("账户存在尚未支持的公司行动或账务调整，净值核算失败关闭")
+    cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
+    cash = sum((Decimal(str(row["amount"])) for row in ledger
+                if row["event_type"] in cash_events), Decimal("0"))
+    all_ledger = session.execute(text("""
+        SELECT COALESCE(SUM(amount),0) FROM paper_ledger_entries
+        WHERE account_id=:account
+          AND event_type IN ('deposit','withdrawal','buy_fill','sell_fill')
+    """), {"account": account_id}).scalar_one()
+    if Decimal(str(all_ledger)).quantize(Decimal("0.0001")) != Decimal(str(account["cash_balance"])).quantize(Decimal("0.0001")):
+        raise ModelLifecycleError("模拟账户现金账本与账户余额不一致")
+    if cash < 0:
+        raise ModelLifecycleError("历史现金余额为负数，净值核算失败关闭")
+    fills = [
+        dict(row) for row in session.execute(text("""
+            SELECT code,side,quantity,trade_date,order_id,id,net_cash_change
+            FROM paper_fills
+            WHERE account_id=:account AND trade_date<=:trade_date
+            ORDER BY trade_date,created_at,id
+        """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    ]
+    for fill in fills:
+        fill["trade_date"] = _as_date(fill["trade_date"])
+    quantities: dict[str, int] = {}
+    closed_trades = 0
+    expected_fill_ledger: dict[tuple[str, date, str], Decimal] = {}
+    for fill in fills:
+        if isinstance(fill["trade_date"], str):
+            fill_date = date.fromisoformat(fill["trade_date"][:10])
+        elif isinstance(fill["trade_date"], datetime):
+            fill_date = fill["trade_date"].date()
+        else:
+            fill_date = fill["trade_date"]
+        event_type = "buy_fill" if fill["side"] == "buy" else "sell_fill"
+        key = (str(fill["order_id"]), fill_date, event_type)
+        expected_fill_ledger[key] = expected_fill_ledger.get(key, Decimal("0")) + Decimal(str(fill["net_cash_change"]))
+        code = str(fill["code"])
+        current = quantities.get(code, 0)
+        quantity = int(fill["quantity"])
+        if quantity <= 0 or fill["side"] not in ("buy", "sell"):
+            raise ModelLifecycleError("模拟成交记录无效")
+        next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
+        if next_quantity < 0:
+            raise ModelLifecycleError("历史成交重建出负持仓，净值核算失败关闭")
+        if fill["side"] == "sell" and next_quantity == 0 and current > 0:
+            closed_trades += 1
+        quantities[code] = next_quantity
+    actual_fill_ledger: dict[tuple[str, date, str], list[Decimal]] = {}
+    for entry in ledger:
+        if entry["event_type"] in ("buy_fill", "sell_fill"):
+            event_date = _as_date(entry["created_at"])
+            key = (str(entry["reference_id"]), event_date, entry["event_type"])
+            actual_fill_ledger.setdefault(key, []).append(Decimal(str(entry["amount"])))
+    if set(actual_fill_ledger) != set(expected_fill_ledger):
+        raise ModelLifecycleError("模拟成交与现金账本流水不匹配")
+    for key, expected_amount in expected_fill_ledger.items():
+        actual_amounts = actual_fill_ledger[key]
+        if len(actual_amounts) != 1 or actual_amounts[0].quantize(Decimal("0.0001")) != expected_amount.quantize(Decimal("0.0001")):
+            raise ModelLifecycleError("模拟成交金额与现金账本金额不一致")
+    held = {code: qty for code, qty in quantities.items() if qty > 0}
+    market_value = Decimal("0")
+    price_evidence = []
+    first_holding_date = {
+        code: min(fill["trade_date"] for fill in fills if fill["code"] == code)
+        for code in held
+    }
+    for code, quantity in sorted(held.items()):
+        _assert_no_unhandled_adjustment_event(
+            session, code=code, start_date=first_holding_date[code],
+            end_date=trade_date, source=source,
+        )
+        rows = session.execute(text("""
+            SELECT b.close,b.quality_status,q.quality_status AS audited_status,
+                   b.source,b.adjust_type,b.trade_date
+            FROM daily_bars b
+            JOIN data_quality q
+              ON q.code=b.code AND q.trade_date=b.trade_date
+             AND q.source=b.source AND q.adjust_type=b.adjust_type
+            WHERE b.code=:code AND b.trade_date=:trade_date
+              AND b.source=:source AND b.adjust_type=:adjust_type
+        """), {"code": code, "trade_date": trade_date,
+               "source": source, "adjust_type": adjust_type}).mappings().all()
+        if len(rows) != 1 or rows[0]["audited_status"] != "passed":
+            raise ModelLifecycleError(f"{code} 在 {trade_date} 缺少唯一且质量审核通过的收盘价")
+        close = Decimal(str(rows[0]["close"]))
+        if not close.is_finite() or close <= 0:
+            raise ModelLifecycleError(f"{code} 在 {trade_date} 的收盘价无效")
+        market_value += close * quantity
+        price_evidence.append((code, quantity, str(close), rows[0]["source"], rows[0]["adjust_type"]))
+    nav = cash + market_value
+    if not nav.is_finite() or nav <= 0:
+        raise ModelLifecycleError("模拟账户净值不是正数")
+    evidence = {
+        "account_id": account_id,
+        "trade_date": trade_date.isoformat(),
+        "cash": str(cash),
+        "market_value": str(market_value),
+        "prices": price_evidence,
+        "fills": [(str(row["id"]), row["side"], int(row["quantity"])) for row in fills],
+        "ledger": [(str(row["id"]), row["event_type"], str(row["amount"])) for row in ledger],
+    }
+    fingerprint = hashlib.sha256(json.dumps(
+        evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("utf-8")).hexdigest()
+    return {
+        "trade_date": trade_date,
+        "cash": cash,
+        "market_value": market_value,
+        "nav": nav,
+        "closed_trades": closed_trades,
+        "fingerprint": fingerprint,
+    }
+
+
+def persist_rollout_nav(session, *, owner_id: str, pool_id: str, horizon_days: int,
+                        candidate_version_id: int, account_id: str, trade_date: date,
+                        source: str = "baostock",
+                        adjust_type: str = "qfq") -> dict:
+    result = reconstruct_daily_nav(
+        session, account_id=account_id, trade_date=trade_date,
+        source=source, adjust_type=adjust_type,
+    )
+    existing = session.execute(text("""
+        SELECT account_id,source,adjust_type,input_sha256
+        FROM ml_stock_pool_rollout_nav_snapshots
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate AND trade_date=:trade_date
+        FOR UPDATE
+    """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
+           "candidate": candidate_version_id, "trade_date": trade_date}).mappings().one_or_none()
+    if existing is not None:
+        if (existing["account_id"] != account_id or existing["source"] != source
+                or existing["adjust_type"] != adjust_type
+                or existing["input_sha256"] != result["fingerprint"]):
+            raise ModelLifecycleError("已存在的净值快照与重新核算证据不一致")
+        return result
+    session.execute(text("""
+        INSERT INTO ml_stock_pool_rollout_nav_snapshots
+          (owner_id,pool_id,horizon_days,candidate_version_id,account_id,trade_date,
+           cash_balance,market_value,nav,source,adjust_type,input_sha256)
+        VALUES (:owner,:pool,:horizon,:candidate,:account,:trade_date,:cash,
+                :market_value,:nav,:source,:adjust_type,:fingerprint)
+    """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
+           "candidate": candidate_version_id, "account": account_id,
+           "trade_date": trade_date, "cash": result["cash"], "market_value": result["market_value"],
+           "nav": result["nav"], "source": source, "adjust_type": adjust_type,
+           "fingerprint": result["fingerprint"]})
+    return result
+
+
+def load_rollout_nav_metrics(session, *, owner_id: str, pool_id: str,
+                             horizon_days: int, candidate_version_id: int,
+                             start_date: date | None = None) -> dict:
+    rows = session.execute(text("""
+        SELECT trade_date,nav FROM ml_stock_pool_rollout_nav_snapshots
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate
+        ORDER BY trade_date
+    """), {"owner": str(owner_id), "pool": pool_id,
+           "horizon": horizon_days, "candidate": candidate_version_id}).mappings().all()
+    account_id = session.execute(text("""
+        SELECT account_id FROM ml_stock_pool_rollout_accounts
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+    """), {"owner": str(owner_id), "pool": pool_id,
+           "horizon": horizon_days}).scalar_one_or_none()
+    if account_id is None:
+        raise ModelLifecycleError("灰度模拟账户尚未绑定")
+    fills = [
+        dict(row) for row in session.execute(text("""
+            SELECT code,side,quantity,trade_date FROM paper_fills
+            WHERE account_id=:account ORDER BY trade_date,created_at,id
+        """), {"account": account_id}).mappings().all()
+    ]
+    quantities: dict[str, int] = {}
+    closed_trades = 0
+    for fill in fills:
+        code = str(fill["code"])
+        current = quantities.get(code, 0)
+        quantity = int(fill["quantity"])
+        next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
+        if next_quantity < 0:
+            raise ModelLifecycleError("灰度成交重建出负持仓")
+        if (fill["side"] == "sell" and current > 0 and next_quantity == 0
+                and (start_date is None or _as_date(fill["trade_date"]) >= start_date)):
+            closed_trades += 1
+        quantities[code] = next_quantity
+    return calculate_nav_metrics(rows, closed_trades=closed_trades)

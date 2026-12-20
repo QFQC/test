@@ -1,0 +1,279 @@
+"""Paper-account binding and verified shadow-rollout monitoring."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from sqlalchemy import text
+
+from ashare.database import SessionLocal, now_shanghai_naive
+from ashare.ml.model_lifecycle import (
+    MAX_DRAWDOWN,
+    MIN_CLOSED_TRADES,
+    MIN_SHARPE,
+    complete_shadow_rollout,
+    rollback_champion,
+)
+from ashare.ml.model_lifecycle_nav import (
+    load_rollout_nav_metrics,
+    persist_rollout_nav,
+)
+
+
+def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, account_id: str) -> None:
+    """Bind an already-owned paper account to one exact model rollout."""
+    if not owner_id or len(pool_id) != 16 or not account_id or horizon_days <= 0:
+        raise ValueError("rollout/account identity is invalid")
+    with SessionLocal() as session, session.begin():
+        owned = session.execute(text("""
+            SELECT 1 FROM app_user_paper_accounts
+            WHERE user_id=:owner AND account_id=:account
+        """), {"owner": str(owner_id), "account": account_id}).first()
+        if owned is None:
+            raise ValueError("paper account is not owned by rollout owner")
+        prior_activity = session.execute(text("""
+            SELECT
+              (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
+              (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
+              (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account AND quantity>0) AS positions
+        """), {"account": account_id}).mappings().one()
+        if (int(prior_activity["orders"] or 0) or int(prior_activity["fills"] or 0)
+                or int(prior_activity["positions"] or 0)):
+            raise ValueError("灰度模拟账户必须是无历史订单和成交的专用账户")
+        lifecycle = session.execute(text("""
+            SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
+            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+              AND rollout_state='shadow'
+            FOR UPDATE
+        """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days}).mappings().one_or_none()
+        if lifecycle is None or lifecycle["candidate_version_id"] is None:
+            raise ValueError("active shadow candidate must exist before account binding")
+        candidate = session.execute(text("""
+            SELECT artifact_path,artifact_sha256 FROM ml_stock_pool_model_versions
+            WHERE id=:candidate AND owner_id=:owner AND pool_id=:pool
+              AND horizon_days=:horizon AND state='candidate'
+        """), {"candidate": lifecycle["candidate_version_id"], "owner": str(owner_id),
+               "pool": pool_id, "horizon": horizon_days}).mappings().one_or_none()
+        if candidate is None:
+            raise ValueError("shadow candidate artifact is unavailable")
+        from ashare.ml.artifact_store import load_model_artifact
+        candidate_model = load_model_artifact(candidate["artifact_path"], candidate["artifact_sha256"])
+        market_source = candidate_model.get("data_source", "baostock")
+        adjust_type = candidate_model.get("adjust_type", "qfq")
+        if (not isinstance(market_source, str) or not market_source.strip()
+                or adjust_type not in {"qfq", "hfq", "none"}):
+            raise ValueError("candidate market data source or adjustment type is invalid")
+        existing = session.execute(text("""
+            SELECT account_id FROM ml_stock_pool_rollout_accounts
+            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            FOR UPDATE
+        """), {"owner": str(owner_id), "pool": pool_id,
+               "horizon": horizon_days}).scalar_one_or_none()
+        if existing is not None:
+            if existing != account_id:
+                raise ValueError("rollout is already bound to another paper account")
+            return
+        session.execute(text("""
+            INSERT INTO ml_stock_pool_rollout_accounts
+              (owner_id,pool_id,horizon_days,account_id,market_source,adjust_type)
+            VALUES (:owner,:pool,:horizon,:account,:source,:adjust_type)
+        """), {"owner": str(owner_id), "pool": pool_id,
+               "horizon": horizon_days, "account": account_id,
+               "source": market_source, "adjust_type": adjust_type})
+        # The observation window starts when the dedicated account is bound,
+        # not when the candidate was first staged.
+        session.execute(text("""
+            UPDATE ml_stock_pool_model_lifecycle
+            SET rollout_started_at=CURRENT_TIMESTAMP(6),version=version+1
+            WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+              AND rollout_state='shadow'
+        """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days})
+
+
+def assess_rollout_execution(*, account_status: str | None, order_count: int,
+                             rejected_count: int, fill_count: int,
+                             invalid_fee_count: int, unattributed_order_count: int = 0,
+                             cash_movement_count: int = 0) -> tuple[bool, str]:
+    """Assess only execution integrity; never infer portfolio profitability."""
+    if account_status != "active":
+        return False, "绑定的模拟账户不存在或已停用"
+    if min(order_count, rejected_count, fill_count, invalid_fee_count,
+           unattributed_order_count, cash_movement_count) < 0:
+        return False, "模拟交易监控数据无效"
+    if unattributed_order_count:
+        return False, "灰度账户出现未标记候选模型版本的订单"
+    if cash_movement_count:
+        return False, "灰度期间出现额外资金存取，净值收益不可归因"
+    if order_count >= 10 and rejected_count / order_count > 0.25:
+        return False, "模拟订单拒绝率超过 25%"
+    if invalid_fee_count:
+        return False, "模拟成交费用记录异常"
+    return True, "模拟执行完整性检查通过"
+
+
+def monitor_model_rollouts() -> dict:
+    """Persist daily NAV and promote only on verified risk/return evidence."""
+    rolled_back = 0
+    promoted = 0
+    monitored = 0
+    session = SessionLocal()
+    try:
+        rollouts = session.execute(text("""
+            SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
+                   l.rollout_started_at,b.account_id,b.market_source,b.adjust_type,
+                   a.status AS account_status
+            FROM ml_stock_pool_model_lifecycle l
+            LEFT JOIN ml_stock_pool_rollout_accounts b
+              ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
+             AND b.horizon_days=l.horizon_days
+            LEFT JOIN paper_accounts a ON a.id=b.account_id
+            WHERE l.rollout_state='shadow'
+            ORDER BY l.owner_id,l.pool_id,l.horizon_days
+        """)).mappings().all()
+        for rollout in rollouts:
+            monitored += 1
+            owner_id = str(rollout["owner_id"])
+            pool_id = rollout["pool_id"]
+            horizon_days = int(rollout["horizon_days"])
+            candidate_id = rollout["candidate_version_id"]
+            account_id = rollout["account_id"]
+            started_at = rollout["rollout_started_at"]
+            if started_at is None:
+                rollback_champion(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    reason="自动灰度监控失败：灰度开始时间缺失",
+                    idempotency_key=f"nav-fail-closed:{candidate_id}:missing-start",
+                )
+                session.commit()
+                rolled_back += 1
+                continue
+            if not account_id:
+                age = now_shanghai_naive() - started_at
+                if age < timedelta(hours=24):
+                    continue
+            stats = {"order_count": 0, "rejected_count": 0,
+                     "fill_count": 0, "invalid_fee_count": 0,
+                     "unattributed_order_count": 0, "cash_movement_count": 0}
+            if account_id:
+                start_date = started_at.date() if hasattr(started_at, "date") else started_at
+                tag = f"%stock-pool-model:{rollout['candidate_version_id']}%"
+                row = session.execute(text("""
+                    SELECT
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND created_at>=:started_at) AS order_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND created_at>=:started_at AND status='rejected') AS rejected_count,
+                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
+                         AND trade_date>=:start_date) AS fill_count,
+                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
+                         AND trade_date>=:start_date
+                         AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND created_at>=:started_at AND reason NOT LIKE :tag) AS unattributed_order_count,
+                      (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
+                         AND created_at>=:started_at AND event_type IN ('deposit','withdrawal')
+                         AND NOT (event_type='deposit' AND reference_id=:account)) AS cash_movement_count
+                """), {"account": account_id, "started_at": started_at,
+                       "start_date": start_date, "tag": tag}).mappings().one()
+                stats = {key: int(row[key] or 0) for key in stats}
+            healthy, reason = assess_rollout_execution(
+                account_status=rollout["account_status"], **stats,
+            )
+            if not healthy:
+                rollback_champion(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    reason=f"自动灰度监控失败：{reason}",
+                    idempotency_key=f"monitor-rollback:{candidate_id}:{reason}",
+                )
+                session.commit()
+                rolled_back += 1
+                continue
+            try:
+                if started_at is None:
+                    raise ValueError("灰度开始时间缺失")
+                if now_shanghai_naive() - started_at > timedelta(days=60):
+                    raise ValueError("候选模型灰度超过 60 天仍未完成晋级")
+                start_date = started_at.date() if hasattr(started_at, "date") else started_at
+                now = now_shanghai_naive()
+                # The current session is not considered complete until the
+                # evening refresh/price-limit pipeline has had time to finish.
+                latest_completed_date = (
+                    now.date() if now.hour >= 20 else now.date() - timedelta(days=1)
+                )
+                if start_date > latest_completed_date:
+                    session.commit()
+                    continue
+                trade_dates = session.execute(text("""
+                    SELECT DISTINCT trade_date FROM trade_calendar
+                    WHERE is_open=1 AND trade_date>=:start_date
+                      AND trade_date<=:latest_completed_date
+                    ORDER BY trade_date
+                """), {"start_date": start_date,
+                       "latest_completed_date": latest_completed_date}).scalars().all()
+                if not trade_dates:
+                    raise ValueError("灰度期缺少交易日历")
+                for trade_date in trade_dates:
+                    persist_rollout_nav(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days, candidate_version_id=int(candidate_id),
+                        account_id=account_id, trade_date=trade_date,
+                        source=rollout["market_source"],
+                        adjust_type=rollout["adjust_type"],
+                    )
+                nav_count = session.execute(text("""
+                    SELECT COUNT(*) FROM ml_stock_pool_rollout_nav_snapshots
+                    WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                      AND candidate_version_id=:candidate
+                """), {"owner": owner_id, "pool": pool_id,
+                       "horizon": horizon_days, "candidate": int(candidate_id)}).scalar_one()
+                if int(nav_count or 0) < 20:
+                    session.commit()
+                    continue
+                metrics = load_rollout_nav_metrics(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days, candidate_version_id=int(candidate_id),
+                    start_date=start_date,
+                )
+                if metrics["closed_trades"] < MIN_CLOSED_TRADES:
+                    session.commit()
+                    continue
+                observation = {
+                    **metrics,
+                    "data_quality_passed": True,
+                    "execution_healthy": True,
+                    "source": "verified_paper_ledger_and_daily_bars",
+                    "mark_to_market": True,
+                }
+                if (metrics["net_return"] <= 0
+                        or metrics["sharpe_ratio"] < MIN_SHARPE
+                        or metrics["max_drawdown"] > MAX_DRAWDOWN):
+                    rollback_champion(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        reason="自动灰度监控失败：净收益、Sharpe 或最大回撤未达标",
+                        idempotency_key=f"nav-rollback:{candidate_id}:{metrics['observation_days']}",
+                    )
+                    session.commit()
+                    rolled_back += 1
+                    continue
+                complete_shadow_rollout(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days, observation=observation,
+                    reason="灰度净值、风险收益和模拟执行完整性全部通过",
+                )
+                session.commit()
+                promoted += 1
+            except Exception as exc:
+                session.rollback()
+                rollback_champion(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    reason=f"自动灰度净值核算失败关闭：{type(exc).__name__}",
+                    idempotency_key=f"nav-fail-closed:{candidate_id}:{type(exc).__name__}",
+                )
+                session.commit()
+                rolled_back += 1
+    finally:
+        session.close()
+    return {"monitored": monitored, "rolled_back": rolled_back, "promoted": promoted}

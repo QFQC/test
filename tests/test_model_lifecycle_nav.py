@@ -1,0 +1,149 @@
+from datetime import date, timedelta
+
+import pytest
+
+from ashare.ml.model_lifecycle import ModelLifecycleError
+from ashare.ml.model_lifecycle_nav import calculate_nav_metrics
+
+
+def _rows(values):
+    start = date(2026, 1, 5)
+    return [{"trade_date": start + timedelta(days=i), "nav": value}
+            for i, value in enumerate(values)]
+
+
+def test_nav_metrics_require_minimum_observation_days():
+    with pytest.raises(ModelLifecycleError, match="交易日不足"):
+        calculate_nav_metrics(_rows([100, 101, 102]), closed_trades=1)
+
+
+def test_nav_metrics_calculate_return_sharpe_and_drawdown():
+    values = [100 + i for i in range(20)]
+    values[12] = 105
+    metrics = calculate_nav_metrics(_rows(values), closed_trades=7)
+    assert metrics["observation_days"] == 20
+    assert metrics["closed_trades"] == 7
+    assert metrics["net_return"] == pytest.approx(values[-1] / values[0] - 1)
+    assert metrics["max_drawdown"] > 0
+    assert metrics["sharpe_ratio"] > 0
+
+
+@pytest.mark.parametrize("bad", [0, -1, float("nan"), float("inf")])
+def test_nav_metrics_reject_non_positive_or_non_finite_nav(bad):
+    values = [100 + i for i in range(20)]
+    values[10] = bad
+    with pytest.raises(ModelLifecycleError, match="净值序列"):
+        calculate_nav_metrics(_rows(values), closed_trades=1)
+
+
+def test_nav_metrics_reject_invalid_closed_trade_count():
+    with pytest.raises(ModelLifecycleError, match="平仓交易数"):
+        calculate_nav_metrics(_rows([100 + i for i in range(20)]), closed_trades=True)
+
+
+def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
+    from datetime import datetime
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from ashare.database import (
+        Base, DataQuality, DailyBar, PaperAccount, PaperFill,
+        PaperLedgerEntry, PaperOrder,
+    )
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    trade_day = date(2026, 12, 18)
+    with factory() as session:
+        session.add(PaperAccount(
+            id="paper-1", name="NAV test", currency="CNY",
+            initial_cash=Decimal("10000"), cash_balance=Decimal("8995"),
+            reserved_cash=Decimal("0"), status="active", version=2,
+            created_at=datetime(2026, 12, 17), updated_at=datetime(2026, 12, 18),
+        ))
+        session.add(PaperLedgerEntry(
+            id="ledger-open", account_id="paper-1", idempotency_key="account-opening:paper-1",
+            event_type="deposit", reference_id="paper-1", amount=Decimal("10000"),
+            balance_after=Decimal("10000"), created_at=datetime(2026, 12, 17),
+        ))
+        session.add(PaperOrder(
+            id="order-1", account_id="paper-1", client_order_id="nav-buy-1",
+            code="sh600000", side="buy", order_type="limit", quantity=100,
+            limit_price=Decimal("10"), status="filled", filled_quantity=100,
+            average_fill_price=Decimal("10"), cumulative_fees=Decimal("5"),
+            reserved_amount=Decimal("0"), reason="test",
+            created_at=datetime(2026, 12, 18), updated_at=datetime(2026, 12, 18),
+        ))
+        session.add(PaperFill(
+            id="fill-1", account_id="paper-1", order_id="order-1",
+            idempotency_key="paper-fill-1", code="sh600000", side="buy",
+            trade_date=trade_day, quantity=100, price=Decimal("10"),
+            gross_amount=Decimal("1000"), commission=Decimal("5"),
+            stamp_duty=Decimal("0"), transfer_fee=Decimal("0"),
+            slippage=Decimal("0"), net_cash_change=Decimal("-1005"),
+            created_at=datetime(2026, 12, 18),
+        ))
+        session.add(PaperLedgerEntry(
+            id="ledger-buy", account_id="paper-1",
+            idempotency_key="paper-ledger:order-1:2026-12-18",
+            event_type="buy_fill", reference_id="order-1",
+            amount=Decimal("-1005"), balance_after=Decimal("8995"),
+            created_at=datetime(2026, 12, 18),
+        ))
+        session.add(DailyBar(
+            code="sh600000", trade_date=trade_day, open=10, high=10.2,
+            low=9.8, close=10, volume=10000, amount=100000,
+            source="baostock", adjust_type="qfq", quality_status="passed",
+        ))
+        session.add(DailyBar(
+            code="sh600000", trade_date=trade_day, open=10, high=10.2,
+            low=9.8, close=10, volume=10000, amount=100000,
+            source="baostock", adjust_type="none", quality_status="passed",
+        ))
+        session.add(DataQuality(
+            code="sh600000", trade_date=trade_day, source="baostock",
+            adjust_type="qfq", quality_status="passed",
+        ))
+        session.commit()
+        result = reconstruct_daily_nav(
+            session, account_id="paper-1", trade_date=trade_day,
+        )
+        assert result["cash"] == Decimal("8995")
+        assert result["market_value"] == Decimal("1000")
+        assert result["nav"] == Decimal("9995")
+        assert result["closed_trades"] == 0
+    engine.dispose()
+
+
+def test_reconstruct_daily_nav_fails_closed_on_corporate_action():
+    from datetime import datetime
+    from decimal import Decimal
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from ashare.database import Base, PaperAccount, PaperLedgerEntry
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as session:
+        session.add(PaperAccount(
+            id="paper-2", name="NAV corporate action", currency="CNY",
+            initial_cash=Decimal("10000"), cash_balance=Decimal("10000"),
+            reserved_cash=Decimal("0"), status="active", version=1,
+            created_at=datetime(2026, 12, 17), updated_at=datetime(2026, 12, 18),
+        ))
+        session.add(PaperLedgerEntry(
+            id="ledger-corp", account_id="paper-2", idempotency_key="corp-action-1",
+            event_type="corporate_action", reference_id="sh600000",
+            amount=Decimal("1"), balance_after=Decimal("10000"),
+            created_at=datetime(2026, 12, 18),
+        ))
+        session.commit()
+        with pytest.raises(ModelLifecycleError, match="公司行动"):
+            reconstruct_daily_nav(
+                session, account_id="paper-2", trade_date=date(2026, 12, 18),
+            )
+    engine.dispose()

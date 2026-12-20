@@ -1,0 +1,62 @@
+import pytest
+
+from ashare.ml.model_lifecycle import ModelLifecycleError
+from ashare.ml.model_lifecycle_evaluation import evaluation_from_walk_forward
+
+
+def _result(**overrides):
+    value = {
+        "method": "walk_forward",
+        "all_folds_successful": True,
+        "fold_count": 4,
+        "oos_compounded_return_complete": True,
+        "oos_closed_trade_count": 42,
+        "oos_fold_metric_summary": {
+            "sharpe_ratio": {"median": 1.2, "observations": 4},
+            "max_drawdown": {"median": 0.12, "observations": 4},
+            "total_return": {"median": 0.15, "observations": 4},
+            "win_rate": {"median": 0.55, "observations": 4},
+            "profit_loss_ratio": {"median": 1.4, "observations": 4},
+        },
+    }
+    value.update(overrides)
+    return value
+
+
+def test_walk_forward_result_converts_to_promotion_evidence():
+    result = evaluation_from_walk_forward(
+        _result(), data_quality_passed=True,
+        point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
+    )
+    assert result["evaluation_scope"] == "walk_forward_oos"
+    assert result["closed_trades"] == 42
+    assert result["sharpe_ratio"] == 1.2
+    assert result["pipeline_fingerprint"] == "a" * 64
+
+
+@pytest.mark.parametrize("overrides", [
+    {"all_folds_successful": False},
+    {"fold_count": 2},
+    {"oos_compounded_return_complete": False},
+    {"oos_closed_trade_count": 29},
+    {"oos_fold_metric_summary": {}},
+])
+def test_incomplete_walk_forward_result_is_rejected(overrides):
+    with pytest.raises(ModelLifecycleError):
+        evaluation_from_walk_forward(
+            _result(**overrides), data_quality_passed=True,
+            point_in_time_fundamentals=True, costs_included=True,
+            pipeline_fingerprint="a" * 64,
+        )
+
+
+def test_provenance_failures_remain_fail_closed():
+    result = evaluation_from_walk_forward(
+        _result(), data_quality_passed=False,
+        point_in_time_fundamentals=True, costs_included=True,
+        pipeline_fingerprint="a" * 64,
+    )
+    with pytest.raises(ModelLifecycleError):
+        from ashare.ml.model_lifecycle import validate_candidate_evaluation
+        validate_candidate_evaluation(result, result["closed_trades"])

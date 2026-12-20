@@ -794,6 +794,9 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "app_users", "app_sessions", "password_reset_tokens", "app_user_paper_accounts",
                 "user_watchlists", "user_watchlist_stocks",
                 "ml_model_versions", "ml_stock_predictions",
+                "ml_stock_pool_model_versions", "ml_stock_pool_model_lifecycle",
+                "ml_stock_pool_model_audit", "ml_stock_pool_rollout_accounts",
+                "ml_stock_pool_rollout_nav_snapshots",
             })
         missing = sorted(required_tables - table_names)
         if missing:
@@ -821,6 +824,14 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0011_paper_execution_watermark",
             "0012_paper_order_expiry",
         }
+        if target_engine.dialect.name == "mysql":
+            required_versions.update({
+                "0013_v1_2_0_accounts_and_ml",
+                "0014_v1_2_1_model_lifecycle",
+                "0015_v1_2_1_rollout_account_binding",
+                "0016_v1_2_1_rollout_nav_snapshots",
+                "0017_v1_2_1_rollout_account_source",
+            })
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
             raise RuntimeError(
