@@ -246,7 +246,6 @@ def admin_reset_user_password(*, admin_user_id: str, target_account: str, tempor
     """Reset an account password only when the acting account is an active admin."""
     if not isinstance(target_account, str) or not target_account.strip():
         raise ValueError("目标账号不能为空")
-    new_hash = hash_password(temporary_password)
     normalized = target_account.strip().lower()
     session = SessionLocal()
     try:
@@ -264,6 +263,7 @@ def admin_reset_user_password(*, admin_user_id: str, target_account: str, tempor
             raise LookupError("目标用户不存在或已停用")
         if target["id"] == admin_user_id:
             raise ValueError("管理员不能通过此接口重置自己的密码，请使用修改密码功能")
+        new_hash = hash_password(temporary_password)
         session.execute(
             text("""UPDATE app_users
                 SET password_hash=:password_hash, failed_login_count=0, locked_until=NULL
