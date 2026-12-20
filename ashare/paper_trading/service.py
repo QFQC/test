@@ -949,12 +949,19 @@ def execute_paper_orders_for_day(
 
     # Preserve the fill-history guard even when an account has no active
     # orders: a historical replay must not mutate expiry or T+1 state.
+    shadow_accounts = set()
     with SessionLocal() as session:
         latest_fill_date_query = select(func.max(PaperFill.trade_date))
         if account_id is not None:
             latest_fill_date_query = latest_fill_date_query.where(
                 PaperFill.account_id == account_id
             )
+        else:
+            shadow_accounts = _active_shadow_rollout_account_ids(session)
+            if shadow_accounts:
+                latest_fill_date_query = latest_fill_date_query.where(
+                    PaperFill.account_id.not_in(shadow_accounts)
+                )
         latest_fill_date = session.scalar(latest_fill_date_query)
         if latest_fill_date is not None and trade_date < latest_fill_date:
             raise ValueError(
@@ -967,14 +974,11 @@ def execute_paper_orders_for_day(
     )
 
     with SessionLocal() as session:
-        shadow_accounts = set()
         query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
         if account_id is not None:
             query = query.where(PaperOrder.account_id == account_id)
-        else:
-            shadow_accounts = _active_shadow_rollout_account_ids(session)
-            if shadow_accounts:
-                query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
+        elif shadow_accounts:
+            query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
         orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
         order_ids = [row.id for row in orders]
         execution_account_ids = {row.account_id for row in orders}
