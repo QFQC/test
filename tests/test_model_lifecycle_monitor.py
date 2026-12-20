@@ -1,4 +1,5 @@
 import pytest
+from datetime import date
 
 from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
 
@@ -55,3 +56,210 @@ def test_rollout_execution_rejects_cash_flows_that_distort_nav():
     )
     assert not healthy
     assert "资金存取" in reason
+
+
+def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch):
+    from contextlib import nullcontext
+    from ashare.ml import model_lifecycle_monitor as monitor
+    class Result:
+        def __init__(self, value=None):
+            self.value = value
+        def first(self):
+            return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+        def one(self):
+            return self.value
+        def scalar_one_or_none(self):
+            return self.value
+
+    inserted = []
+    class Session:
+        def __init__(self, candidate_id, account_use=None, last_execution_date=None, cash_movements=0):
+            self.candidate_id = candidate_id
+            self.account_use = account_use
+            self.last_execution_date = last_execution_date
+            self.cash_movements = cash_movements
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            params = params or {}
+            if "FROM app_user_paper_accounts" in sql:
+                return Result({
+                    "status": "active",
+                    "last_execution_date": self.last_execution_date,
+                    "initial_cash": "100000",
+                    "cash_balance": "100000",
+                    "reserved_cash": "0",
+                })
+            if "FROM ml_stock_pool_model_lifecycle" in sql and "SELECT candidate_version_id" in sql:
+                return Result({"candidate_version_id": self.candidate_id})
+            if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
+                return Result(None)
+            if "SELECT id FROM ml_stock_pool_rollout_accounts" in sql and "WHERE account_id=:account" in sql:
+                return Result(self.account_use)
+            if "FROM paper_orders WHERE account_id" in sql and "AS orders" in sql:
+                return Result({
+                    "orders": 0, "fills": 0, "positions": 0,
+                    "cash_movements": self.cash_movements,
+                    "opening_ledger_count": 1,
+                })
+            if "FROM ml_stock_pool_model_versions" in sql:
+                return Result({"artifact_path": "/immutable/model.json", "artifact_sha256": "a" * 64})
+            if "INSERT INTO ml_stock_pool_rollout_accounts" in sql:
+                inserted.append(dict(params))
+                return Result()
+            return Result()
+
+    sessions = iter([
+        Session(101), Session(102),
+        Session(103, account_use={"id": 99, "candidate_version_id": 101}),
+    ])
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: next(sessions))
+    monkeypatch.setattr(
+        "ashare.ml.artifact_store.load_model_artifact",
+        lambda *args: {"data_source": "baostock", "adjust_type": "qfq"},
+    )
+
+    monitor.bind_rollout_account(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-a",
+    )
+    monitor.bind_rollout_account(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-b",
+    )
+    with pytest.raises(ValueError, match="已用于其他候选版本"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-a",
+        )
+
+    assert [item["candidate"] for item in inserted] == [101, 102]
+    assert [item["account"] for item in inserted] == ["paper-a", "paper-b"]
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: Session(104, last_execution_date=date(2026, 12, 18)),
+    )
+    with pytest.raises(ValueError, match="从未执行过"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+            account_id="paper-previously-executed",
+        )
+
+
+def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.paper_trading import service
+
+    class Result:
+        def scalars(self):
+            return self
+        def all(self):
+            return ["order-1", "order-2"]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params):
+            assert params == {
+                "account": "paper-1", "tag": "stock-pool-model:123;%",
+            }
+            return Result()
+
+    cancelled = []
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        service, "cancel_order",
+        lambda order_id: cancelled.append(order_id) or {"status": "cancelled"},
+    )
+    result = monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=123,
+    )
+    assert cancelled == ["order-1", "order-2"]
+    assert result == {"cancelled": 2, "failed": 0}
+
+
+
+def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self):
+            return self
+        def all(self):
+            return [
+                {"account_id": "paper-1", "candidate_version_id": 123},
+                {"account_id": "paper-2", "candidate_version_id": 456},
+                {"account_id": "paper-legacy", "candidate_version_id": None},
+            ]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement):
+            assert "rollout_state<>'shadow'" in str(statement)
+            assert "EXISTS" in str(statement)
+            return Result()
+
+    attempts = []
+    responses = iter([
+        {"cancelled": 1, "failed": 1},
+        {"cancelled": 2, "failed": 0},
+        {"cancelled": 3, "failed": 0},
+    ])
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        monitor, "_cancel_all_pending_account_orders",
+        lambda account_id: attempts.append(account_id) or next(responses),
+    )
+
+    result = monitor._cancel_ended_rollout_pending_orders()
+
+    assert attempts == ["paper-1", "paper-2", "paper-legacy"]
+    assert result == {"cancelled": 6, "failed": 1}
+
+def test_pending_order_cleanup_counts_non_cancelled_results_as_failures(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.paper_trading import service
+
+    class Result:
+        def scalars(self):
+            return self
+        def all(self):
+            return ["order-1"]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params):
+            return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        service, "cancel_order", lambda order_id: {"status": "filled"},
+    )
+    result = monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=123,
+    )
+    assert result == {"cancelled": 0, "failed": 1}
+
+
+def test_rollout_execution_rejects_failed_paper_account_reconciliation():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=12, rejected_count=0,
+        fill_count=12, invalid_fee_count=0, reconciliation_failed=1,
+    )
+    assert not healthy
+    assert "对账失败" in reason

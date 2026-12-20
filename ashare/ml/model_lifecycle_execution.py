@@ -10,6 +10,61 @@ from ashare.database import SessionLocal, now_shanghai_naive
 from ashare.ml.model_lifecycle import ModelLifecycleError
 
 
+def _build_daily_serving_model(model: dict, history, *, owner_id: str,
+                                pool_id: str, horizon_days: int,
+                                as_of_date, source: str,
+                                adjust_type: str):
+    """Refit on the same point-in-time rolling window used by walk-forward."""
+    from ashare.ml.stock_pool_pipeline import (
+        rolling_training_history,
+        stock_pool_pipeline_fingerprint,
+        train_stock_pool_model,
+    )
+
+    minimum_samples = model.get("minimum_samples", 1000)
+    if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
+            or not 100 <= minimum_samples <= 2_000_000):
+        raise ModelLifecycleError("候选模型 minimum_samples 参数无效")
+    expected_fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=horizon_days,
+        minimum_samples=minimum_samples,
+        data_source=source,
+        adjust_type=adjust_type,
+    )
+    if (model.get("pipeline_fingerprint") != expected_fingerprint
+            or str(model.get("owner_id")) != str(owner_id)
+            or model.get("stock_pool_id") != pool_id
+            or model.get("horizon") != horizon_days
+            or model.get("data_source", "baostock") != source
+            or model.get("adjust_type", "qfq") != adjust_type):
+        raise ModelLifecycleError("候选模型工件身份或训练流水线与灰度范围不一致")
+    policy = model.get("training_policy")
+    expected_policy = {
+        "frequency": "daily",
+        "window_calendar_days": 240,
+        "as_of_cutoff": "signal_date_inclusive",
+        "future_rows": "forbidden",
+        "fundamental_source": "baostock_financial",
+        "fundamental_announcement_join": "strictly_before_signal_date",
+        "fundamental_missing_values": "zero_after_point_in_time_join",
+    }
+    if policy != expected_policy:
+        raise ModelLifecycleError("候选模型训练窗口策略与 Walk-forward 契约不一致")
+    serving_history = rolling_training_history(history, as_of_date)
+    if serving_history.empty:
+        raise ModelLifecycleError("候选模型每日滚动训练窗口数据不足")
+    # The stored immutable artifact is the versioned pipeline/universe contract
+    # and OOS proof. Fitted weights are rebuilt point-in-time exactly as the
+    # walk-forward strategy does for each signal date.
+    serving_model = train_stock_pool_model(
+        serving_history, model["stock_pool"], horizon=horizon_days,
+        minimum_samples=minimum_samples, owner_id=owner_id,
+    )
+    if (serving_model.get("pipeline_fingerprint") != expected_fingerprint
+            or serving_model.get("stock_pool_id") != pool_id):
+        raise ModelLifecycleError("每日推理训练结果与候选模型契约不一致")
+    return serving_model
+
 def build_rollout_order_plan(*, recommendations, positions, prices,
                              equity, available_cash, top_n: int) -> list[dict]:
     """Build deterministic, lot-sized rebalance orders from verified close prices."""
@@ -88,9 +143,7 @@ def run_shadow_paper_execution() -> dict:
     from sqlalchemy import select
     from ashare.database import DailyBar
     from ashare.ml.model_lifecycle_runtime import load_shadow_candidate_model
-    from ashare.ml.stock_pool_pipeline import (
-        recommend_stock_pool, train_stock_pool_model,
-    )
+    from ashare.ml.stock_pool_pipeline import recommend_stock_pool
     from ashare.ml.api import _load_recent_verified_stock_pool_bars
     from ashare.paper_trading.service import (
         execute_paper_orders_for_day, submit_limit_order,
@@ -98,7 +151,8 @@ def run_shadow_paper_execution() -> dict:
 
     limit_source = os.getenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock").strip().lower()
     bar_limit_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip().lower()
-    results = {"rollouts": 0, "orders_created": 0, "fills": 0, "skipped": 0}
+    results = {"rollouts": 0, "orders_created": 0, "fills": 0,
+               "skipped": 0, "deferred": 0}
     with SessionLocal() as session:
         rollouts = session.execute(text("""
             SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
@@ -107,6 +161,7 @@ def run_shadow_paper_execution() -> dict:
             JOIN ml_stock_pool_rollout_accounts b
               ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
              AND b.horizon_days=l.horizon_days
+             AND b.candidate_version_id=l.candidate_version_id
             JOIN paper_accounts a ON a.id=b.account_id AND a.status='active'
             WHERE l.rollout_state='shadow'
             ORDER BY l.owner_id,l.pool_id,l.horizon_days
@@ -124,11 +179,25 @@ def run_shadow_paper_execution() -> dict:
             )
         source = str(model.get("data_source", "baostock"))
         adjust_type = str(model.get("adjust_type", "qfq"))
-        if bar_limit_source != source:
+        if limit_source != bar_limit_source or bar_limit_source != source:
             results["skipped"] += 1
             continue
         history, latest_date = _load_recent_verified_stock_pool_bars(
             model["stock_pool"], source, adjust_type,
+        )
+        deployment = model.get("deployment_params")
+        if not isinstance(deployment, dict):
+            raise ModelLifecycleError("候选模型缺少部署参数")
+        top_n = deployment.get("top_n")
+        threshold = deployment.get("min_probability")
+        if (isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+                or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+                or not 0 <= threshold <= 1):
+            raise ModelLifecycleError("候选模型部署参数无效")
+        serving_model = _build_daily_serving_model(
+            model, history, owner_id=owner_id, pool_id=pool_id,
+            horizon_days=horizon, as_of_date=latest_date,
+            source=source, adjust_type=adjust_type,
         )
         with SessionLocal() as session:
             active_orders = session.execute(text("""
@@ -148,18 +217,33 @@ def run_shadow_paper_execution() -> dict:
                 if int(available_limits or 0) != len(set(active_orders)):
                     results["skipped"] += 1
                     continue
+        # The paper executor locks the dedicated account first, then the
+        # lifecycle row for each fill transaction. This lock order is shared
+        # with manual-mutation guards and avoids rollback/fill races.
         executed = execute_paper_orders_for_day(
             latest_date, bar_source=source, limit_source=limit_source,
             account_id=account_id, slippage_rate=Decimal("0.001"),
+            rollout_candidate_version_id=candidate_id,
         )
         results["fills"] += sum(
             1 for item in executed.get("orders", [])
             if item.get("status") in {"filled", "partially_filled"}
         )
         with SessionLocal() as session:
+            remaining_active_orders = session.execute(text("""
+                SELECT COUNT(*) FROM paper_orders
+                WHERE account_id=:account
+                  AND status IN ('pending','partially_filled')
+            """), {"account": account_id}).scalar_one()
+        if int(remaining_active_orders or 0) > 0:
+            # Do not stack a new rebalance on top of unresolved prior-session
+            # orders; their reservations and eventual fills must settle first.
+            results["deferred"] += 1
+            continue
+        with SessionLocal() as session:
             next_date = session.execute(text("""
                 SELECT MIN(trade_date) FROM trade_calendar
-                WHERE is_open=1 AND trade_date>:latest_date
+                WHERE market='cn' AND is_open=1 AND trade_date>:latest_date
             """), {"latest_date": latest_date}).scalar_one_or_none()
             account = session.execute(text("""
                 SELECT cash_balance,reserved_cash,status FROM paper_accounts
@@ -198,18 +282,6 @@ def run_shadow_paper_execution() -> dict:
              for row in positions), Decimal("0")
         )
         equity = cash_balance + market_value
-        deployment = model.get("deployment_params")
-        if not isinstance(deployment, dict):
-            raise ModelLifecycleError("候选模型缺少部署参数")
-        top_n = deployment.get("top_n")
-        threshold = deployment.get("min_probability")
-        serving_model = train_stock_pool_model(
-            history, model["stock_pool"], horizon=horizon,
-            minimum_samples=int(model.get("minimum_samples", 1000)),
-            owner_id=owner_id,
-        )
-        if serving_model["pipeline_fingerprint"] != model.get("pipeline_fingerprint"):
-            raise ModelLifecycleError("自动模拟执行训练流水线与候选工件不一致")
         recommendations = recommend_stock_pool(
             history, serving_model, limit=int(top_n),
             min_probability=float(threshold),
@@ -235,6 +307,7 @@ def run_shadow_paper_execution() -> dict:
                 reason=f"{tag}; automated candidate rebalance",
                 expires_on=next_date,
                 slippage_rate=Decimal("0.001"),
+                rollout_candidate_version_id=candidate_id,
             )
             results["orders_created"] += 1
     return results

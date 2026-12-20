@@ -1,8 +1,8 @@
-# Stock1 V1.2.0 · A 股量化研究与模拟交易系统
+# Stock1 V1.2.1 · A 股量化研究与模拟交易系统
 
 Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上涨概率模型、个人自选股、模拟交易和浏览器账户系统。它是研究与模拟交易工具，不连接券商，不提交真实订单，也不保证投资收益。
 
-## V1.2.0 功能
+## V1.2.0 基础功能
 
 - **普通用户账户**：注册、登录、退出、修改密码、管理员重置密码、会话失效与登录失败锁定。
 - **股票研究**：MA、EMA、MACD、RSI、CCI、KDJ、布林带、ATR、成交量指标和 OBV。
@@ -19,9 +19,9 @@ Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上�
 
 ## V1.2.1 模型自动晋级与模拟灰度
 
-模型训练完成后，调用 `POST /api/v1/models/stock-pool/optimize` 运行 walk-forward 优化。只有所有 OOS 折次、交易数量、数据质量、PIT 财务数据和含交易成本的评估均满足门槛，服务端才登记不可变候选工件并启动 shadow 灰度。优化请求不能自行提交晋级指标或数据来源证明。
+模型训练完成后，调用 `POST /api/v1/models/stock-pool/optimize` 运行 walk-forward 优化。系统先按各折优化结果确定中位数部署参数，再使用这组固定参数重新执行完整 walk-forward；只有固定部署参数的全部 OOS 折次、交易数量、数据质量、PIT 财务数据和含交易成本的评估均满足门槛，服务端才登记不可变候选工件并启动 shadow 灰度。优化请求不能自行提交晋级指标或数据来源证明。
 
-随后为该候选绑定一个**无历史订单、成交和持仓的专用模拟账户**：
+随后为该候选绑定一个**从未执行过的专用模拟账户**：账户必须无历史订单、成交、持仓和额外账本事件；开户入金必须与初始现金、当前现金一致，预留资金必须为零。
 
 - `POST /api/v1/models/stock-pool/rollout-account`：绑定账户。
 - `GET /api/v1/models/stock-pool/shadow-predictions`：查看候选模型当前推荐和候选版本标记。
@@ -34,10 +34,12 @@ STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true
 STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=true
 STOCK1_PRICE_LIMIT_PROVIDER=baostock
 STOCK1_PRICE_LIMIT_BAR_SOURCE=baostock
+STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR=17
+STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE=45
 STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS=300
 ```
 
-自动执行仅作用于模拟账户，不连接券商。净值核算使用精确交易日行情，不前向填充缺失价格；现金流水与成交必须对账一致；持仓期间复权因子变化会被视为未处理公司行动并阻止晋级。灰度至少需要 20 个有效交易日及足够的已完成交易，满足 OOS 风险收益门槛后才可晋级。没有绑定账户的候选在 24 小时后回滚，灰度最长 60 天。
+同时通过 Compose scheduler profile 启动调度服务（例如 docker compose --profile scheduler up -d scheduler）。灰度专用账户在候选验证期间禁止人工下单，只允许对应候选执行器创建订单。自动执行仅作用于模拟账户，不连接券商。净值核算始终使用通过质量审核的未复权收盘价，不前向填充缺失价格；持仓期间复权因子必须完整且无公司行动跳变；现金流水与成交必须对账一致；持仓期间复权因子变化会被视为未处理公司行动并阻止晋级。灰度至少需要 20 个有效交易日及足够的已完成交易，满足 OOS 风险收益门槛后才可晋级。没有绑定账户的候选在 24 小时后回滚，灰度最长 60 天。
 
 ## 浏览器入口
 
@@ -61,7 +63,7 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 ```
 
 1. 在现有 MySQL 实例中准备一个专用的空应用数据库和数据库账号。
-2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql`。最后一个迁移可安全重复执行，用于补齐已创建的旧版灰度账户表中的行情来源与复权口径字段。
+2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql`，最后执行 `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`。最后一个迁移将模拟账户绑定升级为候选版本级别，保留历史灰度账户记录，并允许后续候选使用新的专用模拟账户。
 3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
 4. 构建并升级应用服务。
 
@@ -141,7 +143,7 @@ docker compose -f compose.yaml -f compose.npm.yaml up -d
 - Docker 镜像构建、镜像版本标识和非 root 用户；
 - API Key 兼容性、API 鉴权与容器健康检查。
 
-V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0-image.yml`。
+V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0-image.yml`。V1.2.1 发布流程同样为手动触发，见 `.github/workflows/publish-v1.2.1-image.yml`。
 
 ## 重要边界
 

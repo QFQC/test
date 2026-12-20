@@ -17,7 +17,7 @@ from ashare.ml.probability_model import predict_candidates, train_probability_mo
 
 
 MAX_STOCK_POOL_SIZE = 100
-PIPELINE_CONTRACT_VERSION = "stock-pool-pipeline-v3-daily-rolling-240d-source-adjust"
+PIPELINE_CONTRACT_VERSION = "stock-pool-pipeline-v4-pit-fundamentals-daily-rolling-240d"
 TRAINING_WINDOW_CALENDAR_DAYS = 240
 RETRAIN_FREQUENCY = "daily"
 
@@ -41,6 +41,11 @@ def stock_pool_pipeline_fingerprint(*, horizon: int, minimum_samples: int,
             "window_calendar_days": TRAINING_WINDOW_CALENDAR_DAYS,
             "as_of_cutoff": "signal_date_inclusive",
             "future_rows": "forbidden",
+        },
+        "fundamental_policy": {
+            "source": "baostock_financial",
+            "announcement_join": "strictly_before_signal_date",
+            "missing_values": "zero_after_point_in_time_join",
         },
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -160,6 +165,9 @@ def train_stock_pool_model(
         "window_calendar_days": TRAINING_WINDOW_CALENDAR_DAYS,
         "as_of_cutoff": "signal_date_inclusive",
         "future_rows": "forbidden",
+        "fundamental_source": "baostock_financial",
+        "fundamental_announcement_join": "strictly_before_signal_date",
+        "fundamental_missing_values": "zero_after_point_in_time_join",
     }
     model["probability_note"] = (
         "仅针对用户选定股票池的历史样本训练；概率为研究估计。"

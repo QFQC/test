@@ -64,13 +64,53 @@ def register_candidate(session: Session, *, owner_id: str, pool_id: str, horizon
         artifact = json.loads(Path(artifact_path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ModelLifecycleError("候选模型工件无法读取或不是有效 JSON") from exc
-    if (artifact.get("pipeline_fingerprint") != checked["pipeline_fingerprint"]
+    minimum_samples = artifact.get("minimum_samples", 1000)
+    data_source = artifact.get("data_source", "baostock")
+    adjust_type = artifact.get("adjust_type", "qfq")
+    deployment = artifact.get("deployment_params")
+    top_n = deployment.get("top_n") if isinstance(deployment, dict) else None
+    threshold = deployment.get("min_probability") if isinstance(deployment, dict) else None
+    if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
+            or not 100 <= minimum_samples <= 2_000_000
+            or not isinstance(data_source, str) or not data_source.strip()
+            or not isinstance(adjust_type, str) or adjust_type not in {"qfq", "hfq", "none"}
+            or isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+            or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+            or not math.isfinite(float(threshold)) or not 0 <= threshold <= 1):
+        raise ModelLifecycleError("候选模型训练或部署参数无效")
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    expected_fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=horizon_days, minimum_samples=minimum_samples,
+        data_source=data_source, adjust_type=adjust_type,
+    )
+    expected_policy = {
+        "frequency": "daily",
+        "window_calendar_days": 240,
+        "as_of_cutoff": "signal_date_inclusive",
+        "future_rows": "forbidden",
+        "fundamental_source": "baostock_financial",
+        "fundamental_announcement_join": "strictly_before_signal_date",
+        "fundamental_missing_values": "zero_after_point_in_time_join",
+    }
+    from ashare.ml.stock_pool_pipeline import stock_pool_id
+    try:
+        calculated_pool_id = stock_pool_id(artifact.get("stock_pool", []), owner_id)
+    except (TypeError, ValueError) as exc:
+        raise ModelLifecycleError("候选模型股票池内容无效") from exc
+    if calculated_pool_id != pool_id:
+        raise ModelLifecycleError("候选模型股票池内容与生命周期范围不一致")
+    if (artifact.get("pipeline_fingerprint") != expected_fingerprint
+            or checked["pipeline_fingerprint"] != expected_fingerprint
+            or artifact.get("training_policy") != expected_policy
             or str(artifact.get("owner_id")) != str(owner_id)
             or artifact.get("stock_pool_id") != pool_id
             or artifact.get("horizon") != horizon_days
             or artifact.get("artifact_version") != model_version
+            or artifact.get("deployment_policy") != "median_of_successful_walk_forward_fold_params"
+            or checked.get("deployment_params") != deployment
+            or checked.get("deployment_policy") != artifact.get("deployment_policy")
             or artifact.get("oos_evaluation") != checked):
-        raise ModelLifecycleError("样本外评估与候选模型工件身份或训练流水线不一致")
+        raise ModelLifecycleError("样本外评估与候选模型工件身份、训练流水线或部署参数不一致")
     evaluation_json = json.dumps(checked, ensure_ascii=False, allow_nan=False, sort_keys=True)
     inserted = session.execute(text("""INSERT INTO ml_stock_pool_model_versions
       (owner_id,pool_id,horizon_days,model_version,artifact_path,artifact_sha256,evaluation_json,closed_trades,state)
@@ -136,6 +176,10 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
     if prior is not None:
         if prior["action"] != "shadow_started" or prior["to_version_id"] != candidate_version_id:
             raise ModelLifecycleError("灰度幂等键与既有操作冲突")
+        current = _lifecycle(session, owner_id, pool_id, horizon_days)
+        if (current is None or current["rollout_state"] != "shadow"
+                or current["candidate_version_id"] != candidate_version_id):
+            raise ModelLifecycleError("该候选灰度已结束，拒绝返回过期的 shadow 状态")
         return {"state": "shadow", "candidate_version_id": candidate_version_id,
                 "idempotent_replay": True}
     session.execute(text("""INSERT INTO ml_stock_pool_model_lifecycle(owner_id,pool_id,horizon_days)
@@ -155,7 +199,9 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
             "champion_version_id":state["champion_version_id"]}
 
 def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
-                            observation: Mapping[str, Any], reason: str = "灰度观察通过") -> dict:
+                            observation: Mapping[str, Any],
+                            expected_candidate_version_id: int,
+                            reason: str = "灰度观察通过") -> dict:
     state_before = _lifecycle(session, owner_id, pool_id, horizon_days)
     candidate_id = state_before["candidate_version_id"] if state_before is not None else None
     if candidate_id is None and state_before is not None and state_before["rollout_state"] == "active":
@@ -163,9 +209,16 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
           WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon AND action='promoted'
           ORDER BY created_at DESC, id DESC LIMIT 1"""),
           {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days}).mappings().one_or_none()
-        if prior is not None and state_before["champion_version_id"] == prior["to_version_id"]:
+        if (prior is not None and state_before["champion_version_id"] == prior["to_version_id"]
+                and int(prior["to_version_id"]) == int(expected_candidate_version_id)):
             return {"state": "active", "champion_version_id": prior["to_version_id"],
                     "previous_version_id": prior["from_version_id"], "idempotent_replay": True}
+    if (state_before is None or state_before["rollout_state"] != "shadow"
+            or candidate_id is None
+            or int(candidate_id) != int(expected_candidate_version_id)):
+        return {"state": state_before["rollout_state"] if state_before else "inactive",
+                "champion_version_id": state_before["champion_version_id"] if state_before else None,
+                "stale": True}
     if candidate_id is not None:
         prior = _prior_action(session, owner_id, pool_id, horizon_days, f"promote:{candidate_id}")
         if prior is not None:
@@ -175,6 +228,13 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
                     "previous_version_id": prior["from_version_id"], "idempotent_replay": True}
     if observation.get("data_quality_passed") is not True or observation.get("execution_healthy") is not True:
         raise ModelLifecycleError("灰度数据质量或模拟执行监控未通过")
+    observation_days = observation.get("observation_days")
+    if (isinstance(observation_days, bool) or not isinstance(observation_days, int)
+            or observation_days < 20):
+        raise ModelLifecycleError("灰度净值有效观察日不得少于 20 个交易日")
+    if (observation.get("mark_to_market") is not True
+            or observation.get("source") != "verified_paper_ledger_and_daily_bars"):
+        raise ModelLifecycleError("晋级必须使用可核验模拟账本与真实行情重建的净值证据")
     if isinstance(observation.get("closed_trades"), bool) or not isinstance(observation.get("closed_trades"), int) or observation["closed_trades"] < MIN_CLOSED_TRADES:
         raise ModelLifecycleError("灰度观察期已平仓交易数不足")
     if _number(observation, "sharpe_ratio") < MIN_SHARPE or _number(observation, "net_return") <= 0:
@@ -185,8 +245,13 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
     if state is None or state["rollout_state"] != "shadow" or state["candidate_version_id"] is None:
         raise ModelLifecycleError("没有待完成的灰度候选模型")
     candidate=_version(session,state["candidate_version_id"],owner_id,pool_id,horizon_days)
+    if candidate["state"] != "candidate":
+        raise ModelLifecycleError("待晋级候选模型状态异常")
     old=state["champion_version_id"]
     if old is not None:
+        previous_champion = _version(session, old, owner_id, pool_id, horizon_days)
+        if previous_champion["state"] != "champion":
+            raise ModelLifecycleError("当前冠军模型状态异常，拒绝晋级")
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='previous' WHERE id=:id AND state='champion'"),{"id":old})
     session.execute(text("UPDATE ml_stock_pool_model_versions SET state='champion' WHERE id=:id AND state='candidate'"),{"id":candidate["id"]})
     session.execute(text("""UPDATE ml_stock_pool_model_lifecycle SET previous_version_id=:old,
@@ -198,17 +263,35 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
     return {"state":"active","champion_version_id":candidate["id"],"previous_version_id":old}
 
 def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
-                      reason: str, idempotency_key: str) -> dict:
+                      reason: str, idempotency_key: str,
+                      expected_candidate_version_id: int | None = None) -> dict:
     if not reason.strip() or not idempotency_key.strip():
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
     prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
     if prior is not None:
+        if prior["action"] != "rollback":
+            raise ModelLifecycleError("回滚幂等键与既有操作冲突")
         restored=prior["to_version_id"]
-        return {"state":"rolled_back" if restored is not None else "safe_disabled",
-                "champion_version_id":restored,"idempotent_replay":True}
+        current = _lifecycle(session, owner_id, pool_id, horizon_days)
+        expected_state = "rolled_back" if restored is not None else "safe_disabled"
+        if (current is None or current["rollout_state"] != expected_state
+                or current["champion_version_id"] != restored):
+            raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        return {"state":expected_state, "champion_version_id":restored,
+                "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
+    if expected_candidate_version_id is not None:
+        if (state["rollout_state"] != "shadow"
+                or state["candidate_version_id"] is None
+                or int(state["candidate_version_id"]) != int(expected_candidate_version_id)):
+            return {"state": state["rollout_state"], "stale": True,
+                    "champion_version_id": state["champion_version_id"]}
     old,new=state["champion_version_id"],state["previous_version_id"]
+    if old is not None:
+        current_champion = _version(session, old, owner_id, pool_id, horizon_days)
+        if current_champion["state"] != "champion":
+            raise ModelLifecycleError("当前冠军模型状态异常，拒绝回滚")
     if new is not None:
         previous=_version(session,new,owner_id,pool_id,horizon_days)
         if previous["state"] not in {"previous","champion"}: raise ModelLifecycleError("前一 champion 状态异常")
@@ -216,6 +299,11 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
     if old is not None:
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rolled_back' WHERE id=:id"),{"id":old})
     if state["candidate_version_id"] is not None:
+        rejected_candidate = _version(
+            session, state["candidate_version_id"], owner_id, pool_id, horizon_days,
+        )
+        if rejected_candidate["state"] != "candidate":
+            raise ModelLifecycleError("待回滚候选模型状态异常")
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rejected' WHERE id=:id AND state='candidate'"),{"id":state["candidate_version_id"]})
     session.execute(text("""UPDATE ml_stock_pool_model_lifecycle SET champion_version_id=:new,
       previous_version_id=NULL,candidate_version_id=NULL,rollout_state=:rollout,version=version+1

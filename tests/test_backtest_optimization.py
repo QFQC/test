@@ -364,3 +364,27 @@ def test_optimization_state_persistence_syncs_file_and_parent_directory(
 
     assert target.is_file()
     assert len(calls) == 2
+
+
+def test_metric_snapshot_preserves_backtest_data_provenance():
+    from types import SimpleNamespace
+    from ashare.backtest.optimization import _metric_snapshot
+
+    result = SimpleNamespace(
+        total_return=0.12,
+        annualized_return=0.18,
+        max_drawdown=0.08,
+        sharpe_ratio=1.1,
+        win_rate=0.55,
+        profit_loss_ratio=1.3,
+        final_equity=112000,
+        trades=[],
+        metadata={
+            "data_quality_passed": True,
+            "point_in_time_fundamentals": False,
+        },
+    )
+    snapshot = _metric_snapshot(result)
+
+    assert snapshot["data_quality_passed"] is True
+    assert snapshot["point_in_time_fundamentals"] is False

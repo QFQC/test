@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import yaml
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,10 @@ def test_scheduler_compose_passes_refresh_flags_and_provider_settings():
         "STOCK1_PRICE_LIMIT_HOUR": "${STOCK1_PRICE_LIMIT_HOUR:-17}",
         "STOCK1_PRICE_LIMIT_MINUTE": "${STOCK1_PRICE_LIMIT_MINUTE:-15}",
         "STOCK1_PRICE_LIMIT_BAR_SOURCE": "${STOCK1_PRICE_LIMIT_BAR_SOURCE:-baostock}",
+        "STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED": "${STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED:-false}",
+        "STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR": "${STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR:-17}",
+        "STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE": "${STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE:-45}",
+        "STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS": "${STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS:-300}",
         "STOCK1_FUNDAMENTAL_REFRESH_ENABLED": "${STOCK1_FUNDAMENTAL_REFRESH_ENABLED:-false}",
         "STOCK1_FUNDAMENTAL_REFRESH_HOUR": "${STOCK1_FUNDAMENTAL_REFRESH_HOUR:-19}",
         "STOCK1_FUNDAMENTAL_REFRESH_MINUTE": "${STOCK1_FUNDAMENTAL_REFRESH_MINUTE:-0}",
@@ -46,3 +51,15 @@ def test_npm_overlay_network_matches_documented_env_example():
     assert overlay["networks"]["npm-proxy"]["external"] is True
     assert overlay["networks"]["npm-proxy"]["name"] == "${STOCK1_PROXY_NETWORK:-nginx-pm_npm-network}"
     assert "STOCK1_PROXY_NETWORK=nginx-pm_npm-network" in env_example
+
+
+def test_scheduler_rejects_mismatched_price_limit_and_bar_sources(monkeypatch):
+    from ashare.scheduler import build_scheduler
+
+    monkeypatch.setenv("STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "tushare")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+
+    with pytest.raises(ValueError, match="数据源与行情数据源一致"):
+        build_scheduler()

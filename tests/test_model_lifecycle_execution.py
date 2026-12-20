@@ -78,3 +78,103 @@ def test_rollout_plan_trims_overweight_selected_position():
         "code": "sh600000", "side": "sell", "quantity": 3000,
         "limit_price": Decimal("10"),
     }]
+
+
+
+def _candidate_artifact():
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+
+    return {
+        "owner_id": "owner-1",
+        "stock_pool_id": "a" * 16,
+        "stock_pool": ["sh600000"],
+        "horizon": 5,
+        "minimum_samples": 1000,
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+            horizon=5, minimum_samples=1000,
+            data_source="baostock", adjust_type="qfq",
+        ),
+        "data_source": "baostock",
+        "adjust_type": "qfq",
+        "training_policy": {
+            "frequency": "daily",
+            "window_calendar_days": 240,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+            "fundamental_source": "baostock_financial",
+            "fundamental_announcement_join": "strictly_before_signal_date",
+            "fundamental_missing_values": "zero_after_point_in_time_join",
+        },
+        "model_version": "probability-v1",
+    }
+
+
+def test_shadow_execution_refits_same_daily_rolling_window_as_walk_forward(monkeypatch):
+    import pandas as pd
+    from ashare.ml.model_lifecycle_execution import _build_daily_serving_model
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+
+    as_of = pd.Timestamp("2026-12-18")
+    history = pd.DataFrame({
+        "trade_date": pd.date_range(end=as_of, periods=241, freq="D"),
+        "code": ["sh600000"] * 241,
+        "close": [10.0] * 241,
+        "source": ["baostock"] * 241,
+        "adjust_type": ["qfq"] * 241,
+    })
+    seen = {}
+
+    def fake_train(bars, codes, *, horizon, minimum_samples, owner_id):
+        seen["bars"] = bars.copy()
+        return {
+            "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+                horizon=horizon, minimum_samples=minimum_samples,
+                data_source="baostock", adjust_type="qfq",
+            ),
+            "stock_pool_id": "a" * 16,
+        }
+
+    monkeypatch.setattr(
+        "ashare.ml.stock_pool_pipeline.train_stock_pool_model", fake_train,
+    )
+    result = _build_daily_serving_model(
+        _candidate_artifact(), history, owner_id="owner-1",
+        pool_id="a" * 16, horizon_days=5, as_of_date=as_of,
+        source="baostock", adjust_type="qfq",
+    )
+    assert result["stock_pool_id"] == "a" * 16
+    assert seen["bars"]["trade_date"].max().normalize() == as_of
+    assert seen["bars"]["trade_date"].min().normalize() <= as_of - pd.Timedelta(days=233)
+    assert len(seen["bars"]) == 241
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("owner_id", "another-owner"),
+        ("stock_pool_id", "b" * 16),
+        ("horizon", 10),
+        ("pipeline_fingerprint", "0" * 64),
+        ("minimum_samples", True),
+        ("training_policy", {}),
+    ],
+)
+def test_shadow_execution_rejects_candidate_pipeline_contract_mismatch(field, value):
+    import pandas as pd
+    from ashare.ml.model_lifecycle_execution import _build_daily_serving_model
+
+    candidate = _candidate_artifact()
+    candidate[field] = value
+    history = pd.DataFrame({
+        "trade_date": pd.date_range(end="2026-12-18", periods=241, freq="D"),
+        "code": ["sh600000"] * 241,
+        "close": [10.0] * 241,
+        "source": ["baostock"] * 241,
+        "adjust_type": ["qfq"] * 241,
+    })
+    with pytest.raises(ModelLifecycleError):
+        _build_daily_serving_model(
+            candidate, history, owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, as_of_date=pd.Timestamp("2026-12-18"),
+            source="baostock", adjust_type="qfq",
+        )

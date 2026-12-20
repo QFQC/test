@@ -794,7 +794,12 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 base_config,
                 parameter_space,
                 task_store_dir=task_store_dir,
-                experiment_id=f"stock-pool-user-{user['id']}-{payload.pool_id}",
+                # Isolate durable optimization checkpoints by the exact
+                # training/data contract so old folds cannot bypass new provenance gates.
+                experiment_id=(
+                    f"stock-pool-user-{user['id']}-{payload.pool_id}-"
+                    f"{expected_fingerprint[:12]}"
+                ),
                 method="walk_forward",
                 objective=payload.objective,
                 max_combinations=payload.max_combinations,
@@ -807,12 +812,16 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                 notes="Account-scoped rolling-as-of model evaluation with explicit trading costs.",
             )
             result = registered["result"]
+            deployment_validation = None
+            deployment_validation_result = None
             try:
                 from statistics import median
                 from ashare.ml.model_lifecycle_evaluation import evaluation_from_walk_forward
                 from ashare.ml.artifact_store import store_model_artifact
                 from ashare.ml.model_lifecycle import register_candidate, begin_shadow_rollout
 
+                if result.get("all_folds_successful") is not True:
+                    raise ModelLifecycleError("参数搜索 walk-forward 存在失败折次，不能生成候选模型")
                 successful = [fold for fold in result.get("folds", [])
                               if fold.get("status") == "ok" and isinstance(fold.get("selected_params"), dict)]
                 if not successful:
@@ -827,18 +836,49 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                         for fold in successful
                     ))),
                 }
+                fixed_parameter_space = {
+                    name: [value] for name, value in deployment_params.items()
+                }
+                deployment_validation = run_registered_optimization(
+                    base_config,
+                    fixed_parameter_space,
+                    task_store_dir=task_store_dir,
+                    experiment_id=(
+                        f"stock-pool-deployment-{user['id']}-{payload.pool_id}-"
+                        f"{expected_fingerprint[:12]}"
+                    ),
+                    method="walk_forward",
+                    objective=payload.objective,
+                    max_combinations=1,
+                    min_closed_trades=0,
+                    train_window_days=payload.train_window_days,
+                    test_window_days=payload.test_window_days,
+                    step_days=payload.step_days,
+                    checkpoint_every=5,
+                    tags=["stock-pool", "walk-forward", "fixed-deployment-validation"],
+                    notes="Re-evaluate the exact median deployment parameters across every OOS fold.",
+                )
+                deployment_validation_result = deployment_validation["result"]
+                if deployment_validation_result.get("all_folds_successful") is not True:
+                    raise ModelLifecycleError("固定部署参数的 walk-forward 验证存在失败折次")
                 evaluation = evaluation_from_walk_forward(
-                    result,
-                    data_quality_passed=True,
-                    # The backtest loader attaches only financial statements
-                    # announced strictly before each signal date.
-                    point_in_time_fundamentals=True,
+                    deployment_validation_result,
+                    data_quality_passed=(
+                        deployment_validation_result.get("data_quality_passed") is True
+                    ),
+                    # Each successful fixed-parameter fold carries loader-derived provenance:
+                    # quality-approved bars and strictly earlier PIT snapshots.
+                    point_in_time_fundamentals=(
+                        deployment_validation_result.get("point_in_time_fundamentals") is True
+                    ),
                     costs_included=all(value > 0 for value in (
                         base_config.commission_rate, base_config.min_commission,
                         base_config.stamp_duty_rate, base_config.transfer_fee_rate,
                         base_config.slippage_rate,
                     )),
                     pipeline_fingerprint=expected_fingerprint,
+                    deployment_params=deployment_params,
+                    deployment_policy="median_of_successful_walk_forward_fold_params",
                 )
                 deployment_model = dict(model)
                 deployment_model.pop("artifact_version", None)
@@ -876,6 +916,8 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                     "artifact_version": artifact_version,
                     "artifact_sha256": artifact_sha,
                     "deployment_params": deployment_params,
+                    "deployment_validation_batch": deployment_validation["batch"],
+                    "deployment_validation_result": deployment_validation_result,
                     "evaluation": evaluation,
                 }
             except ModelLifecycleError as exc:
@@ -883,6 +925,9 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
                     "promotion_status": "not_eligible",
                     "promotion_block_reason": str(exc),
                 }
+                if deployment_validation is not None:
+                    promotion["deployment_validation_batch"] = deployment_validation["batch"]
+                    promotion["deployment_validation_result"] = deployment_validation_result
             return {
                 "pool_id": payload.pool_id,
                 "method": "walk_forward",

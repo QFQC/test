@@ -215,7 +215,7 @@ def train_probability_model(
     # window. This prevents cross-sectional rows from the same date or
     # overlapping N-day targets leaking across the calibration boundary.
     validation_dates = np.array(sorted(validation["trade_date"].unique()))
-    calibration_cut = max(1, int(len(validation_dates) * 0.50))
+    calibration_cut = max(1, int(len(validation_dates) * 0.55))
     calibration_eval_start = pd.Timestamp(validation_dates[calibration_cut])
     calibration_fit = validation[
         (validation["trade_date"] < calibration_eval_start)

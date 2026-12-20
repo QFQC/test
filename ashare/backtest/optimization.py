@@ -95,6 +95,10 @@ def _metric_snapshot(result) -> dict[str, Any]:
         "fill_count": (result.metadata or {}).get("fill_count"),
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
         "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
+        "data_quality_passed": (result.metadata or {}).get("data_quality_passed") is True,
+        "point_in_time_fundamentals": (
+            (result.metadata or {}).get("point_in_time_fundamentals") is True
+        ),
     }
 
 
@@ -684,6 +688,17 @@ def walk_forward_validation(base_config: BacktestConfig,
         "oos_fold_metric_summary": summary,
         "oos_closed_trade_count": closed_trade_count,
         "all_folds_successful": len(valid) == len(folds) == len(windows),
+        "data_quality_passed": bool(
+            len(valid) == len(folds) == len(windows)
+            and all(fold["test_metrics"].get("data_quality_passed") is True for fold in valid)
+        ),
+        "point_in_time_fundamentals": bool(
+            len(valid) == len(folds) == len(windows)
+            and all(
+                fold["test_metrics"].get("point_in_time_fundamentals") is True
+                for fold in valid
+            )
+        ),
         "folds": folds,
         "warning": (
             "窗口长度按自然日计算，回测引擎按数据库交易日历执行；"

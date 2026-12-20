@@ -1434,7 +1434,7 @@ def test_no_limit_ipo_one_price_bar_is_not_mistaken_for_locked_limit():
 def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_account,
-        list_fills, submit_limit_order,
+        list_fills, reconcile_paper_account, submit_limit_order,
     )
     account_id = create_account("paper-execution-slippage", "100000")["account_id"]
     submit_limit_order(
@@ -1456,3 +1456,230 @@ def test_paper_execution_applies_configured_slippage_to_cash_and_fill():
     assert slippage == (gross * Decimal("0.001")).quantize(Decimal("0.0001"))
     expected_cash = Decimal("100000") - gross - commission - stamp_duty - transfer_fee - slippage
     assert Decimal(get_account(account_id)["cash_balance"]) == expected_cash
+
+    # Reconciliation must use the same cash arithmetic as execution and NAV:
+    # slippage is included in the persisted net cash change.
+    reconciliation = reconcile_paper_account(account_id)
+    assert reconciliation["status"] == "consistent"
+    assert reconciliation["discrepancy_count"] == 0
+
+
+def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return 123
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                assert params == {"account": "paper-1"}
+                return Result()
+            assert "ml_stock_pool_model_lifecycle" in sql
+            assert params == {"account": "paper-1", "candidate": 123}
+            return Result()
+
+    with pytest.raises(ValueError, match="禁止手动"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
+    _assert_rollout_manual_mutation_scope(Session(), "paper-1", 123)
+    with pytest.raises(ValueError, match="不匹配"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", 124)
+
+
+def test_legacy_rollout_binding_without_candidate_fails_closed():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return 0
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            return Result()
+
+    with pytest.raises(ValueError, match="缺少候选版本绑定"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-legacy", None)
+
+
+def test_rollout_order_scope_rejects_candidate_without_active_binding():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return None
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            return Result()
+
+    with pytest.raises(ValueError, match="不匹配"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", 123)
+
+
+def test_rollout_order_scope_allows_ordinary_unbound_sqlite_account():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+
+    _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
+
+
+def test_candidate_paper_execution_requires_an_account_scope():
+    from datetime import date
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    with pytest.raises(ValueError, match="专用账户"):
+        execute_paper_orders_for_day(
+            date(2026, 12, 21), bar_source="baostock",
+            limit_source="baostock", rollout_candidate_version_id=123,
+        )
+
+
+def test_unscoped_execution_cannot_process_active_shadow_account(monkeypatch):
+    from types import SimpleNamespace
+    from datetime import date
+    from ashare.paper_trading import service
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            if "COALESCE(candidate_version_id,0)" in str(statement):
+                return Result(123)
+            return Result(123)
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session())
+    with pytest.raises(ValueError, match="禁止手动"):
+        service.execute_paper_orders_for_day(
+            date(2026, 12, 21), bar_source="baostock",
+            limit_source="baostock", account_id="paper-1",
+        )
+
+
+def test_pending_order_can_be_cancelled_after_account_is_disabled():
+    from ashare.paper_trading.service import (
+        cancel_order, create_account, get_account, get_order,
+        set_account_enabled, submit_limit_order,
+    )
+
+    account_id = create_account("paper-disabled-cancel", "100000")["account_id"]
+    order = submit_limit_order(
+        account_id, "disabled-cancel-001", "sh600000",
+        "buy", 100, "10.00",
+    )
+    set_account_enabled(account_id, False)
+
+    cancelled = cancel_order(order["order_id"])
+
+    assert cancelled["status"] == "cancelled"
+    assert get_order(order["order_id"])["status"] == "cancelled"
+    account = get_account(account_id)
+    assert Decimal(account["reserved_cash"]) == Decimal("0")
+
+
+def test_ended_rollout_account_stays_locked_until_candidate_orders_are_cancelled():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+        def scalar_one(self):
+            return self.value
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                return Result(123)
+            if "ml_stock_pool_model_lifecycle" in sql:
+                return Result(None)
+            return Result(2)
+
+    with pytest.raises(ValueError, match="已结束或不处于活动灰度"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-1", None)
+
+
+def test_candidate_executor_rejects_unattributed_order():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_candidate_order_attribution
+
+    for reason in (
+        "manual order",
+        "manual note stock-pool-model:123; forged suffix",
+    ):
+        with pytest.raises(ValueError, match="未归因订单"):
+            _assert_candidate_order_attribution(
+                SimpleNamespace(reason=reason), 123,
+            )
+    _assert_candidate_order_attribution(
+        SimpleNamespace(reason="stock-pool-model:123; automated candidate rebalance"),
+        123,
+    )
+
+
+def test_candidate_order_submission_requires_exact_candidate_tag():
+    from ashare.paper_trading.service import submit_limit_order
+
+    with pytest.raises(ValueError, match="精确候选版本归因标记"):
+        submit_limit_order(
+            "paper-1", "candidate-untagged-001", "sh600000",
+            "buy", 100, "10.00",
+            reason="automated order without candidate tag",
+            rollout_candidate_version_id=123,
+        )
+
+
+def test_ended_rollout_account_remains_locked_after_pending_orders_are_cleared():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+        def scalar_one(self):
+            return self.value
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                return Result(123)
+            if "ml_stock_pool_model_lifecycle" in sql:
+                return Result(None)
+            return Result(0)
+
+    with pytest.raises(ValueError, match="已结束或不处于活动灰度"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-ended", None)

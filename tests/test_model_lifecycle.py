@@ -49,3 +49,210 @@ def test_artifact_hash_is_stable_and_rejects_symlink(tmp_path):
     link.symlink_to(artifact)
     with pytest.raises(ModelLifecycleError):
         artifact_sha256(str(link))
+
+
+def test_rollback_rejects_idempotency_key_used_by_another_lifecycle_action(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(
+        model_lifecycle,
+        "_prior_action",
+        lambda *args: {"action": "promoted", "to_version_id": 7},
+    )
+    with pytest.raises(ModelLifecycleError, match="幂等键"):
+        model_lifecycle.rollback_champion(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, reason="rollback test",
+            idempotency_key="promote:7",
+        )
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        {
+            "data_quality_passed": True, "execution_healthy": True,
+            "observation_days": 19, "closed_trades": 30,
+            "sharpe_ratio": 1.0, "net_return": 0.1,
+            "max_drawdown": 0.1, "mark_to_market": True,
+            "source": "verified_paper_ledger_and_daily_bars",
+        },
+        {
+            "data_quality_passed": True, "execution_healthy": True,
+            "observation_days": 20, "closed_trades": 30,
+            "sharpe_ratio": 1.0, "net_return": 0.1,
+            "max_drawdown": 0.1, "mark_to_market": False,
+            "source": "caller_supplied_metrics",
+        },
+    ],
+)
+def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observation):
+    from ashare.ml.model_lifecycle import complete_shadow_rollout
+
+    with pytest.raises(ModelLifecycleError):
+        complete_shadow_rollout(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, observation=observation,
+            expected_candidate_version_id=7,
+        )
+
+
+def test_rollback_does_not_mutate_a_newer_candidate_rollout(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    monkeypatch.setattr(
+        model_lifecycle, "_lifecycle",
+        lambda *args: {
+            "rollout_state": "shadow",
+            "candidate_version_id": 202,
+            "champion_version_id": 101,
+            "previous_version_id": 99,
+        },
+    )
+    result = model_lifecycle.rollback_champion(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, reason="stale monitor",
+        idempotency_key="stale-monitor-101",
+        expected_candidate_version_id=101,
+    )
+    assert result["stale"] is True
+    assert result["champion_version_id"] == 101
+
+
+def test_shadow_start_replay_rejects_candidate_that_has_already_left_shadow(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(
+        model_lifecycle, "_prior_action",
+        lambda *args: {"action": "shadow_started", "to_version_id": 7},
+    )
+    monkeypatch.setattr(
+        model_lifecycle, "_lifecycle",
+        lambda *args: {
+            "rollout_state": "active",
+            "candidate_version_id": None,
+            "champion_version_id": 7,
+        },
+    )
+    with pytest.raises(ModelLifecycleError, match="已结束"):
+        model_lifecycle.begin_shadow_rollout(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, candidate_version_id=7,
+        )
+
+
+def test_promotion_does_not_apply_old_candidate_evidence_to_newer_rollout(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 202,
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+    })
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args: None)
+    result = model_lifecycle.complete_shadow_rollout(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, observation={},
+        expected_candidate_version_id=101,
+    )
+    assert result["stale"] is True
+    assert result["champion_version_id"] == 101
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"deployment_params": {}},
+        {"deployment_params": {"top_n": 0, "min_probability": 0.5}},
+        {"deployment_params": {"top_n": 10, "min_probability": 1.5}},
+        {"training_policy": {"frequency": "weekly"}},
+        {"training_policy": {
+            "frequency": "daily",
+            "window_calendar_days": 240,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+        }},
+        {"deployment_policy": "last_fold_parameters"},
+        {"adjust_type": []},
+    ],
+)
+def test_candidate_registration_rejects_invalid_deployment_or_training_contract(tmp_path, override):
+    import json
+    from ashare.ml.stock_pool_pipeline import (
+        stock_pool_id, stock_pool_pipeline_fingerprint,
+    )
+    from ashare.ml.model_lifecycle import register_candidate
+
+    pool_id = stock_pool_id(["sh600000"], "owner-1")
+    fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=5, minimum_samples=1000,
+        data_source="baostock", adjust_type="qfq",
+    )
+    deployment_params = {"top_n": 10, "min_probability": 0.55}
+    deployment_policy = "median_of_successful_walk_forward_fold_params"
+    evaluation_payload = _evaluation(
+        pipeline_fingerprint=fingerprint,
+        deployment_params=deployment_params,
+        deployment_policy=deployment_policy,
+    )
+    evaluation = validate_candidate_evaluation(evaluation_payload, 35)
+    artifact = {
+        "owner_id": "owner-1",
+        "stock_pool_id": pool_id,
+        "stock_pool": ["sh600000"],
+        "horizon": 5,
+        "artifact_version": "candidate-v1",
+        "minimum_samples": 1000,
+        "data_source": "baostock",
+        "adjust_type": "qfq",
+        "pipeline_fingerprint": fingerprint,
+        "training_policy": {
+            "frequency": "daily",
+            "window_calendar_days": 240,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+            "fundamental_source": "baostock_financial",
+            "fundamental_announcement_join": "strictly_before_signal_date",
+            "fundamental_missing_values": "zero_after_point_in_time_join",
+        },
+        "deployment_params": deployment_params,
+        "deployment_policy": deployment_policy,
+        "oos_evaluation": evaluation,
+    }
+    artifact.update(override)
+    path = tmp_path / "candidate.json"
+    path.write_text(json.dumps(artifact), encoding="utf-8")
+
+    with pytest.raises(ModelLifecycleError):
+        register_candidate(
+            object(), owner_id="owner-1", pool_id=pool_id,
+            horizon_days=5, model_version="candidate-v1",
+            artifact_path=str(path), evaluation=evaluation_payload,
+            closed_trades=35,
+        )
+
+
+def test_rollback_replay_does_not_report_obsolete_champion_after_new_rollout(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(
+        model_lifecycle, "_prior_action",
+        lambda *args: {"action": "rollback", "to_version_id": 5},
+    )
+    monkeypatch.setattr(
+        model_lifecycle, "_lifecycle",
+        lambda *args: {
+            "rollout_state": "shadow",
+            "candidate_version_id": 9,
+            "champion_version_id": 5,
+            "previous_version_id": 3,
+        },
+    )
+    with pytest.raises(ModelLifecycleError, match="后续生命周期操作"):
+        model_lifecycle.rollback_champion(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, reason="replay old rollback",
+            idempotency_key="old-rollback",
+        )

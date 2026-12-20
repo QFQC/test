@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from ashare.database import (
     DailyBar,
@@ -209,6 +209,60 @@ def _buy_reservation(quantity: int, price: Decimal, slippage_rate=Decimal("0")) 
     )
 
 
+def _assert_rollout_manual_mutation_scope(session, account_id: str,
+                                rollout_candidate_version_id: int | None) -> None:
+    """Only the active candidate executor may place orders in a bound shadow account."""
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0
+    ):
+        raise ValueError("rollout_candidate_version_id 无效")
+    if session.get_bind().dialect.name != "mysql":
+        if rollout_candidate_version_id is not None:
+            raise ValueError("候选灰度订单仅允许在已迁移的 MySQL 环境中创建")
+        return
+    # Read the binding independently from the lifecycle row. Legacy rows that
+    # could not be mapped to a candidate during migration must remain locked:
+    # treating a NULL candidate as "unbound" would reopen manual trading.
+    bound_candidate = session.execute(text("""
+        SELECT COALESCE(candidate_version_id,0)
+        FROM ml_stock_pool_rollout_accounts
+        WHERE account_id=:account
+        FOR UPDATE
+    """), {"account": account_id}).scalar_one_or_none()
+    if bound_candidate == 0:
+        raise ValueError("灰度模拟账户缺少候选版本绑定，已安全锁定，禁止操作")
+    active_candidate = None
+    if bound_candidate is not None:
+        active_candidate = session.execute(text("""
+            SELECT l.candidate_version_id
+            FROM ml_stock_pool_rollout_accounts b
+            JOIN ml_stock_pool_model_lifecycle l
+              ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
+             AND l.horizon_days=b.horizon_days
+             AND l.candidate_version_id=b.candidate_version_id
+            WHERE b.account_id=:account AND b.candidate_version_id=:candidate
+              AND l.rollout_state='shadow'
+            FOR UPDATE
+        """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
+        if active_candidate is None:
+            if rollout_candidate_version_id is None:
+                raise ValueError("灰度专用模拟账户已结束或不处于活动灰度，禁止人工或普通交易")
+            raise ValueError("候选模型与模拟账户灰度绑定不匹配")
+        if rollout_candidate_version_id != int(active_candidate):
+            raise ValueError("该模拟账户已绑定其他灰度候选，禁止手动或跨候选操作")
+
+
+def _assert_candidate_order_attribution(order, rollout_candidate_version_id: int | None) -> None:
+    if rollout_candidate_version_id is not None and (
+        not (order.reason or "").startswith(
+            f"stock-pool-model:{rollout_candidate_version_id};"
+        )
+    ):
+        raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
+
+
 def submit_limit_order(
     account_id: str,
     client_order_id: str,
@@ -219,6 +273,7 @@ def submit_limit_order(
     reason: str = "",
     expires_on: date | None = None,
     slippage_rate=Decimal("0"),
+    rollout_candidate_version_id: int | None = None,
 ) -> dict:
     """Create a simulation-only limit order and reserve its buying power."""
     if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
@@ -232,6 +287,11 @@ def submit_limit_order(
         raise ValueError("limit_price 超出允许范围")
     if not isinstance(reason, str) or len(reason) > 2000:
         raise ValueError("reason 必须是字符串且不超过 2000 字符")
+    if (rollout_candidate_version_id is not None
+            and not reason.strip().startswith(
+                f"stock-pool-model:{rollout_candidate_version_id};"
+            )):
+        raise ValueError("候选模型订单必须携带精确候选版本归因标记")
     if expires_on is not None and type(expires_on) is not date:
         raise ValueError("expires_on 必须是纯 date 或 None")
     try:
@@ -269,11 +329,16 @@ def submit_limit_order(
             if expires_on is not None and expires_on <= now.date():
                 raise ValueError("expires_on 必须晚于订单提交日期")
 
-            account = session.get(PaperAccount, account_id)
+            account = session.execute(
+                select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()
+            ).scalar_one_or_none()
             if account is None:
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
+            _assert_rollout_manual_mutation_scope(
+                session, account_id, rollout_candidate_version_id,
+            )
 
             # Atomic account-version compare-and-swap serializes reservations
             # across simultaneous submissions and cancellations.
@@ -412,6 +477,8 @@ def cancel_order(order_id: str) -> dict | None:
             if order.status not in _ACTIVE_ORDER_STATUSES:
                 return _order_dict(order)
             account = session.get(PaperAccount, order.account_id)
+            if account is None:
+                raise ValueError("模拟账户不存在，拒绝撤销订单")
             order_changed = session.execute(update(PaperOrder).where(
                 PaperOrder.id == order.id,
                 PaperOrder.version == order.version,
@@ -420,10 +487,11 @@ def cancel_order(order_id: str) -> dict | None:
                 version=PaperOrder.version + 1,
                 updated_at=now,
             ).execution_options(synchronize_session=False))
+            # Cancellation is risk-reducing and remains permitted for a
+            # disabled account so rollout cleanup can release stale reservations.
             changed = session.execute(update(PaperAccount).where(
                 PaperAccount.id == account.id,
                 PaperAccount.version == account.version,
-                PaperAccount.status == "active",
             ).values(
                 version=PaperAccount.version + 1,
                 updated_at=now,
@@ -688,7 +756,31 @@ def evaluate_daily_limit_fill(
 
 
 
-def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None) -> dict:
+def _active_shadow_rollout_account_ids(session) -> set[str]:
+    """Return dedicated accounts that only their matching candidate executor may mutate."""
+    if session.get_bind().dialect.name != "mysql":
+        return set()
+    return set(session.execute(text("""
+        SELECT b.account_id
+        FROM ml_stock_pool_rollout_accounts b
+        LEFT JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
+         AND l.horizon_days=b.horizon_days
+        WHERE b.candidate_version_id IS NULL
+           OR (l.rollout_state='shadow'
+               AND l.candidate_version_id=b.candidate_version_id)
+           OR EXISTS (
+               SELECT 1 FROM paper_orders o
+               WHERE o.account_id=b.account_id
+                 AND o.status IN ('pending','partially_filled')
+           )
+    """)).scalars().all())
+
+
+def expire_paper_orders_for_day(
+    trade_date: date, account_id: str | None = None,
+    rollout_candidate_version_id: int | None = None,
+) -> dict:
     """Expire orders whose explicit validity date is before this execution date.
 
     Orders are valid through expires_on (inclusive). A null expires_on means
@@ -697,6 +789,12 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
     """
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0 or account_id is None
+    ):
+        raise ValueError("候选灰度到期处理必须提供有效候选版本和专用账户")
     with SessionLocal() as calendar_session:
         calendar_open = calendar_session.scalar(select(TradeCalendar.is_open).where(
             TradeCalendar.market == "cn",
@@ -717,11 +815,25 @@ def expire_paper_orders_for_day(trade_date: date, account_id: str | None = None)
             )
             if account_id is not None:
                 query = query.where(PaperOrder.account_id == account_id)
+            else:
+                shadow_accounts = _active_shadow_rollout_account_ids(session)
+                if shadow_accounts:
+                    query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
             orders = session.scalars(query.order_by(PaperOrder.id)).all()
             for order in orders:
-                account = session.get(PaperAccount, order.account_id)
+                account = session.execute(
+                    select(PaperAccount).where(
+                        PaperAccount.id == order.account_id
+                    ).with_for_update()
+                ).scalar_one_or_none()
                 if account is None or account.status != "active":
                     continue
+                _assert_rollout_manual_mutation_scope(
+                    session, account.id, rollout_candidate_version_id,
+                )
+                _assert_candidate_order_attribution(
+                    order, rollout_candidate_version_id,
+                )
                 if (
                     account.last_execution_date is not None
                     and trade_date < account.last_execution_date
@@ -798,6 +910,7 @@ def execute_paper_orders_for_day(
     stamp_duty_rate=Decimal("0.0005"),
     transfer_fee_rate=Decimal("0.00001"),
     slippage_rate=Decimal("0"),
+    rollout_candidate_version_id: int | None = None,
 ) -> dict:
     """Execute eligible paper limit orders against persisted daily snapshots.
 
@@ -809,6 +922,17 @@ def execute_paper_orders_for_day(
 
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    if rollout_candidate_version_id is not None and (
+        isinstance(rollout_candidate_version_id, bool)
+        or not isinstance(rollout_candidate_version_id, int)
+        or rollout_candidate_version_id <= 0 or account_id is None
+    ):
+        raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
+    if account_id is not None:
+        with SessionLocal() as scope_session:
+            _assert_rollout_manual_mutation_scope(
+                scope_session, account_id, rollout_candidate_version_id,
+            )
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须明确指定行情和涨跌停数据来源")
     participation = _rate_decimal(max_participation_rate, "成交参与率")
@@ -825,24 +949,36 @@ def execute_paper_orders_for_day(
 
     # Preserve the fill-history guard even when an account has no active
     # orders: a historical replay must not mutate expiry or T+1 state.
+    shadow_accounts = set()
     with SessionLocal() as session:
         latest_fill_date_query = select(func.max(PaperFill.trade_date))
         if account_id is not None:
             latest_fill_date_query = latest_fill_date_query.where(
                 PaperFill.account_id == account_id
             )
+        else:
+            shadow_accounts = _active_shadow_rollout_account_ids(session)
+            if shadow_accounts:
+                latest_fill_date_query = latest_fill_date_query.where(
+                    PaperFill.account_id.not_in(shadow_accounts)
+                )
         latest_fill_date = session.scalar(latest_fill_date_query)
         if latest_fill_date is not None and trade_date < latest_fill_date:
             raise ValueError(
                 "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
             )
 
-    expiry_result = expire_paper_orders_for_day(trade_date, account_id=account_id)
+    expiry_result = expire_paper_orders_for_day(
+        trade_date, account_id=account_id,
+        rollout_candidate_version_id=rollout_candidate_version_id,
+    )
 
     with SessionLocal() as session:
         query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
         if account_id is not None:
             query = query.where(PaperOrder.account_id == account_id)
+        elif shadow_accounts:
+            query = query.where(PaperOrder.account_id.not_in(shadow_accounts))
         orders = session.scalars(query.order_by(PaperOrder.created_at, PaperOrder.id)).all()
         order_ids = [row.id for row in orders]
         execution_account_ids = {row.account_id for row in orders}
@@ -850,6 +986,10 @@ def execute_paper_orders_for_day(
         if account_id is not None:
             position_accounts_query = position_accounts_query.where(
                 PaperPosition.account_id == account_id
+            )
+        elif shadow_accounts:
+            position_accounts_query = position_accounts_query.where(
+                PaperPosition.account_id.not_in(shadow_accounts)
             )
         execution_account_ids.update(
             session.scalars(position_accounts_query).all()
@@ -940,10 +1080,18 @@ def execute_paper_orders_for_day(
                 if trade_date <= order.created_at.date():
                     results.append({"order_id": order.id, "status": "not_eligible"})
                     continue
-                account = session.get(PaperAccount, order.account_id)
+                account = session.execute(
+                    select(PaperAccount).where(PaperAccount.id == order.account_id).with_for_update()
+                ).scalar_one_or_none()
                 if account is None or account.status != "active":
                     results.append({"order_id": order.id, "status": "account_unavailable"})
                     continue
+                _assert_rollout_manual_mutation_scope(
+                    session, account.id, rollout_candidate_version_id,
+                )
+                _assert_candidate_order_attribution(
+                    order, rollout_candidate_version_id,
+                )
                 if account.last_execution_date != trade_date:
                     raise ValueError(
                         "账户执行日期已被更新的任务推进，拒绝旧日期继续入账"
@@ -1219,11 +1367,15 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "side": fill.side,
                 })
             expected_gross = _money(Decimal(fill.quantity) * fill.price)
+            # Slippage is a real cash cost and is persisted on every fill.
+            # Keep reconciliation arithmetic identical to execution and NAV
+            # reconstruction, otherwise every slippage-bearing rollout fill
+            # is incorrectly marked as an account-integrity failure.
             expected_net_cash = _money(
-                -(fill.gross_amount + fill.commission + fill.transfer_fee)
+                -(fill.gross_amount + fill.commission + fill.transfer_fee + fill.slippage)
                 if fill.side == "buy"
                 else fill.gross_amount - fill.commission - fill.stamp_duty
-                - fill.transfer_fee
+                - fill.transfer_fee - fill.slippage
             )
             if (
                 fill.quantity <= 0
@@ -1539,6 +1691,7 @@ def apply_cash_movement(
                 raise LookupError("模拟账户不存在")
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
+            _assert_rollout_manual_mutation_scope(session, account_id, None)
             if event_type == "withdrawal" and account.cash_balance - account.reserved_cash < value:
                 raise ValueError("可用资金不足，不能提取已预留资金")
 
