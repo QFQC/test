@@ -78,3 +78,54 @@ def test_rollout_plan_trims_overweight_selected_position():
         "code": "sh600000", "side": "sell", "quantity": 3000,
         "limit_price": Decimal("10"),
     }]
+
+
+def _candidate_artifact():
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+
+    return {
+        "owner_id": "owner-1",
+        "stock_pool_id": "a" * 16,
+        "horizon": 5,
+        "minimum_samples": 1000,
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+            horizon=5, minimum_samples=1000,
+            data_source="baostock", adjust_type="qfq",
+        ),
+        "model_version": "probability-v1",
+        "coefficients": [0.1, 0.2],
+    }
+
+
+def test_shadow_execution_uses_exact_oos_validated_candidate_artifact():
+    from ashare.ml.model_lifecycle_execution import _verified_candidate_artifact
+
+    candidate = _candidate_artifact()
+    resolved = _verified_candidate_artifact(
+        candidate, owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, source="baostock", adjust_type="qfq",
+    )
+    assert resolved is candidate
+    assert resolved["coefficients"] == [0.1, 0.2]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("owner_id", "another-owner"),
+        ("stock_pool_id", "b" * 16),
+        ("horizon", 10),
+        ("pipeline_fingerprint", "0" * 64),
+        ("minimum_samples", True),
+    ],
+)
+def test_shadow_execution_rejects_candidate_artifact_contract_mismatch(field, value):
+    from ashare.ml.model_lifecycle_execution import _verified_candidate_artifact
+
+    candidate = _candidate_artifact()
+    candidate[field] = value
+    with pytest.raises(ModelLifecycleError):
+        _verified_candidate_artifact(
+            candidate, owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, source="baostock", adjust_type="qfq",
+        )
