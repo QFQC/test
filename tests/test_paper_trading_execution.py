@@ -1965,3 +1965,73 @@ def test_paper_account_reconciliation_detects_same_day_fill_t_plus_one_violation
     )
 
 
+@pytest.mark.parametrize(
+    "cash_balance,reserved_cash,expected_code",
+    [
+        ("-1.0000", "0.0000", "cash_balance_negative"),
+        ("100.0000", "-1.0000", "reserved_cash_negative"),
+        ("100.0000", "101.0000", "reserved_cash_exceeds_cash_balance"),
+    ],
+)
+def test_paper_reconciliation_detects_impossible_account_cash_invariants(
+    cash_balance, reserved_cash, expected_code,
+):
+    from ashare.database import engine
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-cash-invariant", "100000")["account_id"]
+
+    # Simulate out-of-band database corruption while preserving the normal
+    # account CHECK constraint for all application writes.
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+        connection.commit()
+        try:
+            with connection.begin():
+                connection.exec_driver_sql(
+                    "UPDATE paper_accounts SET cash_balance = ?, reserved_cash = ? "
+                    "WHERE id = ?",
+                    (cash_balance, reserved_cash, account_id),
+                )
+        finally:
+            connection.exec_driver_sql("PRAGMA ignore_check_constraints=OFF")
+            connection.commit()
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == expected_code
+        for item in report["discrepancies"]
+    )
+
+def test_paper_account_reconciliation_rejects_fully_filled_order_marked_partial():
+    from ashare.database import PaperOrder, SessionLocal
+    from ashare.paper_trading.service import (
+        create_account, execute_paper_orders_for_day, reconcile_paper_account,
+        submit_limit_order,
+    )
+
+    account_id = create_account("paper-partial-status", "100000")["account_id"]
+    submit_limit_order(
+        account_id, "partial-status-buy", "sh600000", "buy", 100, "10.00",
+    )
+    trade_day = date(2026, 12, 20)
+    _seed_paper_execution_market(trade_day)
+    result = execute_paper_orders_for_day(
+        trade_day, bar_source="paper_test_bars",
+        limit_source="paper_test_limits", account_id=account_id,
+    )
+    assert result["orders"][0]["status"] == "filled"
+
+    with SessionLocal() as session, session.begin():
+        order = session.query(PaperOrder).filter_by(
+            account_id=account_id, client_order_id="partial-status-buy",
+        ).one()
+        order.status = "partially_filled"
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "partial_status_quantity_mismatch"
+        for item in report["discrepancies"]
+    )
