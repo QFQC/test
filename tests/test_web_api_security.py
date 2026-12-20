@@ -1834,3 +1834,8 @@ def test_stock_pool_walk_forward_optimization_requires_an_authenticated_user_ses
         },
     )
     assert response.status_code == 401
+
+
+
+def test_browser_watchlist_code_normalization_supports_new_beijing_codes():
+    assert web._normalize_browser_stock_code("920002") == "bj920002"
