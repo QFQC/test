@@ -2075,6 +2075,7 @@ def test_paper_account_reconciliation_detects_corrupted_order_status():
         for item in report["discrepancies"]
     )
 
+
 def test_paper_account_reconciliation_detects_nonpositive_order_quantity():
     from ashare.database import engine
     from ashare.paper_trading.service import (
