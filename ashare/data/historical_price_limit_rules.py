@@ -43,6 +43,10 @@ def limit_rate(code: str, trade_date: date, *, is_st: bool) -> Decimal | None:
     if board == "chinext":
         if trade_date < date(2020, 8, 24):
             return Decimal("0.05") if is_st else Decimal("0.10")
+        # SZSE explicitly grandfathered these three stocks at 10% while they
+        # remained in the delisting-consolidation period on reform day.
+        if code in {"sz300216", "sz300156", "sz300090"}:
+            return Decimal("0.10")
         return Decimal("0.20")
     # Main-board regular trading; ST risk-warning stocks remain 5%.
     return Decimal("0.05") if is_st else Decimal("0.10")
