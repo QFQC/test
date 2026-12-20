@@ -1470,7 +1470,12 @@ def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self, statement, params):
-            assert params == {"account": "paper-1"}
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                assert params == {"account": "paper-1"}
+                return Result()
+            assert "ml_stock_pool_model_lifecycle" in sql
+            assert params == {"account": "paper-1", "candidate": 123}
             return Result()
 
     with pytest.raises(ValueError, match="禁止手动"):
@@ -1478,6 +1483,24 @@ def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
     _assert_rollout_manual_mutation_scope(Session(), "paper-1", 123)
     with pytest.raises(ValueError, match="不匹配"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-1", 124)
+
+
+def test_legacy_rollout_binding_without_candidate_fails_closed():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def scalar_one_or_none(self):
+            return 0
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            return Result()
+
+    with pytest.raises(ValueError, match="缺少候选版本绑定"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-legacy", None)
 
 
 def test_rollout_order_scope_rejects_candidate_without_active_binding():
