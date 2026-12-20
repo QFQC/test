@@ -122,7 +122,7 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         raise ModelLifecycleError("灰度模拟账户不存在或已停用")
     cutoff = datetime.combine(trade_date, time.max)
     ledger = session.execute(text("""
-        SELECT id,event_type,amount,created_at,reference_id
+        SELECT id,event_type,amount,balance_after,created_at,reference_id
         FROM paper_ledger_entries
         WHERE account_id=:account AND created_at<=:cutoff
         ORDER BY created_at,id
