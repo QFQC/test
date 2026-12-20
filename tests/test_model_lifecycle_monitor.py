@@ -60,8 +60,6 @@ def test_rollout_execution_rejects_cash_flows_that_distort_nav():
 def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch):
     from contextlib import nullcontext
     from ashare.ml import model_lifecycle_monitor as monitor
-    from ashare.ml.artifact_store import load_model_artifact
-
     class Result:
         def __init__(self, value=None):
             self.value = value

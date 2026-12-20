@@ -55,6 +55,7 @@ def test_v121_rollout_account_source_compatibility_migration_is_idempotent():
 
 def test_v121_candidate_scoped_rollout_account_migration_is_idempotent():
     sql=(PROJECT_ROOT/"sql"/"v1.2.1_candidate_scoped_rollout_accounts_mysql.sql").read_text(encoding="utf-8")
+    assert "ADD COLUMN id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE FIRST" in sql
     assert "candidate_version_id BIGINT UNSIGNED NULL" in sql
     assert "uq_pool_rollout_candidate(owner_id,pool_id,horizon_days,candidate_version_id)" in sql
     assert "fk_pool_rollout_candidate" in sql
