@@ -129,6 +129,13 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         assert result["market_value"] == Decimal("1000")
         assert result["nav"] == Decimal("9995")
         assert result["closed_trades"] == 0
+        fill = session.get(PaperFill, "fill-1")
+        fill.gross_amount = Decimal("999")
+        session.commit()
+        with pytest.raises(ModelLifecycleError, match="成交价格"):
+            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
+        fill.gross_amount = Decimal("1000")
+        session.commit()
         adjusted_bar = session.query(DailyBar).filter_by(
             code="sh600000", trade_date=trade_day,
             source="baostock", adjust_type="qfq",
