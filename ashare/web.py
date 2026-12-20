@@ -992,6 +992,8 @@ def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | Non
         model = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
+    if not isinstance(model, dict):
+        raise HTTPException(status_code=404, detail="股票池模型不存在")
     if (
         model.get("stock_pool_id") != pool_id
         or str(model.get("owner_id")) != str(user["id"])
@@ -1025,8 +1027,8 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
     if not isinstance(batch, dict):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
     identity = batch.get("strategy_identity")
-    if isinstance(identity, dict):
-        if identity.get("strategy_name") == "ml_stock_pool":
+    if isinstance(identity, dict) and isinstance(identity.get("strategy_name"), str):
+        if identity["strategy_name"] == "ml_stock_pool":
             _assert_stock_pool_model_access(identity.get("pool_id"), identity.get("horizon", 5), user)
         return
     trial_records = batch.get("trial_records")
