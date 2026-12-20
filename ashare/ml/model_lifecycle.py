@@ -285,6 +285,11 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
     if old is not None:
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rolled_back' WHERE id=:id"),{"id":old})
     if state["candidate_version_id"] is not None:
+        rejected_candidate = _version(
+            session, state["candidate_version_id"], owner_id, pool_id, horizon_days,
+        )
+        if rejected_candidate["state"] != "candidate":
+            raise ModelLifecycleError("待回滚候选模型状态异常")
         session.execute(text("UPDATE ml_stock_pool_model_versions SET state='rejected' WHERE id=:id AND state='candidate'"),{"id":state["candidate_version_id"]})
     session.execute(text("""UPDATE ml_stock_pool_model_lifecycle SET champion_version_id=:new,
       previous_version_id=NULL,candidate_version_id=NULL,rollout_state=:rollout,version=version+1
