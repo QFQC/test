@@ -1650,6 +1650,7 @@ def test_research_page_exposes_watchlist_backed_stock_pool_model_workflow():
     assert "poolFromWatchlist" in page.text
     assert "/api/v1/models/stock-pool/train" in page.text
     assert "/api/v1/predictions/stock-pool" in page.text
+    assert "poolLifecyclePoolId" in page.text
     assert "poolLifecycleRefresh" in page.text
     assert "/api/v1/models/stock-pool/lifecycle" in page.text
 
