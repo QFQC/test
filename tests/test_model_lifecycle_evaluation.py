@@ -137,6 +137,7 @@ def test_walk_forward_evidence_binds_fixed_deployment_parameters_and_policy():
     assert evidence["deployment_params"] == deployment
     assert evidence["deployment_policy"] == "median_of_successful_walk_forward_fold_params"
 
+
 def test_walk_forward_promotion_rejects_unstable_fold_returns():
     from ashare.ml.model_lifecycle import validate_candidate_evaluation
 
@@ -170,3 +171,25 @@ def test_walk_forward_promotion_records_positive_fold_stability_ratio():
     )
     assert evidence["positive_fold_ratio"] == 0.75
     assert evidence["positive_fold_ratio"] >= 2 / 3
+
+def test_candidate_evaluation_rejects_out_of_range_stability_ratio():
+    from ashare.ml.model_lifecycle import validate_candidate_evaluation
+
+    with pytest.raises(ModelLifecycleError, match="稳定性"):
+        validate_candidate_evaluation(
+            {
+                "evaluation_scope": "walk_forward_oos",
+                "data_quality_passed": True,
+                "point_in_time_fundamentals": True,
+                "fold_count": 4,
+                "sharpe_ratio": 1.0,
+                "max_drawdown": 0.1,
+                "net_return": 0.1,
+                "win_rate": 0.55,
+                "profit_loss_ratio": 1.2,
+                "positive_fold_ratio": 1.01,
+                "costs_included": True,
+                "pipeline_fingerprint": "a" * 64,
+            },
+            40,
+        )

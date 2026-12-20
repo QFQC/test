@@ -35,7 +35,7 @@ def validate_candidate_evaluation(evaluation: Mapping[str, Any], closed_trades: 
         "sharpe_ratio", "max_drawdown", "net_return", "win_rate",
         "profit_loss_ratio", "positive_fold_ratio",
     )}
-    if metrics["positive_fold_ratio"] < MIN_POSITIVE_FOLD_RATIO:
+    if not MIN_POSITIVE_FOLD_RATIO <= metrics["positive_fold_ratio"] <= 1:
         raise ModelLifecycleError("样本外正收益折次占比不足，策略稳定性未达到晋级门槛")
     if metrics["sharpe_ratio"] < MIN_SHARPE or not 0 <= metrics["max_drawdown"] <= MAX_DRAWDOWN:
         raise ModelLifecycleError("Sharpe 或最大回撤未达到晋级门槛")
