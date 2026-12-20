@@ -583,6 +583,11 @@ def build_router(require_api_key: Callable, require_user_or_api_key: Callable | 
     ):
         if user is None:
             raise HTTPException(status_code=401, detail="模型优化必须使用登录账户")
+        if engine.dialect.name != "sqlite":
+            raise HTTPException(
+                status_code=503,
+                detail="当前历史回测引擎使用 SQLite 只读行情快照；MySQL 生产库回测读取适配尚未完成，拒绝使用可能过期的数据镜像。",
+            )
         if payload.start_date >= payload.end_date:
             raise HTTPException(status_code=422, detail="开始日期必须早于结束日期")
         path = _stock_pool_model_path(payload.pool_id, payload.horizon)
