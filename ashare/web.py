@@ -898,7 +898,9 @@ def reset_password_page():
 
 
 @app.get("/admin/users", response_class=HTMLResponse, include_in_schema=False)
-def administrator_users_page():
+def administrator_users_page(admin: dict = Depends(_current_user)):
+    if admin.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
     return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员账户管理</title><style>body{font:16px system-ui;background:#f4f6fa;display:grid;place-items:center;min-height:100vh;margin:0}.panel{background:white;padding:32px;border-radius:14px;width:min(440px,calc(100% - 48px));box-shadow:0 8px 32px #14213d12}input,button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0;border:1px solid #ccd3df;border-radius:8px}button{background:#175cd3;color:white;border:0;font-weight:600;cursor:pointer}.muted{font-size:13px;color:#667085;line-height:1.6}#message{min-height:1.4em;color:#175cd3}</style><main class="panel"><h2>管理员重置用户密码</h2><p class="muted">仅已登录的管理员可以执行。请先核验用户身份，设置临时密码，并通过私密渠道交付。系统不会发送邮件或短信。</p><form id="reset"><label>用户账号（用户名或注册邮箱）</label><input name="target_account" maxlength="254" autocomplete="off" required><label>临时密码（至少 10 位）</label><input name="temporary_password" type="password" minlength="10" maxlength="256" autocomplete="new-password" required><button type="submit">重置密码</button></form><p id="message" role="status"></p><a href="/research">返回研究工作台</a></main><script>document.querySelector('#reset').addEventListener('submit',async e=>{e.preventDefault();const f=new FormData(e.currentTarget);const m=document.querySelector('#message');m.textContent='正在提交…';try{const r=await fetch('/api/v1/admin/users/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target_account:f.get('target_account'),temporary_password:f.get('temporary_password')})});const d=await r.json();m.textContent=r.ok?d.message:(d.detail||'重置失败');if(r.ok)e.currentTarget.reset()}catch(_){m.textContent='请求失败，请稍后重试'}})</script></html>""")
 
 
