@@ -222,3 +222,27 @@ def test_candidate_registration_rejects_invalid_deployment_or_training_contract(
             artifact_path=str(path), evaluation=evaluation_payload,
             closed_trades=35,
         )
+
+
+def test_rollback_replay_does_not_report_obsolete_champion_after_new_rollout(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    monkeypatch.setattr(
+        model_lifecycle, "_prior_action",
+        lambda *args: {"action": "rollback", "to_version_id": 5},
+    )
+    monkeypatch.setattr(
+        model_lifecycle, "_lifecycle",
+        lambda *args: {
+            "rollout_state": "shadow",
+            "candidate_version_id": 9,
+            "champion_version_id": 5,
+            "previous_version_id": 3,
+        },
+    )
+    with pytest.raises(ModelLifecycleError, match="后续生命周期操作"):
+        model_lifecycle.rollback_champion(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, reason="replay old rollback",
+            idempotency_key="old-rollback",
+        )
