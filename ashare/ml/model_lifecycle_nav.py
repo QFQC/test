@@ -173,7 +173,8 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     fills = [
         dict(row) for row in session.execute(text("""
             SELECT code,side,quantity,trade_date,order_id,id,net_cash_change,
-                   price,gross_amount,commission,stamp_duty,transfer_fee,slippage
+                   price,gross_amount,commission,stamp_duty,transfer_fee,slippage,
+                   market_snapshot_id
             FROM paper_fills
             WHERE account_id=:account AND trade_date<=:trade_date
             ORDER BY trade_date,created_at,id
@@ -200,6 +201,11 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         quantity = int(fill["quantity"])
         if quantity <= 0 or fill["side"] not in ("buy", "sell"):
             raise ModelLifecycleError("模拟成交记录无效")
+        expected_snapshot_id = (
+            f"{code}:{fill_date.isoformat()}:{source}:{source}"
+        )
+        if fill["market_snapshot_id"] != expected_snapshot_id:
+            raise ModelLifecycleError("模拟成交行情或涨跌停数据源与候选灰度配置不一致")
         price = Decimal(str(fill["price"]))
         gross_amount = Decimal(str(fill["gross_amount"]))
         commission = Decimal(str(fill["commission"]))
