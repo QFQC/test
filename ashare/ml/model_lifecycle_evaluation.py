@@ -41,6 +41,8 @@ def evaluation_from_walk_forward(
     point_in_time_fundamentals: bool,
     costs_included: bool,
     pipeline_fingerprint: str,
+    deployment_params: Mapping[str, Any] | None = None,
+    deployment_policy: str | None = None,
 ) -> dict:
     """Convert server-produced OOS metrics into explicit promotion evidence.
 
@@ -65,6 +67,14 @@ def evaluation_from_walk_forward(
     summary = result.get("oos_fold_metric_summary")
     if not isinstance(summary, Mapping):
         raise ModelLifecycleError("缺少样本外跨折指标汇总")
+    if deployment_params is not None:
+        top_n = deployment_params.get("top_n") if isinstance(deployment_params, Mapping) else None
+        threshold = deployment_params.get("min_probability") if isinstance(deployment_params, Mapping) else None
+        if (isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+                or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+                or not math.isfinite(float(threshold)) or not 0 <= float(threshold) <= 1
+                or not isinstance(deployment_policy, str) or not deployment_policy.strip()):
+            raise ModelLifecycleError("部署参数或部署策略无效")
     compounded_return = result.get("oos_compounded_return")
     if (isinstance(compounded_return, bool)
             or not isinstance(compounded_return, (int, float))
@@ -88,4 +98,8 @@ def evaluation_from_walk_forward(
         "win_rate": _median(summary, "win_rate", folds),
         "profit_loss_ratio": _median(summary, "profit_loss_ratio", folds),
         "closed_trades": trades,
+        **({
+            "deployment_params": dict(deployment_params),
+            "deployment_policy": deployment_policy,
+        } if deployment_params is not None else {}),
     }
