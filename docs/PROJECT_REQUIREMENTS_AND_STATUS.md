@@ -286,7 +286,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | main SHA | `d51c5add92a529c293d849035de87cdb3c7b3c25`（当前 main；PR #484 合并后） |
 | 辅助并行分支 | `parallel/v120-v121-ownership-hardening`（Issue #466 修复开发中）；`parallel/branch-policy`、`parallel/branch-inventory` 已合并待清理；旧 `docs/project-status` 待清理 |
 | 分支数量 | 当前 5 条：`main`、`docs/project-status`、`parallel/branch-policy`、`parallel/branch-inventory`、`parallel/v120-v121-ownership-hardening`；1 条旧类型分支待清理 |
-| 开放 PR | 当前修复 PR 准备中；创建后更新 |
+| 开放 PR | #485：股票池模型历史回测 owner 隔离，open；尚未合并 |
 | 最近规范文档 PR | #479、#480，均已合并；#480 合并提交 `672fb38f329df543c1b97ecc288bfc135ea62c04` |
 | 最近模型回滚修复 PR | #478，已合并 |
 | V1.2.1 主功能 PR | #468、#474，已合并 |
@@ -295,7 +295,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 | 编号 | 工作项 | 当前状态 | 优先级/说明 |
 |---|---|---|---|
-| TODO-001 / Issue #466 | 股票池模型历史回测 API 的 owner 归属校验 | 辅助分支已实现，待 PR 审查与测试 | 高优先级安全隔离问题。当前分支覆盖单策略、多策略、运行列表/详情、运行恢复、优化批次查询/注册恢复、实验摘要和工件下载；共享 API Key 不被视为终端用户身份，不能访问私有股票池模型；补充跨账户/隔离测试并修正用户指南。 |
+| TODO-001 / Issue #466 | 股票池模型历史回测 API 的 owner 归属校验 | PR #485 open，待审查/测试 | 高优先级安全隔离问题。PR 覆盖单策略、多策略、运行列表/详情、运行恢复、优化批次查询/注册恢复、实验摘要和工件下载；共享 API Key 不被视为终端用户身份，不能访问私有股票池模型；跨账户拒绝测试已补，尚未执行。 |
 | TODO-002 | V1.2.1 最新 main 完整 CI | 待执行 | CI workflow 已改为仅 workflow_dispatch 且 main-only；须先完成剩余代码审查和修复，再集中触发。 |
 | TODO-003 | V1.2.1 集成回归与正式验收 | 待执行 | 覆盖模型晋级/拒绝、shadow、NAV、rollback、幂等、并发、账户隔离、MySQL 迁移和核心 API。 |
 | TODO-004 | V1.2.1 GHCR 镜像发布 | 待执行 | 发布 workflow 已合并；必须在 main 完整验证通过后手动触发，并记录 SHA、镜像 digest 和发布结果。 |
@@ -363,3 +363,5 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 
 | 2026-12-20 | 开始处理 Issue #466：为单/多策略股票池回测、运行记录查询/恢复、优化批次查询/恢复、实验摘要和工件下载补充模型 owner 校验；共享 API Key 不作为终端用户身份；增加所有权/批次身份测试并修正文档。 | 辅助分支 `parallel/v120-v121-ownership-hardening`；尚待 PR 审查和测试执行。 |
+
+| 2026-12-20 | PR #485 创建：跨账户股票池模型回测访问隔离；包含运行读取/恢复、优化批次、实验摘要、工件下载保护，补充测试和用户指南。PR 尚未合并，测试尚未执行，未触发 CI。 | PR #485；head `afe94ecc0ad3c4bface1ce3a872f870f8492e95d`（随后追加修订需刷新）；GitHub PR API。 |
