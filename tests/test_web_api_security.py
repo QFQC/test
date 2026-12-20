@@ -1704,3 +1704,69 @@ def test_paper_order_rejection_api_requires_authentication_and_forwards_reason(m
         "reason": "simulation risk rejection",
     }
     assert response.json()["status"] == "rejected"
+
+
+
+def test_admin_password_reset_api_requires_admin_and_calls_service(monkeypatch):
+    from ashare.auth import service
+
+    captured = {}
+    monkeypatch.setattr(
+        service,
+        "admin_reset_user_password",
+        lambda **kwargs: captured.update(kwargs) or {
+            "id": "user-1", "username": "alice", "email": "alice@example.test",
+        },
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {
+        "id": "admin-1", "role": "admin",
+    }
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/admin/users/reset-password",
+            json={
+                "target_account": "alice",
+                "temporary_password": "temporary-password-123",
+            },
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    assert captured == {
+        "admin_user_id": "admin-1",
+        "target_account": "alice",
+        "temporary_password": "temporary-password-123",
+    }
+    assert response.json()["target"]["username"] == "alice"
+
+
+def test_non_admin_cannot_call_admin_password_reset_api(monkeypatch):
+    web.app.dependency_overrides[web._current_user] = lambda: {
+        "id": "user-1", "role": "user",
+    }
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/admin/users/reset-password",
+            json={
+                "target_account": "alice",
+                "temporary_password": "temporary-password-123",
+            },
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 403
+
+
+def test_email_password_recovery_endpoints_are_disabled():
+    client = TestClient(web.app)
+    assert "联系系统管理员" in client.get("/forgot-password").text
+    assert client.post(
+        "/api/v1/auth/request-password-reset",
+        json={"email": "alice@example.test"},
+    ).status_code == 410
+    assert client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": "x" * 40, "new_password": "temporary-password-123"},
+    ).status_code == 410
