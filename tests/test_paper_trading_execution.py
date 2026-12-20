@@ -558,7 +558,8 @@ def test_paper_execution_fails_closed_on_invalid_buy_order_reservation():
     from ashare.database import PaperOrder, SessionLocal
     from ashare.paper_trading.service import (
         create_account, execute_paper_orders_for_day, get_account,
-        get_order, list_fills, list_ledger, submit_limit_order,
+        get_order, list_fills, list_ledger, reconcile_paper_account,
+        submit_limit_order,
     )
 
     account_id = create_account("paper-execution-negative-reserve", "100000")["account_id"]
@@ -570,6 +571,14 @@ def test_paper_execution_fails_closed_on_invalid_buy_order_reservation():
     with SessionLocal() as session, session.begin():
         order = session.get(PaperOrder, submitted["order_id"])
         order.reserved_amount = Decimal("-1.0000")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "order_reservation_invalid"
+        and item["order_id"] == submitted["order_id"]
+        for item in report["discrepancies"]
+    )
 
     day = date(2026, 12, 20)
     _seed_paper_execution_market(day)
