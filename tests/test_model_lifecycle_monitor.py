@@ -89,7 +89,7 @@ def test_rollout_account_binding_is_scoped_to_each_candidate_version(monkeypatch
             sql = str(statement)
             params = params or {}
             if "FROM app_user_paper_accounts" in sql:
-                return Result("active")
+                return Result({"status": "active", "last_execution_date": None})
             if "FROM ml_stock_pool_model_lifecycle" in sql and "SELECT candidate_version_id" in sql:
                 return Result({"candidate_version_id": self.candidate_id})
             if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
