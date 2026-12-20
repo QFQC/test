@@ -26,15 +26,17 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         raise ValueError("rollout/account identity is invalid")
     with SessionLocal() as session, session.begin():
         owned = session.execute(text("""
-            SELECT a.status FROM app_user_paper_accounts u
+            SELECT a.status,a.last_execution_date FROM app_user_paper_accounts u
             JOIN paper_accounts a ON a.id=u.account_id
             WHERE u.user_id=:owner AND u.account_id=:account
             FOR UPDATE
-        """), {"owner": str(owner_id), "account": account_id}).scalar_one_or_none()
+        """), {"owner": str(owner_id), "account": account_id}).mappings().one_or_none()
         if owned is None:
             raise ValueError("paper account is not owned by rollout owner")
-        if owned != "active":
+        if owned["status"] != "active":
             raise ValueError("灰度模拟账户必须处于 active 状态")
+        if owned["last_execution_date"] is not None:
+            raise ValueError("灰度模拟账户必须是从未执行过的全新账户")
         lifecycle = session.execute(text("""
             SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
@@ -68,8 +70,7 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
               (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
               (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account AND quantity>0) AS positions,
               (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
-                 AND event_type IN ('deposit','withdrawal')
-                 AND idempotency_key<>CONCAT('account-opening:',:account)) AS cash_movements
+                 AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movements
         """), {"account": account_id}).mappings().one()
         if (int(prior_activity["orders"] or 0) or int(prior_activity["fills"] or 0)
                 or int(prior_activity["positions"] or 0)
