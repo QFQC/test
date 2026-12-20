@@ -172,6 +172,7 @@ def test_walk_forward_promotion_records_positive_fold_stability_ratio():
     assert evidence["positive_fold_ratio"] == 0.75
     assert evidence["positive_fold_ratio"] >= 2 / 3
 
+
 def test_candidate_evaluation_rejects_out_of_range_stability_ratio():
     from ashare.ml.model_lifecycle import validate_candidate_evaluation
 
