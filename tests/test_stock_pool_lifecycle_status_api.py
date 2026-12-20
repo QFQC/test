@@ -134,3 +134,42 @@ def test_lifecycle_status_rejects_invalid_pool_id_before_database_access(monkeyp
     finally:
         web.app.dependency_overrides.pop(web._current_user, None)
     assert response.status_code == 422
+
+
+def test_rollout_account_binding_requires_signed_in_owner_even_with_api_key(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    called = []
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_monitor.bind_rollout_account",
+        lambda **kwargs: called.append(kwargs),
+    )
+    response = TestClient(web.app).post(
+        "/api/v1/models/stock-pool/rollout-account",
+        json={"pool_id": "a" * 16, "horizon": 5, "account_id": "paper-account"},
+        headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
+    )
+    assert response.status_code == 401
+    assert called == []
+
+
+def test_rollout_account_binding_uses_authenticated_owner(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    called = []
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_monitor.bind_rollout_account",
+        lambda **kwargs: called.append(kwargs),
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-42"}
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/models/stock-pool/rollout-account",
+            json={"pool_id": "b" * 16, "horizon": 10, "account_id": "paper-account-42"},
+            headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+    assert response.status_code == 200
+    assert called == [{
+        "owner_id": "owner-42", "pool_id": "b" * 16,
+        "horizon_days": 10, "account_id": "paper-account-42",
+    }]
