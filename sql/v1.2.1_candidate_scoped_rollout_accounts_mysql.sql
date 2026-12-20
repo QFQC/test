@@ -31,6 +31,12 @@ SET b.candidate_version_id=COALESCE(
    FROM ml_stock_pool_rollout_nav_snapshots n
    WHERE n.owner_id=b.owner_id AND n.pool_id=b.pool_id
      AND n.horizon_days=b.horizon_days AND n.account_id=b.account_id),
+  (SELECT a.to_version_id
+   FROM ml_stock_pool_model_audit a
+   WHERE a.owner_id=b.owner_id AND a.pool_id=b.pool_id
+     AND a.horizon_days=b.horizon_days AND a.action='shadow_started'
+     AND a.created_at<=b.created_at
+   ORDER BY a.created_at DESC,a.id DESC LIMIT 1),
   l.candidate_version_id,l.champion_version_id,l.previous_version_id
 )
 WHERE b.candidate_version_id IS NULL;
