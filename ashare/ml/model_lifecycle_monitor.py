@@ -273,12 +273,16 @@ def monitor_model_rollouts() -> dict:
                 session.commit()
                 continue
             started_at = rollout["rollout_started_at"]
-            if started_at is None:
+            if started_at is None or started_at > now_shanghai_naive() + timedelta(minutes=5):
+                start_error = (
+                    "灰度开始时间缺失" if started_at is None
+                    else "灰度开始时间位于未来"
+                )
                 rollback_result = rollback_champion(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days,
-                    reason="自动灰度监控失败：灰度开始时间缺失",
-                    idempotency_key=f"nav-fail-closed:{candidate_id}:missing-start",
+                    reason=f"自动灰度监控失败：{start_error}",
+                    idempotency_key=f"nav-fail-closed:{candidate_id}:invalid-start",
                     expected_candidate_version_id=int(candidate_id),
                 )
                 session.commit()
