@@ -1770,3 +1770,21 @@ def test_email_password_recovery_endpoints_are_disabled():
         "/api/v1/auth/reset-password",
         json={"token": "x" * 40, "new_password": "temporary-password-123"},
     ).status_code == 410
+
+
+
+def test_admin_reset_page_is_available_but_action_requires_admin_session():
+    client = TestClient(web.app)
+    page = client.get("/admin/users")
+    assert page.status_code == 200
+    assert "管理员重置用户密码" in page.text
+    assert "/api/v1/admin/users/reset-password" in page.text
+
+    response = client.post(
+        "/api/v1/admin/users/reset-password",
+        json={
+            "target_account": "alice",
+            "temporary_password": "temporary-password-123",
+        },
+    )
+    assert response.status_code == 401
