@@ -1107,6 +1107,7 @@ def test_rollout_auto_execution_accepts_schedule_after_refresh_jobs(monkeypatch)
     assert built.get_job("daily_price_limit_refresh") is not None
     assert built.get_job("model_rollout_paper_execution") is not None
 
+
 def test_rollout_auto_execution_must_follow_enabled_fundamental_refresh(monkeypatch):
     monkeypatch.setenv("STOCK1_SCHEDULER_HOUR", "16")
     monkeypatch.setenv("STOCK1_SCHEDULER_MINUTE", "30")
