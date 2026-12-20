@@ -9,8 +9,8 @@ from ashare.ml.stock_pool_pipeline import (
 
 
 def test_normalize_stock_pool_adds_exchange_prefix_and_preserves_order():
-    assert normalize_stock_pool(["600000", "000001", "830799"]) == [
-        "sh600000", "sz000001", "bj830799"
+    assert normalize_stock_pool(["600000", "000001", "830799", "920002"]) == [
+        "sh600000", "sz000001", "bj830799", "bj920002"
     ]
 
 
