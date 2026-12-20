@@ -1,0 +1,136 @@
+from fastapi.testclient import TestClient
+
+import ashare.web as web
+from ashare.ml import api as ml_api
+
+
+class _Result:
+    def __init__(self, value):
+        self.value = value
+
+    def mappings(self):
+        return self
+
+    def one_or_none(self):
+        return self.value
+
+    def all(self):
+        return self.value
+
+
+class _Session:
+    def __init__(self, calls, lifecycle, versions, audit, rollout_accounts):
+        self.calls = calls
+        self.lifecycle = lifecycle
+        self.versions = versions
+        self.audit = audit
+        self.rollout_accounts = rollout_accounts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def execute(self, statement, params):
+        sql = str(statement)
+        self.calls.append((sql, params))
+        if "FROM ml_stock_pool_model_lifecycle" in sql:
+            return _Result(self.lifecycle)
+        if "FROM ml_stock_pool_model_versions" in sql:
+            return _Result(self.versions)
+        if "FROM ml_stock_pool_model_audit" in sql:
+            return _Result(self.audit)
+        if "FROM ml_stock_pool_rollout_accounts" in sql:
+            return _Result(self.rollout_accounts)
+        raise AssertionError("unexpected lifecycle query")
+
+
+def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    calls = []
+    lifecycle = {
+        "champion_version_id": 11,
+        "previous_version_id": 9,
+        "candidate_version_id": 12,
+        "rollout_state": "shadow",
+        "rollout_started_at": "2026-12-01T09:00:00",
+        "version": 4,
+        "updated_at": "2026-12-20T09:00:00",
+    }
+    versions = [{
+        "id": 12,
+        "model_version": "model-v12",
+        "state": "candidate",
+        "closed_trades": 36,
+        "evaluation_json": '{"sharpe_ratio": 0.9}',
+        "created_at": "2026-12-01T08:00:00",
+    }]
+    audit = [{
+        "action": "shadow_started",
+        "from_version_id": 11,
+        "to_version_id": 12,
+        "reason": "walk-forward OOS passed",
+        "snapshot_json": '{"pipeline_fingerprint": "abc"}',
+        "created_at": "2026-12-01T09:00:00",
+    }]
+    rollout_accounts = [{
+        "candidate_version_id": 12,
+        "account_id": "paper-account-12",
+        "market_source": "baostock",
+        "adjust_type": "qfq",
+        "created_at": "2026-12-01T09:00:00",
+    }]
+    monkeypatch.setattr(
+        ml_api,
+        "SessionLocal",
+        lambda: _Session(calls, lifecycle, versions, audit, rollout_accounts),
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/lifecycle",
+            params={"pool_id": "a" * 16, "horizon": 5, "limit": 10},
+            headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["lifecycle"]["rollout_state"] == "shadow"
+    assert payload["lifecycle"]["champion_version_id"] == 11
+    assert payload["versions"][0]["evaluation"]["sharpe_ratio"] == 0.9
+    assert payload["audit"][0]["snapshot"]["pipeline_fingerprint"] == "abc"
+    assert payload["rollout_accounts"][0]["account_id"] == "paper-account-12"
+    assert all(call[1]["owner"] == "owner-1" for call in calls)
+    assert all("artifact_path" not in row for row in payload["versions"])
+
+
+def test_lifecycle_status_requires_a_signed_in_user_even_with_shared_api_key(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    response = TestClient(web.app).get(
+        "/api/v1/models/stock-pool/lifecycle",
+        params={"pool_id": "a" * 16},
+        headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
+    )
+    assert response.status_code == 401
+
+
+def test_lifecycle_status_rejects_invalid_pool_id_before_database_access(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
+    monkeypatch.setattr(
+        ml_api,
+        "SessionLocal",
+        lambda: (_ for _ in ()).throw(AssertionError("database must not be accessed")),
+    )
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/lifecycle",
+            params={"pool_id": "not-a-valid-pool"},
+            headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+    assert response.status_code == 422
