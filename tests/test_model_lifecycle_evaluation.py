@@ -74,10 +74,10 @@ def test_worst_walk_forward_fold_drawdown_cannot_be_hidden_by_median():
     from ashare.ml.model_lifecycle import validate_candidate_evaluation
 
     folds = [
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.10}},
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.12}},
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.13}},
-        {"status": "ok", "test_metrics": {"max_drawdown": 0.36}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.10, "total_return": 0.08}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.12, "total_return": 0.06}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.13, "total_return": 0.04}},
+        {"status": "ok", "test_metrics": {"max_drawdown": 0.36, "total_return": 0.02}},
     ]
     evidence = evaluation_from_walk_forward(
         _result(folds=folds), data_quality_passed=True,
