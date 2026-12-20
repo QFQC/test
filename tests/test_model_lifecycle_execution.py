@@ -101,6 +101,9 @@ def _candidate_artifact():
             "window_calendar_days": 240,
             "as_of_cutoff": "signal_date_inclusive",
             "future_rows": "forbidden",
+            "fundamental_source": "baostock_financial",
+            "fundamental_announcement_join": "strictly_before_signal_date",
+            "fundamental_missing_values": "zero_after_point_in_time_join",
         },
         "model_version": "probability-v1",
     }
