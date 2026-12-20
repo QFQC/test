@@ -1768,6 +1768,51 @@ def test_daily_price_limit_job_uses_latest_verified_qfq_bar_date(monkeypatch):
     assert len(alerts) == 1
 
 
+def test_daily_price_limit_job_defaults_to_free_baostock_provider(monkeypatch):
+    from datetime import date
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def scalar(self, statement):
+            return date(2026, 12, 18)
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(scheduler, "now_shanghai_naive", lambda: __import__(
+        "datetime"
+    ).datetime(2026, 12, 19, 18, 0))
+    monkeypatch.setattr("ashare.database.SessionLocal", FakeSession)
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    monkeypatch.delenv("STOCK1_PRICE_LIMIT_PROVIDER", raising=False)
+
+    captured = {}
+    def fake_refresh(day):
+        captured["day"] = day
+        return {
+            "trade_date": day.isoformat(), "source": "baostock_rule_v1",
+            "fetched": 5000, "saved": 4900,
+            "skipped": {"unknown_st_state": 10},
+        }
+
+    monkeypatch.setattr(
+        "ashare.data.baostock_price_limit_provider.fetch_and_store_baostock_daily_price_limits",
+        fake_refresh,
+    )
+    alerts = []
+    monkeypatch.setattr(
+        scheduler, "_send_alert",
+        lambda *args, **kwargs: alerts.append((args, kwargs)) or True,
+    )
+
+    result = scheduler.run_daily_price_limit_refresh_job()
+    assert captured == {"day": date(2026, 12, 18)}
+    assert result["source"] == "baostock_rule_v1"
+    assert result["unknown_status"] == 10
+    assert len(alerts) == 1
+
+
 def test_daily_price_limit_job_skips_when_no_verified_qfq_bars(monkeypatch):
     class FakeSession:
         def __enter__(self):
