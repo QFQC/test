@@ -62,9 +62,9 @@ def _collect(provider, trade_date: date) -> dict:
     codes = snapshot["code"].tolist()
     with SessionLocal() as session:
         stock_rows = session.execute(
-            select(Stock.code, Stock.listing_date).where(Stock.code.in_(codes))
+            select(Stock.code, Stock.listing_date, Stock.delisting_date, Stock.listing_status).where(Stock.code.in_(codes))
         ).all()
-    listing_by_code = {row.code: row.listing_date for row in stock_rows}
+    stock_by_code = {row.code: row for row in stock_rows}\n    listing_dates = [row.listing_date for row in stock_rows if type(row.listing_date) is date]
     listing_dates = [value for value in listing_by_code.values() if type(value) is date]
     if not listing_dates:
         raise ValueError("缺少可验证的证券上市日期，不能计算历史涨跌停")
@@ -76,7 +76,7 @@ def _collect(provider, trade_date: date) -> dict:
 
     records = []
     skipped = {
-        "missing_listing_date": 0,
+        "missing_listing_date": 0,\n        "missing_delisting_date": 0,\n        "after_delisting_date": 0,
         "ipo_no_limit_first_five_sessions": 0,
         "unknown_st_state": 0,
         "unsupported_board": 0,
