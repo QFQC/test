@@ -76,14 +76,20 @@ class BaostockFinancialIndicatorProvider:
 
     def __enter__(self):
         if self._client is None:
+            from ashare.data.baostock_provider import _SESSION_LOCK
+            _SESSION_LOCK.acquire()
+            self._session_lock = _SESSION_LOCK
             try:
                 import baostock as bs
-            except ImportError as exc:
-                raise RuntimeError("缺少运行依赖 baostock") from exc
-            self._client = bs
-            login = bs.login()
-            if getattr(login, "error_code", None) != "0":
-                raise RuntimeError("Baostock 登录失败")
+                self._client = bs
+                login = bs.login()
+                if getattr(login, "error_code", None) != "0":
+                    raise RuntimeError("Baostock 登录失败")
+            except Exception:
+                self._client = None
+                self._session_lock.release()
+                self._session_lock = None
+                raise
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -92,6 +98,9 @@ class BaostockFinancialIndicatorProvider:
                 self._client.logout()
             finally:
                 self._client = None
+                if getattr(self, "_session_lock", None) is not None:
+                    self._session_lock.release()
+                    self._session_lock = None
 
     def fetch_stock(self, code: str, start_date: date, end_date: date) -> list[dict]:
         if type(start_date) is not date or type(end_date) is not date or start_date > end_date:
