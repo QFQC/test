@@ -157,7 +157,7 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             created = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
         with factory.begin() as session:
             session.execute(text("""
-                UPDATE paper_accounts SET last_execution_date='2026-12-22'
+                UPDATE paper_accounts SET last_execution_date='2026-12-21'
                 WHERE id=:account
             """), {"account": candidate_account_id})
         with factory.begin() as session:

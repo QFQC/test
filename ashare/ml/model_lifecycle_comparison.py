@@ -121,6 +121,8 @@ def _result(run: dict, bindings: list[dict], *, replay: bool) -> dict:
     for role, item in by_role.items():
         if item.get("account_status", "active") != "active":
             raise ModelLifecycleError(f"paired comparison {role} 账户已停用，拒绝恢复")
+        if item.get("account_currency", "CNY") != "CNY":
+            raise ModelLifecycleError(f"paired comparison {role} 账户币种异常，拒绝恢复")
         if Decimal(str(item.get("account_initial_cash", item["initial_cash"]))) != expected_cash:
             raise ModelLifecycleError(f"paired comparison {role} 账户初始资金与 run 不一致")
         if Decimal(str(item["initial_cash"])) != expected_cash:
@@ -262,7 +264,8 @@ def provision_paired_comparison_run(
             raise ModelLifecycleError("paired comparison 已存在但配置不同，拒绝复用")
         bindings = session.execute(text("""
             SELECT b.role,b.model_version_id,b.account_id,b.initial_cash,
-                   a.status AS account_status,a.initial_cash AS account_initial_cash
+                   a.status AS account_status,a.currency AS account_currency,
+                   a.initial_cash AS account_initial_cash
             FROM ml_stock_pool_paired_comparison_accounts b
             JOIN paper_accounts a ON a.id=b.account_id
             WHERE b.comparison_run_id=:run
@@ -371,7 +374,8 @@ def provision_paired_comparison_run(
     bindings = [
         {"role": "candidate", "model_version_id": candidate_version_id,
          "account_id": candidate_account, "initial_cash": initial_cash,
-         "account_status": "active", "account_initial_cash": initial_cash},
+         "account_status": "active", "account_currency": "CNY",
+         "account_initial_cash": initial_cash},
         {"role": "incumbent", "model_version_id": incumbent_id,
          "account_id": baseline_account_id, "initial_cash": initial_cash,
          "account_status": "active", "account_initial_cash": initial_cash},
