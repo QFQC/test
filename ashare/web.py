@@ -2908,7 +2908,7 @@ def execute_backtest_optimization_api(
         if identity_parameters.intersection({"pool_id", "horizon", "owner_id"}):
             raise HTTPException(
                 status_code=422,
-                detail="股票池模型优化不得覆盖 pool_id 或 horizon 模型身份字段",
+                detail="股票池模型优化不得覆盖 pool_id、horizon 或 owner_id 模型身份字段",
             )
         _assert_stock_pool_model_access(
             (payload.backtest.strategy_params or {}).get("pool_id"),

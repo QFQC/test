@@ -127,7 +127,13 @@ def test_ml_stock_pool_backtest_optimization_rejects_model_identity_override(ide
             codes=["sh600000"],
         ),
         experiment_id="identity-override",
-        parameter_space={identity_key: ["b" * 16] if identity_key.strip() == "pool_id" else [10]},
+        parameter_space={
+            identity_key: (
+                ["b" * 16] if identity_key.strip() == "pool_id"
+                else ["attacker"] if identity_key.strip() == "owner_id"
+                else [10]
+            ),
+        },
     )
     with pytest.raises(HTTPException) as exc:
         web.execute_backtest_optimization_api(
