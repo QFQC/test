@@ -169,25 +169,32 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
         return {"cancelled": 0, "failed": 0}
     from ashare.paper_trading.service import cancel_order
 
-    statement = """
-        SELECT id FROM paper_orders
-        WHERE account_id=:account AND reason LIKE :tag
-          AND status IN ('pending','partially_filled')
-    """
-    params = {
-        "account": account_id,
-        "tag": f"stock-pool-model:{candidate_version_id};%",
-    }
-    if created_before is not None:
-        statement += " AND created_at<=:created_before"
-        params["created_before"] = created_before
-    statement += " ORDER BY created_at,id"
     with SessionLocal() as session:
         paired_binding = session.execute(text("""
             SELECT comparison_run_id,role,model_version_id
             FROM ml_stock_pool_paired_comparison_accounts
             WHERE account_id=:account
         """), {"account": account_id}).mappings().one_or_none()
+        if paired_binding is not None:
+            if (paired_binding["role"] != "candidate"
+                    or int(paired_binding["model_version_id"]) != int(candidate_version_id)):
+                raise ValueError("paired candidate cleanup role/model binding mismatch")
+            order_tag = (
+                f"stock-pool-pair:{int(paired_binding['comparison_run_id'])}:"
+                f"candidate:{int(candidate_version_id)};%"
+            )
+        else:
+            order_tag = f"stock-pool-model:{candidate_version_id};%"
+        statement = """
+            SELECT id FROM paper_orders
+            WHERE account_id=:account AND reason LIKE :tag
+              AND status IN ('pending','partially_filled')
+        """
+        params = {"account": account_id, "tag": order_tag}
+        if created_before is not None:
+            statement += " AND created_at<=:created_before"
+            params["created_before"] = created_before
+        statement += " ORDER BY created_at,id"
         order_ids = session.execute(text(statement), params).scalars().all()
     cancelled = 0
     failed = 0
@@ -302,6 +309,47 @@ def _cancel_ended_rollout_pending_orders() -> dict:
         # Rollout accounts are dedicated and cannot be reused across
         # candidates, so every remaining pending order is stale or suspect.
         result = _cancel_all_pending_account_orders(binding["account_id"])
+        cancelled += int(result.get("cancelled", 0))
+        failed += int(result.get("failed", 0))
+
+    with SessionLocal() as session:
+        ended_paired = session.execute(text("""
+            SELECT DISTINCT p.account_id
+            FROM ml_stock_pool_paired_comparison_accounts p
+            JOIN ml_stock_pool_paired_comparison_runs r
+              ON r.id=p.comparison_run_id
+            LEFT JOIN ml_stock_pool_model_lifecycle l
+              ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
+             AND l.horizon_days=r.horizon_days
+            WHERE EXISTS (
+                SELECT 1 FROM paper_orders o
+                WHERE o.account_id=p.account_id
+                  AND o.status IN ('pending','partially_filled')
+            )
+              AND (
+                r.status NOT IN ('preparing','running')
+                OR l.owner_id IS NULL
+                OR NOT (
+                    (l.rollout_state='shadow'
+                     AND l.candidate_version_id=r.candidate_version_id
+                     AND l.champion_version_id=r.incumbent_version_id)
+                    OR
+                    (l.rollout_state='active'
+                     AND l.champion_version_id=r.candidate_version_id
+                     AND l.previous_version_id=r.incumbent_version_id
+                     AND NOT EXISTS (
+                        SELECT 1 FROM ml_stock_pool_model_audit done
+                        WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                          AND done.horizon_days=l.horizon_days
+                          AND done.action='promotion_observation_done'
+                          AND done.to_version_id=l.champion_version_id
+                     ))
+                )
+              )
+            ORDER BY p.account_id
+        """)).scalars().all()
+    for account_id in ended_paired:
+        result = _cancel_all_pending_account_orders(account_id)
         cancelled += int(result.get("cancelled", 0))
         failed += int(result.get("failed", 0))
     return {"cancelled": cancelled, "failed": failed}
