@@ -709,6 +709,7 @@ def run_shadow_paper_execution() -> dict:
             if rollback["rolled_back"]:
                 results["rolled_back"] += 1
                 if rollout.get("incumbent_account_id"):
+                    from ashare.ml.model_lifecycle_monitor import _cancel_all_pending_account_orders
                     baseline_cleanup = _cancel_all_pending_account_orders(
                         rollout["incumbent_account_id"]
                     )
