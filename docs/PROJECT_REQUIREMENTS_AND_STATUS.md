@@ -823,3 +823,12 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 生命周期领域层不再信任调用方提交的 paired metrics/通过标志：按 run ID 从 MySQL 重新加载并核对 owner/pool/horizon、candidate/incumbent 版本、shadow/active 生命周期指针、candidate rollout account 与 paired role binding，再按明确统计截止日重新计算 paired NAV 指标及零容忍 gate。
 - 保留 post-promotion 完成操作的幂等重放语义：已完成的 replay 在检查当前 paired run 前返回既有审计结果，不因 previous 指针已清空而误判失败。
 - 新增 domain guard、MySQL 证据重载、生命周期/账户绑定校验、post-promotion gate helper、观察样本不足、终态 fail-closed 和幂等重放测试准备。尚未执行测试、未触发 CI、未部署。
+
+
+## 9.47 Issue #466 共享 API Key 与私有股票池模型授权边界补强（2026-12-21）
+
+- 明确授权策略：共享 STOCK1_API_KEY 仍可用于兼容的非私有回测自动化，但不代表终端用户身份；仅 API Key 的请求不得运行、查看、优化、恢复或下载私有 ml_stock_pool 模型数据。
+- 私有股票池模型 HTTP 回测入口必须使用模型所有者登录会话；服务端核验模型工件 owner 并覆盖注入 owner_id。请求体 owner_id 不构成授权凭据。
+- V1.2.1 用户指南补充单/多策略回测、优化、恢复、查询和工件下载的身份策略，以及可信内部服务调用边界。
+- 新增 API Key-only 路由回归：私有单/多策略/优化执行返回 401 且不启动服务；普通策略兼容；私有 run 列表不泄露、detail/artifact/resume 返回 401；私有 optimization batch detail/resume-registration 返回 401。
+- 测试尚未执行，未触发 CI；Issue #466 保持开放，待完整 CI 和跨账户验收后再关闭。

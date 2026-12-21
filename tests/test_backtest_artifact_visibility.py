@@ -972,3 +972,240 @@ def test_optimization_batch_rejects_blank_strategy_identity_without_trials(strat
             },
         }, Registry(), {"id": "requesting-user"})
     assert exc.value.status_code == 404
+
+
+def test_shared_api_key_only_cannot_consume_private_stock_pool_backtests(
+    monkeypatch, tmp_path: Path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    service_calls = []
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_backtest_service",
+        lambda **kwargs: service_calls.append(("single", kwargs)),
+    )
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_multi_strategy_backtest_service",
+        lambda **kwargs: service_calls.append(("multi", kwargs)),
+    )
+    monkeypatch.setattr(
+        "ashare.backtest.optimization_service.run_registered_optimization",
+        lambda *args, **kwargs: service_calls.append(("optimization", kwargs)),
+    )
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    base = {
+        "start_date": "2024-01-01",
+        "end_date": "2024-12-31",
+        "strategy_name": "ml_stock_pool",
+        "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+        "codes": ["sh600000"],
+    }
+    headers = {"X-API-Key": API_KEY}
+    try:
+        single = client.post("/api/v1/backtests/runs", json=base, headers=headers)
+        multi = client.post(
+            "/api/v1/backtests/multi-strategy-runs",
+            json={
+                "backtest": {**base, "strategy_name": "momentum", "strategy_params": {}},
+                "strategies": [{
+                    "name": "ml_stock_pool",
+                    "params": {"pool_id": "a" * 16, "horizon": 5},
+                }],
+            },
+            headers=headers,
+        )
+        optimization = client.post(
+            "/api/v1/backtests/optimization-batches",
+            json={
+                "backtest": base,
+                "experiment_id": "api-key-private-model",
+                "parameter_space": {"top_n": [5, 10]},
+            },
+            headers=headers,
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert [single.status_code, multi.status_code, optimization.status_code] == [
+        401, 401, 401,
+    ]
+    assert service_calls == []
+
+
+def test_shared_api_key_remains_valid_for_non_private_backtest_automation(
+    monkeypatch, tmp_path: Path,
+):
+    from datetime import date
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        web, "_allocate_backtest_artifacts",
+        lambda *_args: ("api-key-run", tmp_path / "checkpoint", tmp_path / "output"),
+    )
+    monkeypatch.setattr(web, "_available_backtest_artifacts", lambda *_args: [])
+    captured = {}
+
+    def run_backtest_service(**kwargs):
+        captured["strategy_name"] = kwargs["config"].strategy_name
+        return SimpleNamespace(
+            metadata={"run_id": "api-key-run"}, strategy_name="momentum",
+            start_date=date(2024, 1, 1), end_date=date(2024, 12, 31),
+            initial_cash=1_000_000, final_equity=1_010_000,
+            total_return=0.01, annualized_return=0.01, max_drawdown=0.02,
+            sharpe_ratio=1.0, win_rate=0.5, trades=[], warnings=[],
+        )
+
+    monkeypatch.setattr("ashare.backtest.service.run_backtest_service", run_backtest_service)
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    try:
+        response = client.post(
+            "/api/v1/backtests/runs",
+            json={
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+                "strategy_name": "momentum",
+                "strategy_params": {},
+                "codes": ["sh600000"],
+            },
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert response.status_code == 200
+    assert captured == {"strategy_name": "momentum"}
+
+
+def test_shared_api_key_cannot_list_detail_download_or_resume_private_backtest(
+    monkeypatch, tmp_path: Path,
+):
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    private_run = {
+        "run_id": "private-run",
+        "status": "failed",
+        "config": {
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": "a" * 16, "horizon": 5},
+        },
+        "result": {},
+        "checkpoint_path": str(tmp_path / "checkpoints" / "private-run.json"),
+        "output_dir": str(tmp_path / "reports" / "private-run"),
+    }
+    public_run = {
+        "run_id": "public-run",
+        "status": "completed",
+        "config": {"strategy_name": "momentum", "strategy_params": {}},
+        "result": {"total_return": 0.1},
+        "checkpoint_path": None,
+        "output_dir": str(tmp_path / "reports" / "public-run"),
+    }
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+        def list_runs(self, status=None):
+            return [private_run, public_run]
+        def get_run(self, run_id):
+            assert run_id == "private-run"
+            return private_run
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry,
+    )
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    headers = {"X-API-Key": API_KEY}
+    try:
+        listed = client.get("/api/v1/backtests/runs", headers=headers)
+        detail = client.get("/api/v1/backtests/runs/private-run", headers=headers)
+        artifact = client.get(
+            "/api/v1/backtests/runs/private-run/artifacts/summary.json",
+            headers=headers,
+        )
+        resumed = client.post(
+            "/api/v1/backtests/runs/private-run/resume", headers=headers,
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert listed.status_code == 200
+    assert [item["run_id"] for item in listed.json()["items"]] == ["public-run"]
+    assert [detail.status_code, artifact.status_code, resumed.status_code] == [
+        401, 401, 401,
+    ]
+
+
+def test_shared_api_key_cannot_read_or_resume_private_optimization_batch(
+    monkeypatch, tmp_path: Path,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    batch = {
+        "batch": {
+            "batch_id": "private-batch",
+            "strategy_identity": {
+                "strategy_name": "ml_stock_pool",
+                "pool_id": "b" * 16,
+                "horizon": 5,
+            },
+            "trial_records": [],
+        },
+        "result": {"status": "completed"},
+    }
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+        def get_optimization_batch(self, batch_id):
+            assert batch_id == "private-batch"
+            return batch
+        def get_run(self, run_id):
+            raise AssertionError("private batch identity must be rejected before trial lookup")
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry,
+    )
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    headers = {"X-API-Key": API_KEY}
+    resume_payload = {
+        "backtest": {
+            "start_date": "2024-01-01",
+            "end_date": "2024-12-31",
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": "b" * 16, "horizon": 5},
+            "codes": ["sh600000"],
+        },
+        "experiment_id": "private-batch-resume",
+    }
+    try:
+        detail = client.get(
+            "/api/v1/backtests/optimization-batches/private-batch",
+            headers=headers,
+        )
+        resumed = client.post(
+            "/api/v1/backtests/optimization-batches/private-batch/resume-registration",
+            json=resume_payload,
+            headers=headers,
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert detail.status_code == 401
+    assert resumed.status_code == 401
