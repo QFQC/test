@@ -409,10 +409,14 @@ def _load_shadow_paired_non_regression(
     if incumbent_version_id is None:
         return {"required": False, "ready": True}
     binding = session.execute(text("""
-        SELECT r.id,r.incumbent_version_id,l.champion_version_id
+        SELECT r.id,r.incumbent_version_id,r.status,l.champion_version_id
         FROM ml_stock_pool_paired_comparison_runs r
         JOIN ml_stock_pool_paired_comparison_accounts b
           ON b.comparison_run_id=r.id
+        JOIN ml_stock_pool_paired_comparison_accounts i
+          ON i.comparison_run_id=r.id AND i.role='incumbent'
+         AND i.model_version_id=r.incumbent_version_id
+         AND i.account_id<>b.account_id
         JOIN ml_stock_pool_model_lifecycle l
           ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
          AND l.horizon_days=r.horizon_days
@@ -430,6 +434,14 @@ def _load_shadow_paired_non_regression(
             or int(binding["incumbent_version_id"]) != int(incumbent_version_id)
             or int(binding["champion_version_id"] or 0) != int(incumbent_version_id)):
         raise ValueError("候选 incumbent 指针与双账户同期对照运行不一致")
+    if binding["status"] == "preparing":
+        return {
+            "required": True, "ready": False,
+            "comparison_run_id": int(binding["id"]),
+            "observation_days": 0,
+        }
+    if binding["status"] not in {"running", "completed"}:
+        raise ValueError("shadow paired comparison run 已失败、暂停或回滚")
     run_id = int(binding["id"])
     observation_count = session.execute(text("""
         SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav

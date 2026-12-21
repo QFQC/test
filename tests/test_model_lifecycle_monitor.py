@@ -976,7 +976,7 @@ def test_shadow_paired_gate_waits_for_twenty_complete_paired_days():
         def execute(self, *args, **kwargs):
             self.calls += 1
             if self.calls == 1:
-                return Result({"id": 44, "incumbent_version_id": 199, "champion_version_id": 199})
+                return Result({"id": 44, "incumbent_version_id": 199, "status": "running", "champion_version_id": 199})
             return Result(19)
 
     result = _load_shadow_paired_non_regression(
@@ -1007,7 +1007,7 @@ def test_shadow_paired_gate_returns_zero_tolerance_decision(monkeypatch, passed)
         def execute(self, *args, **kwargs):
             self.calls += 1
             if self.calls == 1:
-                return Result({"id": 44, "incumbent_version_id": 199, "champion_version_id": 199})
+                return Result({"id": 44, "incumbent_version_id": 199, "status": "running", "champion_version_id": 199})
             return Result(20)
 
     expected = {
@@ -1230,3 +1230,26 @@ def test_mark_candidate_paired_run_terminal_is_noop_when_run_missing():
     )
     assert result is None
     assert len(session.statements) == 1
+
+
+def test_shadow_paired_gate_fails_closed_for_terminal_run_before_sample_threshold():
+    from ashare.ml.model_lifecycle_monitor import _load_shadow_paired_non_regression
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self):
+            return {
+                "id": 44, "incumbent_version_id": 199,
+                "status": "failed", "champion_version_id": 199,
+            }
+
+    class Session:
+        def execute(self, *args, **kwargs): return Result()
+
+    with pytest.raises(ValueError, match="已失败、暂停或回滚"):
+        _load_shadow_paired_non_regression(
+            Session(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, candidate_version_id=201,
+            incumbent_version_id=199, candidate_account_id="candidate-account",
+            through_trade_date=date(2026, 12, 21),
+        )
