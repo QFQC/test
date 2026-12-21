@@ -750,12 +750,12 @@ def record_paired_nav(
            incumbent_role,incumbent_account_id,candidate_cash,candidate_market_value,
            candidate_nav,incumbent_cash,incumbent_market_value,incumbent_nav,
            execution_fingerprint,candidate_input_sha256,incumbent_input_sha256,
-           candidate_ledger_sha256,incumbent_ledger_sha256,created_at)
+           market_input_sha256,candidate_ledger_sha256,incumbent_ledger_sha256,created_at)
         VALUES
           (:run,:trade_date,'candidate',:candidate_account,'incumbent',:incumbent_account,
            :candidate_cash,:candidate_market_value,:candidate_nav,
            :incumbent_cash,:incumbent_market_value,:incumbent_nav,
-           :fingerprint,:candidate_input,:incumbent_input,
+           :fingerprint,:candidate_input,:incumbent_input,:market_input,
            :candidate_ledger,:incumbent_ledger,:created_at)
     """), {
         "run": comparison_run_id, "trade_date": trade_date,
@@ -770,6 +770,7 @@ def record_paired_nav(
         "fingerprint": run["execution_fingerprint"],
         "candidate_input": candidate["input_sha256"],
         "incumbent_input": incumbent["input_sha256"],
+        "market_input": candidate["market_input_sha256"],
         "candidate_ledger": candidate["ledger_sha256"],
         "incumbent_ledger": incumbent["ledger_sha256"],
         "created_at": now,
@@ -912,7 +913,7 @@ def load_paired_comparison_metrics(
     nav_rows = session.execute(text("""
         SELECT trade_date,candidate_account_id,incumbent_account_id,
                candidate_nav,incumbent_nav,execution_fingerprint,
-               candidate_input_sha256,incumbent_input_sha256
+               candidate_input_sha256,incumbent_input_sha256,market_input_sha256
         FROM ml_stock_pool_paired_comparison_nav
         WHERE comparison_run_id=:run AND trade_date>=:start_date
           AND trade_date<=:through_date
@@ -944,7 +945,10 @@ def load_paired_comparison_metrics(
         if (row["candidate_account_id"] != by_role["candidate"]["account_id"]
                 or row["incumbent_account_id"] != by_role["incumbent"]["account_id"]
                 or row["execution_fingerprint"] != run["execution_fingerprint"]
-                or row["candidate_input_sha256"] != row["incumbent_input_sha256"]):
+                or not row["market_input_sha256"]
+                or len(row["market_input_sha256"]) != 64
+                or len(row["candidate_input_sha256"]) != 64
+                or len(row["incumbent_input_sha256"]) != 64):
             raise ModelLifecycleError("paired comparison NAV 账户、执行指纹或行情输入证据不一致")
         candidate_rows.append({"trade_date": row["trade_date"], "nav": row["candidate_nav"]})
         incumbent_rows.append({"trade_date": row["trade_date"], "nav": row["incumbent_nav"]})
