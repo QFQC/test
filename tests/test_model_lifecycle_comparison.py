@@ -532,13 +532,27 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
                   SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
                 )
             """), {"owner": owner_id})
+            # Remove the ownership edge before deleting the referenced account.
+            session.execute(text("DELETE FROM app_user_paper_accounts WHERE user_id=:owner"), {"owner": owner_id})
             session.execute(text("""
                 DELETE FROM paper_accounts
                 WHERE id IN (
-                  SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
-                )
+                  SELECT id FROM (
+                    SELECT account_id AS id FROM paper_ledger_entries
+                    WHERE account_id NOT IN (SELECT account_id FROM app_user_paper_accounts)
+                  ) owned_accounts
+                  WHERE id IN (
+                    SELECT id FROM (
+                      SELECT id FROM paper_accounts
+                      WHERE id IN (
+                        SELECT account_id FROM paper_ledger_entries
+                        WHERE id IN (
+                          SELECT id FROM paper_ledger_entries WHERE account_id IS NOT NULL
+                        )
+                      )
+                    ) candidate_accounts
+                  )
             """), {"owner": owner_id})
-            session.execute(text("DELETE FROM app_user_paper_accounts WHERE user_id=:owner"), {"owner": owner_id})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_model_lifecycle
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
