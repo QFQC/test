@@ -796,3 +796,20 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #581 增加 staged 执行屏障、双侧结清后标记 executed，以及 trade-date 生效过滤，禁止同日 scheduler 重放提前成交下一交易日订单。
 - PR #581 新增 MySQL 批次状态/幂等/部分 staging 恢复集成测试、订单计划 digest 测试和同日订单过滤测试。测试尚未执行；未触发 CI、未部署。
 - paired NAV 持久化、相对退化 gate 与完整晋级/回滚接线仍未完成，不能发布 V1.2.1。
+
+
+## 9.44 PR #582 配对 NAV 共同行情证据合并（2026-12-21）
+
+- PR #582 已 squash 合并至 main，merge SHA：`610a81c782c24ede425083ea458675cd38065efe`。
+- 增加 paired market-input fingerprint，区分候选/基准账户独立 NAV 输入和账本证据；paired NAV 仅在两侧同日账本重建、数据质量、执行完整性、费用及归因检查通过且共同行情指纹一致时持久化。
+- 新增 MySQL migration `0022_v1_2_1_paired_market_input_fingerprint`，并纳入 MySQL CI migration bootstrap、幂等重复执行和 schema assertions。
+- PR #582 的静态 Diff 审查已完成；测试尚未执行，未触发 CI。不得将该合并视为运行时验收通过。
+
+## 9.45 PR #583 同期 incumbent 非退化门槛接入晋级（2026-12-21）
+
+- PR #583 已 squash 合并至 main，merge SHA：`974d7038a51e440e80b04a81612edb8852b3cd4e`。
+- Shadow candidate 有 incumbent 时，晋级前必须找到 owner/pool/horizon/candidate/account 完全匹配的 paired comparison，并核对其 incumbent version 与生命周期当前 champion 指针一致；缺失或陈旧绑定 fail-closed。
+- 配对 NAV 不足 20 个有效观察日时继续 shadow 等待；达到门槛后调用完整配对指标计算，要求共同交易日、共同初始资金、执行 fingerprint 一致，并执行净收益/Sharpe 不低于 incumbent、最大回撤不高于 incumbent 的零容忍门槛。
+- 相对退化时拒绝晋级、回滚候选并清理 candidate 与 paired baseline 两侧遗留挂单；首个 champion 无 incumbent 时不伪造基线，沿用绝对门槛。
+- 新增首个 champion、缺失/陈旧对照、观察日不足及相对门槛通过/失败测试；测试尚未执行，CI 未触发。未部署或操作生产服务/数据库。
+- 当前 main SHA：`974d7038a51e440e80b04a81612edb8852b3cd4e`。V1.2.1 仍未完成集中 CI、MySQL 8 集成回归和生产部署验收。
