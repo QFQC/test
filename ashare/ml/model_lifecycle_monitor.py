@@ -12,9 +12,12 @@ from ashare.ml.model_lifecycle import (
     MAX_DRAWDOWN,
     MIN_CLOSED_TRADES,
     MIN_SHARPE,
+    PROMOTION_OBSERVATION_MIN_NAV_DAYS,
     complete_shadow_rollout,
     rollback_champion,
 )
+MAX_PROMOTION_OBSERVATION_DAYS = 60
+
 from ashare.ml.model_lifecycle_nav import (
     load_rollout_nav_metrics,
     persist_rollout_nav,
