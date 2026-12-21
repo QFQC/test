@@ -925,3 +925,110 @@ def test_ended_paired_baseline_accounts_have_pending_orders_cancelled(monkeypatc
     result=monitor._cancel_ended_rollout_pending_orders()
     assert attempts == ["baseline-account"]
     assert result == {"cancelled":2,"failed":0}
+
+
+def test_shadow_paired_gate_skips_comparison_for_first_champion():
+    from ashare.ml.model_lifecycle_monitor import _load_shadow_paired_non_regression
+
+    class UnexpectedSession:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("first champion must not query an incumbent comparison")
+
+    result = _load_shadow_paired_non_regression(
+        UnexpectedSession(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, candidate_version_id=201,
+        incumbent_version_id=None, candidate_account_id="candidate-account",
+        through_trade_date=date(2026, 12, 21),
+    )
+    assert result == {"required": False, "ready": True}
+
+
+def test_shadow_paired_gate_rejects_missing_incumbent_comparison():
+    from ashare.ml.model_lifecycle_monitor import _load_shadow_paired_non_regression
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self): return None
+
+    class Session:
+        def execute(self, *args, **kwargs): return Result()
+
+    with pytest.raises(ValueError, match="缺少匹配的双账户同期对照"):
+        _load_shadow_paired_non_regression(
+            Session(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, candidate_version_id=201,
+            incumbent_version_id=199, candidate_account_id="candidate-account",
+            through_trade_date=date(2026, 12, 21),
+        )
+
+
+def test_shadow_paired_gate_waits_for_twenty_complete_paired_days():
+    from ashare.ml.model_lifecycle_monitor import _load_shadow_paired_non_regression
+
+    class Result:
+        def __init__(self, value): self.value = value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+        def scalar_one(self): return self.value
+
+    class Session:
+        def __init__(self): self.calls = 0
+        def execute(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return Result({"id": 44, "incumbent_version_id": 199})
+            return Result(19)
+
+    result = _load_shadow_paired_non_regression(
+        Session(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, candidate_version_id=201,
+        incumbent_version_id=199, candidate_account_id="candidate-account",
+        through_trade_date=date(2026, 12, 21),
+    )
+    assert result == {
+        "required": True, "ready": False,
+        "comparison_run_id": 44, "observation_days": 19,
+    }
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_shadow_paired_gate_returns_zero_tolerance_decision(monkeypatch, passed):
+    from ashare.ml import model_lifecycle_comparison as comparison
+    from ashare.ml.model_lifecycle_monitor import _load_shadow_paired_non_regression
+
+    class Result:
+        def __init__(self, value): self.value = value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+        def scalar_one(self): return self.value
+
+    class Session:
+        def __init__(self): self.calls = 0
+        def execute(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return Result({"id": 44, "incumbent_version_id": 199})
+            return Result(20)
+
+    expected = {
+        "relative_gate": {
+            "passed": passed, "regressions": [] if passed else ["sharpe_ratio"],
+            "observation_days": 20,
+        },
+        "candidate_metrics": {"net_return": 0.12},
+        "incumbent_metrics": {"net_return": 0.10},
+    }
+    monkeypatch.setattr(
+        comparison, "load_paired_comparison_metrics",
+        lambda *args, **kwargs: expected,
+    )
+    result = _load_shadow_paired_non_regression(
+        Session(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, candidate_version_id=201,
+        incumbent_version_id=199, candidate_account_id="candidate-account",
+        through_trade_date=date(2026, 12, 21),
+    )
+    assert result["required"] is True
+    assert result["ready"] is True
+    assert result["relative_gate"]["passed"] is passed
+    assert result["comparison_run_id"] == 44
