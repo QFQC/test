@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -889,25 +891,54 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
             run_id=int(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
 
         empty_digest=model_lifecycle_comparison.paired_order_plan_sha256([])
+        begin_barrier = threading.Barrier(2)
+
+        def begin_duplicate_batch():
+            with factory.begin() as session:
+                begin_barrier.wait(timeout=20)
+                return model_lifecycle_comparison.begin_paired_order_batch(
+                    session, comparison_run_id=run_id, trade_date=trade_date,
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            begin_results = list(executor.map(lambda _: begin_duplicate_batch(), range(2)))
+        assert begin_results == ["preparing", "preparing"]
+
+        stage_barrier = threading.Barrier(2)
+
+        def stage_one_role(role):
+            with factory.begin() as session:
+                stage_barrier.wait(timeout=20)
+                model_lifecycle_comparison.mark_paired_order_batch_side(
+                    session, comparison_run_id=run_id, trade_date=trade_date,
+                    role=role, order_count=0, orders_sha256=empty_digest,
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            list(executor.map(stage_one_role, ("candidate", "incumbent")))
         with factory.begin() as session:
-            assert model_lifecycle_comparison.begin_paired_order_batch(
-                session,comparison_run_id=run_id,trade_date=trade_date) == "preparing"
-            model_lifecycle_comparison.mark_paired_order_batch_side(
-                session,comparison_run_id=run_id,trade_date=trade_date,role="candidate",
-                order_count=0,orders_sha256=empty_digest)
-            model_lifecycle_comparison.mark_paired_order_batch_side(
-                session,comparison_run_id=run_id,trade_date=trade_date,role="incumbent",
-                order_count=0,orders_sha256=empty_digest)
             model_lifecycle_comparison.finalize_paired_order_batch(
-                session,comparison_run_id=run_id,trade_date=trade_date)
+                session, comparison_run_id=run_id, trade_date=trade_date,
+            )
         with factory.begin() as session:
             assert model_lifecycle_comparison.begin_paired_order_batch(
                 session,comparison_run_id=run_id,trade_date=trade_date) == "staged"
             model_lifecycle_comparison.mark_paired_order_batch_side(
                 session,comparison_run_id=run_id,trade_date=trade_date,role="candidate",
                 order_count=0,orders_sha256=empty_digest)
-            assert model_lifecycle_comparison.mark_paired_order_batch_executed(
-                session,comparison_run_id=run_id,trade_date=trade_date) is True
+
+        execute_barrier = threading.Barrier(2)
+
+        def execute_duplicate_batch():
+            with factory.begin() as session:
+                execute_barrier.wait(timeout=20)
+                return model_lifecycle_comparison.mark_paired_order_batch_executed(
+                    session, comparison_run_id=run_id, trade_date=trade_date,
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            execute_results = list(executor.map(lambda _: execute_duplicate_batch(), range(2)))
+        assert sorted(execute_results) == [False, True]
         with factory() as session:
             row=session.execute(text("""
                 SELECT order_batch_status,candidate_order_count,incumbent_order_count,

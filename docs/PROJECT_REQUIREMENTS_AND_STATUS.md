@@ -848,3 +848,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 扩展 paired comparison MySQL 8 集成测试：从真实 trade_calendar 选取连续 20 个开市日，保留最后一日通过实际 paper ledger/NAV reconstruction 与 record_paired_nav 写入，其余日期用于构建同一 run 的完整配对证据。
 - 集成测试调用 load_paired_comparison_metrics 和 lifecycle domain _require_paired_comparison_evidence，核验 MySQL run、owner/pool/horizon、shadow lifecycle 指针、candidate rollout account、paired 双角色绑定、共同日期、初始资金及零容忍 gate。
 - 测试仅在 STOCK1_TEST_MYSQL_URL 配置时运行；当前未执行，未触发 CI。
+
+
+## 9.50 paired scheduler 重复触发与双角色订单批次并发测试准备（2026-12-21）
+
+- PR #590 已合并至 main，merge SHA：03395df353165d911c6e7e8e21592ea4d8f2f967；MySQL 8 集成覆盖 paired evidence loader、shadow 晋级和 post-promotion observation 完成。
+- 将 paired order batch MySQL 测试扩展为真实 REPEATABLE READ 双线程竞争：并发 begin 同一 run/date、candidate/incumbent 两角色并发提交订单计划、并发执行完成标记。
+- 验收预期：两个 scheduler begin 均幂等返回 preparing；两侧订单计划均保留且 finalize 成 staged；并发 mark-executed 仅一个调用返回 True，另一个观察到已执行状态返回 False。
+- 测试尚未执行，未触发 CI；未部署。
