@@ -1,6 +1,7 @@
 """Fail-closed, account-scoped stock-pool model lifecycle primitives."""
 from __future__ import annotations
 import hashlib, json, math
+from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 from sqlalchemy import text
@@ -220,7 +221,7 @@ def begin_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horiz
             "champion_version_id":state["champion_version_id"]}
 
 
-def _require_paired_comparison_evidence(
+def _validate_paired_comparison_payload(
     observation: Mapping[str, Any], *,
     candidate_version_id: int,
     incumbent_version_id: int | None,
@@ -278,6 +279,70 @@ def _require_paired_comparison_evidence(
         raise ModelLifecycleError("paired comparison 指标与零容忍非退化判定不一致")
 
 
+
+def _require_paired_comparison_evidence(
+    session: Session,
+    observation: Mapping[str, Any], *,
+    owner_id: str,
+    pool_id: str,
+    horizon_days: int,
+    candidate_version_id: int,
+    incumbent_version_id: int | None,
+) -> dict | None:
+    """Reload paired evidence from MySQL; never trust caller-supplied metrics."""
+    if incumbent_version_id is None:
+        return None
+    paired = observation.get("paired_comparison")
+    if not isinstance(paired, Mapping):
+        raise ModelLifecycleError("存在 incumbent 时晋级必须提供同期 paired comparison 证据")
+    run_id = paired.get("comparison_run_id")
+    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+        raise ModelLifecycleError("paired comparison run identity 无效")
+    through_value = paired.get("through_trade_date")
+    if not isinstance(through_value, str):
+        raise ModelLifecycleError("paired comparison 缺少明确统计截止交易日")
+    try:
+        through_date = date.fromisoformat(through_value)
+    except ValueError as exc:
+        raise ModelLifecycleError("paired comparison 统计截止交易日无效") from exc
+    run = session.execute(text("""
+        SELECT id,candidate_version_id,incumbent_version_id,status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run AND owner_id=:owner AND pool_id=:pool
+          AND horizon_days=:horizon AND candidate_version_id=:candidate
+          AND incumbent_version_id=:incumbent
+        FOR UPDATE
+    """), {
+        "run": run_id, "owner": str(owner_id), "pool": pool_id,
+        "horizon": horizon_days, "candidate": candidate_version_id,
+        "incumbent": incumbent_version_id,
+    }).mappings().one_or_none()
+    if run is None or run["status"] not in {"running", "completed"}:
+        raise ModelLifecycleError("paired comparison MySQL run 与当前生命周期身份不匹配或未运行")
+    from ashare.ml.model_lifecycle_comparison import load_paired_comparison_metrics
+    metrics = load_paired_comparison_metrics(
+        session, comparison_run_id=run_id,
+        through_trade_date=through_date,
+        minimum_observations=PROMOTION_OBSERVATION_MIN_NAV_DAYS,
+    )
+    verified = {
+        "comparison_run_id": run_id,
+        "candidate_version_id": candidate_version_id,
+        "incumbent_version_id": incumbent_version_id,
+        "through_trade_date": through_date.isoformat(),
+        "observation_days": metrics["relative_gate"]["observation_days"],
+        "relative_gate": metrics["relative_gate"],
+        "candidate_metrics": metrics["candidate_metrics"],
+        "incumbent_metrics": metrics["incumbent_metrics"],
+    }
+    _validate_paired_comparison_payload(
+        {"paired_comparison": verified},
+        candidate_version_id=candidate_version_id,
+        incumbent_version_id=incumbent_version_id,
+    )
+    return verified
+
+
 def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
                             observation: Mapping[str, Any],
                             expected_candidate_version_id: int,
@@ -306,14 +371,17 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
                 raise ModelLifecycleError("晋级幂等键与既有操作冲突")
             return {"state": "active", "champion_version_id": candidate_id,
                     "previous_version_id": prior["from_version_id"], "idempotent_replay": True}
-    _require_paired_comparison_evidence(
-        observation,
+    verified_paired = _require_paired_comparison_evidence(
+        session, observation,
+        owner_id=str(owner_id), pool_id=pool_id, horizon_days=horizon_days,
         candidate_version_id=int(candidate_id),
         incumbent_version_id=(
             int(state_before["champion_version_id"])
             if state_before["champion_version_id"] is not None else None
         ),
     )
+    if verified_paired is not None:
+        observation = {**observation, "paired_comparison": verified_paired}
     if observation.get("data_quality_passed") is not True or observation.get("execution_healthy") is not True:
         raise ModelLifecycleError("灰度数据质量或模拟执行监控未通过")
     observation_days = observation.get("observation_days")
@@ -490,14 +558,17 @@ def complete_champion_observation(
     observation: Mapping[str, Any], reason: str = "晋级后观察期通过",
 ) -> dict:
     """Finalize post-promotion observation and retire previous-champion rollback eligibility."""
-    _require_paired_comparison_evidence(
-        observation,
+    verified_paired = _require_paired_comparison_evidence(
+        session, observation,
+        owner_id=str(owner_id), pool_id=pool_id, horizon_days=horizon_days,
         candidate_version_id=int(expected_champion_version_id),
         incumbent_version_id=(
             int(expected_previous_version_id)
             if expected_previous_version_id is not None else None
         ),
     )
+    if verified_paired is not None:
+        observation = {**observation, "paired_comparison": verified_paired}
     if (observation.get("data_quality_passed") is not True
             or observation.get("execution_healthy") is not True
             or observation.get("mark_to_market") is not True

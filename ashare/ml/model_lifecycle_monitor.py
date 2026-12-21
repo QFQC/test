@@ -454,6 +454,7 @@ def _load_shadow_paired_non_regression(
         "relative_gate": metrics["relative_gate"],
         "candidate_metrics": metrics["candidate_metrics"],
         "incumbent_metrics": metrics["incumbent_metrics"],
+        "through_trade_date": through_trade_date.isoformat(),
     }
 
 
@@ -549,6 +550,7 @@ def _load_promoted_paired_non_regression(
         "relative_gate": metrics["relative_gate"],
         "candidate_metrics": metrics["candidate_metrics"],
         "incumbent_metrics": metrics["incumbent_metrics"],
+        "through_trade_date": through_trade_date.isoformat(),
     }
 
 
@@ -847,6 +849,7 @@ def monitor_model_rollouts() -> dict:
                         "comparison_run_id": paired_observation["comparison_run_id"],
                         "candidate_version_id": int(candidate_id),
                         "incumbent_version_id": int(rollout["champion_version_id"]),
+                        "through_trade_date": paired_observation["through_trade_date"],
                         "observation_days": paired_observation["observation_days"],
                         "relative_gate": paired_observation["relative_gate"],
                         "candidate_metrics": paired_observation["candidate_metrics"],
@@ -1226,6 +1229,7 @@ def monitor_promoted_champions() -> dict:
                             "comparison_run_id": paired_observation["comparison_run_id"],
                             "candidate_version_id": champion_id,
                             "incumbent_version_id": previous_id,
+                            "through_trade_date": paired_observation["through_trade_date"],
                             "observation_days": paired_observation["observation_days"],
                             "relative_gate": paired_observation["relative_gate"],
                             "candidate_metrics": paired_observation["candidate_metrics"],
