@@ -719,3 +719,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 测试断言仅一个请求执行 previous champion 指针清理和 `promotion_observation_done` 审计写入；另一个请求通过生命周期行锁后的 current-read 返回幂等重放。
 - 验证 champion 指针保持不变、previous 指针只清除一次、审计记录仅一条；测试使用全新 UUID owner/pool，清理仅限本测试创建的数据。
 - 测试尚未执行，需在集中 CI 的 MySQL 8 concurrency job 中运行；本轮未触发 CI、未部署、未操作生产数据库。
+
+
+## 9.35 PR #571/#572 合并记录与同期对照账户创建开发（2026-12-21）
+
+- PR #571 已 squash 合并至 main，merge SHA：`514e5d5f88c52361a309d9d715dea8ab2dd86881`；新增 paired comparison run、双账户绑定和 paired NAV 的 MySQL schema，MySQL workflow 同步执行 0019/0020 迁移及结构断言。该 PR 不创建账户、不执行交易。
+- PR #572 已 squash 合并至 main，merge SHA：`b4a21465fc796668657af65e1c073cf4328e0852`；新增 MySQL 8 REPEATABLE READ 晋级后观察完成并发幂等回归准备。测试尚未执行。
+- 当前新增服务端配对账户 provisioning 开发：验证当前 shadow candidate/champion、模型工件身份与 Pipeline Fingerprint/训练策略一致，在单一 MySQL 事务内创建 comparison run、两个等额全新模拟账户、开户账本、owner 归属和 role 绑定；重复请求幂等返回，不同配置拒绝复用。
+- 配对账户 provisioning 尚未接入 scheduler，不能生成订单或成交；测试尚未执行，未触发 CI、未部署、未操作生产数据库。
