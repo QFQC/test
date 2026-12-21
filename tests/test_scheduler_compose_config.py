@@ -79,3 +79,4 @@ def test_v121_paper_execution_is_opt_in_and_documented_with_safe_schedule():
     assert "later than that job" in deployment_guide
     assert "isolated paper accounts" in deployment_guide
     assert "real-money orders" in deployment_guide
+    assert "remaining four migrations" in deployment_guide
