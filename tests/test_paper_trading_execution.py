@@ -2266,3 +2266,75 @@ def test_paired_execution_arguments_cannot_be_partial_or_mixed():
     with pytest.raises(ValueError,match="不能混用"):
         _validate_paired_execution_arguments(55,"candidate",101,
             rollout_candidate_version_id=101,account_id="a")
+
+
+def test_paired_accounts_are_always_excluded_from_global_paper_executor():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _active_shadow_rollout_account_ids
+    class Result:
+        def scalars(self): return self
+        def all(self): return ["paired-candidate", "paired-incumbent"]
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement):
+            sql=str(statement)
+            assert "UNION" in sql
+            assert "ml_stock_pool_paired_comparison_accounts" in sql
+            assert "WHERE r.status" not in sql
+            return Result()
+    assert _active_shadow_rollout_account_ids(Session()) == {
+        "paired-candidate", "paired-incumbent",
+    }
+
+
+def test_paired_executor_can_continue_during_valid_promoted_observation():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+    class Result:
+        def __init__(self,value): self.value=value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self,statement,params):
+            if "FROM ml_stock_pool_paired_comparison_accounts" in str(statement):
+                return Result({"comparison_run_id":55,"role":"incumbent","model_version_id":90,
+                    "owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5})
+            return Result({"owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5,
+                "candidate_version_id":101,"incumbent_version_id":90,"status":"running",
+                "rollout_state":"active","lifecycle_candidate_version_id":None,
+                "champion_version_id":101,"previous_version_id":90,"observation_done":0})
+    _assert_rollout_manual_mutation_scope(
+        Session(),"baseline-account",None,paired_comparison_run_id=55,
+        paired_comparison_role="incumbent",paired_model_version_id=90,
+    )
+
+
+def test_paired_order_submission_requires_exact_run_role_model_tag():
+    from ashare.paper_trading.service import submit_limit_order
+    with pytest.raises(ValueError,match="精确 run/role/model 归因标记"):
+        submit_limit_order(
+            "paired-account","paired-untagged","sh600000","buy",100,"10.00",
+            reason="ordinary automated order",
+            paired_comparison_run_id=55,paired_comparison_role="candidate",
+            paired_model_version_id=101,
+        )
+
+
+def test_paired_execution_requires_complete_context_and_account_scope():
+    from datetime import date
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+    with pytest.raises(ValueError,match="完整 run/role/model"):
+        execute_paper_orders_for_day(
+            date(2026,12,21),bar_source="baostock",limit_source="baostock",
+            account_id="paired-account",paired_comparison_run_id=55,
+            paired_comparison_role="candidate",
+        )
+    with pytest.raises(ValueError,match="专用账户"):
+        execute_paper_orders_for_day(
+            date(2026,12,21),bar_source="baostock",limit_source="baostock",
+            paired_comparison_run_id=55,paired_comparison_role="candidate",
+            paired_model_version_id=101,
+        )
