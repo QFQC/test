@@ -14,7 +14,7 @@ from ashare.ml.model_lifecycle import ModelLifecycleError
 
 def _paired_market_input_sha256(
     history, *, stock_pool, trade_date, source: str, adjust_type: str,
-    limit_source: str, raw_prices,
+    limit_source: str, raw_prices, price_limits,
 ) -> str:
     """Fingerprint the common, quality-approved market snapshot used by both models."""
     import pandas as pd
@@ -51,6 +51,21 @@ def _paired_market_input_sha256(
         if not price.is_finite() or price <= 0:
             raise ModelLifecycleError("paired market fingerprint 股票池收盘价无效")
         prices[code] = str(price)
+    normalized_limits = []
+    seen_limit_codes = set()
+    for row in price_limits:
+        code = str(row["code"])
+        if (code not in pool_codes or code in seen_limit_codes
+                or row["source"] != limit_source or row["trade_date"] != trade_date
+                or row["security_status"] not in {"active", "suspended", "delisted", "unknown", "no_limit"}):
+            raise ModelLifecycleError("paired market fingerprint 涨跌停行情归属或状态无效")
+        upper = Decimal(str(row["upper_limit"]))
+        lower = Decimal(str(row["lower_limit"]))
+        if not upper.is_finite() or not lower.is_finite() or upper <= 0 or lower <= 0 or upper < lower:
+            raise ModelLifecycleError("paired market fingerprint 涨跌停价格无效")
+        normalized_limits.append((code, str(upper), str(lower), row["security_status"]))
+        seen_limit_codes.add(code)
+    normalized_limits.sort()
     payload = {
         "contract": "stock1-paired-market-input-v1",
         "trade_date": trade_date.isoformat(),
@@ -61,6 +76,7 @@ def _paired_market_input_sha256(
         "limit_source": limit_source,
         "history_json": history_json,
         "unadjusted_pool_closes": prices,
+        "price_limits": normalized_limits,
     }
     return hashlib.sha256(json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
@@ -1072,10 +1088,21 @@ def run_shadow_paper_execution() -> dict:
                 from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
                 from ashare.ml.model_lifecycle_comparison import record_paired_nav
 
+                with SessionLocal() as market_session:
+                    price_limit_rows = session.execute(text("""
+                        SELECT code,trade_date,source,upper_limit,lower_limit,security_status
+                        FROM daily_price_limits
+                        WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+                        ORDER BY code
+                    """).bindparams(bindparam("codes", expanding=True)), {
+                        "codes": sorted(set(model["stock_pool"])),
+                        "trade_date": latest_date, "source": limit_source,
+                    }).mappings().all()
                 market_input_sha256 = _paired_market_input_sha256(
                     history, stock_pool=model["stock_pool"], trade_date=latest_date,
                     source=source, adjust_type=adjust_type,
                     limit_source=limit_source, raw_prices=raw_prices,
+                    price_limits=price_limit_rows,
                 )
 
                 def _paired_evidence(account, role, version_id):
