@@ -780,11 +780,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 ## 9.42 paired candidate/incumbent 同日模拟执行接线开发（2026-12-21）
 
-- PR #579 已 squash 合并至 main，merge SHA：`0bf1ba15b7041a7b6d22eeea0a2ba59b68ac86e1`；PR #580（merge SHA：`8e0143e4d55954b41c83739de957bab09808318a`）仅合并了项目状态台账更新。paired execution fingerprint 现固定相同股票池、部署参数和交易约束。
-- PR #581 开发 incumbent 专用执行/计划 helper 并接入 shadow candidate scheduler：按 paired run 固定的 incumbent model version 读取模型；晋级后按 previous 状态继续观察。PR #581 尚待审查/合并。
-- PR #581 的 scheduler 对 candidate/incumbent 使用相同交易日、同一已验证行情历史、相同股票池与部署策略；双账户各自结算前一交易日订单、计算独立持仓和 rebalance plan，并以 run/role/model 专属标记提交下一交易日订单。
+- PR #579 已 squash 合并至 main，merge SHA：`0bf1ba15b7041a7b6d22eeea0a2ba59b68ac86e1`；PR #580（merge SHA：`8e0143e4d55954b41c83739de957bab09808318a`）已合并 paired candidate/incumbent 同日 paper execution scheduler 和 incumbent 专用执行 helper。paired execution fingerprint 现固定相同股票池、部署参数和交易约束。
+- Scheduler 已在 PR #580 接入 incumbent 专用执行/计划 helper：按 paired run 固定的 incumbent model version 读取模型；晋级后按 previous 状态继续观察。
+- PR #580 的 scheduler 对 candidate/incumbent 使用相同交易日、同一已验证行情历史、相同股票池与部署策略；双账户各自结算前一交易日订单、计算独立持仓和 rebalance plan，并以 run/role/model 专属标记提交下一交易日订单。
 - 两侧任一方仍有未结订单时，不允许任何一侧追加新 rebalance；提交订单前先核验两边活动订单的涨跌停数据覆盖，防止缺失数据造成单边执行。
-- PR #581 任一侧执行/配置异常触发既有 lifecycle fail-closed rollback，并对 incumbent 基准账户残留挂单执行内部清理。
+- PR #580 任一侧执行/配置异常触发既有 lifecycle fail-closed rollback，并对 incumbent 基准账户残留挂单执行内部清理。
 - 本次仍未接入 paired NAV 重建/持久化及相对退化晋级门禁；paired run 尚不能形成完整晋级证据，生产发布不得启用。新增 helper 单测尚未执行；未触发 CI、未部署。
 
 
