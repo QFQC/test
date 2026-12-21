@@ -371,3 +371,147 @@ def test_active_champion_execution_failure_uses_expected_champion_rollback(monke
     assert captured["expected_champion_version_id"] == 22
     assert captured["expected_previous_version_id"] == 11
     assert captured.get("expected_candidate_version_id") is None
+
+
+def test_paired_incumbent_side_executes_and_stages_orders_with_exact_role_tag(monkeypatch):
+    from contextlib import nullcontext
+    from datetime import date, datetime
+    from ashare.ml import model_lifecycle_execution as execution
+
+    class Result:
+        def __init__(self, *, rows=None, scalar=None, mapping=None):
+            self.rows = rows or []
+            self.scalar = scalar
+            self.mapping = mapping
+        def scalars(self): return self
+        def all(self): return self.rows
+        def scalar_one(self): return self.scalar
+        def scalar_one_or_none(self): return self.scalar
+        def mappings(self): return self
+        def one_or_none(self): return self.mapping
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def execute(self,statement,params=None):
+            sql=str(statement)
+            if "SELECT DISTINCT code FROM paper_orders" in sql:
+                return Result(rows=[])
+            if "SELECT COUNT(*) FROM paper_orders" in sql:
+                return Result(scalar=0)
+            if "SELECT MIN(trade_date)" in sql:
+                return Result(scalar=date(2026,12,22))
+            if "SELECT cash_balance,reserved_cash,status" in sql:
+                return Result(mapping={"cash_balance":"100000","reserved_cash":"0","status":"active"})
+            if "SELECT code,quantity,sellable_quantity" in sql:
+                return Result(rows=[])
+            if "daily_bars" in sql:
+                return Result(rows=[{"code":"sh600000","close":"10"}])
+            raise AssertionError(sql)
+
+    calls=[]
+    session=Session()
+    monkeypatch.setattr(execution,"SessionLocal",lambda:session)
+    monkeypatch.setattr(execution,"now_shanghai_naive",lambda:datetime(2026,12,21,18,0))
+    monkeypatch.setattr(execution,"_build_daily_serving_model",lambda *args,**kwargs:{"daily":True})
+    monkeypatch.setattr(
+        "ashare.ml.stock_pool_pipeline.recommend_stock_pool",
+        lambda *args,**kwargs:[{"code":"sh600000"}],
+    )
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.execute_paper_orders_for_day",
+        lambda *args,**kwargs: calls.append(("execute",kwargs)) or {"orders":[]},
+    )
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.submit_limit_order",
+        lambda **kwargs: calls.append(("submit",kwargs)) or {"status":"pending"},
+    )
+    result=execution._execute_paired_incumbent_side(
+        model={"deployment_params":{"top_n":1,"min_probability":0.6},
+               "stock_pool":["sh600000"]},
+        history=object(),latest_date=date(2026,12,21),source="baostock",
+        adjust_type="qfq",owner_id="owner-1",pool_id="a"*16,horizon_days=5,
+        account_id="baseline-account",comparison_run_id=55,model_version_id=90,
+        limit_source="baostock",
+    )
+    assert result["deferred"] is False
+    assert result["orders_created"] == 0
+    assert len(result["plan"]) == 1
+    assert result["next_date"] == date(2026,12,22)
+    created = execution._submit_paired_incumbent_order_plan(
+        plan=result["plan"], next_date=result["next_date"],
+        account_id="baseline-account", comparison_run_id=55, model_version_id=90,
+    )
+    assert created == 1
+    execute_call=next(args for name,args in calls if name=="execute")
+    submit_call=next(args for name,args in calls if name=="submit")
+    assert execute_call["paired_comparison_run_id"] == 55
+    assert execute_call["paired_comparison_role"] == "incumbent"
+    assert execute_call["paired_model_version_id"] == 90
+    assert submit_call["reason"].startswith("stock-pool-pair:55:incumbent:90;")
+    assert submit_call["paired_comparison_role"] == "incumbent"
+    assert submit_call["paired_model_version_id"] == 90
+
+
+def test_paired_incumbent_side_defers_when_prior_orders_remain_open(monkeypatch):
+    from datetime import date
+    from ashare.ml import model_lifecycle_execution as execution
+    class Result:
+        def __init__(self, rows=None, scalar=None): self.rows=rows or []; self.scalar=scalar
+        def scalars(self): return self
+        def all(self): return self.rows
+        def scalar_one(self): return self.scalar
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def execute(self,statement,params=None):
+            sql=str(statement)
+            if "SELECT DISTINCT code FROM paper_orders" in sql: return Result(rows=["sh600000"])
+            if "SELECT COUNT(DISTINCT code) FROM daily_price_limits" in sql: return Result(scalar=1)
+            if "SELECT COUNT(*) FROM paper_orders" in sql: return Result(scalar=1)
+            raise AssertionError(sql)
+    calls=[]
+    monkeypatch.setattr(execution,"SessionLocal",lambda:Session())
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.execute_paper_orders_for_day",
+        lambda *args,**kwargs: calls.append(kwargs) or {"orders":[]},
+    )
+    result=execution._execute_paired_incumbent_side(
+        model={"deployment_params":{"top_n":1,"min_probability":0.6},
+               "stock_pool":["sh600000"]},
+        history=object(),latest_date=date(2026,12,21),source="baostock",
+        adjust_type="qfq",owner_id="owner-1",pool_id="a"*16,horizon_days=5,
+        account_id="baseline-account",comparison_run_id=55,model_version_id=90,
+        limit_source="baostock",
+    )
+    assert result["deferred"] is True
+    assert result["orders_created"] == 0
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("active_orders","available_limits","expected"),[
+    ([],0,True),
+    (["sh600000"],1,True),
+    (["sh600000","sz000001"],1,False),
+])
+def test_paired_account_order_preflight_requires_complete_price_limits(
+    active_orders,available_limits,expected,monkeypatch,
+):
+    from datetime import date
+    from ashare.ml import model_lifecycle_execution as execution
+    class Result:
+        def __init__(self,rows=None,scalar=None): self.rows=rows or []; self.scalar=scalar
+        def scalars(self): return self
+        def all(self): return self.rows
+        def scalar_one(self): return self.scalar
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def execute(self,statement,params=None):
+            if "SELECT DISTINCT code FROM paper_orders" in str(statement):
+                return Result(rows=active_orders)
+            return Result(scalar=available_limits)
+    monkeypatch.setattr(execution,"SessionLocal",lambda:Session())
+    assert execution._paired_account_orders_have_limits(
+        account_id="paired-account",trade_date=date(2026,12,21),
+        limit_source="baostock",
+    ) is expected

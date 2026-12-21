@@ -203,6 +203,189 @@ def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
     }
 
 
+
+
+def _paired_account_orders_have_limits(
+    *, account_id: str, trade_date, limit_source: str,
+) -> bool:
+    """Preflight order price-limit coverage before either paired account mutates."""
+    with SessionLocal() as session:
+        active_orders = session.execute(text("""
+            SELECT DISTINCT code FROM paper_orders
+            WHERE account_id=:account AND status IN ('pending','partially_filled')
+        """), {"account": account_id}).scalars().all()
+        if not active_orders:
+            return True
+        limit_statement = text("""
+            SELECT COUNT(DISTINCT code) FROM daily_price_limits
+            WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+        """).bindparams(bindparam("codes", expanding=True))
+        available_limits = session.execute(
+            limit_statement, {"codes": list(active_orders),
+                              "trade_date": trade_date, "source": limit_source}
+        ).scalar_one()
+    return int(available_limits or 0) == len(set(active_orders))
+
+
+
+def _execute_paired_incumbent_side(
+    *,
+    model: dict,
+    history,
+    latest_date,
+    source: str,
+    adjust_type: str,
+    owner_id: str,
+    pool_id: str,
+    horizon_days: int,
+    account_id: str,
+    comparison_run_id: int,
+    model_version_id: int,
+    limit_source: str,
+) -> dict:
+    """Execute the pinned incumbent account on the candidate's exact market date."""
+    from sqlalchemy import select
+    from ashare.database import DailyBar
+    from ashare.ml.stock_pool_pipeline import recommend_stock_pool
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    deployment = model.get("deployment_params")
+    if not isinstance(deployment, dict):
+        raise ModelLifecycleError("incumbent 模型缺少部署参数")
+    top_n = deployment.get("top_n")
+    threshold = deployment.get("min_probability")
+    if (isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+            or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+            or not 0 <= float(threshold) <= 1):
+        raise ModelLifecycleError("incumbent 模型部署参数无效")
+    serving_model = _build_daily_serving_model(
+        model, history, owner_id=owner_id, pool_id=pool_id,
+        horizon_days=horizon_days, as_of_date=latest_date,
+        source=source, adjust_type=adjust_type,
+    )
+    paired_args = {
+        "paired_comparison_run_id": comparison_run_id,
+        "paired_comparison_role": "incumbent",
+        "paired_model_version_id": model_version_id,
+    }
+    with SessionLocal() as session:
+        active_orders = session.execute(text("""
+            SELECT DISTINCT code FROM paper_orders
+            WHERE account_id=:account AND status IN ('pending','partially_filled')
+        """), {"account": account_id}).scalars().all()
+        if active_orders:
+            limit_statement = text("""
+                SELECT COUNT(DISTINCT code) FROM daily_price_limits
+                WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+            """).bindparams(bindparam("codes", expanding=True))
+            available_limits = session.execute(
+                limit_statement, {"codes": list(active_orders),
+                                  "trade_date": latest_date, "source": limit_source}
+            ).scalar_one()
+            if int(available_limits or 0) != len(set(active_orders)):
+                return {"fills": 0, "orders_created": 0, "deferred": True, "skipped": 1}
+
+    executed = execute_paper_orders_for_day(
+        latest_date, bar_source=source, limit_source=limit_source,
+        account_id=account_id, slippage_rate=Decimal("0.001"), **paired_args,
+    )
+    fills = sum(
+        1 for item in executed.get("orders", [])
+        if item.get("status") in {"filled", "partially_filled"}
+    )
+    with SessionLocal() as session:
+        remaining = session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account
+              AND status IN ('pending','partially_filled')
+        """), {"account": account_id}).scalar_one()
+    if int(remaining or 0) > 0:
+        return {"fills": fills, "orders_created": 0, "deferred": True, "skipped": 0,
+                "plan": [], "next_date": None}
+
+    with SessionLocal() as session:
+        next_date = session.execute(text("""
+            SELECT MIN(trade_date) FROM trade_calendar
+            WHERE market='cn' AND is_open=1 AND trade_date>:latest_date
+        """), {"latest_date": latest_date}).scalar_one_or_none()
+        account = session.execute(text("""
+            SELECT cash_balance,reserved_cash,status FROM paper_accounts
+            WHERE id=:account
+        """), {"account": account_id}).mappings().one_or_none()
+        positions = session.execute(text("""
+            SELECT code,quantity,sellable_quantity FROM paper_positions
+            WHERE account_id=:account AND quantity>0
+        """), {"account": account_id}).mappings().all()
+    if account is None or account["status"] != "active":
+        raise ModelLifecycleError("incumbent 基准模拟账户已停用")
+    if next_date is None or next_date <= now_shanghai_naive().date():
+        return {"fills": fills, "orders_created": 0, "deferred": False, "skipped": 1}
+
+    codes = sorted(set(model["stock_pool"]) | {row["code"] for row in positions})
+    with SessionLocal() as session:
+        raw_rows = session.execute(
+            select(DailyBar.code, DailyBar.close).where(
+                DailyBar.code.in_(codes),
+                DailyBar.trade_date == latest_date,
+                DailyBar.source == source,
+                DailyBar.adjust_type == "none",
+                DailyBar.quality_status == "passed",
+            )
+        ).mappings().all()
+    raw_prices = {str(row["code"]): Decimal(str(row["close"])) for row in raw_rows}
+    if set(codes) - set(raw_prices):
+        raise ModelLifecycleError("incumbent 持仓或股票池缺少质量审核通过的未复权收盘价")
+
+    cash_balance = Decimal(str(account["cash_balance"]))
+    reserved_cash = Decimal(str(account["reserved_cash"]))
+    market_value = sum(
+        (Decimal(str(row["quantity"])) * raw_prices[str(row["code"])]
+         for row in positions), Decimal("0")
+    )
+    recommendations = recommend_stock_pool(
+        history, serving_model, limit=int(top_n),
+        min_probability=float(threshold),
+    )
+    plan = build_rollout_order_plan(
+        recommendations=recommendations, positions=positions,
+        prices=raw_prices, equity=cash_balance + market_value,
+        available_cash=cash_balance - reserved_cash, top_n=int(top_n),
+    )
+    return {
+        "fills": fills, "orders_created": 0, "deferred": False, "skipped": 0,
+        "plan": plan, "next_date": next_date,
+    }
+
+
+def _submit_paired_incumbent_order_plan(
+    *, plan: list[dict], next_date, account_id: str,
+    comparison_run_id: int, model_version_id: int,
+) -> int:
+    from ashare.paper_trading.service import submit_limit_order
+    created = 0
+    for item in plan:
+        client_order_id = (
+            f"paired-{comparison_run_id}-incumbent-{model_version_id}-"
+            f"{next_date.isoformat()}-{item['code']}-{item['side']}"
+        )
+        submit_limit_order(
+            account_id=account_id, client_order_id=client_order_id,
+            code=item["code"], side=item["side"],
+            quantity=int(item["quantity"]), limit_price=item["limit_price"],
+            reason=(
+                f"stock-pool-pair:{comparison_run_id}:incumbent:{model_version_id}; "
+                "automated incumbent rebalance"
+            ),
+            expires_on=next_date, slippage_rate=Decimal("0.001"),
+            paired_comparison_run_id=comparison_run_id,
+            paired_comparison_role="incumbent",
+            paired_model_version_id=model_version_id,
+        )
+        created += 1
+    return created
+
+
+
 def run_shadow_paper_execution() -> dict:
     """Execute yesterday's tagged orders and stage next-session candidate orders."""
     from sqlalchemy import select
@@ -232,7 +415,14 @@ def run_shadow_paper_execution() -> dict:
                       AND x.to_version_id=CASE WHEN l.rollout_state='shadow'
                             THEN l.candidate_version_id ELSE l.champion_version_id END
                    ) AS promoted_at,
-                   b.account_id
+                   b.account_id,
+                   pr.id AS comparison_run_id,
+                   pr.incumbent_version_id AS paired_incumbent_version_id,
+                   pr.execution_fingerprint AS paired_execution_fingerprint,
+                   pr.common_start_date AS paired_common_start_date,
+                   pca.account_id AS paired_candidate_account_id,
+                   pai.account_id AS incumbent_account_id,
+                   ia.status AS incumbent_account_status
             FROM ml_stock_pool_model_lifecycle l
             JOIN ml_stock_pool_rollout_accounts b
               ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
@@ -240,6 +430,18 @@ def run_shadow_paper_execution() -> dict:
              AND b.candidate_version_id=CASE WHEN l.rollout_state='shadow'
                    THEN l.candidate_version_id ELSE l.champion_version_id END
             JOIN paper_accounts a ON a.id=b.account_id AND a.status='active'
+            LEFT JOIN ml_stock_pool_paired_comparison_runs pr
+              ON pr.owner_id=l.owner_id AND pr.pool_id=l.pool_id
+             AND pr.horizon_days=l.horizon_days
+             AND pr.candidate_version_id=CASE WHEN l.rollout_state='shadow'
+                   THEN l.candidate_version_id ELSE l.champion_version_id END
+             AND pr.status IN ('preparing','running')
+            LEFT JOIN ml_stock_pool_paired_comparison_accounts pca
+              ON pca.comparison_run_id=pr.id AND pca.role='candidate'
+             AND pca.account_id=b.account_id
+            LEFT JOIN ml_stock_pool_paired_comparison_accounts pai
+              ON pai.comparison_run_id=pr.id AND pai.role='incumbent'
+            LEFT JOIN paper_accounts ia ON ia.id=pai.account_id
             WHERE l.rollout_state='shadow'
                OR (l.rollout_state='active' AND EXISTS (
                     SELECT 1 FROM ml_stock_pool_model_audit promoted
@@ -276,6 +478,48 @@ def run_shadow_paper_execution() -> dict:
                     model = load_champion_model(
                         session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
                     )
+            paired_run_id = rollout.get("comparison_run_id")
+            incumbent_version_id = rollout.get("paired_incumbent_version_id")
+            incumbent_account_id = rollout.get("incumbent_account_id")
+            has_incumbent = (
+                rollout.get("champion_version_id") is not None
+                if rollout["rollout_state"] == "shadow"
+                else rollout.get("previous_version_id") is not None
+            )
+            incumbent_model = None
+            if not has_incumbent and paired_run_id is not None:
+                raise ModelLifecycleError("无 incumbent 的首个 champion 不得绑定 paired baseline")
+            if has_incumbent:
+                expected_incumbent = (
+                    int(rollout["champion_version_id"])
+                    if rollout["rollout_state"] == "shadow"
+                    else int(rollout["previous_version_id"])
+                )
+                if (paired_run_id is None or incumbent_version_id is None
+                        or int(incumbent_version_id) != expected_incumbent
+                        or rollout.get("paired_candidate_account_id") != account_id
+                        or not incumbent_account_id
+                        or rollout.get("incumbent_account_status") != "active"
+                        or rollout.get("paired_common_start_date") is None):
+                    raise ModelLifecycleError("存在 incumbent 但 paired comparison run/双账户绑定不完整")
+                from ashare.ml.model_lifecycle_runtime import _load_version_artifact
+                from ashare.ml.model_lifecycle_comparison import _verified_execution_contract
+                expected_state = (
+                    "champion" if rollout["rollout_state"] == "shadow" else "previous"
+                )
+                with SessionLocal() as session:
+                    incumbent_model = _load_version_artifact(
+                        session, version_id=expected_incumbent, owner_id=owner_id,
+                        pool_id=pool_id, horizon_days=horizon,
+                        expected_state=expected_state,
+                    )
+                contract_source, contract_adjust, contract_fingerprint = _verified_execution_contract(
+                    model, incumbent_model, horizon_days=horizon,
+                )
+                if (contract_source != model.get("data_source", "baostock")
+                        or contract_adjust != model.get("adjust_type", "qfq")
+                        or contract_fingerprint != rollout.get("paired_execution_fingerprint")):
+                    raise ModelLifecycleError("candidate/incumbent 执行契约与 paired run 指纹不一致")
             if rollout["rollout_state"] == "active":
                 promoted_at = rollout["promoted_at"]
                 if promoted_at is None:
@@ -301,6 +545,9 @@ def run_shadow_paper_execution() -> dict:
             history, latest_date = _load_recent_verified_stock_pool_bars(
                 model["stock_pool"], source, adjust_type,
             )
+            if paired_run_id is not None and latest_date < rollout["paired_common_start_date"]:
+                results["skipped"] += 1
+                continue
             deployment = model.get("deployment_params")
             if not isinstance(deployment, dict):
                 raise ModelLifecycleError("候选模型缺少部署参数")
@@ -315,32 +562,36 @@ def run_shadow_paper_execution() -> dict:
                 horizon_days=horizon, as_of_date=latest_date,
                 source=source, adjust_type=adjust_type,
             )
-            with SessionLocal() as session:
-                active_orders = session.execute(text("""
-                    SELECT DISTINCT code FROM paper_orders
-                    WHERE account_id=:account AND status IN ('pending','partially_filled')
-                """), {"account": account_id}).scalars().all()
-                if active_orders:
-                    limit_statement = text("""
-                        SELECT COUNT(DISTINCT code) FROM daily_price_limits
-                        WHERE code IN :codes AND trade_date=:trade_date AND source=:source
-                    """).bindparams(bindparam("codes", expanding=True))
-                    available_limits = session.execute(
-                        limit_statement, {"codes": list(active_orders),
-                                          "trade_date": latest_date,
-                                          "source": limit_source}
-                    ).scalar_one()
-                    if int(available_limits or 0) != len(set(active_orders)):
-                        results["skipped"] += 1
-                        continue
+            if not _paired_account_orders_have_limits(
+                account_id=account_id, trade_date=latest_date, limit_source=limit_source,
+            ):
+                results["skipped"] += 1
+                continue
+            if paired_run_id is not None and not _paired_account_orders_have_limits(
+                account_id=incumbent_account_id,
+                trade_date=latest_date, limit_source=limit_source,
+            ):
+                # Preflight both sides before the first fill so missing price-limit
+                # data cannot advance only one account for this comparison date.
+                results["skipped"] += 1
+                continue
             # The paper executor locks the dedicated account first, then the
             # lifecycle row for each fill transaction. This lock order is shared
             # with manual-mutation guards and avoids rollback/fill races.
-            executed = execute_paper_orders_for_day(
-                latest_date, bar_source=source, limit_source=limit_source,
-                account_id=account_id, slippage_rate=Decimal("0.001"),
-                rollout_candidate_version_id=candidate_id,
-            )
+            if paired_run_id is not None:
+                executed = execute_paper_orders_for_day(
+                    latest_date, bar_source=source, limit_source=limit_source,
+                    account_id=account_id, slippage_rate=Decimal("0.001"),
+                    paired_comparison_run_id=int(paired_run_id),
+                    paired_comparison_role="candidate",
+                    paired_model_version_id=int(candidate_id),
+                )
+            else:
+                executed = execute_paper_orders_for_day(
+                    latest_date, bar_source=source, limit_source=limit_source,
+                    account_id=account_id, slippage_rate=Decimal("0.001"),
+                    rollout_candidate_version_id=candidate_id,
+                )
             results["fills"] += sum(
                 1 for item in executed.get("orders", [])
                 if item.get("status") in {"filled", "partially_filled"}
@@ -351,9 +602,24 @@ def run_shadow_paper_execution() -> dict:
                     WHERE account_id=:account
                       AND status IN ('pending','partially_filled')
                 """), {"account": account_id}).scalar_one()
-            if int(remaining_active_orders or 0) > 0:
-                # Do not stack a new rebalance on top of unresolved prior-session
-                # orders; their reservations and eventual fills must settle first.
+            candidate_deferred = int(remaining_active_orders or 0) > 0
+            baseline_result = None
+            if paired_run_id is not None:
+                baseline_result = _execute_paired_incumbent_side(
+                    model=incumbent_model, history=history, latest_date=latest_date,
+                    source=source, adjust_type=adjust_type, owner_id=owner_id,
+                    pool_id=pool_id, horizon_days=horizon,
+                    account_id=incumbent_account_id,
+                    comparison_run_id=int(paired_run_id),
+                    model_version_id=int(incumbent_version_id),
+                    limit_source=limit_source,
+                )
+                results["fills"] += int(baseline_result["fills"])
+                results["skipped"] += int(baseline_result["skipped"])
+                if candidate_deferred or baseline_result["deferred"]:
+                    results["deferred"] += 1
+                    continue
+            elif candidate_deferred:
                 results["deferred"] += 1
                 continue
             with SessionLocal() as session:
@@ -369,8 +635,9 @@ def run_shadow_paper_execution() -> dict:
                     SELECT code,quantity,sellable_quantity FROM paper_positions
                     WHERE account_id=:account AND quantity>0
                 """), {"account": account_id}).mappings().all()
-            if (next_date is None or next_date <= now_shanghai_naive().date()
-                    or account is None or account["status"] != "active"):
+            if account is None or account["status"] != "active":
+                raise ModelLifecycleError("candidate 模拟账户已停用")
+            if (next_date is None or next_date <= now_shanghai_naive().date()):
                 results["skipped"] += 1
                 continue
             codes = sorted(set(model["stock_pool"]) | {row["code"] for row in positions})
@@ -407,24 +674,50 @@ def run_shadow_paper_execution() -> dict:
                 prices=raw_prices, equity=equity,
                 available_cash=cash_balance - reserved_cash, top_n=int(top_n),
             )
+            if paired_run_id is not None:
+                if baseline_result is None or baseline_result["next_date"] != next_date:
+                    raise ModelLifecycleError("candidate/incumbent 下一交易日不一致，拒绝单边下单")
+                baseline_created = _submit_paired_incumbent_order_plan(
+                    plan=baseline_result["plan"], next_date=next_date,
+                    account_id=incumbent_account_id,
+                    comparison_run_id=int(paired_run_id),
+                    model_version_id=int(incumbent_version_id),
+                )
+                results["orders_created"] += baseline_created
             tag = f"stock-pool-model:{candidate_id}"
             for item in plan:
                 client_order_id = (
                     f"rollout-{candidate_id}-{next_date.isoformat()}-"
                     f"{item['code']}-{item['side']}"
                 )
-                submit_limit_order(
-                    account_id=account_id,
-                    client_order_id=client_order_id,
-                    code=item["code"],
-                    side=item["side"],
-                    quantity=int(item["quantity"]),
-                    limit_price=item["limit_price"],
-                    reason=f"{tag}; automated candidate rebalance",
-                    expires_on=next_date,
-                    slippage_rate=Decimal("0.001"),
-                    rollout_candidate_version_id=candidate_id,
-                )
+                if paired_run_id is not None:
+                    submit_limit_order(
+                        account_id=account_id,
+                        client_order_id=(
+                            f"paired-{paired_run_id}-candidate-{candidate_id}-"
+                            f"{next_date.isoformat()}-{item['code']}-{item['side']}"
+                        ),
+                        code=item["code"], side=item["side"],
+                        quantity=int(item["quantity"]), limit_price=item["limit_price"],
+                        reason=(
+                            f"stock-pool-pair:{paired_run_id}:candidate:{candidate_id}; "
+                            "automated candidate rebalance"
+                        ),
+                        expires_on=next_date, slippage_rate=Decimal("0.001"),
+                        paired_comparison_run_id=int(paired_run_id),
+                        paired_comparison_role="candidate",
+                        paired_model_version_id=int(candidate_id),
+                    )
+                else:
+                    submit_limit_order(
+                        account_id=account_id,
+                        client_order_id=client_order_id,
+                        code=item["code"], side=item["side"],
+                        quantity=int(item["quantity"]), limit_price=item["limit_price"],
+                        reason=f"{tag}; automated candidate rebalance",
+                        expires_on=next_date, slippage_rate=Decimal("0.001"),
+                        rollout_candidate_version_id=candidate_id,
+                    )
                 results["orders_created"] += 1
 
         except (ModelLifecycleError, ValueError, KeyError, TypeError) as exc:
@@ -438,5 +731,11 @@ def run_shadow_paper_execution() -> dict:
             )
             if rollback["rolled_back"]:
                 results["rolled_back"] += 1
+                if rollout.get("incumbent_account_id"):
+                    from ashare.ml.model_lifecycle_monitor import _cancel_all_pending_account_orders
+                    baseline_cleanup = _cancel_all_pending_account_orders(
+                        rollout["incumbent_account_id"]
+                    )
+                    results["cancellation_failures"] += int(baseline_cleanup.get("failed", 0))
             results["cancellation_failures"] += rollback["cancellation_failures"]
     return results
