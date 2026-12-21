@@ -972,6 +972,16 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
                 FROM ml_stock_pool_paired_comparison_runs WHERE id=:run
             """),{"run":run_id}).mappings().one()
         assert row["order_batch_status"] == "executed"
+        with factory.begin() as session:
+            model_lifecycle_comparison.fail_paired_order_batch(
+                session, comparison_run_id=run_id,
+            )
+        with factory() as session:
+            terminal_status = session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """), {"run": run_id}).scalar_one()
+        assert terminal_status == "executed"
         assert int(row["candidate_order_count"]) == 0
         assert int(row["incumbent_order_count"]) == 0
         assert row["candidate_orders_sha256"] == empty_digest
