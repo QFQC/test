@@ -244,7 +244,13 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
                 THEN l.candidate_version_id
               WHEN l.rollout_state='active'
                    AND l.champion_version_id=b.candidate_version_id
-                   AND l.previous_version_id IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM ml_stock_pool_model_audit done
+                       WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                         AND done.horizon_days=l.horizon_days
+                         AND done.action='promotion_observation_completed'
+                         AND done.to_version_id=l.champion_version_id
+                   )
                 THEN l.champion_version_id
               ELSE NULL
             END
