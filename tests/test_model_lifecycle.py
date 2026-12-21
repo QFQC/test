@@ -507,3 +507,72 @@ def test_complete_champion_observation_fails_closed_without_twenty_nav_days():
                 "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
             },
         )
+
+
+def test_first_champion_observation_can_complete_without_previous_version(monkeypatch):
+    import ashare.ml.model_lifecycle as lifecycle
+
+    state = {
+        "rollout_state": "active",
+        "champion_version_id": 22,
+        "previous_version_id": None,
+    }
+    monkeypatch.setattr(lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "_lifecycle", lambda *args, **kwargs: state)
+    monkeypatch.setattr(
+        lifecycle, "_version",
+        lambda *args, **kwargs: {"state": "champion"},
+    )
+    audited = []
+    monkeypatch.setattr(lifecycle, "_audit", lambda *args, **kwargs: audited.append(kwargs))
+    class Result:
+        rowcount = 1
+    class Session:
+        def execute(self, *args, **kwargs):
+            return Result()
+
+    result = lifecycle.complete_champion_observation(
+        Session(), owner_id="owner", pool_id="c" * 16, horizon_days=5,
+        expected_champion_version_id=22, expected_previous_version_id=None,
+        observation={
+            "data_quality_passed": True, "execution_healthy": True,
+            "mark_to_market": True,
+            "source": "verified_paper_ledger_and_daily_bars",
+            "observation_days": 20, "closed_trades": 30,
+            "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+        },
+    )
+
+    assert result == {"state": "active", "champion_version_id": 22}
+    assert len(audited) == 1
+
+
+def test_first_champion_active_rollback_enters_safe_disabled(monkeypatch):
+    import ashare.ml.model_lifecycle as lifecycle
+
+    state = {
+        "rollout_state": "active",
+        "champion_version_id": 22,
+        "previous_version_id": None,
+    }
+    monkeypatch.setattr(lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "_lifecycle", lambda *args, **kwargs: state)
+    monkeypatch.setattr(
+        lifecycle, "_version",
+        lambda *args, **kwargs: {"state": "champion"},
+    )
+    monkeypatch.setattr(lifecycle, "_audit", lambda *args, **kwargs: None)
+    class Result:
+        rowcount = 1
+    class Session:
+        def execute(self, *args, **kwargs):
+            return Result()
+
+    result = lifecycle.rollback_champion(
+        Session(), owner_id="owner", pool_id="d" * 16, horizon_days=5,
+        reason="first champion failed post-promotion observation",
+        idempotency_key="first-champion-post-promotion-rollback",
+        expected_champion_version_id=22,
+    )
+
+    assert result == {"state": "safe_disabled", "champion_version_id": None}
