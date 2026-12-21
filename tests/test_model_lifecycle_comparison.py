@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -19,7 +19,7 @@ from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
     not os.getenv("STOCK1_TEST_MYSQL_URL"),
     reason="STOCK1_TEST_MYSQL_URL is not configured",
 )
-def test_paired_comparison_provisioning_is_atomic_scoped_and_idempotent(monkeypatch):
+def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incumbent_atomically(monkeypatch):
     engine = create_engine(
         os.environ["STOCK1_TEST_MYSQL_URL"],
         isolation_level="REPEATABLE READ",
@@ -31,14 +31,14 @@ def test_paired_comparison_provisioning_is_atomic_scoped_and_idempotent(monkeypa
         engine.dispose()
         pytest.skip("paired comparison provisioning requires MySQL 8")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
-    monkeypatch.setattr(model_lifecycle_comparison, "SessionLocal", factory)
-
     owner_id = str(uuid.uuid4())
     pool_id = uuid.uuid4().hex[:16]
     horizon = 5
     candidate_id = None
     incumbent_id = None
-    artifact_path = "/tmp/paired-comparison-test-model.json"
+    candidate_account_id = str(uuid.uuid4())
+    start_date = date(2026, 12, 21)
+    initial_cash = Decimal("100000.0000")
     fingerprint = stock_pool_pipeline_fingerprint(
         horizon=horizon, minimum_samples=1000,
         data_source="baostock", adjust_type="qfq",
@@ -69,92 +69,116 @@ def test_paired_comparison_provisioning_is_atomic_scoped_and_idempotent(monkeypa
         assert expected_state in {"candidate", "champion"}
         return dict(model)
 
-    monkeypatch.setattr(
-        model_lifecycle_comparison, "_load_version_artifact",
-        fake_load_version_artifact,
-    )
+    monkeypatch.setattr(model_lifecycle_comparison, "_load_version_artifact", fake_load_version_artifact)
 
-    with factory.begin() as session:
-        session.execute(text("""
-            INSERT INTO app_users(id,email,username,password_hash,role,is_active,
-                                  failed_login_count,created_at,updated_at)
-            VALUES (:id,:email,:username,'test-hash','user',1,0,NOW(6),NOW(6))
-        """), {
-            "id": owner_id,
-            "email": f"{owner_id}@paired.test",
-            "username": f"paired-{owner_id[:8]}",
-        })
-        for model_version, state in (
-            ("paired-candidate-" + uuid.uuid4().hex[:8], "candidate"),
-            ("paired-incumbent-" + uuid.uuid4().hex[:8], "champion"),
-        ):
+    try:
+        with factory.begin() as session:
             session.execute(text("""
-                INSERT INTO ml_stock_pool_model_versions
-                  (owner_id,pool_id,horizon_days,model_version,artifact_path,
-                   artifact_sha256,evaluation_json,closed_trades,state)
-                VALUES (:owner,:pool,:horizon,:version,:path,:sha,'{}',35,:state)
+                INSERT INTO app_users(id,email,username,password_hash,role,is_active,
+                                      failed_login_count,created_at,updated_at)
+                VALUES (:id,:email,:username,'test-hash','user',1,0,NOW(6),NOW(6))
+            """), {
+                "id": owner_id,
+                "email": f"{owner_id}@paired.test",
+                "username": f"paired-{owner_id[:8]}",
+            })
+            for model_version, state in (
+                ("paired-candidate-" + uuid.uuid4().hex[:8], "candidate"),
+                ("paired-incumbent-" + uuid.uuid4().hex[:8], "champion"),
+            ):
+                session.execute(text("""
+                    INSERT INTO ml_stock_pool_model_versions
+                      (owner_id,pool_id,horizon_days,model_version,artifact_path,
+                       artifact_sha256,evaluation_json,closed_trades,state)
+                    VALUES (:owner,:pool,:horizon,:version,:path,:sha,'{}',35,:state)
+                """), {
+                    "owner": owner_id, "pool": pool_id, "horizon": horizon,
+                    "version": model_version, "path": "/tmp/paired-model.json",
+                    "sha": "a" * 64, "state": state,
+                })
+                version_id = int(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
+                if state == "candidate":
+                    candidate_id = version_id
+                else:
+                    incumbent_id = version_id
+
+            session.execute(text("""
+                INSERT INTO ml_stock_pool_model_lifecycle
+                  (owner_id,pool_id,horizon_days,champion_version_id,
+                   candidate_version_id,rollout_state,rollout_started_at)
+                VALUES (:owner,:pool,:horizon,:incumbent,:candidate,'shadow',:started)
             """), {
                 "owner": owner_id, "pool": pool_id, "horizon": horizon,
-                "version": model_version, "path": artifact_path,
-                "sha": "a" * 64, "state": state,
+                "incumbent": incumbent_id, "candidate": candidate_id,
+                "started": datetime(2026, 12, 21, 9, 0, 0),
             })
-            version_id = int(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
-            if state == "candidate":
-                candidate_id = version_id
-            else:
-                incumbent_id = version_id
-        session.execute(text("""
-            INSERT INTO ml_stock_pool_model_lifecycle
-              (owner_id,pool_id,horizon_days,champion_version_id,
-               candidate_version_id,rollout_state)
-            VALUES (:owner,:pool,:horizon,:incumbent,:candidate,'shadow')
-        """), {
-            "owner": owner_id, "pool": pool_id, "horizon": horizon,
-            "incumbent": incumbent_id, "candidate": candidate_id,
-        })
+            session.execute(text("""
+                INSERT INTO paper_accounts
+                  (id,name,currency,initial_cash,cash_balance,reserved_cash,status,
+                   version,created_at,updated_at)
+                VALUES (:id,'candidate rollout','CNY',:cash,:cash,0,'active',1,NOW(6),NOW(6))
+            """), {"id": candidate_account_id, "cash": initial_cash})
+            session.execute(text("""
+                INSERT INTO paper_ledger_entries
+                  (id,account_id,idempotency_key,event_type,reference_id,amount,balance_after,created_at)
+                VALUES (:id,:account,:key,'deposit',:reference,:cash,:cash,NOW(6))
+            """), {
+                "id": str(uuid.uuid4()), "account": candidate_account_id,
+                "key": f"account-opening:{candidate_account_id}",
+                "reference": candidate_account_id, "cash": initial_cash,
+            })
+            session.execute(text("""
+                INSERT INTO app_user_paper_accounts(user_id,account_id,created_at)
+                VALUES (:owner,:account,NOW(6))
+            """), {"owner": owner_id, "account": candidate_account_id})
+            session.execute(text("""
+                INSERT INTO ml_stock_pool_rollout_accounts
+                  (owner_id,pool_id,horizon_days,candidate_version_id,account_id,
+                   market_source,adjust_type)
+                VALUES (:owner,:pool,:horizon,:candidate,:account,'baostock','qfq')
+            """), {
+                "owner": owner_id, "pool": pool_id, "horizon": horizon,
+                "candidate": candidate_id, "account": candidate_account_id,
+            })
 
-    args = {
-        "owner_id": owner_id,
-        "pool_id": pool_id,
-        "horizon_days": horizon,
-        "candidate_version_id": candidate_id,
-        "incumbent_version_id": incumbent_id,
-        "common_start_date": date(2026, 12, 21),
-        "initial_cash": Decimal("100000.0000"),
-    }
-    try:
-        created = model_lifecycle_comparison.create_paired_comparison_run(**args)
-        replay = model_lifecycle_comparison.create_paired_comparison_run(**args)
+        args = {
+            "owner_id": owner_id,
+            "pool_id": pool_id,
+            "horizon_days": horizon,
+            "candidate_version_id": candidate_id,
+            "candidate_account_id": candidate_account_id,
+            "common_start_date": start_date,
+        }
+        with factory.begin() as session:
+            created = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
+        with factory.begin() as session:
+            replay = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
         assert created["status"] == "preparing"
         assert created["idempotent_replay"] is False
         assert replay["idempotent_replay"] is True
         assert replay["comparison_run_id"] == created["comparison_run_id"]
+        assert created["accounts"]["candidate"]["account_id"] == candidate_account_id
+        assert created["accounts"]["incumbent"]["account_id"] != candidate_account_id
         assert created["accounts"]["candidate"]["initial_cash"] == "100000.0000"
         assert created["accounts"]["incumbent"]["initial_cash"] == "100000.0000"
-        assert created["accounts"]["candidate"]["account_id"] != created["accounts"]["incumbent"]["account_id"]
-        assert created["execution_fingerprint"] == replay["execution_fingerprint"]
 
         with factory() as session:
-            account_ids = [
-                created["accounts"]["candidate"]["account_id"],
-                created["accounts"]["incumbent"]["account_id"],
-            ]
-            placeholders = {"a0": account_ids[0], "a1": account_ids[1]}
+            baseline_account_id = created["accounts"]["incumbent"]["account_id"]
             counts = session.execute(text("""
                 SELECT
-                  (SELECT COUNT(*) FROM paper_accounts WHERE id IN (:a0,:a1)) AS accounts,
+                  (SELECT COUNT(*) FROM paper_accounts WHERE id IN (:candidate,:baseline)) AS accounts,
                   (SELECT COUNT(*) FROM paper_ledger_entries
-                   WHERE account_id IN (:a0,:a1) AND event_type='deposit') AS opening_ledgers,
+                   WHERE account_id IN (:candidate,:baseline) AND event_type='deposit') AS opening_ledgers,
                   (SELECT COUNT(*) FROM app_user_paper_accounts
-                   WHERE user_id=:owner AND account_id IN (:a0,:a1)) AS owner_bindings,
+                   WHERE user_id=:owner AND account_id IN (:candidate,:baseline)) AS owner_bindings,
                   (SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_accounts
                    WHERE comparison_run_id=:run) AS pair_bindings,
-                  (SELECT COUNT(*) FROM paper_orders WHERE account_id IN (:a0,:a1)) AS orders,
-                  (SELECT COUNT(*) FROM paper_fills WHERE account_id IN (:a0,:a1)) AS fills,
-                  (SELECT COUNT(*) FROM paper_positions WHERE account_id IN (:a0,:a1)) AS positions
+                  (SELECT COUNT(*) FROM paper_orders WHERE account_id IN (:candidate,:baseline)) AS orders,
+                  (SELECT COUNT(*) FROM paper_fills WHERE account_id IN (:candidate,:baseline)) AS fills,
+                  (SELECT COUNT(*) FROM paper_positions WHERE account_id IN (:candidate,:baseline)) AS positions
             """), {
-                **placeholders, "owner": owner_id,
-                "run": created["comparison_run_id"],
+                "candidate": candidate_account_id, "baseline": baseline_account_id,
+                "owner": owner_id, "run": created["comparison_run_id"],
             }).mappings().one()
         assert int(counts["accounts"]) == 2
         assert int(counts["opening_ledgers"]) == 2
@@ -164,10 +188,13 @@ def test_paired_comparison_provisioning_is_atomic_scoped_and_idempotent(monkeypa
         assert int(counts["fills"]) == 0
         assert int(counts["positions"]) == 0
 
-        with pytest.raises(ModelLifecycleError, match="配置不同"):
-            model_lifecycle_comparison.create_paired_comparison_run(
-                **{**args, "initial_cash": Decimal("200000.0000")}
-            )
+        with pytest.raises(ModelLifecycleError, match="现金状态不干净"):
+            with factory.begin() as session:
+                session.execute(text("""
+                    UPDATE paper_accounts SET cash_balance=cash_balance-1
+                    WHERE id=:account
+                """), {"account": candidate_account_id})
+                model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
     finally:
         with factory.begin() as session:
             session.execute(text("""
@@ -190,9 +217,7 @@ def test_paired_comparison_provisioning_is_atomic_scoped_and_idempotent(monkeypa
                   SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
                 )
             """), {"owner": owner_id})
-            session.execute(text("""
-                DELETE FROM app_user_paper_accounts WHERE user_id=:owner
-            """), {"owner": owner_id})
+            session.execute(text("DELETE FROM app_user_paper_accounts WHERE user_id=:owner"), {"owner": owner_id})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_model_lifecycle
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
