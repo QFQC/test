@@ -893,5 +893,6 @@ def test_paired_evidence_reload_binds_live_lifecycle_and_candidate_rollout_accou
     assert "JOIN ml_stock_pool_model_lifecycle" in session.statement
     assert "JOIN ml_stock_pool_rollout_accounts" in session.statement
     assert "b.account_id=c.account_id" in session.statement
-    assert "l.rollout_state=:lifecycle_state" in session.statement
+    assert ":lifecycle_state='shadow'" in session.statement
+    assert ":lifecycle_state='active'" in session.statement
     assert session.params["lifecycle_state"] == lifecycle_state
