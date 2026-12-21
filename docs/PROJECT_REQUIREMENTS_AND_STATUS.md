@@ -581,3 +581,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 测试尚未执行；未触发 CI，未进行生产部署或数据库操作。
 
 - 代码审查准备时进一步发现多策略首个 ML strategy 的持久化基础 BacktestConfig 仍可能保留请求方 owner_id；已在本 PR 同步修复服务端覆盖，并扩展回归断言。
+
+
+## 9.19 PR #555–#556 合并状态更新（2026-12-21）
+
+- PR #555 已 squash 合并至 main，merge SHA：567cab1019dce81d659dbfdbf3d4cfc68853042a。调度器在周期任务启动前执行一次模型生命周期监控和遗留候选挂单清理恢复；新增启动恢复成功/失败告警测试，尚未执行。
+- PR #556 已 squash 合并至 main，merge SHA：576208fe9a91e9eacb6f0453e648c150ce6c353e。新增单策略和多策略回测 owner_id 服务边界回归；同时修复多策略首个 ML strategy 的持久化基础 BacktestConfig 仍可能保留请求方 owner_id 的问题，服务端现在同时覆盖基础配置和每个 ML strategy spec。
+- 两项 PR 均完成各自唯一一轮 Diff 范围正式审查；无 GitHub approval。测试尚未执行，未触发 CI，未进行生产部署或数据库操作。
+- Issue #466 和 #467 继续保持 open，等待全部功能开发和测试准备完成后集中 CI 与集成回归验收。
