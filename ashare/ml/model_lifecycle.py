@@ -234,9 +234,13 @@ def _require_paired_comparison_evidence(
     run_id = paired.get("comparison_run_id")
     if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
         raise ModelLifecycleError("paired comparison run identity 无效")
-    if (paired.get("candidate_version_id") != candidate_version_id
-            or paired.get("incumbent_version_id") != incumbent_version_id):
-        raise ModelLifecycleError("paired comparison 候选/冠军版本与生命周期指针不一致")
+    for key, expected in (
+        ("candidate_version_id", candidate_version_id),
+        ("incumbent_version_id", incumbent_version_id),
+    ):
+        value = paired.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value != expected:
+            raise ModelLifecycleError("paired comparison 候选/冠军版本与生命周期指针不一致")
     relative = paired.get("relative_gate")
     if (not isinstance(relative, Mapping)
             or relative.get("passed") is not True
@@ -247,12 +251,31 @@ def _require_paired_comparison_evidence(
     if (isinstance(paired_days, bool) or not isinstance(paired_days, int)
             or paired_days < PROMOTION_OBSERVATION_MIN_NAV_DAYS):
         raise ModelLifecycleError("paired comparison 完整配对交易日不足 20 天")
+    metrics_by_role = {}
     for role in ("candidate_metrics", "incumbent_metrics"):
         metrics = paired.get(role)
         if not isinstance(metrics, Mapping):
             raise ModelLifecycleError(f"paired comparison 缺少 {role}")
-        for key in ("net_return", "sharpe_ratio", "max_drawdown"):
-            _number(metrics, key)
+        metrics_by_role[role] = {
+            key: _number(metrics, key)
+            for key in ("net_return", "sharpe_ratio", "max_drawdown")
+        }
+        if not -1 < metrics_by_role[role]["net_return"]:
+            raise ModelLifecycleError(f"paired comparison {role} net_return 无效")
+        if not 0 <= metrics_by_role[role]["max_drawdown"] <= 1:
+            raise ModelLifecycleError(f"paired comparison {role} max_drawdown 无效")
+    candidate = metrics_by_role["candidate_metrics"]
+    incumbent = metrics_by_role["incumbent_metrics"]
+    expected_checks = {
+        "net_return": candidate["net_return"] >= incumbent["net_return"],
+        "sharpe_ratio": candidate["sharpe_ratio"] >= incumbent["sharpe_ratio"],
+        "max_drawdown": candidate["max_drawdown"] <= incumbent["max_drawdown"],
+    }
+    checks = relative.get("checks")
+    if (not isinstance(checks, Mapping)
+            or any(checks.get(key) is not passed for key, passed in expected_checks.items())
+            or not all(expected_checks.values())):
+        raise ModelLifecycleError("paired comparison 指标与零容忍非退化判定不一致")
 
 
 def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
