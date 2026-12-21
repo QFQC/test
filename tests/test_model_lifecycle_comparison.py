@@ -329,6 +329,7 @@ def test_paired_non_regression_fails_closed_on_each_relative_regression(candidat
         {"candidate_initial_cash": 90000},
         {"incumbent_execution_fingerprint": "c" * 64},
         {"minimum_observations": 4},
+        {"minimum_observations": 1},
         {"common_start_date": date(2026, 12, 2)},
         {"candidate_trade_dates": [date(2026, 12, 1), date(2026, 12, 1), date(2026, 12, 3)]},
     ],

@@ -424,8 +424,8 @@ def assess_paired_non_regression(
 
     if (isinstance(minimum_observations, bool)
             or not isinstance(minimum_observations, int)
-            or minimum_observations <= 0):
-        raise ModelLifecycleError("paired comparison minimum_observations 无效")
+            or minimum_observations < 2):
+        raise ModelLifecycleError("paired comparison minimum_observations 不得少于 2")
     cash_values = (
         _cash(initial_cash, "initial_cash"),
         _cash(candidate_initial_cash, "candidate_initial_cash"),
