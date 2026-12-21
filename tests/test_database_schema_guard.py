@@ -6,7 +6,11 @@ import pytest
 from sqlalchemy import text
 
 import migrate
-from ashare.database import assert_schema_migrated, create_database_engine
+from ashare.database import (
+    MYSQL_REQUIRED_MIGRATION_VERSIONS,
+    assert_schema_migrated,
+    create_database_engine,
+)
 
 
 REQUIRED_VERSIONS = (
@@ -49,6 +53,21 @@ def _create_migrated_database(path: Path):
             text("INSERT INTO schema_migration_bootstrap(id, backup_path) VALUES (1, 'bootstrap.db')")
         )
     return engine
+
+
+def test_mysql_schema_guard_requires_every_v120_v121_migration():
+    assert MYSQL_REQUIRED_MIGRATION_VERSIONS == {
+        "0013_v1_2_0_accounts_and_ml",
+        "0014_v1_2_1_model_lifecycle",
+        "0015_v1_2_1_rollout_account_binding",
+        "0016_v1_2_1_rollout_nav_snapshots",
+        "0017_v1_2_1_rollout_account_source",
+        "0018_v1_2_1_candidate_scoped_rollout_accounts",
+        "0019_v1_2_1_promotion_observation",
+        "0020_v1_2_1_paired_incumbent_comparison",
+        "0021_v1_2_1_paired_order_batch",
+        "0022_v1_2_1_paired_market_input_fingerprint",
+    }
 
 
 def test_schema_guard_checks_current_migration_checksums(monkeypatch, tmp_path):
