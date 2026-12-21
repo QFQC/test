@@ -511,3 +511,229 @@ def assess_paired_non_regression(
         "checks": checks,
         "comparison_policy": "zero_tolerance_non_regression",
     }
+
+
+def _normalize_paired_nav_evidence(
+    evidence,
+    *,
+    role: str,
+    expected_account_id: str,
+    trade_date: date,
+    expected_initial_cash: Decimal,
+    expected_execution_fingerprint: str,
+) -> dict:
+    from collections.abc import Mapping
+    from decimal import Decimal, InvalidOperation
+
+    if not isinstance(evidence, Mapping):
+        raise ModelLifecycleError(f"paired comparison {role} NAV evidence 缺失")
+    if evidence.get("account_id") != expected_account_id:
+        raise ModelLifecycleError(f"paired comparison {role} NAV account 归属不匹配")
+    if evidence.get("trade_date") != trade_date:
+        raise ModelLifecycleError(f"paired comparison {role} NAV 日期不匹配")
+    if (evidence.get("data_quality_passed") is not True
+            or evidence.get("ledger_reconciled") is not True
+            or evidence.get("execution_complete") is not True):
+        raise ModelLifecycleError(f"paired comparison {role} 行情质量、账本对账或执行完整性未通过")
+    for counter in ("external_cash_flow_count", "unattributed_order_count", "invalid_fee_count"):
+        value = evidence.get(counter)
+        if isinstance(value, bool) or not isinstance(value, int) or value != 0:
+            raise ModelLifecycleError(f"paired comparison {role} {counter} 非零或缺失")
+    if evidence.get("execution_fingerprint") != expected_execution_fingerprint:
+        raise ModelLifecycleError(f"paired comparison {role} execution fingerprint 不匹配")
+    if (not isinstance(expected_execution_fingerprint, str)
+            or len(expected_execution_fingerprint) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_execution_fingerprint)):
+        raise ModelLifecycleError("paired comparison execution fingerprint 无效")
+
+    def _decimal(name, *, allow_zero):
+        value = evidence.get(name)
+        if isinstance(value, bool):
+            raise ModelLifecycleError(f"paired comparison {role} {name} 无效")
+        try:
+            amount = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ModelLifecycleError(f"paired comparison {role} {name} 无效") from exc
+        if not amount.is_finite() or amount < 0 or (not allow_zero and amount <= 0):
+            raise ModelLifecycleError(f"paired comparison {role} {name} 数值范围无效")
+        return amount
+
+    initial_cash = _decimal("initial_cash", allow_zero=False)
+    cash = _decimal("cash", allow_zero=True)
+    market_value = _decimal("market_value", allow_zero=True)
+    nav = _decimal("nav", allow_zero=False)
+    if initial_cash != expected_initial_cash:
+        raise ModelLifecycleError(f"paired comparison {role} initial_cash 与 run 不一致")
+    if cash + market_value != nav:
+        raise ModelLifecycleError(f"paired comparison {role} NAV 不等于现金与持仓市值之和")
+
+    def _sha256(name):
+        value = evidence.get(name)
+        if (not isinstance(value, str) or len(value) != 64
+                or any(ch not in "0123456789abcdef" for ch in value)):
+            raise ModelLifecycleError(f"paired comparison {role} {name} 无效")
+        return value
+
+    return {
+        "account_id": expected_account_id,
+        "trade_date": trade_date,
+        "initial_cash": initial_cash,
+        "cash": cash,
+        "market_value": market_value,
+        "nav": nav,
+        "input_sha256": _sha256("input_sha256"),
+        "ledger_sha256": _sha256("ledger_sha256"),
+    }
+
+
+def record_paired_nav(
+    session,
+    *,
+    comparison_run_id: int,
+    trade_date: date,
+    candidate_evidence,
+    incumbent_evidence,
+) -> dict:
+    """Persist one same-day pair only after both account evidence sets pass."""
+    if (isinstance(comparison_run_id, bool) or not isinstance(comparison_run_id, int)
+            or comparison_run_id <= 0):
+        raise ModelLifecycleError("paired comparison run id 无效")
+    if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
+        raise ModelLifecycleError("paired comparison trade_date 必须是纯 date")
+    if session.get_bind().dialect.name != "mysql":
+        raise ModelLifecycleError("paired NAV 证据仅允许写入 MySQL")
+    run = session.execute(text("""
+        SELECT id,owner_id,pool_id,horizon_days,candidate_version_id,
+               incumbent_version_id,common_start_date,initial_cash,
+               execution_fingerprint,status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run
+        FOR UPDATE
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if run is None or trade_date < run["common_start_date"]:
+        raise ModelLifecycleError("paired comparison run 不存在或交易日期早于共同开始日")
+
+    binding_rows = session.execute(text("""
+        SELECT b.role,b.model_version_id,b.account_id,b.initial_cash,
+               a.status AS account_status,a.currency AS account_currency,
+               a.initial_cash AS account_initial_cash
+        FROM ml_stock_pool_paired_comparison_accounts b
+        JOIN paper_accounts a ON a.id=b.account_id
+        WHERE b.comparison_run_id=:run
+        ORDER BY b.role
+        FOR UPDATE
+    """), {"run": comparison_run_id}).mappings().all()
+    bindings = {row["role"]: dict(row) for row in binding_rows}
+    if set(bindings) != {"candidate", "incumbent"}:
+        raise ModelLifecycleError("paired comparison 双账户绑定不完整")
+    if (int(bindings["candidate"]["model_version_id"]) != int(run["candidate_version_id"])
+            or int(bindings["incumbent"]["model_version_id"]) != int(run["incumbent_version_id"])):
+        raise ModelLifecycleError("paired comparison 账户 role 与模型版本不匹配")
+    if bindings["candidate"]["account_id"] == bindings["incumbent"]["account_id"]:
+        raise ModelLifecycleError("candidate 与 incumbent 不能共用模拟账户")
+    run_cash = Decimal(str(run["initial_cash"]))
+    for role, binding in bindings.items():
+        if (binding["account_status"] != "active" or binding["account_currency"] != "CNY"
+                or Decimal(str(binding["initial_cash"])) != run_cash
+                or Decimal(str(binding["account_initial_cash"])) != run_cash):
+            raise ModelLifecycleError(f"paired comparison {role} 账户状态或初始资金异常")
+
+    candidate = _normalize_paired_nav_evidence(
+        candidate_evidence,
+        role="candidate",
+        expected_account_id=bindings["candidate"]["account_id"],
+        trade_date=trade_date,
+        expected_initial_cash=run_cash,
+        expected_execution_fingerprint=run["execution_fingerprint"],
+    )
+    incumbent = _normalize_paired_nav_evidence(
+        incumbent_evidence,
+        role="incumbent",
+        expected_account_id=bindings["incumbent"]["account_id"],
+        trade_date=trade_date,
+        expected_initial_cash=run_cash,
+        expected_execution_fingerprint=run["execution_fingerprint"],
+    )
+    if candidate["account_id"] == incumbent["account_id"]:
+        raise ModelLifecycleError("candidate 与 incumbent 不能共用模拟账户")
+    if candidate["input_sha256"] != incumbent["input_sha256"]:
+        raise ModelLifecycleError("candidate/incumbent 当日行情输入指纹不一致")
+
+    existing = session.execute(text("""
+        SELECT candidate_account_id,incumbent_account_id,
+               candidate_cash,candidate_market_value,candidate_nav,
+               incumbent_cash,incumbent_market_value,incumbent_nav,
+               execution_fingerprint,candidate_input_sha256,incumbent_input_sha256,
+               candidate_ledger_sha256,incumbent_ledger_sha256
+        FROM ml_stock_pool_paired_comparison_nav
+        WHERE comparison_run_id=:run AND trade_date=:trade_date
+        FOR UPDATE
+    """), {"run": comparison_run_id, "trade_date": trade_date}).mappings().one_or_none()
+    values = {
+        "candidate_account_id": candidate["account_id"],
+        "incumbent_account_id": incumbent["account_id"],
+        "candidate_cash": candidate["cash"],
+        "candidate_market_value": candidate["market_value"],
+        "candidate_nav": candidate["nav"],
+        "incumbent_cash": incumbent["cash"],
+        "incumbent_market_value": incumbent["market_value"],
+        "incumbent_nav": incumbent["nav"],
+        "execution_fingerprint": run["execution_fingerprint"],
+        "candidate_input_sha256": candidate["input_sha256"],
+        "incumbent_input_sha256": incumbent["input_sha256"],
+        "candidate_ledger_sha256": candidate["ledger_sha256"],
+        "incumbent_ledger_sha256": incumbent["ledger_sha256"],
+    }
+    if existing is not None:
+        if any(existing[key] != value for key, value in values.items()):
+            raise ModelLifecycleError("paired NAV 同日证据已存在但内容不同，拒绝覆盖")
+        return {
+            "comparison_run_id": comparison_run_id,
+            "trade_date": trade_date.isoformat(),
+            "status": run["status"],
+            "idempotent_replay": True,
+        }
+    if run["status"] not in {"preparing", "running"}:
+        raise ModelLifecycleError("paired comparison run 已结束，拒绝新增 NAV")
+    now = now_shanghai_naive()
+    session.execute(text("""
+        INSERT INTO ml_stock_pool_paired_comparison_nav
+          (comparison_run_id,trade_date,candidate_role,candidate_account_id,
+           incumbent_role,incumbent_account_id,candidate_cash,candidate_market_value,
+           candidate_nav,incumbent_cash,incumbent_market_value,incumbent_nav,
+           execution_fingerprint,candidate_input_sha256,incumbent_input_sha256,
+           candidate_ledger_sha256,incumbent_ledger_sha256,created_at)
+        VALUES
+          (:run,:trade_date,'candidate',:candidate_account,'incumbent',:incumbent_account,
+           :candidate_cash,:candidate_market_value,:candidate_nav,
+           :incumbent_cash,:incumbent_market_value,:incumbent_nav,
+           :fingerprint,:candidate_input,:incumbent_input,
+           :candidate_ledger,:incumbent_ledger,:created_at)
+    """), {
+        "run": comparison_run_id, "trade_date": trade_date,
+        "candidate_account": candidate["account_id"],
+        "incumbent_account": incumbent["account_id"],
+        "candidate_cash": candidate["cash"],
+        "candidate_market_value": candidate["market_value"],
+        "candidate_nav": candidate["nav"],
+        "incumbent_cash": incumbent["cash"],
+        "incumbent_market_value": incumbent["market_value"],
+        "incumbent_nav": incumbent["nav"],
+        "fingerprint": run["execution_fingerprint"],
+        "candidate_input": candidate["input_sha256"],
+        "incumbent_input": incumbent["input_sha256"],
+        "candidate_ledger": candidate["ledger_sha256"],
+        "incumbent_ledger": incumbent["ledger_sha256"],
+        "created_at": now,
+    })
+    session.execute(text("""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET status='running',updated_at=:updated_at
+        WHERE id=:run AND status='preparing'
+    """), {"run": comparison_run_id, "updated_at": now})
+    return {
+        "comparison_run_id": comparison_run_id,
+        "trade_date": trade_date.isoformat(),
+        "status": "running",
+        "idempotent_replay": False,
+    }

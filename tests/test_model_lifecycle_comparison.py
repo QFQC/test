@@ -221,6 +221,40 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert int(counts["fills"]) == 0
         assert int(counts["positions"]) == 0
 
+        trade_date = date(2026, 12, 21)
+        candidate_evidence = _valid_paired_nav_evidence(
+            candidate_account_id, trade_date, created["execution_fingerprint"], "c" * 64,
+        )
+        incumbent_evidence = _valid_paired_nav_evidence(
+            baseline_account_id, trade_date, created["execution_fingerprint"], "d" * 64,
+        )
+        with factory.begin() as session:
+            nav_written = model_lifecycle_comparison.record_paired_nav(
+                session,
+                comparison_run_id=created["comparison_run_id"],
+                trade_date=trade_date,
+                candidate_evidence=candidate_evidence,
+                incumbent_evidence=incumbent_evidence,
+            )
+        with factory.begin() as session:
+            nav_replay = model_lifecycle_comparison.record_paired_nav(
+                session,
+                comparison_run_id=created["comparison_run_id"],
+                trade_date=trade_date,
+                candidate_evidence=candidate_evidence,
+                incumbent_evidence=incumbent_evidence,
+            )
+        assert nav_written["status"] == "running"
+        assert nav_written["idempotent_replay"] is False
+        assert nav_replay["idempotent_replay"] is True
+
+        with factory() as session:
+            nav_count = session.execute(text("""
+                SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
+                WHERE comparison_run_id=:run AND trade_date=:trade_date
+            """), {"run": created["comparison_run_id"], "trade_date": trade_date}).scalar_one()
+        assert int(nav_count) == 1
+
         with factory() as session:
             with pytest.raises(ValueError, match="paired comparison"):
                 _assert_rollout_manual_mutation_scope(
@@ -234,6 +268,13 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert replay["accounts"]["candidate"]["account_id"] == candidate_account_id
     finally:
         with factory.begin() as session:
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_paired_comparison_nav
+                WHERE comparison_run_id IN (
+                  SELECT id FROM ml_stock_pool_paired_comparison_runs
+                  WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                )
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_paired_comparison_accounts
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
@@ -371,4 +412,69 @@ def test_paired_non_regression_rejects_missing_and_non_finite_metrics():
             incumbent_execution_fingerprint="e" * 64,
             common_start_date=date(2026, 12, 1),
             minimum_observations=3,
+        )
+
+
+def _valid_paired_nav_evidence(account_id, trade_date, fingerprint, ledger_hash):
+    return {
+        "account_id": account_id,
+        "trade_date": trade_date,
+        "initial_cash": "100000.0000",
+        "cash": "60000.0000",
+        "market_value": "45000.0000",
+        "nav": "105000.0000",
+        "data_quality_passed": True,
+        "ledger_reconciled": True,
+        "execution_complete": True,
+        "external_cash_flow_count": 0,
+        "unattributed_order_count": 0,
+        "invalid_fee_count": 0,
+        "execution_fingerprint": fingerprint,
+        "input_sha256": "a" * 64,
+        "ledger_sha256": ledger_hash,
+    }
+
+
+def test_normalize_paired_nav_requires_reconciled_same_day_zero_external_flow_evidence():
+    trade_date = date(2026, 12, 21)
+    evidence = _valid_paired_nav_evidence("account-candidate", trade_date, "b" * 64, "c" * 64)
+    result = model_lifecycle_comparison._normalize_paired_nav_evidence(
+        evidence,
+        role="candidate",
+        expected_account_id="account-candidate",
+        trade_date=trade_date,
+        expected_initial_cash=Decimal("100000.0000"),
+        expected_execution_fingerprint="b" * 64,
+    )
+    assert result["nav"] == Decimal("105000.0000")
+    assert result["cash"] + result["market_value"] == result["nav"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ledger_reconciled": False},
+        {"data_quality_passed": False},
+        {"execution_complete": False},
+        {"external_cash_flow_count": 1},
+        {"unattributed_order_count": 1},
+        {"invalid_fee_count": 1},
+        {"nav": "104999.0000"},
+        {"initial_cash": "90000.0000"},
+        {"execution_fingerprint": "d" * 64},
+        {"input_sha256": "invalid"},
+    ],
+)
+def test_normalize_paired_nav_fails_closed_on_untrusted_evidence(change):
+    trade_date = date(2026, 12, 21)
+    evidence = _valid_paired_nav_evidence("account-candidate", trade_date, "b" * 64, "c" * 64)
+    evidence.update(change)
+    with pytest.raises(ModelLifecycleError):
+        model_lifecycle_comparison._normalize_paired_nav_evidence(
+            evidence,
+            role="candidate",
+            expected_account_id="account-candidate",
+            trade_date=trade_date,
+            expected_initial_cash=Decimal("100000.0000"),
+            expected_execution_fingerprint="b" * 64,
         )
