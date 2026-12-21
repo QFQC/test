@@ -699,6 +699,7 @@ def monitor_promoted_champions() -> dict:
                         reason=f"晋级后冠军观察失败：{reason}",
                         idempotency_key=f"post-promotion-rollback:{champion_id}:{reason}",
                         expected_champion_version_id=champion_id,
+                    expected_previous_version_id=previous_id,
                         expected_previous_version_id=previous_id,
                     )
                     session.commit()
@@ -787,6 +788,7 @@ def monitor_promoted_champions() -> dict:
                         reason="晋级后观察期净收益、Sharpe 或最大回撤未达标",
                         idempotency_key=f"post-promotion-nav-rollback:{champion_id}:{metrics['observation_days']}",
                         expected_champion_version_id=champion_id,
+                    expected_previous_version_id=previous_id,
                     )
                     session.commit()
                     if rollback.get("stale"):
@@ -822,6 +824,7 @@ def monitor_promoted_champions() -> dict:
                     reason=f"晋级后冠军观察失败关闭：{type(exc).__name__}",
                     idempotency_key=f"post-promotion-fail-closed:{champion_id}:{type(exc).__name__}",
                     expected_champion_version_id=champion_id,
+                    expected_previous_version_id=previous_id,
                 )
                 rollback_session.commit()
             if rollback.get("stale"):
