@@ -711,3 +711,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 更新 MySQL 8 CI migration job 的有序应用、重复执行和结构断言；同时补齐 workflow 对 0019 晋级后观察迁移的应用。
 - 新增迁移静态回归和 workflow 顺序断言。测试尚未执行；未触发 CI；未部署、未执行生产 MySQL migration。
 - 本 PR 仅交付数据库证据结构与验证准备；baseline account 服务端创建、mutation guard、双模型同日执行、paired NAV 生成、非退化 gate 和恢复/回滚联动仍未实现，Issue #467 保持 open。
+
+
+## 9.34 MySQL 晋级后观察完成并发幂等回归准备（2026-12-21）
+
+- 新增真实 MySQL 8 REPEATABLE READ 双会话并发测试：两个请求在首次幂等审计查询均未命中后并发完成同一 champion probation。
+- 测试断言仅一个请求执行 previous champion 指针清理和 `promotion_observation_done` 审计写入；另一个请求通过生命周期行锁后的 current-read 返回幂等重放。
+- 验证 champion 指针保持不变、previous 指针只清除一次、审计记录仅一条；测试使用全新 UUID owner/pool，清理仅限本测试创建的数据。
+- 测试尚未执行，需在集中 CI 的 MySQL 8 concurrency job 中运行；本轮未触发 CI、未部署、未操作生产数据库。
