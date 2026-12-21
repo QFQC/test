@@ -488,8 +488,9 @@ def monitor_model_rollouts() -> dict:
                        "horizon": horizon_days, "candidate": int(candidate_id),
                        "start_date": start_date}).scalar_one()
                 if int(nav_count or 0) < PROMOTION_OBSERVATION_MIN_NAV_DAYS:
-                    if now - promoted_at > timedelta(days=MAX_PROMOTION_OBSERVATION_DAYS):
-                        raise ValueError("晋级后观察期超过 60 天但有效净值交易日仍不足")
+                    # The shadow rollout's 60-day deadline is enforced above
+                    # against rollout_started_at. promoted_at belongs only to
+                    # the post-promotion observer and is not defined here.
                     session.commit()
                     continue
                 metrics = load_rollout_nav_metrics(
