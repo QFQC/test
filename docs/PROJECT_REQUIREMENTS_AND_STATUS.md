@@ -625,3 +625,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #560 新增 route-level regression，验证优化 service 实际收到认证用户 owner_id；测试尚未执行。
 - Issue #466 仍 open，待集中测试/CI 验证全部 route 和 service owner boundary；Issue #467 仍 open，除测试/CI 外还需补齐 incumbent baseline 相对退化门槛。
 - 本轮未运行测试、未触发 CI、未部署、未执行生产 MySQL migration。
+
+
+## 9.24 PR #561 状态台账同步（2026-12-21）
+
+- PR #561 已 squash 合并至 main，merge SHA：90fef565425900b865ba318011a4c1fcf3bbbbc4。
+- 本 PR 仅同步 PR #559/#560 的合并与验收状态，没有新增运行时代码。
+- 当前 Issue #466 的通用 ML optimization owner_id 注入已合并；Issue #467 的晋级后观察闭环已合并，但 incumbent baseline 相对退化阈值仍待确认/实现。
+- 以上新增测试均未执行；未触发 CI、未部署、未执行生产 MySQL migration。
