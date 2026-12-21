@@ -218,7 +218,6 @@ def _execute_paired_incumbent_side(
     comparison_run_id: int,
     model_version_id: int,
     limit_source: str,
-    allow_stage_orders: bool,
 ) -> dict:
     """Execute the pinned incumbent account on the candidate's exact market date."""
     from sqlalchemy import select
@@ -276,8 +275,9 @@ def _execute_paired_incumbent_side(
             WHERE account_id=:account
               AND status IN ('pending','partially_filled')
         """), {"account": account_id}).scalar_one()
-    if int(remaining or 0) > 0 or not allow_stage_orders:
-        return {"fills": fills, "orders_created": 0, "deferred": True, "skipped": 0}
+    if int(remaining or 0) > 0:
+        return {"fills": fills, "orders_created": 0, "deferred": True, "skipped": 0,
+                "plan": [], "next_date": None}
 
     with SessionLocal() as session:
         next_date = session.execute(text("""
@@ -327,6 +327,17 @@ def _execute_paired_incumbent_side(
         prices=raw_prices, equity=cash_balance + market_value,
         available_cash=cash_balance - reserved_cash, top_n=int(top_n),
     )
+    return {
+        "fills": fills, "orders_created": 0, "deferred": False, "skipped": 0,
+        "plan": plan, "next_date": next_date,
+    }
+
+
+def _submit_paired_incumbent_order_plan(
+    *, plan: list[dict], next_date, account_id: str,
+    comparison_run_id: int, model_version_id: int,
+) -> int:
+    from ashare.paper_trading.service import submit_limit_order
     created = 0
     for item in plan:
         client_order_id = (
@@ -334,22 +345,20 @@ def _execute_paired_incumbent_side(
             f"{next_date.isoformat()}-{item['code']}-{item['side']}"
         )
         submit_limit_order(
-            account_id=account_id,
-            client_order_id=client_order_id,
-            code=item["code"],
-            side=item["side"],
-            quantity=int(item["quantity"]),
-            limit_price=item["limit_price"],
+            account_id=account_id, client_order_id=client_order_id,
+            code=item["code"], side=item["side"],
+            quantity=int(item["quantity"]), limit_price=item["limit_price"],
             reason=(
                 f"stock-pool-pair:{comparison_run_id}:incumbent:{model_version_id}; "
                 "automated incumbent rebalance"
             ),
-            expires_on=next_date,
-            slippage_rate=Decimal("0.001"),
-            **paired_args,
+            expires_on=next_date, slippage_rate=Decimal("0.001"),
+            paired_comparison_run_id=comparison_run_id,
+            paired_comparison_role="incumbent",
+            paired_model_version_id=model_version_id,
         )
         created += 1
-    return {"fills": fills, "orders_created": created, "deferred": False, "skipped": 0}
+    return created
 
 
 
@@ -575,9 +584,8 @@ def run_shadow_paper_execution() -> dict:
                       AND status IN ('pending','partially_filled')
                 """), {"account": account_id}).scalar_one()
             candidate_deferred = int(remaining_active_orders or 0) > 0
-            if paired_run_id is not None and candidate_deferred:
-                # The incumbent still processes the same date, but neither side
-                # may stage a new rebalance while candidate orders remain open.
+            baseline_result = None
+            if paired_run_id is not None:
                 baseline_result = _execute_paired_incumbent_side(
                     model=incumbent_model, history=history, latest_date=latest_date,
                     source=source, adjust_type=adjust_type, owner_id=owner_id,
@@ -585,13 +593,14 @@ def run_shadow_paper_execution() -> dict:
                     account_id=incumbent_account_id,
                     comparison_run_id=int(paired_run_id),
                     model_version_id=int(incumbent_version_id),
-                    limit_source=limit_source, allow_stage_orders=False,
+                    limit_source=limit_source,
                 )
                 results["fills"] += int(baseline_result["fills"])
                 results["skipped"] += int(baseline_result["skipped"])
-                results["deferred"] += 1
-                continue
-            if paired_run_id is None and candidate_deferred:
+                if candidate_deferred or baseline_result["deferred"]:
+                    results["deferred"] += 1
+                    continue
+            elif candidate_deferred:
                 results["deferred"] += 1
                 continue
             with SessionLocal() as session:
@@ -647,21 +656,15 @@ def run_shadow_paper_execution() -> dict:
                 available_cash=cash_balance - reserved_cash, top_n=int(top_n),
             )
             if paired_run_id is not None:
-                baseline_result = _execute_paired_incumbent_side(
-                    model=incumbent_model, history=history, latest_date=latest_date,
-                    source=source, adjust_type=adjust_type, owner_id=owner_id,
-                    pool_id=pool_id, horizon_days=horizon,
+                if baseline_result is None or baseline_result["next_date"] != next_date:
+                    raise ModelLifecycleError("candidate/incumbent 下一交易日不一致，拒绝单边下单")
+                baseline_created = _submit_paired_incumbent_order_plan(
+                    plan=baseline_result["plan"], next_date=next_date,
                     account_id=incumbent_account_id,
                     comparison_run_id=int(paired_run_id),
                     model_version_id=int(incumbent_version_id),
-                    limit_source=limit_source, allow_stage_orders=True,
                 )
-                results["fills"] += int(baseline_result["fills"])
-                results["orders_created"] += int(baseline_result["orders_created"])
-                results["skipped"] += int(baseline_result["skipped"])
-                if baseline_result["deferred"]:
-                    results["deferred"] += 1
-                    continue
+                results["orders_created"] += baseline_created
             tag = f"stock-pool-model:{candidate_id}"
             for item in plan:
                 client_order_id = (
