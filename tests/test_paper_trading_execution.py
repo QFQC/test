@@ -1677,12 +1677,18 @@ def test_rollout_order_scope_blocks_manual_orders_for_shadow_account():
     class Result:
         def scalar_one_or_none(self):
             return 123
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self, statement, params):
             sql = str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result()
             if "COALESCE(candidate_version_id,0)" in sql:
                 assert params == {"account": "paper-1"}
                 return Result()
@@ -2140,3 +2146,97 @@ def test_promoted_champion_probation_account_only_allows_matching_executor():
     _assert_rollout_manual_mutation_scope(Session(), "paper-promoted", 123)
     with pytest.raises(ValueError, match="灰度候选"):
         _assert_rollout_manual_mutation_scope(Session(), "paper-promoted", 124)
+
+
+def test_paired_comparison_accounts_remain_locked_without_exact_executor_context():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self):
+            return {"comparison_run_id":55,"role":"incumbent","model_version_id":90,
+                    "owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5}
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            assert "ml_stock_pool_paired_comparison_accounts" in str(statement)
+            return Result()
+    with pytest.raises(ValueError, match="禁止人工"):
+        _assert_rollout_manual_mutation_scope(Session(),"baseline-account",None)
+
+
+@pytest.mark.parametrize(("role","model_id","expected"),[
+    ("candidate",101,True),("incumbent",90,True),("incumbent",91,False),
+])
+def test_paired_comparison_executor_requires_exact_role_and_model_binding(role,model_id,expected):
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+    class Result:
+        def __init__(self,value): self.value=value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+    class Session:
+        def get_bind(self): return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self,statement,params):
+            sql=str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result({"comparison_run_id":55,"role":role,
+                    "model_version_id":90 if role=="incumbent" else 101,
+                    "owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5})
+            if "FROM ml_stock_pool_paired_comparison_runs" in sql:
+                return Result({"owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5,
+                    "candidate_version_id":101,"incumbent_version_id":90,"status":"running",
+                    "rollout_state":"shadow","lifecycle_candidate_version_id":101,
+                    "champion_version_id":90,"previous_version_id":None,"observation_done":0})
+            raise AssertionError(sql)
+    args={"paired_comparison_run_id":55,"paired_comparison_role":role,"paired_model_version_id":model_id}
+    if expected:
+        _assert_rollout_manual_mutation_scope(Session(),"paired-account",None,**args)
+    else:
+        with pytest.raises(ValueError):
+            _assert_rollout_manual_mutation_scope(Session(),"paired-account",None,**args)
+
+
+def test_paired_comparison_executor_rejects_completed_observation():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+    class Result:
+        def __init__(self,value): self.value=value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+    class Session:
+        def get_bind(self): return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self,statement,params):
+            if "FROM ml_stock_pool_paired_comparison_accounts" in str(statement):
+                return Result({"comparison_run_id":55,"role":"candidate","model_version_id":101,
+                    "owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5})
+            return Result({"owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5,
+                "candidate_version_id":101,"incumbent_version_id":90,"status":"running",
+                "rollout_state":"active","lifecycle_candidate_version_id":None,
+                "champion_version_id":101,"previous_version_id":90,"observation_done":1})
+    with pytest.raises(ValueError,match="生命周期已结束"):
+        _assert_rollout_manual_mutation_scope(Session(),"paired-account",None,
+            paired_comparison_run_id=55,paired_comparison_role="candidate",paired_model_version_id=101)
+
+
+def test_paired_order_attribution_requires_exact_run_role_and_model_prefix():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_candidate_order_attribution
+    _assert_candidate_order_attribution(
+        SimpleNamespace(reason="stock-pool-pair:55:incumbent:90; automated baseline"),
+        None,paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
+    for reason in ("manual order","stock-pool-pair:55:candidate:90; wrong role",
+                   "stock-pool-pair:54:incumbent:90; wrong run"):
+        with pytest.raises(ValueError,match="未归因订单"):
+            _assert_candidate_order_attribution(SimpleNamespace(reason=reason),None,
+                paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
+
+
+def test_paired_execution_arguments_cannot_be_partial_or_mixed():
+    from ashare.paper_trading.service import _validate_paired_execution_arguments
+    with pytest.raises(ValueError,match="完整 run/role/model"):
+        _validate_paired_execution_arguments(55,"candidate",None,account_id="a")
+    with pytest.raises(ValueError,match="不能混用"):
+        _validate_paired_execution_arguments(55,"candidate",101,
+            rollout_candidate_version_id=101,account_id="a")

@@ -209,35 +209,101 @@ def _buy_reservation(quantity: int, price: Decimal, slippage_rate=Decimal("0")) 
     )
 
 
-def _assert_rollout_manual_mutation_scope(session, account_id: str,
-                                rollout_candidate_version_id: int | None) -> None:
-    """Only the active candidate executor may place orders in a bound shadow account."""
+def _validate_paired_execution_arguments(run_id, role, model_version_id, *, rollout_candidate_version_id=None, account_id=None) -> bool:
+    supplied = (run_id is not None, role is not None, model_version_id is not None)
+    if not any(supplied):
+        return False
+    if not all(supplied) or account_id is None or rollout_candidate_version_id is not None:
+        raise ValueError("paired comparison 执行必须提供完整 run/role/model 身份且不能混用普通候选授权")
+    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+        raise ValueError("paired_comparison_run_id 无效")
+    if role not in {"candidate", "incumbent"}:
+        raise ValueError("paired_comparison_role 无效")
+    if isinstance(model_version_id, bool) or not isinstance(model_version_id, int) or model_version_id <= 0:
+        raise ValueError("paired_model_version_id 无效")
+    return True
+
+
+def _assert_rollout_manual_mutation_scope(
+    session, account_id: str, rollout_candidate_version_id: int | None,
+    *, paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
+) -> None:
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
         or rollout_candidate_version_id <= 0
     ):
         raise ValueError("rollout_candidate_version_id 无效")
+    paired_context = _validate_paired_execution_arguments(
+        paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
+        rollout_candidate_version_id=rollout_candidate_version_id, account_id=account_id,
+    )
     if session.get_bind().dialect.name != "mysql":
-        if rollout_candidate_version_id is not None:
-            raise ValueError("候选灰度订单仅允许在已迁移的 MySQL 环境中创建")
+        if rollout_candidate_version_id is not None or paired_context:
+            raise ValueError("候选/paired 灰度订单仅允许在已迁移的 MySQL 环境中创建")
         return
     paired_binding = session.execute(text("""
-        SELECT comparison_run_id,role,model_version_id
+        SELECT comparison_run_id,role,model_version_id,owner_id,pool_id,horizon_days
         FROM ml_stock_pool_paired_comparison_accounts
-        WHERE account_id=:account
-        FOR UPDATE
+        WHERE account_id=:account FOR UPDATE
     """), {"account": account_id}).mappings().one_or_none()
     if paired_binding is not None:
-        raise ValueError("paired comparison 账户尚未接入双模型专用执行器，禁止人工或普通执行器操作")
-    # Read the binding independently from the lifecycle row. Legacy rows that
-    # could not be mapped to a candidate during migration must remain locked:
-    # treating a NULL candidate as "unbound" would reopen manual trading.
+        if not paired_context:
+            raise ValueError("paired comparison 账户禁止人工或普通模拟交易操作")
+        if (int(paired_binding["comparison_run_id"]) != paired_comparison_run_id
+                or paired_binding["role"] != paired_comparison_role
+                or int(paired_binding["model_version_id"]) != paired_model_version_id):
+            raise ValueError("paired comparison 账户与执行器 run/role/model 身份不匹配")
+        run = session.execute(text("""
+            SELECT r.owner_id,r.pool_id,r.horizon_days,r.candidate_version_id,
+                   r.incumbent_version_id,r.status,l.rollout_state,
+                   l.candidate_version_id AS lifecycle_candidate_version_id,
+                   l.champion_version_id,l.previous_version_id,
+                   CASE WHEN EXISTS (
+                     SELECT 1 FROM ml_stock_pool_model_audit done
+                     WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                       AND done.horizon_days=l.horizon_days
+                       AND done.action='promotion_observation_done'
+                       AND done.to_version_id=l.champion_version_id
+                   ) THEN 1 ELSE 0 END AS observation_done
+            FROM ml_stock_pool_paired_comparison_runs r
+            JOIN ml_stock_pool_model_lifecycle l
+              ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
+             AND l.horizon_days=r.horizon_days
+            WHERE r.id=:run FOR UPDATE
+        """), {"run": paired_comparison_run_id}).mappings().one_or_none()
+        if run is None:
+            raise ValueError("paired comparison run 不存在，拒绝账户操作")
+        if (str(run["owner_id"]) != str(paired_binding["owner_id"])
+                or run["pool_id"] != paired_binding["pool_id"]
+                or int(run["horizon_days"]) != int(paired_binding["horizon_days"])
+                or run["status"] not in {"preparing", "running"}):
+            raise ValueError("paired comparison run 状态或 owner/pool/horizon 身份无效")
+        expected_version = run["candidate_version_id"] if paired_comparison_role == "candidate" else run["incumbent_version_id"]
+        if int(expected_version) != paired_model_version_id:
+            raise ValueError("paired comparison 执行模型版本与 run 不匹配")
+        shadow_valid = (
+            run["rollout_state"] == "shadow"
+            and int(run["lifecycle_candidate_version_id"] or 0) == int(run["candidate_version_id"])
+            and int(run["champion_version_id"] or 0) == int(run["incumbent_version_id"])
+        )
+        promoted_observation_valid = (
+            run["rollout_state"] == "active"
+            and int(run["champion_version_id"] or 0) == int(run["candidate_version_id"])
+            and int(run["previous_version_id"] or 0) == int(run["incumbent_version_id"])
+            and int(run["observation_done"] or 0) == 0
+        )
+        if not (shadow_valid or promoted_observation_valid):
+            raise ValueError("paired comparison 生命周期已结束或版本指针变化，拒绝执行")
+        return
+    if paired_context:
+        raise ValueError("paired comparison 执行账户未绑定到指定 run，拒绝操作")
     bound_candidate = session.execute(text("""
         SELECT COALESCE(candidate_version_id,0)
         FROM ml_stock_pool_rollout_accounts
-        WHERE account_id=:account
-        FOR UPDATE
+        WHERE account_id=:account FOR UPDATE
     """), {"account": account_id}).scalar_one_or_none()
     if bound_candidate == 0:
         raise ValueError("灰度模拟账户缺少候选版本绑定，已安全锁定，禁止操作")
@@ -247,51 +313,32 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
     if bound_candidate is not None:
         active_candidate = session.execute(text("""
             SELECT CASE
-              WHEN l.rollout_state='shadow'
-                   AND l.candidate_version_id=b.candidate_version_id
+              WHEN l.rollout_state='shadow' AND l.candidate_version_id=b.candidate_version_id
                 THEN l.candidate_version_id
-              WHEN l.rollout_state='active'
-                   AND l.champion_version_id=b.candidate_version_id
-                   AND EXISTS (
-                       SELECT 1 FROM ml_stock_pool_model_audit promoted
-                       WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
-                         AND promoted.horizon_days=l.horizon_days
-                         AND promoted.action='promoted'
-                         AND promoted.to_version_id=l.champion_version_id
-                   )
-                   AND NOT EXISTS (
-                       SELECT 1 FROM ml_stock_pool_model_audit done
-                       WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
-                         AND done.horizon_days=l.horizon_days
-                         AND done.action='promotion_observation_done'
-                         AND done.to_version_id=l.champion_version_id
-                   )
-                THEN l.champion_version_id
-              ELSE NULL
-            END
+              WHEN l.rollout_state='active' AND l.champion_version_id=b.candidate_version_id
+                AND EXISTS (SELECT 1 FROM ml_stock_pool_model_audit promoted
+                  WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
+                    AND promoted.horizon_days=l.horizon_days
+                    AND promoted.action='promoted' AND promoted.to_version_id=l.champion_version_id)
+                AND NOT EXISTS (SELECT 1 FROM ml_stock_pool_model_audit done
+                  WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                    AND done.horizon_days=l.horizon_days
+                    AND done.action='promotion_observation_done' AND done.to_version_id=l.champion_version_id)
+                THEN l.champion_version_id ELSE NULL END
             FROM ml_stock_pool_rollout_accounts b
             JOIN ml_stock_pool_model_lifecycle l
-              ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
-             AND l.horizon_days=b.horizon_days
+              ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id AND l.horizon_days=b.horizon_days
             WHERE b.account_id=:account AND b.candidate_version_id=:candidate
-              AND ((l.rollout_state='shadow'
-                    AND l.candidate_version_id=b.candidate_version_id)
-                   OR (l.rollout_state='active'
-                       AND l.champion_version_id=b.candidate_version_id
-                       AND EXISTS (
-                           SELECT 1 FROM ml_stock_pool_model_audit promoted
-                           WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
-                             AND promoted.horizon_days=l.horizon_days
-                             AND promoted.action='promoted'
-                             AND promoted.to_version_id=l.champion_version_id
-                       )
-                       AND NOT EXISTS (
-                           SELECT 1 FROM ml_stock_pool_model_audit done
-                           WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
-                             AND done.horizon_days=l.horizon_days
-                             AND done.action='promotion_observation_done'
-                             AND done.to_version_id=l.champion_version_id
-                       )))
+              AND ((l.rollout_state='shadow' AND l.candidate_version_id=b.candidate_version_id)
+                OR (l.rollout_state='active' AND l.champion_version_id=b.candidate_version_id
+                  AND EXISTS (SELECT 1 FROM ml_stock_pool_model_audit promoted
+                    WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
+                      AND promoted.horizon_days=l.horizon_days
+                      AND promoted.action='promoted' AND promoted.to_version_id=l.champion_version_id)
+                  AND NOT EXISTS (SELECT 1 FROM ml_stock_pool_model_audit done
+                    WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                      AND done.horizon_days=l.horizon_days
+                      AND done.action='promotion_observation_done' AND done.to_version_id=l.champion_version_id)))
             FOR UPDATE
         """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
         if active_candidate is None:
@@ -301,12 +348,18 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
         if rollout_candidate_version_id != int(active_candidate):
             raise ValueError("该模拟账户已绑定其他灰度候选，禁止手动或跨候选操作")
 
-
-def _assert_candidate_order_attribution(order, rollout_candidate_version_id: int | None) -> None:
-    if rollout_candidate_version_id is not None and (
-        not (order.reason or "").startswith(
-            f"stock-pool-model:{rollout_candidate_version_id};"
-        )
+def _assert_candidate_order_attribution(
+    order, rollout_candidate_version_id: int | None, *,
+    paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
+) -> None:
+    if paired_comparison_run_id is not None:
+        expected = f"stock-pool-pair:{paired_comparison_run_id}:{paired_comparison_role}:{paired_model_version_id};"
+        if not (order.reason or "").startswith(expected):
+            raise ValueError("paired comparison 账户存在未归因订单，拒绝专用执行")
+    elif rollout_candidate_version_id is not None and not (order.reason or "").startswith(
+        f"stock-pool-model:{rollout_candidate_version_id};"
     ):
         raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
 
@@ -322,6 +375,9 @@ def submit_limit_order(
     expires_on: date | None = None,
     slippage_rate=Decimal("0"),
     rollout_candidate_version_id: int | None = None,
+    paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
 ) -> dict:
     """Create a simulation-only limit order and reserve its buying power."""
     if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
@@ -335,10 +391,16 @@ def submit_limit_order(
         raise ValueError("limit_price 超出允许范围")
     if not isinstance(reason, str) or len(reason) > 2000:
         raise ValueError("reason 必须是字符串且不超过 2000 字符")
-    if (rollout_candidate_version_id is not None
-            and not reason.strip().startswith(
-                f"stock-pool-model:{rollout_candidate_version_id};"
-            )):
+    paired_context = _validate_paired_execution_arguments(
+        paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
+        rollout_candidate_version_id=rollout_candidate_version_id, account_id=account_id,
+    )
+    if paired_context:
+        expected_tag = f"stock-pool-pair:{paired_comparison_run_id}:{paired_comparison_role}:{paired_model_version_id};"
+        if not reason.strip().startswith(expected_tag):
+            raise ValueError("paired comparison 订单必须携带精确 run/role/model 归因标记")
+    elif (rollout_candidate_version_id is not None
+          and not reason.strip().startswith(f"stock-pool-model:{rollout_candidate_version_id};")):
         raise ValueError("候选模型订单必须携带精确候选版本归因标记")
     if expires_on is not None and type(expires_on) is not date:
         raise ValueError("expires_on 必须是纯 date 或 None")
@@ -410,6 +472,9 @@ def submit_limit_order(
 
             _assert_rollout_manual_mutation_scope(
                 session, account_id, rollout_candidate_version_id,
+                paired_comparison_run_id=paired_comparison_run_id,
+                paired_comparison_role=paired_comparison_role,
+                paired_model_version_id=paired_model_version_id,
             )
 
             # Atomic account-version compare-and-swap serializes reservations
@@ -868,6 +933,9 @@ def _active_shadow_rollout_account_ids(session) -> set[str]:
 def expire_paper_orders_for_day(
     trade_date: date, account_id: str | None = None,
     rollout_candidate_version_id: int | None = None,
+    paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
 ) -> dict:
     """Expire orders whose explicit validity date is before this execution date.
 
@@ -877,12 +945,18 @@ def expire_paper_orders_for_day(
     """
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    paired_context = _validate_paired_execution_arguments(
+        paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
+        rollout_candidate_version_id=rollout_candidate_version_id, account_id=account_id,
+    )
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
         or rollout_candidate_version_id <= 0 or account_id is None
     ):
         raise ValueError("候选灰度到期处理必须提供有效候选版本和专用账户")
+    if paired_context and account_id is None:
+        raise ValueError("paired comparison 到期处理必须限定专用账户")
     with SessionLocal() as calendar_session:
         calendar_open = calendar_session.scalar(select(TradeCalendar.is_open).where(
             TradeCalendar.market == "cn",
@@ -921,6 +995,9 @@ def expire_paper_orders_for_day(
                 )
                 _assert_candidate_order_attribution(
                     order, rollout_candidate_version_id,
+                    paired_comparison_run_id=paired_comparison_run_id,
+                    paired_comparison_role=paired_comparison_role,
+                    paired_model_version_id=paired_model_version_id,
                 )
                 if (
                     account.last_execution_date is not None
@@ -999,6 +1076,9 @@ def execute_paper_orders_for_day(
     transfer_fee_rate=Decimal("0.00001"),
     slippage_rate=Decimal("0"),
     rollout_candidate_version_id: int | None = None,
+    paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
 ) -> dict:
     """Execute eligible paper limit orders against persisted daily snapshots.
 
@@ -1010,16 +1090,25 @@ def execute_paper_orders_for_day(
 
     if type(trade_date) is not date:
         raise ValueError("trade_date 必须是纯 date")
+    paired_context = _validate_paired_execution_arguments(
+        paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
+        rollout_candidate_version_id=rollout_candidate_version_id, account_id=account_id,
+    )
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
         or rollout_candidate_version_id <= 0 or account_id is None
     ):
         raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
+    if paired_context and account_id is None:
+        raise ValueError("paired comparison 成交必须限定专用账户")
     if account_id is not None:
         with SessionLocal() as scope_session:
             _assert_rollout_manual_mutation_scope(
                 scope_session, account_id, rollout_candidate_version_id,
+                paired_comparison_run_id=paired_comparison_run_id,
+                paired_comparison_role=paired_comparison_role,
+                paired_model_version_id=paired_model_version_id,
             )
     if not isinstance(bar_source, str) or not bar_source.strip() or not isinstance(limit_source, str) or not limit_source.strip():
         raise ValueError("必须明确指定行情和涨跌停数据来源")
@@ -1059,6 +1148,9 @@ def execute_paper_orders_for_day(
     expiry_result = expire_paper_orders_for_day(
         trade_date, account_id=account_id,
         rollout_candidate_version_id=rollout_candidate_version_id,
+        paired_comparison_run_id=paired_comparison_run_id,
+        paired_comparison_role=paired_comparison_role,
+        paired_model_version_id=paired_model_version_id,
     )
 
     with SessionLocal() as session:
@@ -1182,6 +1274,9 @@ def execute_paper_orders_for_day(
                 )
                 _assert_candidate_order_attribution(
                     order, rollout_candidate_version_id,
+                    paired_comparison_run_id=paired_comparison_run_id,
+                    paired_comparison_role=paired_comparison_role,
+                    paired_model_version_id=paired_model_version_id,
                 )
                 if (
                     (order.side == "buy" and (

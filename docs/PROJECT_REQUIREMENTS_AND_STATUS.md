@@ -759,3 +759,12 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 本轮将 paired comparison provisioning 接入 `bind_rollout_account()`：有 incumbent 时，在候选 rollout account 绑定、生命周期开始时间更新的同一 MySQL 事务内创建/恢复 baseline account 和 paired role bindings；任一环节失败则整笔事务回滚。
 - 首个 champion 无 incumbent，继续不创建伪基线；重复绑定会幂等重试 paired provisioning，覆盖历史已绑定但配对运行尚未建立的恢复场景。
 - 新增绑定时创建与重复绑定恢复的单元测试准备。双模型 scheduler 执行仍未接入；测试尚未执行，未触发 CI、未部署。
+
+
+## 9.40 paired account 专用执行授权与普通交易隔离（2026-12-21）
+
+- PR #577 已合并至 main，merge SHA：`495dda31e95826ae3f1f4f39a73868c4a347b979`；候选灰度账户绑定时自动创建/恢复 incumbent 配对账户。
+- 新增 paper-trading paired executor 授权上下文，要求同时提供 comparison run ID、role 和 model version；账户绑定、run owner/pool/horizon、生命周期 candidate/champion/previous 指针必须完全匹配。
+- Shadow 期间仅允许当前 candidate 和 incumbent 的对应角色执行；晋级后仅在 champion/previous 对应且观察期未完成时允许继续执行。run 终态、观察完成、身份错配和未绑定账户均 fail-closed。
+- paired 订单使用 run/role/model 专属归因前缀；普通/人工订单及全局 paper executor 不得操作 paired 账户。当前尚未接入双模型 scheduler，专用授权只是执行入口保护。
+- 新增 guard/归因测试准备；测试尚未执行，未触发 CI、未部署。
