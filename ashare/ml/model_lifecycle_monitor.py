@@ -477,7 +477,9 @@ def monitor_model_rollouts() -> dict:
                 """), {"owner": owner_id, "pool": pool_id,
                        "horizon": horizon_days, "candidate": int(candidate_id),
                        "start_date": start_date}).scalar_one()
-                if int(nav_count or 0) < 20:
+                if int(nav_count or 0) < PROMOTION_OBSERVATION_MIN_NAV_DAYS:
+                    if now - promoted_at > timedelta(days=MAX_PROMOTION_OBSERVATION_DAYS):
+                        raise ValueError("晋级后观察期超过 60 天但有效净值交易日仍不足")
                     session.commit()
                     continue
                 metrics = load_rollout_nav_metrics(
@@ -743,6 +745,8 @@ def monitor_promoted_champions() -> dict:
                            "latest_completed_date": latest_completed_date}).scalar_one()
                     if int(calendar_coverage or 0) > 0:
                         # Covered closed-market days are not missing observations.
+                        if now - promoted_at > timedelta(days=MAX_PROMOTION_OBSERVATION_DAYS):
+                            raise ValueError("晋级后观察期超过 60 天但没有有效交易日")
                         session.commit()
                         continue
                     raise ValueError("晋级后观察期缺少交易日历")
@@ -768,7 +772,7 @@ def monitor_promoted_champions() -> dict:
                     start_date=start_date,
                 )
                 if metrics["closed_trades"] < MIN_CLOSED_TRADES:
-                    if now - promoted_at <= timedelta(days=60):
+                    if now - promoted_at <= timedelta(days=MAX_PROMOTION_OBSERVATION_DAYS):
                         session.commit()
                         continue
                     raise ValueError("晋级后观察期超过 60 天但已平仓交易数仍不足")

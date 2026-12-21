@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 MIN_CLOSED_TRADES = 30
+PROMOTION_OBSERVATION_MIN_NAV_DAYS = 20
 MIN_FOLDS = 3
 MAX_DRAWDOWN = 0.25
 MIN_SHARPE = 0.5
@@ -428,7 +429,7 @@ def complete_champion_observation(
             or observation.get("source") != "verified_paper_ledger_and_daily_bars"):
         raise ModelLifecycleError("晋级后观察期数据质量或执行完整性未通过")
     days = observation.get("observation_days")
-    if isinstance(days, bool) or not isinstance(days, int) or days < 20:
+    if isinstance(days, bool) or not isinstance(days, int) or days < PROMOTION_OBSERVATION_MIN_NAV_DAYS:
         raise ModelLifecycleError("晋级后观察期净值有效交易日不得少于 20 个")
     trades = observation.get("closed_trades")
     if isinstance(trades, bool) or not isinstance(trades, int) or trades < MIN_CLOSED_TRADES:
