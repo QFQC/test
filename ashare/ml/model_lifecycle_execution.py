@@ -426,6 +426,146 @@ def _paired_market_input_sha256(
 
 
 
+
+def _persist_paired_daily_nav(
+    *,
+    comparison_run_id: int,
+    candidate_account_id: str,
+    incumbent_account_id: str,
+    trade_date,
+    history,
+    stock_pool: list[str],
+    source: str,
+    signal_adjust_type: str,
+    limit_source: str,
+    execution_fingerprint: str,
+) -> dict:
+    from ashare.ml.model_lifecycle_comparison import record_paired_nav
+    from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+    from ashare.paper_trading.service import reconcile_paper_account
+
+    reconciliations = {
+        "candidate": reconcile_paper_account(candidate_account_id),
+        "incumbent": reconcile_paper_account(incumbent_account_id),
+    }
+    with SessionLocal() as session:
+        with session.begin():
+            run = session.execute(text("""
+                SELECT owner_id,pool_id,horizon_days,candidate_version_id,
+                       incumbent_version_id,common_start_date,initial_cash,
+                       execution_fingerprint,status
+                FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run FOR UPDATE
+            """), {"run": comparison_run_id}).mappings().one_or_none()
+            if (run is None or run["status"] not in {"preparing", "running"}
+                    or trade_date < run["common_start_date"]
+                    or run["execution_fingerprint"] != execution_fingerprint):
+                raise ModelLifecycleError("paired NAV run 状态、日期或执行指纹异常")
+            market_input_sha256 = _paired_market_input_sha256(
+                session, history=history, stock_pool=stock_pool,
+                trade_date=trade_date, source=source,
+                adjust_type=signal_adjust_type, limit_source=limit_source,
+                execution_fingerprint=execution_fingerprint,
+            )
+            promoted_at = session.execute(text("""
+                SELECT MAX(created_at) FROM ml_stock_pool_model_audit
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                  AND action='promoted' AND to_version_id=:candidate
+            """), {
+                "owner": str(run["owner_id"]), "pool": run["pool_id"],
+                "horizon": int(run["horizon_days"]),
+                "candidate": int(run["candidate_version_id"]),
+            }).scalar_one_or_none()
+            evidence = {}
+            for role, account_id, version_id in (
+                ("candidate", candidate_account_id, int(run["candidate_version_id"])),
+                ("incumbent", incumbent_account_id, int(run["incumbent_version_id"])),
+            ):
+                tag = f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%"
+                stats = session.execute(text("""
+                    SELECT
+                      (SELECT status FROM paper_accounts WHERE id=:account) AS account_status,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS order_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account AND status='rejected') AS rejected_count,
+                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
+                         AND trade_date>=:start_date AND trade_date<=:trade_date) AS fill_count,
+                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
+                         AND trade_date>=:start_date AND trade_date<=:trade_date
+                         AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
+                      (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
+                         AND event_type IN ('deposit','withdrawal')
+                         AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND status IN ('pending','partially_filled')) AS pending_order_count
+                """), {
+                    "account": account_id, "start_date": run["common_start_date"],
+                    "trade_date": trade_date, "tag": tag,
+                }).mappings().one()
+                reconciliation = reconciliations[role]
+                reconciliation_failed = int(
+                    reconciliation is None or reconciliation.get("status") != "consistent"
+                )
+                stale_fills = 0
+                if role == "candidate" and promoted_at is not None:
+                    stale_fills = int(session.execute(text("""
+                        SELECT COUNT(*) FROM paper_fills f
+                        JOIN paper_orders o ON o.id=f.order_id
+                        WHERE f.account_id=:account
+                          AND f.trade_date>=:start_date AND f.trade_date<=:trade_date
+                          AND o.created_at<:promoted_at AND f.created_at>=:promoted_at
+                    """), {
+                        "account": account_id, "start_date": run["common_start_date"],
+                        "trade_date": trade_date, "promoted_at": promoted_at,
+                    }).scalar_one() or 0)
+                healthy, reason = assess_rollout_execution(
+                    account_status=stats["account_status"],
+                    order_count=int(stats["order_count"] or 0),
+                    rejected_count=int(stats["rejected_count"] or 0),
+                    fill_count=int(stats["fill_count"] or 0),
+                    invalid_fee_count=int(stats["invalid_fee_count"] or 0),
+                    unattributed_order_count=int(stats["unattributed_order_count"] or 0),
+                    cash_movement_count=int(stats["cash_movement_count"] or 0),
+                    reconciliation_failed=reconciliation_failed,
+                    stale_pre_promotion_fill_count=stale_fills,
+                )
+                if int(stats["pending_order_count"] or 0) > 0:
+                    raise ModelLifecycleError(f"paired comparison {role} 仍有未结订单")
+                if not healthy:
+                    raise ModelLifecycleError(f"paired comparison {role} 执行完整性失败：{reason}")
+                nav = reconstruct_daily_nav(
+                    session, account_id=account_id, trade_date=trade_date,
+                    source=source, adjust_type="none", limit_source=limit_source,
+                )
+                evidence[role] = {
+                    "account_id": account_id,
+                    "trade_date": trade_date,
+                    "initial_cash": run["initial_cash"],
+                    "cash": nav["cash"],
+                    "market_value": nav["market_value"],
+                    "nav": nav["nav"],
+                    "data_quality_passed": True,
+                    "ledger_reconciled": reconciliation_failed == 0,
+                    "execution_complete": True,
+                    "external_cash_flow_count": int(stats["cash_movement_count"] or 0),
+                    "unattributed_order_count": int(stats["unattributed_order_count"] or 0),
+                    "invalid_fee_count": int(stats["invalid_fee_count"] or 0),
+                    "execution_fingerprint": execution_fingerprint,
+                    "input_sha256": nav["input_sha256"],
+                    "market_input_sha256": market_input_sha256,
+                    "ledger_sha256": nav["ledger_sha256"],
+                }
+            return record_paired_nav(
+                session, comparison_run_id=comparison_run_id,
+                trade_date=trade_date,
+                candidate_evidence=evidence["candidate"],
+                incumbent_evidence=evidence["incumbent"],
+            )
+
+
+
 def _execute_paired_incumbent_side(
     *,
     model: dict,
