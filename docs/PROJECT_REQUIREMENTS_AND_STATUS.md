@@ -832,3 +832,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - V1.2.1 用户指南补充单/多策略回测、优化、恢复、查询和工件下载的身份策略，以及可信内部服务调用边界。
 - 新增 API Key-only 路由回归：私有单/多策略/优化执行返回 401 且不启动服务；普通策略兼容；私有 run 列表不泄露、detail/artifact/resume 返回 401；私有 optimization batch detail/resume-registration 返回 401。
 - 测试尚未执行，未触发 CI；Issue #466 保持开放，待完整 CI 和跨账户验收后再关闭。
+
+
+## 9.48 私有股票池模型分析 API 的共享 API Key 拒绝覆盖（2026-12-21）
+
+- 在 PR #587 覆盖的 HTTP 回测/任务存储访问之外，继续核验股票池模型本身的 train、champion predictions、shadow predictions、optimize 和 rollout-account 入口。
+- 新增 API Key-only 回归，确认上述私有模型操作在访问 MySQL/模型工件/优化执行前返回 401；普通公共研究接口继续沿用共享 API Key 兼容策略。
+- 现有 lifecycle status 与 rollout-account tests 已覆盖必须使用登录用户会话，且 owner_id 由服务端认证主体提供。
+- 测试尚未执行，CI 未触发；Issue #466 保持开放，待集中 CI 与跨账户集成验收。

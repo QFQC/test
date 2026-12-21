@@ -173,3 +173,55 @@ def test_rollout_account_binding_uses_authenticated_owner(monkeypatch):
         "owner_id": "owner-42", "pool_id": "b" * 16,
         "horizon_days": 10, "account_id": "paper-account-42",
     }]
+
+
+def test_shared_api_key_cannot_train_predict_shadow_or_optimize_private_stock_pool(
+    monkeypatch,
+):
+    monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    calls = []
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: (_ for _ in ()).throw(AssertionError("API-key-only request must not query private model data")),
+    )
+    client = TestClient(web.app)
+    headers = {"X-API-Key": "test-api-key-for-lifecycle-status"}
+    optimize_payload = {
+        "pool_id": "c" * 16,
+        "horizon": 5,
+        "start_date": "2024-01-01",
+        "end_date": "2024-12-31",
+    }
+    try:
+        train = client.post(
+            "/api/v1/models/stock-pool/train",
+            json={
+                "codes": ["sh600000"],
+                "start_date": "2024-01-01",
+                "end_date": "2024-12-31",
+            },
+            headers=headers,
+        )
+        prediction = client.get(
+            "/api/v1/predictions/stock-pool",
+            params={"pool_id": "c" * 16, "horizon": 5},
+            headers=headers,
+        )
+        shadow_prediction = client.get(
+            "/api/v1/models/stock-pool/shadow-predictions",
+            params={"pool_id": "c" * 16, "horizon": 5},
+            headers=headers,
+        )
+        optimization = client.post(
+            "/api/v1/models/stock-pool/optimize",
+            json=optimize_payload,
+            headers=headers,
+        )
+    finally:
+        pass
+
+    assert [
+        train.status_code, prediction.status_code,
+        shadow_prediction.status_code, optimization.status_code,
+    ] == [401, 401, 401, 401]
+    assert calls == []
