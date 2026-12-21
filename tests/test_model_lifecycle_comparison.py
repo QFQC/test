@@ -230,14 +230,45 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert int(counts["positions"]) == 0
 
         trade_date = date(2026, 12, 21)
-        candidate_evidence = _valid_paired_nav_evidence(
-            candidate_account_id, trade_date, created["execution_fingerprint"], "c" * 64,
-            input_hash="e" * 64, market_input_hash="a" * 64,
+        from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+
+        def rebuild_evidence(account_id, role, version_id, market_hash):
+            with factory() as session:
+                rebuilt = reconstruct_daily_nav(
+                    session, account_id=account_id, trade_date=trade_date,
+                    source="baostock", adjust_type="none", limit_source="baostock",
+                    market_input_sha256=market_hash,
+                    paired_comparison_run_id=created["comparison_run_id"],
+                    paired_role=role, paired_model_version_id=version_id,
+                )
+            return {
+                "account_id": account_id,
+                "trade_date": trade_date,
+                "data_quality_passed": rebuilt["data_quality_passed"],
+                "ledger_reconciled": rebuilt["ledger_reconciled"],
+                "execution_complete": rebuilt["execution_complete"],
+                "external_cash_flow_count": rebuilt["external_cash_flow_count"],
+                "unattributed_order_count": rebuilt["unattributed_order_count"],
+                "invalid_fee_count": rebuilt["invalid_fee_count"],
+                "initial_cash": rebuilt["initial_cash"],
+                "cash": rebuilt["cash"],
+                "market_value": rebuilt["market_value"],
+                "nav": rebuilt["nav"],
+                "execution_fingerprint": created["execution_fingerprint"],
+                "input_sha256": rebuilt["input_sha256"],
+                "market_input_sha256": rebuilt["market_input_sha256"],
+                "ledger_sha256": rebuilt["ledger_sha256"],
+            }
+
+        candidate_evidence = rebuild_evidence(
+            candidate_account_id, "candidate", candidate_id, "a" * 64,
         )
-        incumbent_evidence = _valid_paired_nav_evidence(
-            baseline_account_id, trade_date, created["execution_fingerprint"], "d" * 64,
-            input_hash="f" * 64, market_input_hash="a" * 64,
+        incumbent_evidence = rebuild_evidence(
+            baseline_account_id, "incumbent", incumbent_id, "a" * 64,
         )
+        assert candidate_evidence["input_sha256"] != incumbent_evidence["input_sha256"]
+        assert candidate_evidence["ledger_sha256"] != incumbent_evidence["ledger_sha256"]
+        assert candidate_evidence["market_input_sha256"] == incumbent_evidence["market_input_sha256"]
         with factory.begin() as session:
             nav_written = model_lifecycle_comparison.record_paired_nav(
                 session,
@@ -257,9 +288,8 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert nav_written["status"] == "running"
         assert nav_written["idempotent_replay"] is False
         assert nav_replay["idempotent_replay"] is True
-        mismatched_market = _valid_paired_nav_evidence(
-            baseline_account_id, trade_date, created["execution_fingerprint"], "d" * 64,
-            input_hash="f" * 64, market_input_hash="9" * 64,
+        mismatched_market = rebuild_evidence(
+            baseline_account_id, "incumbent", incumbent_id, "9" * 64,
         )
         with factory.begin() as session:
             with pytest.raises(ModelLifecycleError, match="共同市场输入指纹"):
