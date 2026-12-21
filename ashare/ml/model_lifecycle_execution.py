@@ -152,8 +152,8 @@ def _record_rollout_failure(results: dict, rollout: dict, error: Exception) -> N
 
 def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
                             candidate_version_id: int | None, account_id: str | None,
-                            reason: str) -> dict:
-    """Fail closed and cancel unfilled orders after a candidate execution error."""
+                            reason: str, rollout_state: str = "shadow") -> dict:
+    """Fail closed and cancel unfilled orders after a candidate/champion execution error."""
     from ashare.ml.model_lifecycle import rollback_champion
 
     with SessionLocal() as session, session.begin():
@@ -181,7 +181,11 @@ def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
                 horizon_days=horizon_days,
                 reason=reason[:1000],
                 idempotency_key=f"execution-failed:{candidate_version_id}",
-                expected_candidate_version_id=candidate_version_id,
+                **(
+                    {"expected_champion_version_id": candidate_version_id}
+                    if rollout_state == "active"
+                    else {"expected_candidate_version_id": candidate_version_id}
+                ),
             )
     if rollback.get("stale"):
         return {"rolled_back": False, "cancelled": 0, "cancellation_failures": 0}
