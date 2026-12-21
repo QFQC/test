@@ -250,10 +250,14 @@ def _paired_order_batch_ready(
         if run is None or run["status"] not in {"preparing", "running"}:
             return False
         batch_status = run["order_batch_status"] or "none"
-        if batch_status == "staged":
-            return True
-        if batch_status == "preparing":
-            complete = bool(run["candidate_orders_sha256"] and run["incumbent_orders_sha256"])
+        if batch_status in {"preparing", "staged"}:
+            complete = bool(
+                run["order_batch_trade_date"]
+                and run["candidate_orders_sha256"]
+                and run["incumbent_orders_sha256"]
+            )
+            if batch_status == "staged" and not complete:
+                raise ModelLifecycleError("staged paired batch 缺少完整日期或双侧 digest")
             if complete:
                 date_tag = run["order_batch_trade_date"].isoformat()
                 expected = (
@@ -277,20 +281,28 @@ def _paired_order_batch_ready(
                     }).mappings().all()
                     from datetime import datetime, time
                     batch_start = datetime.combine(run["order_batch_trade_date"], time.min)
+                    allowed_statuses = (
+                        {"pending"} if batch_status == "preparing"
+                        else {"pending", "partially_filled", "filled", "cancelled", "rejected", "expired"}
+                    )
                     if any(
-                        row["status"] != "pending"
+                        row["status"] not in allowed_statuses
                         or row["expires_on"] != run["order_batch_trade_date"]
                         or row["created_at"] >= batch_start
                         for row in rows
                     ):
-                        raise ModelLifecycleError("preparing paired batch 订单状态/有效日期异常，拒绝恢复")
+                        raise ModelLifecycleError("paired batch 订单状态/有效日期异常，拒绝执行或恢复")
                     actual_plan = [{
                         "code": row["code"], "side": row["side"],
                         "quantity": int(row["quantity"]), "limit_price": row["limit_price"],
                     } for row in rows]
                     if len(actual_plan) != count or paired_order_plan_sha256(actual_plan) != digest:
+                        if batch_status == "staged":
+                            raise ModelLifecycleError("staged paired batch 订单内容与摘要不一致")
                         complete = False
                         break
+                if complete and batch_status == "staged":
+                    return True
                 if complete:
                     finalize_batch_date = run["order_batch_trade_date"]
         elif batch_status not in {"none", "failed", "executed"}:
