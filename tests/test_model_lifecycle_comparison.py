@@ -11,7 +11,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from ashare.ml import model_lifecycle_comparison
-from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
 
 
@@ -202,6 +201,10 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_paired_comparison_runs
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_rollout_accounts
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
             """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("""
