@@ -131,20 +131,28 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
 
 
 def _cancel_candidate_pending_orders(*, account_id: str | None,
-                                     candidate_version_id: int | None) -> dict:
+                                     candidate_version_id: int | None,
+                                     created_before=None) -> dict:
     """Release all unexecuted candidate orders after promotion or rollback."""
     if not account_id or candidate_version_id is None:
         return {"cancelled": 0, "failed": 0}
     from ashare.paper_trading.service import cancel_order
 
+    statement = """
+        SELECT id FROM paper_orders
+        WHERE account_id=:account AND reason LIKE :tag
+          AND status IN ('pending','partially_filled')
+    """
+    params = {
+        "account": account_id,
+        "tag": f"stock-pool-model:{candidate_version_id};%",
+    }
+    if created_before is not None:
+        statement += " AND created_at<:created_before"
+        params["created_before"] = created_before
+    statement += " ORDER BY created_at,id"
     with SessionLocal() as session:
-        order_ids = session.execute(text("""
-            SELECT id FROM paper_orders
-            WHERE account_id=:account AND reason LIKE :tag
-              AND status IN ('pending','partially_filled')
-            ORDER BY created_at,id
-        """), {"account": account_id,
-               "tag": f"stock-pool-model:{candidate_version_id};%"}).scalars().all()
+        order_ids = session.execute(text(statement), params).scalars().all()
     cancelled = 0
     failed = 0
     for order_id in order_ids:
@@ -622,6 +630,12 @@ def monitor_promoted_champions() -> dict:
                 if not account_id or rollout["account_status"] != "active":
                     raise ValueError("晋级后冠军专用模拟账户不存在或已停用")
 
+                stale_cleanup = _cancel_candidate_pending_orders(
+                    account_id=account_id, candidate_version_id=champion_id,
+                    created_before=promoted_at,
+                )
+                result["cancelled_orders"] += stale_cleanup["cancelled"]
+                result["cancellation_failures"] += stale_cleanup["failed"]
                 start_date = promoted_at.date() + timedelta(days=1)
                 now = now_shanghai_naive()
                 latest_completed_date = (

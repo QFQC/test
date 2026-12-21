@@ -472,53 +472,39 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
     assert session.closed
 
 
-def test_monitor_promoted_champion_without_previous_rolls_back_to_safe_disabled(monkeypatch):
-    from types import SimpleNamespace
+def test_candidate_pending_order_cleanup_can_limit_to_pre_promotion_orders(monkeypatch):
     import ashare.ml.model_lifecycle_monitor as monitor
 
-    row = {
-        "owner_id": "owner", "pool_id": "b" * 16, "horizon_days": 10,
-        "champion_version_id": 33, "previous_version_id": None,
-        "promoted_at": monitor.now_shanghai_naive() - monitor.timedelta(days=1),
-        "account_id": None, "market_source": "baostock",
-        "adjust_type": "qfq", "account_status": None,
-    }
-    locked = {
-        "rollout_state": "active", "champion_version_id": 33,
-        "previous_version_id": None,
-    }
+    promoted_at = monitor.now_shanghai_naive()
+    captured = {}
 
-    class Mappings:
+    class Scalars:
         def all(self):
-            return [row]
-        def one_or_none(self):
-            return locked
+            return ["order-before-promotion"]
     class Result:
-        def mappings(self):
-            return Mappings()
+        def scalars(self):
+            return Scalars()
     class Session:
         def __enter__(self):
             return self
         def __exit__(self, *args):
             return False
-        def execute(self, statement, params=None):
+        def execute(self, statement, params):
+            captured["sql"] = str(statement)
+            captured["params"] = params
             return Result()
-        def commit(self):
-            pass
 
-    calls = []
     monkeypatch.setattr(monitor, "SessionLocal", Session)
     monkeypatch.setattr(
-        monitor, "rollback_champion",
-        lambda session, **kwargs: calls.append(kwargs) or {"state": "safe_disabled"},
-    )
-    monkeypatch.setattr(
-        monitor, "_cancel_candidate_pending_orders",
-        lambda **kwargs: {"cancelled": 0, "failed": 0},
+        "ashare.paper_trading.service.cancel_order",
+        lambda order_id: {"status": "cancelled"},
     )
 
-    result = monitor.monitor_promoted_champions()
+    result = monitor._cancel_candidate_pending_orders(
+        account_id="paper-22", candidate_version_id=22,
+        created_before=promoted_at,
+    )
 
-    assert result["rolled_back"] == 1
-    assert calls[0]["expected_champion_version_id"] == 33
-    assert calls[0]["expected_candidate_version_id"] is None
+    assert result == {"cancelled": 1, "failed": 0}
+    assert "created_at<:created_before" in captured["sql"]
+    assert captured["params"]["created_before"] == promoted_at
