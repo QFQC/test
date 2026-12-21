@@ -265,10 +265,10 @@ def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transi
     not os.getenv("STOCK1_TEST_MYSQL_URL"),
     reason="STOCK1_TEST_MYSQL_URL is not configured",
 )
-def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_transition(
+def test_mysql_repeatable_read_concurrent_first_champion_promotion_replays_without_second_transition(
     tmp_path: Path,
 ):
-    """Concurrent promotion of one shadow candidate must create one transition."""
+    """Concurrent first-champion promotion of one shadow candidate must create one transition."""
     url = os.environ["STOCK1_TEST_MYSQL_URL"]
     engine = create_engine(
         url,
@@ -411,7 +411,7 @@ def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_trans
 def test_mysql_repeatable_read_concurrent_promotion_observation_completion_is_idempotent(
     tmp_path: Path, monkeypatch,
 ):
-    """Concurrent probation completion must retire the previous pointer once."""
+    """Concurrent first-champion probation completion must be recorded exactly once."""
     url = os.environ["STOCK1_TEST_MYSQL_URL"]
     engine = create_engine(
         url,
