@@ -750,8 +750,10 @@ def _calculate_paired_nav_metrics(rows, *, initial_cash: Decimal,
     from datetime import date, datetime
     from decimal import Decimal, InvalidOperation
 
-    if isinstance(minimum_observations, bool) or not isinstance(minimum_observations, int) or minimum_observations < 2:
-        raise ModelLifecycleError("paired NAV minimum_observations 无效")
+    if (isinstance(minimum_observations, bool)
+            or not isinstance(minimum_observations, int)
+            or minimum_observations < 20):
+        raise ModelLifecycleError("paired NAV 至少需要 20 个完整交易日")
     try:
         starting_nav = Decimal(str(initial_cash))
     except (InvalidOperation, TypeError, ValueError) as exc:
