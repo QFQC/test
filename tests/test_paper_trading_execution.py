@@ -2151,14 +2151,17 @@ def test_promoted_champion_probation_account_only_allows_matching_executor():
     class Result:
         def __init__(self, value):
             self.value = value
-        def scalar_one_or_none(self):
-            return self.value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+        def scalar_one_or_none(self): return self.value
 
     class Session:
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self, statement, params):
             sql = str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result(None)
             if "COALESCE(candidate_version_id,0)" in sql:
                 return Result(123)
             assert "l.rollout_state='active'" in sql
