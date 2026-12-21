@@ -37,7 +37,7 @@ def test_nav_metrics_reject_non_positive_or_non_finite_nav(bad):
 
 
 
-@pytest.mark.parametrize("duplicate_index", [0, 7, 19])
+@pytest.mark.parametrize("duplicate_index", [1, 7, 19])
 def test_nav_metrics_reject_duplicate_trading_dates(duplicate_index):
     rows = _rows([100 + i for i in range(20)])
     rows[duplicate_index]["trade_date"] = rows[0]["trade_date"]
@@ -425,7 +425,7 @@ def test_reconstruct_daily_nav_rejects_unbalanced_non_opening_cash_event():
         ])
         session.commit()
 
-        with pytest.raises(ModelLifecycleError, match="现金账本余额不一致"):
+        with pytest.raises(ModelLifecycleError, match="非开户资金变动"):
             reconstruct_daily_nav(
                 session, account_id="paper-opening-drift",
                 trade_date=date(2026, 12, 18),
