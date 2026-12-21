@@ -478,3 +478,54 @@ def test_normalize_paired_nav_fails_closed_on_untrusted_evidence(change):
             expected_initial_cash=Decimal("100000.0000"),
             expected_execution_fingerprint="b" * 64,
         )
+
+
+def test_calculate_paired_nav_metrics_uses_initial_cash_as_first_peak_and_return_base():
+    rows = [
+        {"trade_date": date(2026, 1, day), "nav": nav}
+        for day, nav in enumerate(
+            [101000, 102000, 99000, 103000, 104000, 105000, 106000, 107000,
+             108000, 109000, 110000, 111000, 112000, 113000, 114000, 115000,
+             116000, 117000, 118000, 120000],
+            start=1,
+        )
+    ]
+    metrics = model_lifecycle_comparison._calculate_paired_nav_metrics(
+        rows, initial_cash=Decimal("100000"), minimum_observations=20,
+    )
+    assert metrics["net_return"] == pytest.approx(0.20)
+    assert metrics["max_drawdown"] == pytest.approx(3000 / 102000)
+    assert metrics["observation_days"] == 20
+    assert metrics["first_trade_date"] == "2026-01-01"
+    assert metrics["last_trade_date"] == "2026-01-20"
+
+
+@pytest.mark.parametrize(
+    "bad_rows",
+    [
+        [{"trade_date": date(2026, 1, day), "nav": 100000} for day in range(1, 20)],
+        [{"trade_date": date(2026, 1, day), "nav": 100000} for day in range(1, 20)]
+        + [{"trade_date": date(2026, 1, 19), "nav": 100000}],
+        [{"trade_date": date(2026, 1, day), "nav": 100000} for day in range(1, 20)]
+        + [{"trade_date": date(2026, 1, 20), "nav": float("nan")}],
+        [{"trade_date": date(2026, 1, day), "nav": 100000} for day in range(1, 20)]
+        + [{"trade_date": date(2026, 1, 20), "nav": 0}],
+    ],
+)
+def test_calculate_paired_nav_metrics_rejects_incomplete_or_invalid_rows(bad_rows):
+    with pytest.raises(ModelLifecycleError):
+        model_lifecycle_comparison._calculate_paired_nav_metrics(
+            bad_rows, initial_cash=Decimal("100000"), minimum_observations=20,
+        )
+
+
+def test_calculate_paired_nav_metrics_includes_initial_cash_drawdown():
+    rows = [
+        {"trade_date": date(2026, 2, day), "nav": nav}
+        for day, nav in enumerate([95000] + [96000] * 19, start=1)
+    ]
+    metrics = model_lifecycle_comparison._calculate_paired_nav_metrics(
+        rows, initial_cash=Decimal("100000"), minimum_observations=20,
+    )
+    assert metrics["net_return"] == pytest.approx(-0.04)
+    assert metrics["max_drawdown"] == pytest.approx(0.05)
