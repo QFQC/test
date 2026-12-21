@@ -471,3 +471,39 @@ def test_prior_action_current_read_uses_locking_read():
     assert "FOR UPDATE" in session.sql
     assert session.params["owner"] == "owner-1"
     assert len(session.params["key"]) == 64
+
+
+def test_active_champion_rollback_rejects_stale_champion_pointer(monkeypatch):
+    import ashare.ml.model_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "_lifecycle", lambda *args, **kwargs: {
+        "rollout_state": "active",
+        "champion_version_id": 22,
+        "previous_version_id": 11,
+    })
+    result = lifecycle.rollback_champion(
+        object(), owner_id="owner", pool_id="a" * 16, horizon_days=5,
+        reason="stale active champion", idempotency_key="stale-active-rollback",
+        expected_champion_version_id=21,
+    )
+    assert result == {
+        "state": "active", "stale": True, "champion_version_id": 22,
+    }
+
+
+def test_complete_champion_observation_fails_closed_without_twenty_nav_days():
+    import ashare.ml.model_lifecycle as lifecycle
+
+    with pytest.raises(lifecycle.ModelLifecycleError, match="不得少于 20"):
+        lifecycle.complete_champion_observation(
+            object(), owner_id="owner", pool_id="a" * 16, horizon_days=5,
+            expected_champion_version_id=22, expected_previous_version_id=11,
+            observation={
+                "data_quality_passed": True, "execution_healthy": True,
+                "mark_to_market": True,
+                "source": "verified_paper_ledger_and_daily_bars",
+                "observation_days": 19, "closed_trades": 30,
+                "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+            },
+        )

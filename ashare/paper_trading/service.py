@@ -238,14 +238,26 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
     active_candidate = None
     if bound_candidate is not None:
         active_candidate = session.execute(text("""
-            SELECT l.candidate_version_id
+            SELECT CASE
+              WHEN l.rollout_state='shadow'
+                   AND l.candidate_version_id=b.candidate_version_id
+                THEN l.candidate_version_id
+              WHEN l.rollout_state='active'
+                   AND l.champion_version_id=b.candidate_version_id
+                   AND l.previous_version_id IS NOT NULL
+                THEN l.champion_version_id
+              ELSE NULL
+            END
             FROM ml_stock_pool_rollout_accounts b
             JOIN ml_stock_pool_model_lifecycle l
               ON l.owner_id=b.owner_id AND l.pool_id=b.pool_id
              AND l.horizon_days=b.horizon_days
-             AND l.candidate_version_id=b.candidate_version_id
             WHERE b.account_id=:account AND b.candidate_version_id=:candidate
-              AND l.rollout_state='shadow'
+              AND ((l.rollout_state='shadow'
+                    AND l.candidate_version_id=b.candidate_version_id)
+                   OR (l.rollout_state='active'
+                       AND l.champion_version_id=b.candidate_version_id
+                       AND l.previous_version_id IS NOT NULL))
             FOR UPDATE
         """), {"account": account_id, "candidate": int(bound_candidate)}).scalar_one_or_none()
         if active_candidate is None:
@@ -795,6 +807,9 @@ def _active_shadow_rollout_account_ids(session) -> set[str]:
         WHERE b.candidate_version_id IS NULL
            OR (l.rollout_state='shadow'
                AND l.candidate_version_id=b.candidate_version_id)
+           OR (l.rollout_state='active'
+               AND l.champion_version_id=b.candidate_version_id
+               AND l.previous_version_id IS NOT NULL)
            OR EXISTS (
                SELECT 1 FROM paper_orders o
                WHERE o.account_id=b.account_id

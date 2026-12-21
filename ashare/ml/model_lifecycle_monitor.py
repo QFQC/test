@@ -200,8 +200,14 @@ def _cancel_ended_rollout_pending_orders() -> dict:
                 ))
                 OR
                 (b.candidate_version_id IS NOT NULL
-                 AND (l.owner_id IS NULL OR l.rollout_state<>'shadow'
-                      OR l.candidate_version_id<>b.candidate_version_id)
+                 AND (l.owner_id IS NULL OR NOT (
+                      (l.rollout_state='shadow'
+                       AND l.candidate_version_id=b.candidate_version_id)
+                      OR
+                      (l.rollout_state='active'
+                       AND l.champion_version_id=b.candidate_version_id
+                       AND l.previous_version_id IS NOT NULL)
+                 ))
                  AND EXISTS (
                     SELECT 1 FROM paper_orders o
                     WHERE o.account_id=b.account_id
@@ -526,8 +532,247 @@ def monitor_model_rollouts() -> dict:
                 rolled_back += 1
     finally:
         session.close()
+    promoted_observation = monitor_promoted_champions()
+    rolled_back += promoted_observation["rolled_back"]
+    cancelled_orders += promoted_observation["cancelled_orders"]
+    cancellation_failures += promoted_observation["cancellation_failures"]
     return {
         "monitored": monitored, "rolled_back": rolled_back, "promoted": promoted,
+        "promotion_observations_completed": promoted_observation["completed"],
+        "promotion_rolled_back": promoted_observation["rolled_back"],
         "cancelled_orders": cancelled_orders,
         "cancellation_failures": cancellation_failures,
     }
+
+def monitor_promoted_champions() -> dict:
+    """Observe promoted champions and restore the previous champion on regression."""
+    from ashare.ml.model_lifecycle import complete_champion_observation
+    from ashare.ml.model_lifecycle_runtime import load_champion_model
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+
+    result = {"completed": 0, "rolled_back": 0,
+              "cancelled_orders": 0, "cancellation_failures": 0}
+    with SessionLocal() as session:
+        rollouts = session.execute(text("""
+            SELECT l.owner_id,l.pool_id,l.horizon_days,l.champion_version_id,
+                   l.previous_version_id,
+                   (SELECT MAX(x.created_at) FROM ml_stock_pool_model_audit x
+                    WHERE x.owner_id=l.owner_id AND x.pool_id=l.pool_id
+                      AND x.horizon_days=l.horizon_days
+                      AND x.action='promoted' AND x.to_version_id=l.champion_version_id
+                   ) AS promoted_at,
+                   b.account_id,b.market_source,b.adjust_type,a.status AS account_status
+            FROM ml_stock_pool_model_lifecycle l
+            LEFT JOIN ml_stock_pool_rollout_accounts b
+              ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
+             AND b.horizon_days=l.horizon_days
+             AND b.candidate_version_id=l.champion_version_id
+            LEFT JOIN paper_accounts a ON a.id=b.account_id
+            WHERE l.rollout_state='active' AND l.previous_version_id IS NOT NULL
+            ORDER BY l.owner_id,l.pool_id,l.horizon_days
+        """)).mappings().all()
+
+    for rollout in rollouts:
+        owner_id = str(rollout["owner_id"])
+        pool_id = rollout["pool_id"]
+        horizon_days = int(rollout["horizon_days"])
+        champion_id = int(rollout["champion_version_id"])
+        previous_id = int(rollout["previous_version_id"])
+        account_id = rollout["account_id"]
+        promoted_at = rollout["promoted_at"]
+        try:
+            with SessionLocal() as session:
+                locked = session.execute(text("""
+                    SELECT rollout_state,champion_version_id,previous_version_id
+                    FROM ml_stock_pool_model_lifecycle
+                    WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                    FOR UPDATE
+                """), {"owner": owner_id, "pool": pool_id,
+                       "horizon": horizon_days}).mappings().one_or_none()
+                if (locked is None or locked["rollout_state"] != "active"
+                        or int(locked["champion_version_id"] or 0) != champion_id
+                        or int(locked["previous_version_id"] or 0) != previous_id):
+                    session.commit()
+                    continue
+                if promoted_at is None or promoted_at > now_shanghai_naive() + timedelta(minutes=5):
+                    raise ValueError("冠军晋级审计时间缺失或位于未来")
+                if not account_id or rollout["account_status"] != "active":
+                    raise ValueError("晋级后冠军专用模拟账户不存在或已停用")
+
+                start_date = promoted_at.date() + timedelta(days=1)
+                now = now_shanghai_naive()
+                latest_completed_date = (
+                    now.date() if now.hour >= 20 else now.date() - timedelta(days=1)
+                )
+                if start_date > latest_completed_date:
+                    session.commit()
+                    continue
+
+                stats_row = session.execute(text("""
+                    SELECT
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND created_at>=:promoted_at) AS order_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND created_at>=:promoted_at AND status='rejected') AS rejected_count,
+                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
+                         AND trade_date>=:start_date) AS fill_count,
+                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
+                         AND trade_date>=:start_date
+                         AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
+                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
+                         AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
+                      (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
+                         AND created_at>=:promoted_at AND event_type IN ('deposit','withdrawal')
+                         AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count
+                """), {"account": account_id, "promoted_at": promoted_at,
+                       "start_date": start_date,
+                       "tag": f"stock-pool-model:{champion_id};%"}).mappings().one()
+                stats = {
+                    key: int(stats_row[key] or 0)
+                    for key in ("order_count", "rejected_count", "fill_count",
+                                "invalid_fee_count", "unattributed_order_count",
+                                "cash_movement_count")
+                }
+                try:
+                    from ashare.paper_trading.service import reconcile_paper_account
+                    reconciliation = reconcile_paper_account(account_id)
+                    stats["reconciliation_failed"] = int(
+                        reconciliation is None or reconciliation.get("status") != "consistent"
+                    )
+                except Exception:
+                    stats["reconciliation_failed"] = 1
+                healthy, reason = assess_rollout_execution(
+                    account_status=rollout["account_status"], **stats,
+                )
+                if not healthy:
+                    rollback = rollback_champion(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        reason=f"晋级后冠军观察失败：{reason}",
+                        idempotency_key=f"post-promotion-rollback:{champion_id}:{reason}",
+                        expected_champion_version_id=champion_id,
+                    )
+                    session.commit()
+                    if rollback.get("stale"):
+                        continue
+                    cancellation = _cancel_candidate_pending_orders(
+                        account_id=account_id, candidate_version_id=champion_id,
+                    )
+                    result["cancelled_orders"] += cancellation["cancelled"]
+                    result["cancellation_failures"] += cancellation["failed"]
+                    result["rolled_back"] += 1
+                    continue
+
+                champion_model = load_champion_model(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                )
+                expected_fingerprint = stock_pool_pipeline_fingerprint(
+                    horizon=horizon_days,
+                    minimum_samples=int(champion_model.get("minimum_samples", 1000)),
+                    data_source=rollout["market_source"],
+                    adjust_type=rollout["adjust_type"],
+                )
+                if (champion_model.get("pipeline_fingerprint") != expected_fingerprint
+                        or champion_model.get("data_source", "baostock") != rollout["market_source"]
+                        or champion_model.get("adjust_type", "qfq") != rollout["adjust_type"]):
+                    raise ValueError("当前冠军模型与专用模拟账户部署契约不一致")
+
+                trade_dates = session.execute(text("""
+                    SELECT DISTINCT trade_date FROM trade_calendar
+                    WHERE market='cn' AND is_open=1 AND trade_date>=:start_date
+                      AND trade_date<=:latest_completed_date
+                    ORDER BY trade_date
+                """), {"start_date": start_date,
+                       "latest_completed_date": latest_completed_date}).scalars().all()
+                if not trade_dates:
+                    raise ValueError("晋级后观察期缺少交易日历")
+                for trade_date in trade_dates:
+                    persist_rollout_nav(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days, candidate_version_id=champion_id,
+                        account_id=account_id, trade_date=trade_date,
+                        source=rollout["market_source"], adjust_type="none",
+                    )
+                nav_count = session.execute(text("""
+                    SELECT COUNT(*) FROM ml_stock_pool_rollout_nav_snapshots
+                    WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                      AND candidate_version_id=:champion AND trade_date>=:start_date
+                """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days,
+                       "champion": champion_id, "start_date": start_date}).scalar_one()
+                if int(nav_count or 0) < 20:
+                    session.commit()
+                    continue
+                metrics = load_rollout_nav_metrics(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days, candidate_version_id=champion_id,
+                    start_date=start_date,
+                )
+                if metrics["closed_trades"] < MIN_CLOSED_TRADES:
+                    if now - promoted_at <= timedelta(days=60):
+                        session.commit()
+                        continue
+                    raise ValueError("晋级后观察期超过 60 天但已平仓交易数仍不足")
+                observation = {
+                    **metrics, "data_quality_passed": True,
+                    "execution_healthy": True,
+                    "source": "verified_paper_ledger_and_daily_bars",
+                    "mark_to_market": True,
+                }
+                if (metrics["net_return"] <= 0
+                        or metrics["sharpe_ratio"] < MIN_SHARPE
+                        or metrics["max_drawdown"] > MAX_DRAWDOWN):
+                    rollback = rollback_champion(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        reason="晋级后观察期净收益、Sharpe 或最大回撤未达标",
+                        idempotency_key=f"post-promotion-nav-rollback:{champion_id}:{metrics['observation_days']}",
+                        expected_champion_version_id=champion_id,
+                    )
+                    session.commit()
+                    if rollback.get("stale"):
+                        continue
+                    cancellation = _cancel_candidate_pending_orders(
+                        account_id=account_id, candidate_version_id=champion_id,
+                    )
+                    result["cancelled_orders"] += cancellation["cancelled"]
+                    result["cancellation_failures"] += cancellation["failed"]
+                    result["rolled_back"] += 1
+                    continue
+                completed = complete_champion_observation(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    expected_champion_version_id=champion_id,
+                    expected_previous_version_id=previous_id,
+                    observation=observation,
+                )
+                session.commit()
+                if completed.get("stale"):
+                    continue
+                cancellation = _cancel_candidate_pending_orders(
+                    account_id=account_id, candidate_version_id=champion_id,
+                )
+                result["cancelled_orders"] += cancellation["cancelled"]
+                result["cancellation_failures"] += cancellation["failed"]
+                result["completed"] += 1
+        except Exception as exc:
+            with SessionLocal() as rollback_session:
+                rollback = rollback_champion(
+                    rollback_session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    reason=f"晋级后冠军观察失败关闭：{type(exc).__name__}",
+                    idempotency_key=f"post-promotion-fail-closed:{champion_id}:{type(exc).__name__}",
+                    expected_champion_version_id=champion_id,
+                )
+                rollback_session.commit()
+            if rollback.get("stale"):
+                continue
+            cancellation = _cancel_candidate_pending_orders(
+                account_id=account_id, candidate_version_id=champion_id,
+            )
+            result["cancelled_orders"] += cancellation["cancelled"]
+            result["cancellation_failures"] += cancellation["failed"]
+            result["rolled_back"] += 1
+    return result
+
+
