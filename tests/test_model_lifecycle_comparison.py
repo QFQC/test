@@ -1022,9 +1022,60 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
                 model_lifecycle_comparison.begin_paired_order_batch(
                     session, comparison_run_id=run_id, trade_date=incomplete_date,
                 )
+        next_batch_date = date(2026, 12, 24)
         with factory.begin() as session:
             assert model_lifecycle_comparison.begin_paired_order_batch(
-                session, comparison_run_id=run_id, trade_date=date(2026, 12, 24),
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+            ) == "preparing"
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+                role="candidate", order_count=0, orders_sha256=empty_digest,
+            )
+        with factory.begin() as session:
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+                role="incumbent", order_count=0, orders_sha256=empty_digest,
+            )
+            model_lifecycle_comparison.finalize_paired_order_batch(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+            )
+
+        cleanup_calls.clear()
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id, candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent", trade_date=next_batch_date,
+        ) is True
+        assert cleanup_calls == []
+        # If the market data has not reached the intended session, leave the
+        # staged pair untouched and defer execution.
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id, candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent", trade_date=date(2026, 12, 23),
+        ) is False
+        assert cleanup_calls == []
+        with factory() as session:
+            staged_status = session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """), {"run": run_id}).scalar_one()
+        assert staged_status == "staged"
+
+        # Missing the intended trading session must fail closed; it must not
+        # replay one side on a later date and contaminate paired NAV evidence.
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id, candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent", trade_date=date(2026, 12, 25),
+        ) is False
+        assert cleanup_calls == ["missing-candidate", "missing-incumbent"]
+        with factory() as session:
+            stale_status = session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """), {"run": run_id}).scalar_one()
+        assert stale_status == "failed"
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session, comparison_run_id=run_id, trade_date=date(2026, 12, 25),
             ) == "preparing"
     finally:
         with factory.begin() as session:
