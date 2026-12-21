@@ -674,7 +674,10 @@ def test_optimization_registration_resume_normalizes_model_identity_and_injects_
         client.app.dependency_overrides.clear()
         client.app.dependency_overrides.update(original_overrides)
 
-    assert owner_checks == [("a" * 16, 5, "authenticated-owner")]
+    assert owner_checks == [
+        ("a" * 16, 5, "authenticated-owner"),
+        ("a" * 16, 5, "authenticated-owner"),
+    ]
     assert len(registration_calls) == 1
     assert registration_calls[0]["base_config"].strategy_params["owner_id"] == "authenticated-owner"
 
@@ -771,10 +774,13 @@ def test_backtest_execution_entrypoints_deny_real_cross_account_model_before_wor
             "/api/v1/backtests/multi-strategy-runs",
             json={
                 "backtest": {**base, "strategy_name": "momentum", "strategy_params": {}},
-                "strategies": [{
-                    "name": "ml_stock_pool",
-                    "params": {"pool_id": "8" * 16, "horizon": 5},
-                }],
+                "strategies": [
+                    {
+                        "name": "ml_stock_pool",
+                        "params": {"pool_id": "8" * 16, "horizon": 5},
+                    },
+                    {"name": "momentum", "params": {}},
+                ],
             },
         )
         optimization = client.post(
@@ -1009,10 +1015,13 @@ def test_shared_api_key_only_cannot_consume_private_stock_pool_backtests(
             "/api/v1/backtests/multi-strategy-runs",
             json={
                 "backtest": {**base, "strategy_name": "momentum", "strategy_params": {}},
-                "strategies": [{
-                    "name": "ml_stock_pool",
-                    "params": {"pool_id": "a" * 16, "horizon": 5},
-                }],
+                "strategies": [
+                    {
+                        "name": "ml_stock_pool",
+                        "params": {"pool_id": "a" * 16, "horizon": 5},
+                    },
+                    {"name": "momentum", "params": {}},
+                ],
             },
             headers=headers,
         )
@@ -1030,7 +1039,7 @@ def test_shared_api_key_only_cannot_consume_private_stock_pool_backtests(
         client.app.dependency_overrides.update(overrides)
 
     assert [single.status_code, multi.status_code, optimization.status_code] == [
-        401, 401, 401,
+        404, 404, 404,
     ]
     assert service_calls == []
 
