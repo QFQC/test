@@ -247,7 +247,7 @@ def _execute_paired_incumbent_side(
     from sqlalchemy import select
     from ashare.database import DailyBar
     from ashare.ml.stock_pool_pipeline import recommend_stock_pool
-    from ashare.paper_trading.service import execute_paper_orders_for_day, submit_limit_order
+    from ashare.paper_trading.service import execute_paper_orders_for_day
 
     deployment = model.get("deployment_params")
     if not isinstance(deployment, dict):

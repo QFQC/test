@@ -486,3 +486,32 @@ def test_paired_incumbent_side_defers_when_prior_orders_remain_open(monkeypatch)
     assert result["deferred"] is True
     assert result["orders_created"] == 0
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("active_orders","available_limits","expected"),[
+    ([],0,True),
+    (["sh600000"],1,True),
+    (["sh600000","sz000001"],1,False),
+])
+def test_paired_account_order_preflight_requires_complete_price_limits(
+    active_orders,available_limits,expected,monkeypatch,
+):
+    from datetime import date
+    from ashare.ml import model_lifecycle_execution as execution
+    class Result:
+        def __init__(self,rows=None,scalar=None): self.rows=rows or []; self.scalar=scalar
+        def scalars(self): return self
+        def all(self): return self.rows
+        def scalar_one(self): return self.scalar
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def execute(self,statement,params=None):
+            if "SELECT DISTINCT code FROM paper_orders" in str(statement):
+                return Result(rows=active_orders)
+            return Result(scalar=available_limits)
+    monkeypatch.setattr(execution,"SessionLocal",lambda:Session())
+    assert execution._paired_account_orders_have_limits(
+        account_id="paired-account",trade_date=date(2026,12,21),
+        limit_source="baostock",
+    ) is expected
