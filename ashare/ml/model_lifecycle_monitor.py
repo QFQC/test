@@ -598,7 +598,7 @@ def monitor_model_rollouts() -> dict:
             candidate_id = rollout["candidate_version_id"]
             account_id = rollout["account_id"]
             if candidate_id is None:
-                rollback_champion(
+                rollback_result = rollback_champion(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days,
                     reason="自动灰度监控失败：shadow 生命周期缺少候选版本",
@@ -606,6 +606,8 @@ def monitor_model_rollouts() -> dict:
                     expected_candidate_version_id=-1,
                 )
                 session.commit()
+                if rollback_result.get("stale"):
+                    continue
                 rolled_back += 1
                 continue
             locked_candidate = session.execute(text("""
