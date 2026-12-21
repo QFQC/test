@@ -736,10 +736,24 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
         assert recovered == "failed"
     finally:
         with factory.begin() as session:
-            if run_id is not None:
-                session.execute(text("DELETE FROM ml_stock_pool_paired_comparison_nav WHERE comparison_run_id=:run"),{"run":run_id})
-                session.execute(text("DELETE FROM ml_stock_pool_paired_comparison_accounts WHERE comparison_run_id=:run"),{"run":run_id})
-                session.execute(text("DELETE FROM ml_stock_pool_paired_comparison_runs WHERE id=:run"),{"run":run_id})
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_paired_comparison_nav
+                WHERE comparison_run_id IN (
+                  SELECT id FROM ml_stock_pool_paired_comparison_runs
+                  WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
+                )
+            """),{"owner":owner_id,"pool":pool_id})
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_paired_comparison_accounts
+                WHERE comparison_run_id IN (
+                  SELECT id FROM ml_stock_pool_paired_comparison_runs
+                  WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
+                )
+            """),{"owner":owner_id,"pool":pool_id})
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_paired_comparison_runs
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
+            """),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM ml_stock_pool_model_lifecycle WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM ml_stock_pool_model_versions WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM app_users WHERE id=:owner"),{"owner":owner_id})
