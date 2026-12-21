@@ -382,3 +382,132 @@ def provision_paired_comparison_run(
          "account_status": "active", "account_initial_cash": initial_cash},
     ]
     return _result(run, bindings, replay=False)
+
+
+def assess_paired_non_regression(
+    *,
+    candidate_metrics,
+    incumbent_metrics,
+    candidate_trade_dates,
+    incumbent_trade_dates,
+    initial_cash,
+    candidate_initial_cash,
+    incumbent_initial_cash,
+    expected_execution_fingerprint,
+    candidate_execution_fingerprint,
+    incumbent_execution_fingerprint,
+    common_start_date,
+    minimum_observations: int,
+) -> dict:
+    """Apply the zero-tolerance candidate-vs-incumbent paired evidence gate.
+
+    Metrics must already be calculated from the exact same paired NAV date
+    sequence. This function validates that evidence contract and compares only
+    net return, Sharpe ratio and maximum drawdown; it does not invent a
+    performance tolerance or replace the absolute promotion gates.
+    """
+    from collections.abc import Mapping, Sequence
+    import math
+    from datetime import date, datetime
+    from decimal import Decimal, InvalidOperation
+
+    def _cash(value, name):
+        if isinstance(value, bool):
+            raise ModelLifecycleError(f"paired comparison {name} 无效")
+        try:
+            amount = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ModelLifecycleError(f"paired comparison {name} 无效") from exc
+        if not amount.is_finite() or amount <= 0:
+            raise ModelLifecycleError(f"paired comparison {name} 必须为正数")
+        return amount
+
+    if (isinstance(minimum_observations, bool)
+            or not isinstance(minimum_observations, int)
+            or minimum_observations < 2):
+        raise ModelLifecycleError("paired comparison minimum_observations 不得少于 2")
+    cash_values = (
+        _cash(initial_cash, "initial_cash"),
+        _cash(candidate_initial_cash, "candidate_initial_cash"),
+        _cash(incumbent_initial_cash, "incumbent_initial_cash"),
+    )
+    if len(set(cash_values)) != 1:
+        raise ModelLifecycleError("candidate/incumbent 初始资金不一致，拒绝配对比较")
+
+    fingerprints = (
+        expected_execution_fingerprint,
+        candidate_execution_fingerprint,
+        incumbent_execution_fingerprint,
+    )
+    if any(
+        not isinstance(value, str) or len(value) != 64
+        or any(char not in "0123456789abcdef" for char in value)
+        for value in fingerprints
+    ) or len(set(fingerprints)) != 1:
+        raise ModelLifecycleError("candidate/incumbent execution fingerprint 不一致或无效")
+
+    def _dates(values, name):
+        if (not isinstance(values, Sequence) or isinstance(values, (str, bytes))
+                or not values):
+            raise ModelLifecycleError(f"paired comparison {name} 日期序列缺失")
+        parsed = []
+        for value in values:
+            if isinstance(value, datetime) or not isinstance(value, date):
+                raise ModelLifecycleError(f"paired comparison {name} 含无效交易日期")
+            parsed.append(value)
+        if parsed != sorted(parsed) or len(set(parsed)) != len(parsed):
+            raise ModelLifecycleError(f"paired comparison {name} 日期必须严格递增且唯一")
+        return parsed
+
+    candidate_dates = _dates(candidate_trade_dates, "candidate")
+    incumbent_dates = _dates(incumbent_trade_dates, "incumbent")
+    if candidate_dates != incumbent_dates:
+        raise ModelLifecycleError("candidate/incumbent NAV 交易日期不完全配对")
+    if (not isinstance(common_start_date, date) or isinstance(common_start_date, datetime)
+            or candidate_dates[0] < common_start_date):
+        raise ModelLifecycleError("paired comparison 交易日期早于共同开始日或开始日无效")
+    if len(candidate_dates) < minimum_observations:
+        raise ModelLifecycleError("paired comparison 共同交易日样本不足")
+
+    def _metric(metrics, key):
+        if not isinstance(metrics, Mapping):
+            raise ModelLifecycleError("paired comparison 指标缺失")
+        value = metrics.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise ModelLifecycleError(f"paired comparison 指标 {key} 缺失或非有限数值")
+        result = float(value)
+        if key == "net_return" and result <= -1.0:
+            raise ModelLifecycleError("paired comparison net_return 无效")
+        if key == "max_drawdown" and not 0 <= result <= 1:
+            raise ModelLifecycleError("paired comparison max_drawdown 无效")
+        return result
+
+    candidate = {
+        key: _metric(candidate_metrics, key)
+        for key in ("net_return", "sharpe_ratio", "max_drawdown")
+    }
+    incumbent = {
+        key: _metric(incumbent_metrics, key)
+        for key in ("net_return", "sharpe_ratio", "max_drawdown")
+    }
+    checks = {
+        "net_return": candidate["net_return"] >= incumbent["net_return"],
+        "sharpe_ratio": candidate["sharpe_ratio"] >= incumbent["sharpe_ratio"],
+        "max_drawdown": candidate["max_drawdown"] <= incumbent["max_drawdown"],
+    }
+    regressions = [name for name, passed in checks.items() if not passed]
+    return {
+        "passed": not regressions,
+        "status": "passed" if not regressions else "regressed",
+        "regressions": regressions,
+        "observation_days": len(candidate_dates),
+        "common_start_date": common_start_date.isoformat(),
+        "first_trade_date": candidate_dates[0].isoformat(),
+        "last_trade_date": candidate_dates[-1].isoformat(),
+        "initial_cash": str(cash_values[0]),
+        "execution_fingerprint": expected_execution_fingerprint,
+        "candidate_metrics": candidate,
+        "incumbent_metrics": incumbent,
+        "checks": checks,
+        "comparison_policy": "zero_tolerance_non_regression",
+    }

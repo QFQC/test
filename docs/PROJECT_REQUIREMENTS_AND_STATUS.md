@@ -727,3 +727,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #572 已 squash 合并至 main，merge SHA：`b4a21465fc796668657af65e1c073cf4328e0852`；新增 MySQL 8 REPEATABLE READ 晋级后观察完成并发幂等回归准备。测试尚未执行。
 - 当前新增服务端配对账户 provisioning 开发：验证当前 shadow candidate/champion、模型工件身份与 Pipeline Fingerprint/训练策略一致，在单一 MySQL 事务内复用刚绑定且无历史活动的 candidate 专用模拟账户，并创建等额全新的 incumbent baseline 账户、开户账本、owner 归属和双 role 绑定；重复请求幂等返回，不同配置拒绝复用。
 - 配对账户 provisioning 尚未接入 scheduler，不能生成订单或成交；同时 paper-trading mutation guard 已对所有 paired comparison 账户 fail-closed，阻止人工或普通执行器下单、成交、撤单及现金变动，直至双模型专用执行器接入。测试尚未执行，未触发 CI、未部署、未操作生产数据库。
+
+
+## 9.36 PR #573 合并与 paired non-regression gate 开发（2026-12-21）
+
+- PR #573 已 squash 合并至 main，merge SHA：`217064d721f0c7edf009a2857847c5a7ebfb2b95`。新增 paired comparison provisioning 服务，复用新绑定的 candidate rollout account，在同一 MySQL 事务中创建 incumbent baseline account、开户账本、owner mapping 和双角色绑定；普通/人工 paper-trading mutation 对 paired accounts fail-closed。
+- provisioning helper 尚未接入 scheduler，双模型订单/成交执行仍未启用；paired accounts 当前保持交易锁定。
+- 新增 paired non-regression 纯函数开发：要求共同交易日序列严格一致、样本充足、初始资金相同、execution fingerprint 相同，按零容忍规则比较 candidate net return、Sharpe 和 max drawdown；不替代既有绝对晋级门槛。
+- 新增单元测试覆盖通过、三项分别退化、日期/资金/指纹/样本不足及非有限指标拒绝。测试尚未执行；未触发 CI、未部署。
