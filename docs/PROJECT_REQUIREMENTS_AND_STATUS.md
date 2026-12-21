@@ -616,3 +616,12 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 发现通用 `POST /api/v1/backtests/optimization-batches` 虽执行股票池模型 owner check，但未将认证用户 owner_id 注入基础 BacktestConfig；请求方也可能将 owner_id 放入参数搜索空间。
 - 已补齐：拒绝 pool_id/horizon/owner_id 身份字段调参；模型归属检查通过后，将认证用户 ID 服务端覆盖注入优化基础配置，避免请求体伪造或缺失 owner_id。
 - 新增 route-level regression 验证优化 service 实际收到的 owner_id；测试尚未执行，未触发 CI、未部署、未操作生产数据库。
+
+
+## 9.23 PR #559–#560 合并状态更新（2026-12-21）
+
+- PR #559 已 squash 合并至 main，merge SHA：59f051f31a3971d12dbd0d62b62633b25129b8fa；记录 PR #558 晋级后冠军观察功能及 Issue #467 的剩余验收边界。
+- PR #560 已 squash 合并至 main，merge SHA：bc0310823f5bed2990f3c247d672cb09de23e2f7；通用回测优化入口拒绝 owner_id/pool_id/horizon 身份调参，并在认证用户模型归属检查通过后将认证 owner_id 注入基础 BacktestConfig。
+- PR #560 新增 route-level regression，验证优化 service 实际收到认证用户 owner_id；测试尚未执行。
+- Issue #466 仍 open，待集中测试/CI 验证全部 route 和 service owner boundary；Issue #467 仍 open，除测试/CI 外还需补齐 incumbent baseline 相对退化门槛。
+- 本轮未运行测试、未触发 CI、未部署、未执行生产 MySQL migration。
