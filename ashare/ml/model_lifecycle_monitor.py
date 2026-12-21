@@ -409,12 +409,16 @@ def _load_shadow_paired_non_regression(
     if incumbent_version_id is None:
         return {"required": False, "ready": True}
     binding = session.execute(text("""
-        SELECT r.id,r.incumbent_version_id
+        SELECT r.id,r.incumbent_version_id,l.champion_version_id
         FROM ml_stock_pool_paired_comparison_runs r
         JOIN ml_stock_pool_paired_comparison_accounts b
           ON b.comparison_run_id=r.id
+        JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
+         AND l.horizon_days=r.horizon_days
         WHERE r.owner_id=:owner AND r.pool_id=:pool AND r.horizon_days=:horizon
           AND r.candidate_version_id=:candidate
+          AND l.rollout_state='shadow' AND l.candidate_version_id=:candidate
           AND b.role='candidate' AND b.model_version_id=:candidate
           AND b.account_id=:account
         ORDER BY r.id DESC LIMIT 1
@@ -423,8 +427,9 @@ def _load_shadow_paired_non_regression(
         "candidate": candidate_version_id, "account": candidate_account_id,
     }).mappings().one_or_none()
     if (binding is None
-            or int(binding["incumbent_version_id"]) != int(incumbent_version_id)):
-        raise ValueError("候选存在 incumbent，但缺少匹配的双账户同期对照运行")
+            or int(binding["incumbent_version_id"]) != int(incumbent_version_id)
+            or int(binding["champion_version_id"] or 0) != int(incumbent_version_id)):
+        raise ValueError("候选 incumbent 指针与双账户同期对照运行不一致")
     run_id = int(binding["id"])
     observation_count = session.execute(text("""
         SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
