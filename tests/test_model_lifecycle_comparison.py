@@ -74,7 +74,7 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             """), {"as_of": as_of}).scalars().all()
     if len(trade_dates) < 20:
         engine.dispose()
-        pytest.skip("paired lifecycle evidence requires 20 open CN trade-calendar dates")
+        pytest.fail("paired MySQL fixture could not establish 20 open CN trade-calendar dates")
     trade_dates = sorted(trade_dates)
     start_date = trade_dates[0]
     trade_date = trade_dates[-1]
