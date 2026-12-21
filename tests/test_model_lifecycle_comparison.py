@@ -1103,6 +1103,12 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
                 DELETE FROM ml_stock_pool_paired_comparison_runs
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
             """),{"owner":owner_id,"pool":pool_id})
+            # Audit rows hold foreign keys to model versions; clear this
+            # owner/pool scope before removing the referenced versions.
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_model_audit
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
+            """),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM ml_stock_pool_model_lifecycle WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM ml_stock_pool_model_versions WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM app_users WHERE id=:owner"),{"owner":owner_id})
