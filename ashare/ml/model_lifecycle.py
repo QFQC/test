@@ -583,18 +583,6 @@ def complete_champion_observation(
     observation: Mapping[str, Any], reason: str = "晋级后观察期通过",
 ) -> dict:
     """Finalize post-promotion observation and retire previous-champion rollback eligibility."""
-    verified_paired = _require_paired_comparison_evidence(
-        session, observation,
-        owner_id=str(owner_id), pool_id=pool_id, horizon_days=horizon_days,
-        candidate_version_id=int(expected_champion_version_id),
-        incumbent_version_id=(
-            int(expected_previous_version_id)
-            if expected_previous_version_id is not None else None
-        ),
-        lifecycle_state="active",
-    )
-    if verified_paired is not None:
-        observation = {**observation, "paired_comparison": verified_paired}
     if (observation.get("data_quality_passed") is not True
             or observation.get("execution_healthy") is not True
             or observation.get("mark_to_market") is not True
@@ -639,6 +627,19 @@ def complete_champion_observation(
             or int(state["champion_version_id"] or 0) != int(expected_champion_version_id)
             or int(state["previous_version_id"] or 0) != int(expected_previous_version_id or 0)):
         return {"state": state["rollout_state"] if state else "inactive", "stale": True}
+
+    verified_paired = _require_paired_comparison_evidence(
+        session, observation,
+        owner_id=str(owner_id), pool_id=pool_id, horizon_days=horizon_days,
+        candidate_version_id=int(expected_champion_version_id),
+        incumbent_version_id=(
+            int(expected_previous_version_id)
+            if expected_previous_version_id is not None else None
+        ),
+        lifecycle_state="active",
+    )
+    if verified_paired is not None:
+        observation = {**observation, "paired_comparison": verified_paired}
 
     champion = _version(session, expected_champion_version_id, owner_id, pool_id, horizon_days)
     previous = (
