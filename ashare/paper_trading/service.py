@@ -997,6 +997,9 @@ def expire_paper_orders_for_day(
                     continue
                 _assert_rollout_manual_mutation_scope(
                     session, account.id, rollout_candidate_version_id,
+                    paired_comparison_run_id=paired_comparison_run_id,
+                    paired_comparison_role=paired_comparison_role,
+                    paired_model_version_id=paired_model_version_id,
                 )
                 _assert_candidate_order_attribution(
                     order, rollout_candidate_version_id,
