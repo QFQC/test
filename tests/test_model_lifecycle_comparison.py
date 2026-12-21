@@ -221,6 +221,40 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert int(counts["fills"]) == 0
         assert int(counts["positions"]) == 0
 
+        trade_date = date(2026, 12, 21)
+        candidate_evidence = _valid_paired_nav_evidence(
+            candidate_account_id, trade_date, created["execution_fingerprint"], "c" * 64,
+        )
+        incumbent_evidence = _valid_paired_nav_evidence(
+            baseline_account_id, trade_date, created["execution_fingerprint"], "d" * 64,
+        )
+        with factory.begin() as session:
+            nav_written = model_lifecycle_comparison.record_paired_nav(
+                session,
+                comparison_run_id=created["comparison_run_id"],
+                trade_date=trade_date,
+                candidate_evidence=candidate_evidence,
+                incumbent_evidence=incumbent_evidence,
+            )
+        with factory.begin() as session:
+            nav_replay = model_lifecycle_comparison.record_paired_nav(
+                session,
+                comparison_run_id=created["comparison_run_id"],
+                trade_date=trade_date,
+                candidate_evidence=candidate_evidence,
+                incumbent_evidence=incumbent_evidence,
+            )
+        assert nav_written["status"] == "running"
+        assert nav_written["idempotent_replay"] is False
+        assert nav_replay["idempotent_replay"] is True
+
+        with factory() as session:
+            nav_count = session.execute(text("""
+                SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
+                WHERE comparison_run_id=:run AND trade_date=:trade_date
+            """), {"run": created["comparison_run_id"], "trade_date": trade_date}).scalar_one()
+        assert int(nav_count) == 1
+
         with factory() as session:
             with pytest.raises(ValueError, match="paired comparison"):
                 _assert_rollout_manual_mutation_scope(
@@ -234,6 +268,13 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert replay["accounts"]["candidate"]["account_id"] == candidate_account_id
     finally:
         with factory.begin() as session:
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_paired_comparison_nav
+                WHERE comparison_run_id IN (
+                  SELECT id FROM ml_stock_pool_paired_comparison_runs
+                  WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                )
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_paired_comparison_accounts
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
