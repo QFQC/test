@@ -158,6 +158,8 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         assert result["cash"] == Decimal("8995")
         assert result["market_value"] == Decimal("1000")
         assert result["nav"] == Decimal("9995")
+        assert len(result["input_sha256"]) == 64
+        assert len(result["ledger_sha256"]) == 64
         assert result["closed_trades"] == 0
         position = session.get(PaperPosition, ("paper-1", "sh600000"))
         position.quantity = 200
