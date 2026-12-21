@@ -158,10 +158,13 @@ def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
     from ashare.paper_trading import service
 
     class Result:
-        def scalars(self):
-            return self
-        def all(self):
-            return ["order-1", "order-2"]
+        def __init__(self, rows=None, mapping=None):
+            self.rows = rows or []
+            self.mapping = mapping
+        def scalars(self): return self
+        def all(self): return self.rows
+        def mappings(self): return self
+        def one_or_none(self): return self.mapping
 
     class Session:
         def __enter__(self):
@@ -169,10 +172,13 @@ def test_rollout_end_cancels_pending_candidate_orders(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, statement, params):
+            sql = str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result(mapping=None)
             assert params == {
                 "account": "paper-1", "tag": "stock-pool-model:123;%",
             }
-            return Result()
+            return Result(rows=["order-1", "order-2"])
 
     cancelled = []
     monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
@@ -213,7 +219,8 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
                     def scalars(self): return self
                     def all(self): return []
                 return Empty()
-            assert "rollout_state<>'shadow'" in sql
+            assert "rollout_state='shadow'" in sql
+            assert "promotion_observation_done" in sql
             assert "EXISTS" in sql
             return Result()
 
@@ -370,6 +377,13 @@ def test_monitor_rollouts_does_not_rollback_a_newer_candidate_from_stale_snapsho
             self.closed = False
             self.lock_reads = 0
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
+
         def execute(self, statement, params=None):
             sql = str(statement)
             if "SELECT l.owner_id" in sql:
@@ -418,6 +432,7 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
         "pool_id": "b" * 16,
         "horizon_days": 10,
         "candidate_version_id": 42,
+        "champion_version_id": None,
         "rollout_started_at": now - timedelta(hours=25),
         "account_id": None,
         "market_source": "baostock",
@@ -443,6 +458,13 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
         def __init__(self):
             self.commits = 0
             self.closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
 
         def execute(self, statement, params=None):
             sql = str(statement)
@@ -491,21 +513,26 @@ def test_candidate_pending_order_cleanup_can_limit_to_pre_promotion_orders(monke
     promoted_at = monitor.now_shanghai_naive()
     captured = {}
 
-    class Scalars:
-        def all(self):
-            return ["order-before-promotion"]
     class Result:
-        def scalars(self):
-            return Scalars()
+        def __init__(self, rows=None, mapping=None):
+            self.rows = rows or []
+            self.mapping = mapping
+        def scalars(self): return self
+        def all(self): return self.rows
+        def mappings(self): return self
+        def one_or_none(self): return self.mapping
     class Session:
         def __enter__(self):
             return self
         def __exit__(self, *args):
             return False
         def execute(self, statement, params):
-            captured["sql"] = str(statement)
+            sql = str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result(mapping=None)
+            captured["sql"] = sql
             captured["params"] = params
-            return Result()
+            return Result(rows=["order-before-promotion"])
 
     monkeypatch.setattr(monitor, "SessionLocal", Session)
     monkeypatch.setattr(
@@ -1191,6 +1218,7 @@ def test_mark_candidate_paired_run_terminal_updates_only_live_run():
     assert session.statements[1][1]["status"] == "rolled_back"
 
 
+@pytest.mark.parametrize("status", ["rolled_back", "failed", "paused"])
 def test_promoted_paired_gate_rejects_non_running_terminal_status(status):
     from ashare.ml.model_lifecycle_monitor import _load_promoted_paired_non_regression
 
@@ -1253,3 +1281,46 @@ def test_shadow_paired_gate_fails_closed_for_terminal_run_before_sample_threshol
             incumbent_version_id=199, candidate_account_id="candidate-account",
             through_trade_date=date(2026, 12, 21),
         )
+
+
+def test_monitor_missing_candidate_rollback_is_scoped_to_empty_candidate_snapshot(monkeypatch):
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    rollout = {
+        "owner_id": "owner-missing", "pool_id": "f" * 16,
+        "horizon_days": 5, "candidate_version_id": None,
+        "champion_version_id": 22, "rollout_started_at": None,
+        "account_id": None, "market_source": "baostock",
+        "adjust_type": "qfq", "account_status": None,
+    }
+
+    class Result:
+        def mappings(self): return self
+        def all(self): return [rollout]
+
+    class Session:
+        def __init__(self): self.commits = 0
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, statement, params=None):
+            assert "SELECT l.owner_id" in str(statement)
+            return Result()
+        def commit(self): self.commits += 1
+        def close(self): pass
+
+    session = Session()
+    rollback = Mock(return_value={"state": "active", "champion_version_id": 22, "stale": True})
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(monitor, "rollback_champion", rollback)
+    monkeypatch.setattr(
+        monitor, "_cancel_ended_rollout_pending_orders",
+        lambda: {"cancelled": 0, "failed": 0},
+    )
+
+    result = monitor.monitor_model_rollouts()
+
+    assert result["monitored"] == 1
+    assert result["rolled_back"] == 0
+    assert rollback.call_args.kwargs["expected_candidate_version_id"] == -1
+    assert session.commits == 1

@@ -397,8 +397,12 @@ def test_shadow_start_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
         "champion_version_id": 3,
     })
 
+    class Session:
+        def execute(self, *args, **kwargs):
+            return None
+
     result = model_lifecycle.begin_shadow_rollout(
-        object(), owner_id="owner-1", pool_id="a" * 16,
+        Session(), owner_id="owner-1", pool_id="a" * 16,
         horizon_days=5, candidate_version_id=7,
     )
 
@@ -629,18 +633,27 @@ def test_shadow_promotion_with_incumbent_requires_passed_paired_comparison():
 def test_post_promotion_observation_with_previous_champion_requires_paired_gate():
     from ashare.ml import model_lifecycle
 
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {
+        "rollout_state": "active", "candidate_version_id": None,
+        "champion_version_id": 7, "previous_version_id": 3,
+    })
     observation = {
         "data_quality_passed": True, "execution_healthy": True,
         "mark_to_market": True, "source": "verified_paper_ledger_and_daily_bars",
         "observation_days": 20, "closed_trades": 30,
         "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
     }
-    with pytest.raises(ModelLifecycleError, match="同期 paired comparison"):
-        model_lifecycle.complete_champion_observation(
-            object(), owner_id="owner-1", pool_id="a" * 16,
-            horizon_days=5, expected_champion_version_id=7,
-            expected_previous_version_id=3, observation=observation,
-        )
+    try:
+        with pytest.raises(ModelLifecycleError, match="同期 paired comparison"):
+            model_lifecycle.complete_champion_observation(
+                object(), owner_id="owner-1", pool_id="a" * 16,
+                horizon_days=5, expected_champion_version_id=7,
+                expected_previous_version_id=3, observation=observation,
+            )
+    finally:
+        monkeypatch.undo()
 
 
 def test_paired_promotion_evidence_guard_recomputes_zero_tolerance_metrics():
@@ -927,4 +940,25 @@ def test_post_promotion_observation_idempotent_replay_does_not_reopen_pair_run(m
     assert result == {
         "state": "active", "champion_version_id": 7,
         "idempotent_replay": True,
+    }
+
+
+def test_missing_candidate_rollback_does_not_reject_a_newer_candidate(monkeypatch):
+    import ashare.ml.model_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "_lifecycle", lambda *args, **kwargs: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 88,
+        "champion_version_id": 22,
+        "previous_version_id": 11,
+    })
+    result = lifecycle.rollback_champion(
+        object(), owner_id="owner", pool_id="e" * 16, horizon_days=5,
+        reason="stale monitor observed missing candidate",
+        idempotency_key="missing-candidate-stale-monitor",
+        expected_candidate_version_id=-1,
+    )
+    assert result == {
+        "state": "shadow", "stale": True, "champion_version_id": 22,
     }

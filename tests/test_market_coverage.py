@@ -520,6 +520,7 @@ def test_market_coverage_api_rejects_unsupported_market():
             end_date=date(2026, 12, 2),
             market="us",
             source="baostock",
+            adjust_type="qfq",
         )
 
     assert error.value.status_code == 422

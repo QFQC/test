@@ -7,7 +7,7 @@ import os
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -44,15 +44,38 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
     candidate_id = None
     incumbent_id = None
     candidate_account_id = str(uuid.uuid4())
-    with factory() as calendar_session:
+    baseline_account_id = None
+    with factory.begin() as calendar_session:
+        as_of = date.today()
         trade_dates = calendar_session.execute(text("""
             SELECT trade_date FROM trade_calendar
             WHERE market='cn' AND is_open=1 AND trade_date<=:as_of
             ORDER BY trade_date DESC LIMIT 20
-        """), {"as_of": date.today()}).scalars().all()
+        """), {"as_of": as_of}).scalars().all()
+        if len(trade_dates) < 20:
+            # The CI MySQL database is disposable and may contain only the
+            # single calendar row used by the API bootstrap smoke test. Seed
+            # isolated weekday calendar fixtures so this integration test
+            # exercises the full 20-day evidence gate instead of silently skip.
+            day = as_of
+            seeded = 0
+            while seeded < 60:
+                if day.weekday() < 5:
+                    calendar_session.execute(text("""
+                        INSERT IGNORE INTO trade_calendar
+                          (market,trade_date,is_open,source)
+                        VALUES ('cn',:trade_date,1,'paired_ci_fixture')
+                    """), {"trade_date": day})
+                    seeded += 1
+                day -= timedelta(days=1)
+            trade_dates = calendar_session.execute(text("""
+                SELECT trade_date FROM trade_calendar
+                WHERE market='cn' AND is_open=1 AND trade_date<=:as_of
+                ORDER BY trade_date DESC LIMIT 20
+            """), {"as_of": as_of}).scalars().all()
     if len(trade_dates) < 20:
         engine.dispose()
-        pytest.skip("paired lifecycle evidence requires 20 open CN trade-calendar dates")
+        pytest.fail("paired MySQL fixture could not establish 20 open CN trade-calendar dates")
     trade_dates = sorted(trade_dates)
     start_date = trade_dates[0]
     trade_date = trade_dates[-1]
@@ -510,13 +533,16 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
                   SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
                 )
             """), {"owner": owner_id})
+            # Remove the ownership edge before deleting its referenced accounts.
+            session.execute(text("DELETE FROM app_user_paper_accounts WHERE user_id=:owner"), {"owner": owner_id})
             session.execute(text("""
                 DELETE FROM paper_accounts
-                WHERE id IN (
-                  SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
-                )
-            """), {"owner": owner_id})
-            session.execute(text("DELETE FROM app_user_paper_accounts WHERE user_id=:owner"), {"owner": owner_id})
+                WHERE id=:candidate OR (:baseline IS NOT NULL AND id=:baseline)
+            """), {"candidate": candidate_account_id, "baseline": baseline_account_id})
+            session.execute(text("""
+                DELETE FROM trade_calendar
+                WHERE market='cn' AND source='paired_ci_fixture'
+            """))
             session.execute(text("""
                 DELETE FROM ml_stock_pool_model_lifecycle
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
@@ -946,10 +972,25 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
                 FROM ml_stock_pool_paired_comparison_runs WHERE id=:run
             """),{"run":run_id}).mappings().one()
         assert row["order_batch_status"] == "executed"
+        with factory.begin() as session:
+            model_lifecycle_comparison.fail_paired_order_batch(
+                session, comparison_run_id=run_id,
+            )
+        with factory() as session:
+            terminal_status = session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """), {"run": run_id}).scalar_one()
+        assert terminal_status == "executed"
         assert int(row["candidate_order_count"]) == 0
         assert int(row["incumbent_order_count"]) == 0
         assert row["candidate_orders_sha256"] == empty_digest
         assert row["incumbent_orders_sha256"] == empty_digest
+        with factory.begin() as session:
+            with pytest.raises(ModelLifecycleError, match="必须晚于上次"):
+                model_lifecycle_comparison.begin_paired_order_batch(
+                    session, comparison_run_id=run_id, trade_date=trade_date,
+                )
 
         incomplete_date = date(2026, 12, 23)
         with factory.begin() as session:
@@ -967,7 +1008,7 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
         )
         assert lifecycle_execution._paired_order_batch_ready(
             comparison_run_id=run_id,candidate_account_id="missing-candidate",
-            incumbent_account_id="missing-incumbent",
+            incumbent_account_id="missing-incumbent",trade_date=incomplete_date,
         ) is True
         assert cleanup_calls == ["missing-candidate","missing-incumbent"]
         with factory() as session:
@@ -976,6 +1017,66 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
                 WHERE id=:run
             """),{"run":run_id}).scalar_one()
         assert recovered == "failed"
+        with factory.begin() as session:
+            with pytest.raises(ModelLifecycleError, match="必须晚于上次"):
+                model_lifecycle_comparison.begin_paired_order_batch(
+                    session, comparison_run_id=run_id, trade_date=incomplete_date,
+                )
+        next_batch_date = date(2026, 12, 24)
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+            ) == "preparing"
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+                role="candidate", order_count=0, orders_sha256=empty_digest,
+            )
+        with factory.begin() as session:
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+                role="incumbent", order_count=0, orders_sha256=empty_digest,
+            )
+            model_lifecycle_comparison.finalize_paired_order_batch(
+                session, comparison_run_id=run_id, trade_date=next_batch_date,
+            )
+
+        cleanup_calls.clear()
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id, candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent", trade_date=next_batch_date,
+        ) is True
+        assert cleanup_calls == []
+        # If the market data has not reached the intended session, leave the
+        # staged pair untouched and defer execution.
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id, candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent", trade_date=date(2026, 12, 23),
+        ) is False
+        assert cleanup_calls == []
+        with factory() as session:
+            staged_status = session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """), {"run": run_id}).scalar_one()
+        assert staged_status == "staged"
+
+        # Missing the intended trading session must fail closed; it must not
+        # replay one side on a later date and contaminate paired NAV evidence.
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id, candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent", trade_date=date(2026, 12, 25),
+        ) is False
+        assert cleanup_calls == ["missing-candidate", "missing-incumbent"]
+        with factory() as session:
+            stale_status = session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """), {"run": run_id}).scalar_one()
+        assert stale_status == "failed"
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session, comparison_run_id=run_id, trade_date=date(2026, 12, 25),
+            ) == "preparing"
     finally:
         with factory.begin() as session:
             session.execute(text("""

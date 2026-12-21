@@ -535,6 +535,7 @@ def test_paired_incumbent_side_defers_when_prior_orders_remain_open(monkeypatch)
             raise AssertionError(sql)
     calls=[]
     monkeypatch.setattr(execution,"SessionLocal",lambda:Session())
+    monkeypatch.setattr(execution,"_build_daily_serving_model",lambda *args,**kwargs:{"serving":True})
     monkeypatch.setattr(
         "ashare.paper_trading.service.execute_paper_orders_for_day",
         lambda *args,**kwargs: calls.append(kwargs) or {"orders":[]},
@@ -615,3 +616,144 @@ def test_paired_market_input_fingerprint_rejects_missing_same_day_or_price_limit
             raw_prices={"sh600000": "10.3", "sz000001": "12.4"},
             price_limits=limits[:1],
         )
+
+
+def test_paired_order_batch_rejects_role_tagged_orders_with_unexpected_client_ids(monkeypatch):
+    from datetime import date, datetime
+    from ashare.ml import model_lifecycle_comparison as comparison
+    from ashare.ml import model_lifecycle_execution as execution
+
+    trade_date = date(2026, 12, 22)
+    candidate_plan = [{"code": "sh600000", "side": "buy", "quantity": 100, "limit_price": "10.0000"}]
+    incumbent_plan = [{"code": "sh600000", "side": "buy", "quantity": 100, "limit_price": "10.0000"}]
+    run = {
+        "status": "running",
+        "order_batch_trade_date": trade_date,
+        "order_batch_status": "staged",
+        "candidate_version_id": 101,
+        "incumbent_version_id": 90,
+        "candidate_order_count": 1,
+        "incumbent_order_count": 1,
+        "candidate_orders_sha256": comparison.paired_order_plan_sha256(candidate_plan),
+        "incumbent_orders_sha256": comparison.paired_order_plan_sha256(incumbent_plan),
+    }
+    rows_by_account = {
+        "candidate-account": [{
+            **candidate_plan[0], "status": "pending", "expires_on": trade_date,
+            "created_at": datetime(2026, 12, 21, 18, 0),
+            "client_order_id": "unexpected-client-id",
+        }],
+        "incumbent-account": [{
+            **incumbent_plan[0], "status": "pending", "expires_on": trade_date,
+            "created_at": datetime(2026, 12, 21, 18, 0),
+            "client_order_id": "paired-77-incumbent-90-2026-12-22-sh600000-buy",
+        }],
+    }
+
+    class Result:
+        def __init__(self, value=None, rows=None):
+            self.value = value
+            self.rows = rows or []
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+        def all(self): return self.rows
+        def scalar_one(self): return self.value
+
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            params = params or {}
+            if "FROM ml_stock_pool_paired_comparison_runs" in sql and "SELECT status" in sql:
+                return Result(value=run)
+            if "SELECT COUNT(*) FROM paper_orders" in sql and "reason NOT LIKE" in sql:
+                return Result(value=0)
+            if "SELECT code,side,quantity,limit_price,status,expires_on,created_at" in sql:
+                return Result(rows=rows_by_account[params["account"]])
+            if "SELECT COUNT(*) FROM paper_orders" in sql:
+                return Result(value=0)
+            raise AssertionError(sql)
+
+    monkeypatch.setattr(execution, "SessionLocal", Session)
+    with pytest.raises(ModelLifecycleError, match="归属"):
+        execution._paired_order_batch_ready(
+            comparison_run_id=77,
+            candidate_account_id="candidate-account",
+            incumbent_account_id="incumbent-account",
+            trade_date=trade_date,
+        )
+
+
+def test_paired_order_batch_recovery_ignores_valid_prior_batch_orders(monkeypatch):
+    from datetime import date, datetime, timedelta
+    from ashare.ml import model_lifecycle_comparison as comparison
+    from ashare.ml import model_lifecycle_execution as execution
+
+    current_date = date(2026, 12, 22)
+    previous_date = date(2026, 12, 21)
+    plan = [{"code": "sh600000", "side": "buy", "quantity": 100, "limit_price": "10.0000"}]
+    run = {
+        "status": "running",
+        "order_batch_trade_date": current_date,
+        "order_batch_status": "staged",
+        "candidate_version_id": 101,
+        "incumbent_version_id": 90,
+        "candidate_order_count": 1,
+        "incumbent_order_count": 1,
+        "candidate_orders_sha256": comparison.paired_order_plan_sha256(plan),
+        "incumbent_orders_sha256": comparison.paired_order_plan_sha256(plan),
+    }
+
+    def order(role, version, day, status):
+        return {
+            **plan[0],
+            "status": status,
+            "expires_on": day,
+            "created_at": datetime.combine(day, datetime.min.time()).replace(hour=18) - timedelta(days=1),
+            "client_order_id": f"paired-77-{role}-{version}-{day.isoformat()}-sh600000-buy",
+        }
+
+    rows_by_account = {
+        "candidate-account": [
+            order("candidate", 101, previous_date, "filled"),
+            order("candidate", 101, current_date, "pending"),
+        ],
+        "incumbent-account": [
+            order("incumbent", 90, previous_date, "filled"),
+            order("incumbent", 90, current_date, "pending"),
+        ],
+    }
+
+    class Result:
+        def __init__(self, value=None, rows=None):
+            self.value = value
+            self.rows = rows or []
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+        def all(self): return self.rows
+        def scalar_one(self): return self.value
+
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            params = params or {}
+            if "FROM ml_stock_pool_paired_comparison_runs" in sql and "SELECT status" in sql:
+                return Result(value=run)
+            if "SELECT COUNT(*) FROM paper_orders" in sql and "reason NOT LIKE" in sql:
+                return Result(value=0)
+            if "SELECT code,side,quantity,limit_price,status,expires_on,created_at" in sql:
+                return Result(rows=rows_by_account[params["account"]])
+            if "SELECT COUNT(*) FROM paper_orders" in sql:
+                return Result(value=0)
+            raise AssertionError(sql)
+
+    monkeypatch.setattr(execution, "SessionLocal", Session)
+    assert execution._paired_order_batch_ready(
+        comparison_run_id=77,
+        candidate_account_id="candidate-account",
+        incumbent_account_id="incumbent-account",
+        trade_date=current_date,
+    ) is True

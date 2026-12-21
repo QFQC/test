@@ -283,7 +283,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 | 项目 | 当前证据/状态 |
 |---|---|
 | 正式分支 | `main` |
-| main SHA | `9e500ef1f875c8475a8b1fbfe566d8406310c1ac`（截至 2026-12-21 最新） |
+| main SHA | `ccbd1622d67cf63aaf12bcad62dd9855a1182902`（当前 main 基线；以 GitHub 实时提交为准） |
 | 辅助并行分支 | 7 条 `parallel/*` 分支均已同步至当前 main，作为后续任务复用；不创建新分支，直到现有分支清理能力可用 |
 | 分支数量 | 9 条：`main` + 7 条 `parallel/*` + 历史 `docs/project-status`；已达到 9 条总数上限，GitHub connector 暂不支持远程删除分支 |
 | 开放 PR | 0 |
@@ -856,3 +856,54 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 将 paired order batch MySQL 测试扩展为真实 REPEATABLE READ 双线程竞争：并发 begin 同一 run/date、candidate/incumbent 两角色并发提交订单计划、并发执行完成标记。
 - 验收预期：两个 scheduler begin 均幂等返回 preparing；两侧订单计划均保留且 finalize 成 staged；并发 mark-executed 仅一个调用返回 True，另一个观察到已执行状态返回 False。
 - 测试尚未执行，未触发 CI；未部署。
+
+
+## 9.51 MySQL 首个冠军晋级并发测试与 paired gate 边界修正（2026-12-21）
+
+- 根据既有 MySQL 8 集成失败日志，定位两个并发晋级测试使用 incumbent 场景却未建立真实 paired comparison 证据，触发领域层正确的 fail-closed 门禁。
+- 将这两个测试明确限定为“首个 champion 晋级”和“首个 champion 晋级后观察完成”，不伪造 incumbent，也不放宽有 incumbent 时必须重新加载 MySQL paired evidence 的生产规则。
+- 测试仍使用真实 MySQL 8 REPEATABLE READ 双会话/双线程，验证晋级和观察完成只记录一次审计状态；已有 paired incumbent 端到端晋级由 paired comparison MySQL 集成测试单独覆盖。
+- 代码已提交到辅助分支；尚未执行测试或 CI，不代表 MySQL 并发验收通过，未部署。
+
+## 9.52 模拟订单撤单并发锁顺序一致性补强（2026-12-21）
+
+- 撤单事务统一采用与成交执行相同的账户优先锁顺序：先读取订单取得账户标识，再锁定账户行、校验 paired run/lifecycle scope，最后锁定并重新读取订单。
+- 在获取账户及生命周期范围锁后重新读取订单状态和账户归属；若订单已成交/撤销或归属发生变化则安全退出或拒绝操作，避免按陈旧订单快照释放资金/持仓预留。
+- 新增撤单锁顺序单元测试，核验账户锁、scope 锁、订单锁的调用顺序。
+- 代码和测试已提交至辅助开发分支；尚未执行当前 HEAD 测试、未触发 CI、未合并或部署。
+
+## 9.53 将 paired comparison 真实 MySQL 集成测试纳入 CI MySQL 作业（2026-12-21）
+
+- 审查发现 `tests/test_model_lifecycle_comparison.py` 中真实 MySQL 配对账户/NAV 证据和 paired order batch 幂等测试虽然已存在，但原 MySQL 8 作业只执行 `tests/test_model_lifecycle_mysql_concurrency.py`，导致这两项真实 MySQL 集成覆盖会在全量 pytest 作业中因未配置 `STOCK1_TEST_MYSQL_URL` 而跳过。
+- 已调整 MySQL 8 作业，在同一已应用 V1.2.1 全部迁移的 MySQL 8 数据库上同时执行 `tests/test_model_lifecycle_mysql_concurrency.py` 与 `tests/test_model_lifecycle_comparison.py`，使 paired comparison provisioning/NAV evidence 与订单批次幂等测试获得真实 MySQL 验证机会。
+- 配对 MySQL 集成测试现已在测试函数内为 disposable DB 补齐 60 个工作日历样本；样本仍不足 20 日时使用 pytest.fail，避免环境缺数据造成静默 skip。
+- workflow 和测试夹具修改已提交到辅助开发分支；尚未触发 CI，需待全部功能、代码审查和测试准备完成后集中运行。
+
+
+## 9.54 V1.2.1 当日上线冲刺目标与提速执行（2026-12-21）
+
+- 用户明确要求将开发提速方式纳入长期开发规则，并要求 V1.2.1 以 2026-12-21 当日上线为目标；长期规则已补充至 `docs/DEVELOPMENT_RULES.md` 第 16 节。
+- 本轮采用限时冲刺：冻结 V1.2.1 功能范围，只处理安全/权限/资金完整性、模型晋级与回滚/执行恢复、MySQL 集成迁移、必要测试缺口及发布配置等真实阻塞。
+- 采用低耦合模块并行、明确文件所有权、复用现有辅助分支、减少碎片 PR、测试与发布准备并行、只审查新增 Diff/修复增量、只重跑受影响验证等方式减少等待和重复劳动。
+- 严格保留“全部功能和测试准备完成、合并 main、正式审查后集中触发完整 CI”的规则；不得为赶日期提前或反复触发 CI。
+- 当日上线是交付目标而非验收豁免。CI、MySQL 8 迁移/集成、账户隔离、资金/成交/NAV、模型晋级/拒绝/回滚、幂等恢复任一门槛失败时不得发布；生产变更仍须在既有授权范围内执行。
+- 本记录只登记目标与执行方式，不代表代码已合并、CI 已通过、镜像已发布或生产已部署。后续必须按实际 SHA、PR、CI run、镜像 digest 和部署证据逐项更新状态。
+
+
+## 9.55 Paired 模型模拟执行错过目标交易日时失败关闭（2026-12-21）
+
+- 定向检查 paired batch 恢复路径时发现：已 staged 的双侧订单批次若目标交易日已落后于当前可用行情日期，旧逻辑仍可能在较晚日期继续调用执行器；这会把错过的双侧执行窗口与后续 NAV 观察混在一起。
+- `_paired_order_batch_ready` 现接收当前行情交易日：目标日尚未到达时保持 staged 并延迟；目标日相等时按既有 digest/订单身份校验恢复；当前行情日期已越过目标日时，将 staged 批次标记 failed、清理双侧专用账户未完成订单并拒绝继续该批次。
+- 补充真实 MySQL 8 集成测试覆盖：目标日当日可恢复、目标日尚未来临时不改动状态、错过目标日后失败关闭并允许后续更晚日期重新开始。
+- 代码和测试已提交到 `parallel/v120-v121-ownership-hardening`；GitHub 文件读回已确认修改存在。相关测试尚未执行，CI 尚未触发，未合并 `main)，未发布或部署。
+
+
+## 9.56 当日冲刺当前 Git 集成状态（2026-12-21）
+
+- 正式仓库：`QFQC/test`；当前 main 基线：`ccbd1622d67cf63aaf12bcad62dd9855a1182902`。
+- 当前开发分支：`parallel/v120-v121-ownership-hardening`；最新已核验 HEAD：`90fc35d9db4d977be004e3d4779665d3d1223fa9`；相对 main ahead 57 / behind 0。
+- 当前分支变更覆盖 23 个文件；开放 PR 数为 0；远程分支数为 9，已达分支上限，不新建分支。
+- 本轮提速规则和 paired 目标交易日失败关闭修复均已提交并读回验证。代码/测试提交包括 `42e6f17f64110f795936d5c74e5bb939b0691dea`、`9e6124cbe48802804fe97bd53fa9062d7dccfea0`、`d6771dc211ba6b0821a0ad8c597a31398fd89922`；文档状态更新提交为 `90fc35d9db4d977be004e3d4779665d3d1223fa9`。
+- 当前分支 HEAD 尚无 CI run；本轮新增定向单元/MySQL 集成测试尚未执行。遵循规则，暂不触发完整 CI。
+- 其他辅助分支已做差异盘点；落后 main 的分支不整支合并，只有确认仍缺失且有价值的独立改动才选择性移植，避免重复代码和冲突。
+- 下一阶段：完成剩余发布阻塞项和测试准备；确认所有有效改动后创建 PR 合并 main，随后一次性执行完整 CI、MySQL 8 集成回归和业务验收。当前仍未合并、未发布、未部署。

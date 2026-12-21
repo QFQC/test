@@ -265,10 +265,10 @@ def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transi
     not os.getenv("STOCK1_TEST_MYSQL_URL"),
     reason="STOCK1_TEST_MYSQL_URL is not configured",
 )
-def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_transition(
+def test_mysql_repeatable_read_concurrent_first_champion_promotion_replays_without_second_transition(
     tmp_path: Path,
 ):
-    """Concurrent promotion of one shadow candidate must create one transition."""
+    """Concurrent first-champion promotion of one shadow candidate must create one transition."""
     url = os.environ["STOCK1_TEST_MYSQL_URL"]
     engine = create_engine(
         url,
@@ -292,7 +292,6 @@ def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_trans
     with factory.begin() as session:
         version_ids = []
         for model_version, state in (
-            ("mysql-promotion-champion-" + uuid.uuid4().hex[:8], "champion"),
             ("mysql-promotion-candidate-" + uuid.uuid4().hex[:8], "candidate"),
         ):
             session.execute(text("""
@@ -313,17 +312,15 @@ def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_trans
                 "state": state,
             })
             version_ids.append(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
-        old_champion_id, candidate_id = version_ids
+        candidate_id = version_ids[0]
         session.execute(text("""
             INSERT INTO ml_stock_pool_model_lifecycle
-              (owner_id,pool_id,horizon_days,champion_version_id,
-               candidate_version_id,rollout_state)
-            VALUES (:owner,:pool,:horizon,:champion,:candidate,'shadow')
+              (owner_id,pool_id,horizon_days,candidate_version_id,rollout_state)
+            VALUES (:owner,:pool,:horizon,:candidate,'shadow')
         """), {
             "owner": owner_id,
             "pool": pool_id,
             "horizon": horizon_days,
-            "champion": old_champion_id,
             "candidate": candidate_id,
         })
 
@@ -384,11 +381,10 @@ def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_trans
             }).scalar_one()
         assert lifecycle["rollout_state"] == "active"
         assert int(lifecycle["champion_version_id"]) == int(candidate_id)
-        assert int(lifecycle["previous_version_id"]) == int(old_champion_id)
+        assert lifecycle["previous_version_id"] is None
         assert lifecycle["candidate_version_id"] is None
         state_by_id = {int(row["id"]): row["state"] for row in states}
         assert state_by_id[int(candidate_id)] == "champion"
-        assert state_by_id[int(old_champion_id)] == "previous"
         assert int(audit_count) == 1
     finally:
         with factory.begin() as session:
@@ -415,7 +411,7 @@ def test_mysql_repeatable_read_concurrent_promotion_replays_without_second_trans
 def test_mysql_repeatable_read_concurrent_promotion_observation_completion_is_idempotent(
     tmp_path: Path, monkeypatch,
 ):
-    """Concurrent probation completion must retire the previous pointer once."""
+    """Concurrent first-champion probation completion must be recorded exactly once."""
     url = os.environ["STOCK1_TEST_MYSQL_URL"]
     engine = create_engine(
         url,
@@ -442,7 +438,6 @@ def test_mysql_repeatable_read_concurrent_promotion_observation_completion_is_id
         version_ids = []
         for model_version, state in (
             ("mysql-observation-champion-" + uuid.uuid4().hex[:8], "champion"),
-            ("mysql-observation-previous-" + uuid.uuid4().hex[:8], "previous"),
         ):
             session.execute(text("""
                 INSERT INTO ml_stock_pool_model_versions
@@ -462,7 +457,8 @@ def test_mysql_repeatable_read_concurrent_promotion_observation_completion_is_id
                 "state": state,
             })
             version_ids.append(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
-        champion_id, previous_id = version_ids
+        champion_id = version_ids[0]
+        previous_id = None
         session.execute(text("""
             INSERT INTO ml_stock_pool_model_lifecycle
               (owner_id,pool_id,horizon_days,champion_version_id,
@@ -506,7 +502,7 @@ def test_mysql_repeatable_read_concurrent_promotion_observation_completion_is_id
                 pool_id=pool_id,
                 horizon_days=horizon_days,
                 expected_champion_version_id=int(champion_id),
-                expected_previous_version_id=int(previous_id),
+                expected_previous_version_id=previous_id,
                 observation=observation,
                 reason="concurrent MySQL promotion observation completion test",
             )

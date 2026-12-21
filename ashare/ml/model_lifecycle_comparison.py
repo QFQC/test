@@ -1040,6 +1040,13 @@ def begin_paired_order_batch(session, *, comparison_run_id: int, trade_date: dat
         if run["order_batch_trade_date"] != trade_date:
             raise ModelLifecycleError("未完成的 paired order batch 必须先恢复")
         return "preparing"
+    if (batch_status in {"failed", "executed"}
+            and run["order_batch_trade_date"] is not None
+            and trade_date <= run["order_batch_trade_date"]):
+        # A partially staged batch may have left terminal rows under the same
+        # idempotency keys. Reusing them, or moving the batch date backwards,
+        # could falsely stage an empty side or replay stale orders.
+        raise ModelLifecycleError("paired order batch 日期必须晚于上次失败或已执行批次")
     if batch_status not in {"none", "failed", "executed"}:
         raise ModelLifecycleError("paired order batch 状态无效")
     session.execute(text("""
@@ -1164,5 +1171,5 @@ def fail_paired_order_batch(session, *, comparison_run_id: int) -> None:
     session.execute(text("""
         UPDATE ml_stock_pool_paired_comparison_runs
         SET order_batch_status='failed',updated_at=:updated_at
-        WHERE id=:run AND order_batch_status IN ('none','preparing','staged','executed','failed')
+        WHERE id=:run AND order_batch_status IN ('none','preparing','staged','failed')
     """), {"run": comparison_run_id, "updated_at": now_shanghai_naive()})

@@ -1,7 +1,7 @@
 """Paper-account binding and verified shadow-rollout monitoring."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -598,13 +598,16 @@ def monitor_model_rollouts() -> dict:
             candidate_id = rollout["candidate_version_id"]
             account_id = rollout["account_id"]
             if candidate_id is None:
-                rollback_champion(
+                rollback_result = rollback_champion(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days,
                     reason="自动灰度监控失败：shadow 生命周期缺少候选版本",
                     idempotency_key=f"nav-fail-closed:{pool_id}:{horizon_days}:missing-candidate",
+                    expected_candidate_version_id=-1,
                 )
                 session.commit()
+                if rollback_result.get("stale"):
+                    continue
                 rolled_back += 1
                 continue
             locked_candidate = session.execute(text("""
