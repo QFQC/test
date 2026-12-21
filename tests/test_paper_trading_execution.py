@@ -2338,3 +2338,30 @@ def test_paired_execution_requires_complete_context_and_account_scope():
             paired_comparison_run_id=55,paired_comparison_role="candidate",
             paired_model_version_id=101,
         )
+
+
+def test_paired_cancel_scope_rejects_manual_cancellation_and_allows_exact_internal_cleanup():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_paired_cancel_scope
+    class Result:
+        def __init__(self,value): self.value=value
+        def mappings(self): return self
+        def one_or_none(self): return self.value
+    class Session:
+        def __init__(self,binding): self.binding=binding
+        def execute(self,statement,params):
+            return Result(self.binding)
+    binding={"comparison_run_id":55,"role":"incumbent","model_version_id":90}
+    with pytest.raises(ValueError,match="禁止人工撤单"):
+        _assert_paired_cancel_scope(Session(binding),"baseline-account")
+    _assert_paired_cancel_scope(
+        Session(binding),"baseline-account",paired_comparison_run_id=55,
+        paired_comparison_role="incumbent",paired_model_version_id=90,
+        allow_ended_cleanup=True,
+    )
+    with pytest.raises(ValueError,match="身份不匹配"):
+        _assert_paired_cancel_scope(
+            Session(binding),"baseline-account",paired_comparison_run_id=55,
+            paired_comparison_role="candidate",paired_model_version_id=101,
+            allow_ended_cleanup=True,
+        )

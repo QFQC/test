@@ -183,12 +183,26 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
         params["created_before"] = created_before
     statement += " ORDER BY created_at,id"
     with SessionLocal() as session:
+        paired_binding = session.execute(text("""
+            SELECT comparison_run_id,role,model_version_id
+            FROM ml_stock_pool_paired_comparison_accounts
+            WHERE account_id=:account
+        """), {"account": account_id}).mappings().one_or_none()
         order_ids = session.execute(text(statement), params).scalars().all()
     cancelled = 0
     failed = 0
     for order_id in order_ids:
         try:
-            result = cancel_order(str(order_id))
+            if paired_binding is not None:
+                result = cancel_order(
+                    str(order_id),
+                    paired_comparison_run_id=int(paired_binding["comparison_run_id"]),
+                    paired_comparison_role=paired_binding["role"],
+                    paired_model_version_id=int(paired_binding["model_version_id"]),
+                    allow_ended_paired_cleanup=True,
+                )
+            else:
+                result = cancel_order(str(order_id))
             if result is not None and result.get("status") == "cancelled":
                 cancelled += 1
             else:
@@ -203,6 +217,11 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
     from ashare.paper_trading.service import cancel_order
 
     with SessionLocal() as session:
+        paired_binding = session.execute(text("""
+            SELECT comparison_run_id,role,model_version_id
+            FROM ml_stock_pool_paired_comparison_accounts
+            WHERE account_id=:account
+        """), {"account": account_id}).mappings().one_or_none()
         order_ids = session.execute(text("""
             SELECT id FROM paper_orders
             WHERE account_id=:account AND status IN ('pending','partially_filled')
@@ -212,7 +231,16 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
     failed = 0
     for order_id in order_ids:
         try:
-            result = cancel_order(str(order_id))
+            if paired_binding is not None:
+                result = cancel_order(
+                    str(order_id),
+                    paired_comparison_run_id=int(paired_binding["comparison_run_id"]),
+                    paired_comparison_role=paired_binding["role"],
+                    paired_model_version_id=int(paired_binding["model_version_id"]),
+                    allow_ended_paired_cleanup=True,
+                )
+            else:
+                result = cancel_order(str(order_id))
             if result is not None and result.get("status") == "cancelled":
                 cancelled += 1
             else:

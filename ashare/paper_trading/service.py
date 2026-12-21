@@ -604,7 +604,55 @@ def list_fills(account_id: str, order_id: str | None = None, limit: int = 100) -
         } for item in rows]
 
 
-def cancel_order(order_id: str) -> dict | None:
+
+def _assert_paired_cancel_scope(
+    session,
+    account_id: str,
+    *,
+    paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
+    allow_ended_cleanup: bool = False,
+) -> None:
+    if not isinstance(allow_ended_cleanup, bool):
+        raise ValueError("paired cleanup authorization flag 无效")
+    supplied = (
+        paired_comparison_run_id is not None,
+        paired_comparison_role is not None,
+        paired_model_version_id is not None,
+    )
+    binding = session.execute(text("""
+        SELECT comparison_run_id,role,model_version_id
+        FROM ml_stock_pool_paired_comparison_accounts
+        WHERE account_id=:account
+        FOR UPDATE
+    """), {"account": account_id}).mappings().one_or_none()
+    if binding is None:
+        if any(supplied) or allow_ended_cleanup:
+            raise ValueError("paired cancel context does not match a paired account")
+        return
+    if not all(supplied):
+        raise ValueError("paired comparison 账户禁止人工撤单")
+    if (int(binding["comparison_run_id"]) != paired_comparison_run_id
+            or binding["role"] != paired_comparison_role
+            or int(binding["model_version_id"]) != paired_model_version_id):
+        raise ValueError("paired comparison 撤单 run/role/model 身份不匹配")
+    if not allow_ended_cleanup:
+        _assert_rollout_manual_mutation_scope(
+            session, account_id, None,
+            paired_comparison_run_id=paired_comparison_run_id,
+            paired_comparison_role=paired_comparison_role,
+            paired_model_version_id=paired_model_version_id,
+        )
+
+def cancel_order(
+    order_id: str,
+    *,
+    paired_comparison_run_id: int | None = None,
+    paired_comparison_role: str | None = None,
+    paired_model_version_id: int | None = None,
+    allow_ended_paired_cleanup: bool = False,
+) -> dict | None:
     now = now_shanghai_naive()
     with SessionLocal() as session:
         with session.begin():
@@ -616,6 +664,13 @@ def cancel_order(order_id: str) -> dict | None:
             account = session.get(PaperAccount, order.account_id)
             if account is None:
                 raise ValueError("模拟账户不存在，拒绝撤销订单")
+            _assert_paired_cancel_scope(
+                session, account.id,
+                paired_comparison_run_id=paired_comparison_run_id,
+                paired_comparison_role=paired_comparison_role,
+                paired_model_version_id=paired_model_version_id,
+                allow_ended_cleanup=allow_ended_paired_cleanup,
+            )
             order_changed = session.execute(update(PaperOrder).where(
                 PaperOrder.id == order.id,
                 PaperOrder.version == order.version,

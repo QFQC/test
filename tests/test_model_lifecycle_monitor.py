@@ -237,6 +237,10 @@ def test_pending_order_cleanup_counts_non_cancelled_results_as_failures(monkeypa
             return self
         def all(self):
             return ["order-1"]
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def __enter__(self):
