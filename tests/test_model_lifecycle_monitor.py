@@ -605,6 +605,12 @@ def test_monitor_promoted_champion_rolls_back_when_dedicated_account_is_missing(
         monitor, "_cancel_candidate_pending_orders",
         lambda **kwargs: {"cancelled": 0, "failed": 0},
     )
+    # This test verifies the missing champion-account rollback path only.
+    # Keep the independent ended-rollout cleanup query outside this fixture.
+    monkeypatch.setattr(
+        monitor, "_cancel_ended_rollout_pending_orders",
+        lambda: {"cancelled": 0, "failed": 0},
+    )
 
     result = monitor.monitor_promoted_champions()
 
