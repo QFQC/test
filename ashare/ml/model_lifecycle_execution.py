@@ -38,6 +38,10 @@ def _paired_market_snapshot_sha256(
         raise ModelLifecycleError("paired market fingerprint 行情存在重复证券/日期")
     if set(frame["code"]) != set(pool_codes):
         raise ModelLifecycleError("paired market fingerprint 行情覆盖与股票池不一致")
+    latest_date = trade_date.isoformat()
+    latest_codes = set(frame.loc[frame["trade_date"] == latest_date, "code"])
+    if latest_codes != set(pool_codes):
+        raise ModelLifecycleError("paired market fingerprint 缺少股票池当日共同行情")
     frame = frame.sort_values(["code", "trade_date"], kind="mergesort")
     history_json = frame.to_json(
         orient="records", date_format="iso", double_precision=15,
@@ -59,12 +63,20 @@ def _paired_market_snapshot_sha256(
                 or row["source"] != limit_source or row["trade_date"] != trade_date
                 or row["security_status"] not in {"active", "suspended", "delisted", "unknown", "no_limit"}):
             raise ModelLifecycleError("paired market fingerprint 涨跌停行情归属或状态无效")
-        upper = Decimal(str(row["upper_limit"]))
-        lower = Decimal(str(row["lower_limit"]))
-        if not upper.is_finite() or not lower.is_finite() or upper <= 0 or lower <= 0 or upper < lower:
-            raise ModelLifecycleError("paired market fingerprint 涨跌停价格无效")
-        normalized_limits.append((code, str(upper), str(lower), row["security_status"]))
+        if row["security_status"] == "no_limit":
+            if row["upper_limit"] is not None or row["lower_limit"] is not None:
+                raise ModelLifecycleError("paired market fingerprint 无涨跌停证券的价格字段必须为空")
+            upper = lower = None
+        else:
+            upper = Decimal(str(row["upper_limit"]))
+            lower = Decimal(str(row["lower_limit"]))
+            if not upper.is_finite() or not lower.is_finite() or upper <= 0 or lower <= 0 or upper < lower:
+                raise ModelLifecycleError("paired market fingerprint 涨跌停价格无效")
+            upper, lower = str(upper), str(lower)
+        normalized_limits.append((code, upper, lower, row["security_status"]))
         seen_limit_codes.add(code)
+    if seen_limit_codes != set(pool_codes):
+        raise ModelLifecycleError("paired market fingerprint 涨跌停数据未完整覆盖股票池")
     normalized_limits.sort()
     payload = {
         "contract": "stock1-paired-market-input-v1",
@@ -447,196 +459,6 @@ def _paired_order_batch_ready(
             fail_paired_order_batch(session, comparison_run_id=comparison_run_id)
     return True
 
-
-
-
-def _paired_market_input_sha256(
-    session, *, history, stock_pool: list[str], trade_date,
-    source: str, adjust_type: str, limit_source: str,
-    execution_fingerprint: str,
-) -> str:
-    import hashlib
-    import json
-
-    codes = sorted({str(code) for code in stock_pool})
-    if not codes or any(not code or code != code.strip() for code in codes):
-        raise ModelLifecycleError("paired market input 股票池无效")
-    if not hasattr(history, "to_json") or not {"code", "trade_date"}.issubset(history.columns):
-        raise ModelLifecycleError("paired market input 历史行情格式无效")
-    ordered_history = history.sort_values(["trade_date", "code"])
-    history_dates = {str(value)[:10] for value in ordered_history["trade_date"].tolist()}
-    if trade_date.isoformat() not in history_dates:
-        raise ModelLifecycleError("paired market input 缺少当日共同行情")
-    limit_rows = session.execute(text("""
-        SELECT code,upper_limit,lower_limit,security_status,source
-        FROM daily_price_limits
-        WHERE code IN :codes AND trade_date=:trade_date AND source=:source
-        ORDER BY code
-    """).bindparams(bindparam("codes", expanding=True)), {
-        "codes": codes, "trade_date": trade_date, "source": limit_source,
-    }).mappings().all()
-    limits = [{
-        "code": row["code"], "upper_limit": str(row["upper_limit"]),
-        "lower_limit": str(row["lower_limit"]),
-        "security_status": row["security_status"], "source": row["source"],
-    } for row in limit_rows]
-    present = {row["code"] for row in limit_rows}
-    payload = {
-        "trade_date": trade_date.isoformat(),
-        "source": source,
-        "adjust_type": adjust_type,
-        "limit_source": limit_source,
-        "stock_pool": codes,
-        "execution_fingerprint": execution_fingerprint,
-        "history_json": ordered_history.to_json(
-            orient="records", date_format="iso", double_precision=15,
-        ),
-        "price_limits": limits,
-        "missing_price_limit_codes": sorted(set(codes) - present),
-    }
-    return hashlib.sha256(json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-    ).encode("utf-8")).hexdigest()
-
-
-
-
-def _persist_paired_daily_nav(
-    *,
-    comparison_run_id: int,
-    candidate_account_id: str,
-    incumbent_account_id: str,
-    trade_date,
-    history,
-    stock_pool: list[str],
-    source: str,
-    signal_adjust_type: str,
-    limit_source: str,
-    execution_fingerprint: str,
-) -> dict:
-    from ashare.ml.model_lifecycle_comparison import record_paired_nav
-    from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
-    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
-    from ashare.paper_trading.service import reconcile_paper_account
-
-    reconciliations = {
-        "candidate": reconcile_paper_account(candidate_account_id),
-        "incumbent": reconcile_paper_account(incumbent_account_id),
-    }
-    with SessionLocal() as session:
-        with session.begin():
-            run = session.execute(text("""
-                SELECT owner_id,pool_id,horizon_days,candidate_version_id,
-                       incumbent_version_id,common_start_date,initial_cash,
-                       execution_fingerprint,status
-                FROM ml_stock_pool_paired_comparison_runs
-                WHERE id=:run FOR UPDATE
-            """), {"run": comparison_run_id}).mappings().one_or_none()
-            if (run is None or run["status"] not in {"preparing", "running"}
-                    or trade_date < run["common_start_date"]
-                    or run["execution_fingerprint"] != execution_fingerprint):
-                raise ModelLifecycleError("paired NAV run 状态、日期或执行指纹异常")
-            market_input_sha256 = _paired_market_input_sha256(
-                session, history=history, stock_pool=stock_pool,
-                trade_date=trade_date, source=source,
-                adjust_type=signal_adjust_type, limit_source=limit_source,
-                execution_fingerprint=execution_fingerprint,
-            )
-            promoted_at = session.execute(text("""
-                SELECT MAX(created_at) FROM ml_stock_pool_model_audit
-                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
-                  AND action='promoted' AND to_version_id=:candidate
-            """), {
-                "owner": str(run["owner_id"]), "pool": run["pool_id"],
-                "horizon": int(run["horizon_days"]),
-                "candidate": int(run["candidate_version_id"]),
-            }).scalar_one_or_none()
-            evidence = {}
-            for role, account_id, version_id in (
-                ("candidate", candidate_account_id, int(run["candidate_version_id"])),
-                ("incumbent", incumbent_account_id, int(run["incumbent_version_id"])),
-            ):
-                tag = f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%"
-                stats = session.execute(text("""
-                    SELECT
-                      (SELECT status FROM paper_accounts WHERE id=:account) AS account_status,
-                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS order_count,
-                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account AND status='rejected') AS rejected_count,
-                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
-                         AND trade_date>=:start_date AND trade_date<=:trade_date) AS fill_count,
-                      (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
-                         AND trade_date>=:start_date AND trade_date<=:trade_date
-                         AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
-                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
-                         AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
-                      (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
-                         AND event_type IN ('deposit','withdrawal')
-                         AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count,
-                      (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
-                         AND status IN ('pending','partially_filled')) AS pending_order_count
-                """), {
-                    "account": account_id, "start_date": run["common_start_date"],
-                    "trade_date": trade_date, "tag": tag,
-                }).mappings().one()
-                reconciliation = reconciliations[role]
-                reconciliation_failed = int(
-                    reconciliation is None or reconciliation.get("status") != "consistent"
-                )
-                stale_fills = 0
-                if role == "candidate" and promoted_at is not None:
-                    stale_fills = int(session.execute(text("""
-                        SELECT COUNT(*) FROM paper_fills f
-                        JOIN paper_orders o ON o.id=f.order_id
-                        WHERE f.account_id=:account
-                          AND f.trade_date>=:start_date AND f.trade_date<=:trade_date
-                          AND o.created_at<:promoted_at AND f.created_at>=:promoted_at
-                    """), {
-                        "account": account_id, "start_date": run["common_start_date"],
-                        "trade_date": trade_date, "promoted_at": promoted_at,
-                    }).scalar_one() or 0)
-                healthy, reason = assess_rollout_execution(
-                    account_status=stats["account_status"],
-                    order_count=int(stats["order_count"] or 0),
-                    rejected_count=int(stats["rejected_count"] or 0),
-                    fill_count=int(stats["fill_count"] or 0),
-                    invalid_fee_count=int(stats["invalid_fee_count"] or 0),
-                    unattributed_order_count=int(stats["unattributed_order_count"] or 0),
-                    cash_movement_count=int(stats["cash_movement_count"] or 0),
-                    reconciliation_failed=reconciliation_failed,
-                    stale_pre_promotion_fill_count=stale_fills,
-                )
-                if int(stats["pending_order_count"] or 0) > 0:
-                    raise ModelLifecycleError(f"paired comparison {role} 仍有未结订单")
-                if not healthy:
-                    raise ModelLifecycleError(f"paired comparison {role} 执行完整性失败：{reason}")
-                nav = reconstruct_daily_nav(
-                    session, account_id=account_id, trade_date=trade_date,
-                    source=source, adjust_type="none", limit_source=limit_source,
-                )
-                evidence[role] = {
-                    "account_id": account_id,
-                    "trade_date": trade_date,
-                    "initial_cash": run["initial_cash"],
-                    "cash": nav["cash"],
-                    "market_value": nav["market_value"],
-                    "nav": nav["nav"],
-                    "data_quality_passed": True,
-                    "ledger_reconciled": reconciliation_failed == 0,
-                    "execution_complete": True,
-                    "external_cash_flow_count": int(stats["cash_movement_count"] or 0),
-                    "unattributed_order_count": int(stats["unattributed_order_count"] or 0),
-                    "invalid_fee_count": int(stats["invalid_fee_count"] or 0),
-                    "execution_fingerprint": execution_fingerprint,
-                    "input_sha256": nav["input_sha256"],
-                    "market_input_sha256": market_input_sha256,
-                    "ledger_sha256": nav["ledger_sha256"],
-                }
-            return record_paired_nav(
-                session, comparison_run_id=comparison_run_id,
-                trade_date=trade_date,
-                candidate_evidence=evidence["candidate"],
-                incumbent_evidence=evidence["incumbent"],
-            )
 
 
 
