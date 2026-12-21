@@ -248,7 +248,7 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
                        SELECT 1 FROM ml_stock_pool_model_audit done
                        WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
                          AND done.horizon_days=l.horizon_days
-                         AND done.action='promotion_observation_completed'
+                         AND done.action='promotion_observation_done'
                          AND done.to_version_id=l.champion_version_id
                    )
                 THEN l.champion_version_id
@@ -267,7 +267,7 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
                            SELECT 1 FROM ml_stock_pool_model_audit done
                            WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
                              AND done.horizon_days=l.horizon_days
-                             AND done.action='promotion_observation_completed'
+                             AND done.action='promotion_observation_done'
                              AND done.to_version_id=l.champion_version_id
                        )))
             FOR UPDATE
@@ -825,7 +825,7 @@ def _active_shadow_rollout_account_ids(session) -> set[str]:
                    SELECT 1 FROM ml_stock_pool_model_audit done
                    WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
                      AND done.horizon_days=l.horizon_days
-                     AND done.action='promotion_observation_completed'
+                     AND done.action='promotion_observation_done'
                      AND done.to_version_id=l.champion_version_id
                ))
            OR EXISTS (

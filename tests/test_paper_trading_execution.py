@@ -2131,7 +2131,7 @@ def test_promoted_champion_probation_account_only_allows_matching_executor():
                 return Result(123)
             assert "l.rollout_state='active'" in sql
             assert "l.champion_version_id=b.candidate_version_id" in sql
-            assert "promotion_observation_completed" in sql
+            assert "promotion_observation_done" in sql
             return Result(123)
 
     with pytest.raises(ValueError, match="禁止手动"):

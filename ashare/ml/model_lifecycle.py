@@ -441,7 +441,7 @@ def complete_champion_observation(
     key = f"promotion-observation-complete:{expected_champion_version_id}"
     prior = _prior_action(session, owner_id, pool_id, horizon_days, key)
     if prior is not None:
-        if prior["action"] != "promotion_observation_completed" or int(prior["to_version_id"]) != int(expected_champion_version_id):
+        if prior["action"] != "promotion_observation_done" or int(prior["to_version_id"]) != int(expected_champion_version_id):
             raise ModelLifecycleError("晋级后观察完成幂等键与既有操作冲突")
         current = _lifecycle(session, owner_id, pool_id, horizon_days)
         if (current is None or current["rollout_state"] != "active"
@@ -454,7 +454,7 @@ def complete_champion_observation(
     state = _lifecycle(session, owner_id, pool_id, horizon_days)
     prior = _prior_action(session, owner_id, pool_id, horizon_days, key, current_read=True)
     if prior is not None:
-        if prior["action"] != "promotion_observation_completed" or int(prior["to_version_id"]) != int(expected_champion_version_id):
+        if prior["action"] != "promotion_observation_done" or int(prior["to_version_id"]) != int(expected_champion_version_id):
             raise ModelLifecycleError("晋级后观察完成幂等键与既有操作冲突")
         if (state is None or state["rollout_state"] != "active"
                 or int(state["champion_version_id"] or 0) != int(expected_champion_version_id)
@@ -488,7 +488,7 @@ def complete_champion_observation(
         raise ModelLifecycleError("晋级后观察期完成状态发生并发变化")
     _audit(
         session, owner_id, pool_id, horizon_days,
-        "promotion_observation_completed", expected_previous_version_id,
+        "promotion_observation_done", expected_previous_version_id,
         expected_champion_version_id, reason,
         json.dumps(dict(observation), ensure_ascii=False, allow_nan=False), key,
     )

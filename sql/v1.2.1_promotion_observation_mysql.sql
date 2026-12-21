@@ -8,7 +8,7 @@ SELECT
     l.owner_id,
     l.pool_id,
     l.horizon_days,
-    'promotion_observation_completed',
+    'promotion_observation_done',
     l.previous_version_id,
     l.champion_version_id,
     'V1.2.1 upgrade backfill: preserve existing active champion state',
@@ -41,7 +41,7 @@ WHERE l.rollout_state='active'
       WHERE completed.owner_id=l.owner_id
         AND completed.pool_id=l.pool_id
         AND completed.horizon_days=l.horizon_days
-        AND completed.action='promotion_observation_completed'
+        AND completed.action='promotion_observation_done'
         AND completed.to_version_id=l.champion_version_id
   );
 

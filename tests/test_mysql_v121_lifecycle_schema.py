@@ -75,10 +75,10 @@ def test_v121_promotion_observation_migration_backfills_only_legacy_active_champ
     sql = (PROJECT_ROOT / "sql" / "v1.2.1_promotion_observation_mysql.sql").read_text(
         encoding="utf-8"
     )
-    assert "promotion_observation_completed" in sql
+    assert "promotion_observation_done" in sql
     assert "l.rollout_state='active'" in sql
     assert "promoted.action='promoted'" in sql
-    assert "completed.action='promotion_observation_completed'" in sql
+    assert "completed.action='promotion_observation_done'" in sql
     assert "SHA2(" in sql
     assert "promotion-observation-complete:" in sql
     assert "INSERT IGNORE INTO schema_migrations" in sql

@@ -218,7 +218,7 @@ def _cancel_ended_rollout_pending_orders() -> dict:
                            SELECT 1 FROM ml_stock_pool_model_audit done
                            WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
                              AND done.horizon_days=l.horizon_days
-                             AND done.action='promotion_observation_completed'
+                             AND done.action='promotion_observation_done'
                              AND done.to_version_id=l.champion_version_id
                        ))
                  ))
@@ -598,7 +598,7 @@ def monitor_promoted_champions() -> dict:
                   SELECT 1 FROM ml_stock_pool_model_audit done
                   WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
                     AND done.horizon_days=l.horizon_days
-                    AND done.action='promotion_observation_completed'
+                    AND done.action='promotion_observation_done'
                     AND done.to_version_id=l.champion_version_id
               )
             ORDER BY l.owner_id,l.pool_id,l.horizon_days
