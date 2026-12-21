@@ -119,8 +119,12 @@ def _result(run: dict, bindings: list[dict], *, replay: bool) -> dict:
         raise ModelLifecycleError("paired comparison 双账户绑定不完整，拒绝恢复")
     expected_cash = Decimal(str(run["initial_cash"]))
     for role, item in by_role.items():
-        if Decimal(str(item["initial_cash"])) != expected_cash:
+        if item.get("account_status", "active") != "active":
+            raise ModelLifecycleError(f"paired comparison {role} 账户已停用，拒绝恢复")
+        if Decimal(str(item.get("account_initial_cash", item["initial_cash"]))) != expected_cash:
             raise ModelLifecycleError(f"paired comparison {role} 账户初始资金与 run 不一致")
+        if Decimal(str(item["initial_cash"])) != expected_cash:
+            raise ModelLifecycleError(f"paired comparison {role} 绑定初始资金与 run 不一致")
     if int(by_role["candidate"]["model_version_id"]) != int(run["candidate_version_id"]):
         raise ModelLifecycleError("paired comparison candidate 账户模型版本不匹配")
     if int(by_role["incumbent"]["model_version_id"]) != int(run["incumbent_version_id"]):
@@ -256,9 +260,11 @@ def provision_paired_comparison_run(
                 or existing["signal_adjust_type"] != signal_adjust_type):
             raise ModelLifecycleError("paired comparison 已存在但配置不同，拒绝复用")
         bindings = session.execute(text("""
-            SELECT role,model_version_id,account_id,initial_cash
-            FROM ml_stock_pool_paired_comparison_accounts
-            WHERE comparison_run_id=:run
+            SELECT b.role,b.model_version_id,b.account_id,b.initial_cash,
+                   a.status AS account_status,a.initial_cash AS account_initial_cash
+            FROM ml_stock_pool_paired_comparison_accounts b
+            JOIN paper_accounts a ON a.id=b.account_id
+            WHERE b.comparison_run_id=:run
             ORDER BY role FOR UPDATE
         """), {"run": int(existing["id"])}).mappings().all()
         result = _result(dict(existing), [dict(row) for row in bindings], replay=True)
@@ -363,8 +369,10 @@ def provision_paired_comparison_run(
     }
     bindings = [
         {"role": "candidate", "model_version_id": candidate_version_id,
-         "account_id": candidate_account, "initial_cash": initial_cash},
+         "account_id": candidate_account, "initial_cash": initial_cash,
+         "account_status": "active", "account_initial_cash": initial_cash},
         {"role": "incumbent", "model_version_id": incumbent_id,
-         "account_id": baseline_account_id, "initial_cash": initial_cash},
+         "account_id": baseline_account_id, "initial_cash": initial_cash,
+         "account_status": "active", "account_initial_cash": initial_cash},
     ]
     return _result(run, bindings, replay=False)
