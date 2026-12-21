@@ -217,3 +217,28 @@ def test_ci_smoke_covers_data_quality_and_market_coverage_apis():
     assert "/api/v1/data-quality/summary?issue_limit=100" in workflow
     assert "/api/v1/market-data/coverage?sample_limit=20" in workflow
     assert "Exercise bounded data-quality and market-coverage read APIs." in workflow
+
+
+def test_v121_manual_mysql_cutover_docs_include_all_lifecycle_migrations_in_order():
+    migration_files = (
+        "v1.2.1_model_lifecycle_mysql.sql",
+        "v1.2.1_rollout_nav_mysql.sql",
+        "v1.2.1_rollout_account_source_mysql.sql",
+        "v1.2.1_candidate_scoped_rollout_accounts_mysql.sql",
+        "v1.2.1_promotion_observation_mysql.sql",
+        "v1.2.1_paired_incumbent_comparison_mysql.sql",
+        "v1.2.1_paired_order_batch_mysql.sql",
+        "v1.2.1_paired_market_input_fingerprint_mysql.sql",
+    )
+    documents = (
+        ROOT / "README.md",
+        ROOT / "deploy" / "README.md",
+        ROOT / "deploy" / "PRODUCTION_ACCEPTANCE.md",
+    )
+
+    for document in documents:
+        content = document.read_text(encoding="utf-8")
+        migration_positions = [
+            content.index(f"sql/{migration}") for migration in migration_files
+        ]
+        assert migration_positions == sorted(migration_positions), document

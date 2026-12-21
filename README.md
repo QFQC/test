@@ -63,7 +63,7 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 ```
 
 1. 在现有 MySQL 实例中准备一个专用的空应用数据库和数据库账号。
-2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后依次执行 `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql` 和 `sql/v1.2.1_rollout_account_source_mysql.sql`，最后执行 `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`。最后一个迁移将模拟账户绑定升级为候选版本级别，保留历史灰度账户记录，并允许后续候选使用新的专用模拟账户。
+2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后严格按顺序执行全部 V1.2.1 生命周期迁移：`sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql`、`sql/v1.2.1_rollout_account_source_mysql.sql`、`sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`、`sql/v1.2.1_promotion_observation_mysql.sql`、`sql/v1.2.1_paired_incumbent_comparison_mysql.sql`、`sql/v1.2.1_paired_order_batch_mysql.sql`、`sql/v1.2.1_paired_market_input_fingerprint_mysql.sql`。其中候选账户绑定迁移将模拟账户绑定升级为候选版本级别；后续晋级观察、配对比较、配对订单批次和行情指纹迁移补齐完整晋级/回滚及同期比较结构。已有 V1.2.0 数据库只执行尚未登记的迁移。
 3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
 4. 构建并升级应用服务。
 
