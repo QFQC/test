@@ -751,3 +751,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 新增 paired NAV 指标服务：以 comparison run 的共同初始资金作为首个 NAV 峰值/收益基准，按同一配对日期分别计算 candidate/incumbent 净收益、年化 Sharpe 和最大回撤。
 - 读取时重新校验双账户角色/模型版本/owner 绑定、账户 active/CNY、初始资金、执行指纹、行情输入指纹；并将配对日期与 MySQL 交易日历完整比较，任何缺失交易日或不配对数据均拒绝计算。
 - 指标计算要求至少 20 个完整配对交易日；尚未接入晋级/回滚决策，测试尚未执行；未触发 CI、未部署。
+
+
+## 9.39 paired comparison provisioning 接入候选账户绑定（2026-12-21）
+
+- PR #576 已合并至 main，merge SHA：`e9c6988c0a004f9ef7791bc821572d038bd00f4c`，提供基于共同初始资金和至少 20 个完整配对交易日的 paired NAV 指标计算及交易日历完整性检查。
+- 本轮将 paired comparison provisioning 接入 `bind_rollout_account()`：有 incumbent 时，在候选 rollout account 绑定、生命周期开始时间更新的同一 MySQL 事务内创建/恢复 baseline account 和 paired role bindings；任一环节失败则整笔事务回滚。
+- 首个 champion 无 incumbent，继续不创建伪基线；重复绑定会幂等重试 paired provisioning，覆盖历史已绑定但配对运行尚未建立的恢复场景。
+- 新增绑定时创建与重复绑定恢复的单元测试准备。双模型 scheduler 执行仍未接入；测试尚未执行，未触发 CI、未部署。

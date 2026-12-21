@@ -49,7 +49,8 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         if initial_cash <= 0 or cash_balance != initial_cash or reserved_cash != 0:
             raise ValueError("灰度模拟账户现金或预留资金状态不干净")
         lifecycle = session.execute(text("""
-            SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle
+            SELECT candidate_version_id,champion_version_id,rollout_started_at
+            FROM ml_stock_pool_model_lifecycle
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
               AND rollout_state='shadow'
             FOR UPDATE
@@ -58,16 +59,41 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
         if lifecycle is None or lifecycle["candidate_version_id"] is None:
             raise ValueError("active shadow candidate must exist before account binding")
         candidate_id = int(lifecycle["candidate_version_id"])
+
+        def _ensure_paired_comparison(common_start_date):
+            # First champion has no incumbent and intentionally has no paired
+            # run. Otherwise provisioning is in this same transaction as the
+            # rollout binding, so a failed baseline setup rolls both back.
+            if lifecycle.get("champion_version_id") is None:
+                return None
+            if not isinstance(common_start_date, date):
+                raise ValueError("paired comparison 缺少有效的共同开始日")
+            from ashare.ml.model_lifecycle_comparison import provision_paired_comparison_run
+            return provision_paired_comparison_run(
+                session,
+                owner_id=str(owner_id),
+                pool_id=pool_id,
+                horizon_days=horizon_days,
+                candidate_version_id=candidate_id,
+                candidate_account_id=account_id,
+                common_start_date=common_start_date,
+            )
+
         existing = session.execute(text("""
             SELECT account_id FROM ml_stock_pool_rollout_accounts
             WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
               AND candidate_version_id=:candidate
             FOR UPDATE
         """), {"owner": str(owner_id), "pool": pool_id,
-               "horizon": horizon_days, "candidate": candidate_id}).scalar_one_or_none()
+               "horizon": horizon_days, "candidate": candidate_id}).mappings().one_or_none()
         if existing is not None:
-            if existing != account_id:
+            if existing["account_id"] != account_id:
                 raise ValueError("candidate is already bound to another paper account")
+            started_at = lifecycle.get("rollout_started_at")
+            if lifecycle.get("champion_version_id") is not None:
+                if started_at is None:
+                    raise ValueError("paired comparison 灰度开始时间缺失，拒绝恢复")
+                _ensure_paired_comparison(started_at.date())
             return
         account_use = session.execute(text("""
             SELECT id FROM ml_stock_pool_rollout_accounts
@@ -122,6 +148,7 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
                    "adjust_type": adjust_type})
         except IntegrityError as exc:
             raise ValueError("候选或专用模拟账户已被并发绑定，请刷新后重试") from exc
+        started_at = now_shanghai_naive()
         session.execute(text("""
             UPDATE ml_stock_pool_model_lifecycle
             SET rollout_started_at=:started_at,version=version+1
@@ -129,7 +156,8 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
               AND candidate_version_id=:candidate AND rollout_state='shadow'
         """), {"owner": str(owner_id), "pool": pool_id,
                "horizon": horizon_days, "candidate": candidate_id,
-               "started_at": now_shanghai_naive()})
+               "started_at": started_at})
+        _ensure_paired_comparison(started_at.date())
 
 
 
