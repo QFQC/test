@@ -323,6 +323,9 @@ jobs:
 
           binding_columns="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name IN ('market_source','adjust_type')")"
           foreign_keys="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='stock1' AND constraint_name IN ('fk_pool_lifecycle_champion','fk_pool_lifecycle_previous','fk_pool_lifecycle_candidate','fk_pool_model_audit_from','fk_pool_model_audit_to','fk_pool_rollout_lifecycle','fk_pool_rollout_account_owner','fk_pool_rollout_account','fk_pool_rollout_nav_lifecycle','fk_pool_rollout_nav_candidate','fk_pool_rollout_nav_account','fk_pool_rollout_candidate','fk_pair_run_lifecycle','fk_pair_run_candidate_version','fk_pair_run_incumbent_version','fk_pair_account_run_scope','fk_pair_account_owner','fk_pair_account_account','fk_pair_account_model_version','fk_pair_nav_run','fk_pair_nav_candidate_binding','fk_pair_nav_incumbent_binding')")"
+          paired_order_batch_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0021_v1_2_1_paired_order_batch'")"
+          market_input_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0022_v1_2_1_paired_market_input_fingerprint'")"
+          market_input_column_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_paired_comparison_nav' AND column_name='market_input_sha256'")"
           test "$lifecycle_tables" = "8"
           test "$migration_count" = "1"
           test "$binding_migration_count" = "1"
@@ -339,9 +342,6 @@ jobs:
           test "$candidate_binding_unique_count" = "4"
           test "$account_binding_unique_count" = "1"
           test "$binding_columns" = "2"
-          paired_order_batch_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0021_v1_2_1_paired_order_batch'")"
-          market_input_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0022_v1_2_1_paired_market_input_fingerprint'")"
-          market_input_column_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_paired_comparison_nav' AND column_name='market_input_sha256'")"
           test "$foreign_keys" = "22"
           echo "mysql_v121_lifecycle_migration_and_idempotency=passed"
 
