@@ -387,28 +387,41 @@ def _paired_order_batch_ready(
                         "account": account_id,
                         "reason": f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%",
                     }).mappings().all()
-                    from datetime import datetime, time
-                    batch_start = datetime.combine(run["order_batch_trade_date"], time.min)
-                    expected_client_prefix = (
-                        f"paired-{comparison_run_id}-{role}-{version_id}-{date_tag}-"
-                    )
-                    allowed_statuses = (
+                    from datetime import date, datetime, time
+                    role_prefix = f"paired-{comparison_run_id}-{role}-{version_id}-"
+                    batch_rows = []
+                    historical_statuses = {
+                        "pending", "partially_filled", "filled", "cancelled", "rejected", "expired",
+                    }
+                    for row in rows:
+                        client_order_id = row["client_order_id"]
+                        if (not isinstance(client_order_id, str)
+                                or not client_order_id.startswith(role_prefix)):
+                            raise ModelLifecycleError("paired batch 订单客户端归属异常，拒绝执行或恢复")
+                        date_text = client_order_id[len(role_prefix):len(role_prefix) + 10]
+                        try:
+                            order_trade_date = date.fromisoformat(date_text)
+                        except ValueError as exc:
+                            raise ModelLifecycleError("paired batch 订单客户端交易日期无效") from exc
+                        expected_order_prefix = f"{role_prefix}{order_trade_date.isoformat()}-"
+                        order_day_start = datetime.combine(order_trade_date, time.min)
+                        if (not client_order_id.startswith(expected_order_prefix)
+                                or row["expires_on"] != order_trade_date
+                                or row["created_at"] >= order_day_start
+                                or row["status"] not in historical_statuses):
+                            raise ModelLifecycleError("paired batch 历史订单归属、状态或有效日期异常")
+                        if order_trade_date == run["order_batch_trade_date"]:
+                            batch_rows.append(row)
+                    allowed_batch_statuses = (
                         {"pending"} if batch_status == "preparing"
-                        else {"pending", "partially_filled", "filled", "cancelled", "rejected", "expired"}
+                        else historical_statuses
                     )
-                    if any(
-                        row["status"] not in allowed_statuses
-                        or row["expires_on"] != run["order_batch_trade_date"]
-                        or row["created_at"] >= batch_start
-                        or not isinstance(row["client_order_id"], str)
-                        or not row["client_order_id"].startswith(expected_client_prefix)
-                    for row in rows
-                    ):
-                        raise ModelLifecycleError("paired batch 订单状态、归属或有效日期异常，拒绝执行或恢复")
+                    if any(row["status"] not in allowed_batch_statuses for row in batch_rows):
+                        raise ModelLifecycleError("paired batch 当前批次订单状态异常，拒绝执行或恢复")
                     actual_plan = [{
                         "code": row["code"], "side": row["side"],
                         "quantity": int(row["quantity"]), "limit_price": row["limit_price"],
-                    } for row in rows]
+                    } for row in batch_rows]
                     if len(actual_plan) != count or paired_order_plan_sha256(actual_plan) != digest:
                         if batch_status == "staged":
                             raise ModelLifecycleError("staged paired batch 订单内容与摘要不一致")
