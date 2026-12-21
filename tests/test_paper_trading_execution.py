@@ -2374,3 +2374,19 @@ def test_unpaired_sqlite_cancel_scope_remains_available():
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
     _assert_paired_cancel_scope(Session(),"ordinary-account")
+
+
+def test_manual_reject_is_blocked_for_paired_account():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_paired_cancel_scope
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self):
+            return {"comparison_run_id":55,"role":"candidate","model_version_id":101}
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self,statement,params):
+            return Result()
+    with pytest.raises(ValueError,match="禁止人工修改订单状态"):
+        _assert_paired_cancel_scope(Session(),"paired-candidate")

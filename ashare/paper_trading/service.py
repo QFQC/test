@@ -637,7 +637,7 @@ def _assert_paired_cancel_scope(
             raise ValueError("paired cancel context does not match a paired account")
         return
     if not all(supplied):
-        raise ValueError("paired comparison 账户禁止人工撤单")
+        raise ValueError("paired comparison 账户禁止人工修改订单状态")
     if (int(binding["comparison_run_id"]) != paired_comparison_run_id
             or binding["role"] != paired_comparison_role
             or int(binding["model_version_id"]) != paired_model_version_id):
@@ -740,6 +740,7 @@ def reject_order(order_id: str, reason: str) -> dict | None:
             account = session.get(PaperAccount, order.account_id)
             if account is None:
                 raise ValueError("模拟账户不存在，拒绝变更订单状态")
+            _assert_paired_cancel_scope(session, account.id)
             order_claim = session.execute(update(PaperOrder).where(
                 PaperOrder.id == order.id,
                 PaperOrder.version == order.version,
