@@ -659,3 +659,107 @@ def test_backtest_execution_entrypoints_deny_real_cross_account_model_before_wor
 
     assert [single.status_code, multi.status_code, optimization.status_code] == [404, 404, 404]
     assert service_calls == []
+
+
+def test_single_backtest_overrides_caller_supplied_owner_id_with_authenticated_user(
+    monkeypatch, tmp_path: Path
+):
+    from datetime import date
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    monkeypatch.setattr(web, "_assert_stock_pool_model_access", lambda *args: None)
+    monkeypatch.setattr(
+        web, "_allocate_backtest_artifacts",
+        lambda *_args: ("run-owner", tmp_path / "checkpoint", tmp_path / "output"),
+    )
+    monkeypatch.setattr(web, "_available_backtest_artifacts", lambda *_args: [])
+    captured = {}
+
+    def run_backtest_service(**kwargs):
+        captured["owner_id"] = kwargs["config"].strategy_params["owner_id"]
+        return SimpleNamespace(
+            metadata={"run_id": "run-owner"}, strategy_name="ml_stock_pool",
+            start_date=date(2024, 1, 1), end_date=date(2024, 12, 31),
+            initial_cash=1_000_000, final_equity=1_010_000,
+            total_return=0.01, annualized_return=0.01, max_drawdown=0.02,
+            sharpe_ratio=1.0, win_rate=0.5, trades=[], warnings=[],
+        )
+
+    monkeypatch.setattr("ashare.backtest.service.run_backtest_service", run_backtest_service)
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "authenticated-user"}
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    try:
+        response = client.post("/api/v1/backtests/runs", json={
+            "start_date": "2024-01-01", "end_date": "2024-12-31",
+            "strategy_name": "ml_stock_pool",
+            "strategy_params": {"pool_id": "a" * 16, "horizon": 5, "owner_id": "attacker"},
+            "codes": ["sh600000"],
+        })
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert response.status_code == 200
+    assert captured == {"owner_id": "authenticated-user"}
+
+
+def test_multi_strategy_backtest_overrides_each_ml_owner_id_with_authenticated_user(
+    monkeypatch, tmp_path: Path
+):
+    from datetime import date
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    monkeypatch.setattr(web, "_assert_stock_pool_model_access", lambda *args: None)
+    monkeypatch.setattr(
+        web, "_allocate_backtest_artifacts",
+        lambda *_args: ("multi-owner", tmp_path / "checkpoint", tmp_path / "output"),
+    )
+    monkeypatch.setattr(web, "_available_backtest_artifacts", lambda *_args: [])
+    captured = {}
+
+    def run_multi_strategy_backtest_service(**kwargs):
+        captured["owners"] = [
+            spec.params.get("owner_id")
+            for spec in kwargs["multi_strategy_config"].strategies
+            if spec.name.strip() == "ml_stock_pool"
+        ]
+        return SimpleNamespace(
+            metadata={"run_id": "multi-owner"}, start_date=date(2024, 1, 1),
+            end_date=date(2024, 12, 31), initial_cash=1_000_000,
+            final_equity=1_010_000, total_return=0.01,
+            annualized_return=0.01, max_drawdown=0.02, sharpe_ratio=1.0,
+            win_rate=0.5, trades=[], warnings=[],
+        )
+
+    monkeypatch.setattr(
+        "ashare.backtest.service.run_multi_strategy_backtest_service",
+        run_multi_strategy_backtest_service,
+    )
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "authenticated-user"}
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    try:
+        response = client.post("/api/v1/backtests/multi-strategy-runs", json={
+            "backtest": {
+                "start_date": "2024-01-01", "end_date": "2024-12-31",
+                "strategy_name": "momentum", "strategy_params": {},
+                "codes": ["sh600000"],
+            },
+            "strategies": [
+                {"name": "ml_stock_pool", "params": {
+                    "pool_id": "b" * 16, "horizon": 10, "owner_id": "attacker",
+                }},
+                {"name": "momentum", "params": {}},
+            ],
+        })
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert response.status_code == 200
+    assert captured == {"owners": ["authenticated-user"]}
