@@ -273,6 +273,8 @@ def test_rollout_execution_rejects_failed_paper_account_reconciliation():
     ("unattributed_order_count", "1"),
     ("cash_movement_count", True),
     ("reconciliation_failed", -1),
+    ("stale_pre_promotion_fill_count", -1),
+    ("stale_pre_promotion_fill_count", True),
 ])
 def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(field, value):
     counters = {
@@ -283,6 +285,7 @@ def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(fiel
         "unattributed_order_count": 0,
         "cash_movement_count": 0,
         "reconciliation_failed": 0,
+        "stale_pre_promotion_fill_count": 0,
     }
     counters[field] = value
     healthy, reason = assess_rollout_execution(
@@ -610,3 +613,13 @@ def test_monitor_promoted_first_champion_without_previous_fails_to_safe_disabled
     assert result["rolled_back"] == 1
     assert calls[0]["expected_champion_version_id"] == 33
     assert calls[0]["expected_candidate_version_id"] is None
+
+
+def test_rollout_execution_rejects_pre_promotion_order_filled_after_promotion():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=12, rejected_count=1,
+        fill_count=11, invalid_fee_count=0,
+        stale_pre_promotion_fill_count=1,
+    )
+    assert not healthy
+    assert "晋级前候选挂单" in reason

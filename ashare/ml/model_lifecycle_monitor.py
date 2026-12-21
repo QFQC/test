@@ -252,6 +252,7 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
     counters = (
         order_count, rejected_count, fill_count, invalid_fee_count,
         unattributed_order_count, cash_movement_count, reconciliation_failed,
+        stale_pre_promotion_fill_count,
     )
     if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
            for value in counters):
@@ -268,6 +269,8 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
         return False, "灰度期间出现额外资金存取，净值收益不可归因"
     if reconciliation_failed:
         return False, "模拟账户账本、订单、成交或持仓对账失败"
+    if stale_pre_promotion_fill_count:
+        return False, "晋级前候选挂单在晋级后发生成交"
     if order_count >= 10 and rejected_count / order_count > 0.25:
         return False, "模拟订单拒绝率超过 25%"
     if invalid_fee_count:
@@ -371,6 +374,10 @@ def monitor_model_rollouts() -> dict:
                       (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
                          AND trade_date>=:start_date
                          AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
+                      (SELECT COUNT(*) FROM paper_fills f
+                         JOIN paper_orders o ON o.id=f.order_id
+                         WHERE o.account_id=:account AND o.created_at<:promoted_at
+                           AND f.trade_date>=:start_date) AS stale_pre_promotion_fill_count,
                       (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
                          AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
                       (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
@@ -668,7 +675,7 @@ def monitor_promoted_champions() -> dict:
                     key: int(stats_row[key] or 0)
                     for key in ("order_count", "rejected_count", "fill_count",
                                 "invalid_fee_count", "unattributed_order_count",
-                                "cash_movement_count")
+                                "cash_movement_count", "stale_pre_promotion_fill_count")
                 }
                 try:
                     from ashare.paper_trading.service import reconcile_paper_account
