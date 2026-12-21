@@ -148,7 +148,7 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
         "tag": f"stock-pool-model:{candidate_version_id};%",
     }
     if created_before is not None:
-        statement += " AND created_at<:created_before"
+        statement += " AND created_at<=:created_before"
         params["created_before"] = created_before
     statement += " ORDER BY created_at,id"
     with SessionLocal() as session:
@@ -665,7 +665,7 @@ def monitor_promoted_champions() -> dict:
                          AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
                       (SELECT COUNT(*) FROM paper_fills f
                          JOIN paper_orders o ON o.id=f.order_id
-                         WHERE o.account_id=:account AND o.created_at<:promoted_at
+                         WHERE o.account_id=:account AND o.created_at<=:promoted_at
                            AND f.trade_date>=:start_date) AS stale_pre_promotion_fill_count,
                       (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
                          AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,

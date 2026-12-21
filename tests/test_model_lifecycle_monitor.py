@@ -509,7 +509,7 @@ def test_candidate_pending_order_cleanup_can_limit_to_pre_promotion_orders(monke
     )
 
     assert result == {"cancelled": 1, "failed": 0}
-    assert "created_at<:created_before" in captured["sql"]
+    assert "created_at<=:created_before" in captured["sql"]
     assert captured["params"]["created_before"] == promoted_at
 
 

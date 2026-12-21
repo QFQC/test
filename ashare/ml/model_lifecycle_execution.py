@@ -285,7 +285,7 @@ def run_shadow_paper_execution() -> dict:
                         SELECT COUNT(*) FROM paper_orders
                         WHERE account_id=:account
                           AND status IN ('pending','partially_filled')
-                          AND created_at<:promoted_at
+                          AND created_at<=:promoted_at
                     """), {"account": account_id,
                            "promoted_at": promoted_at}).scalar_one()
                 if int(stale_pending or 0) > 0:
