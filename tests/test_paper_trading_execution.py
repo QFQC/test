@@ -2214,7 +2214,7 @@ def test_paired_comparison_executor_requires_exact_role_and_model_binding(role,m
                 return Result({"owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5,
                     "candidate_version_id":101,"incumbent_version_id":90,"status":"running",
                     "rollout_state":"shadow","lifecycle_candidate_version_id":101,
-                    "champion_version_id":90,"previous_version_id":None,"observation_done":0})
+                    "champion_version_id":90,"previous_version_id":None,"promotion_exists":0,"observation_done":0})
             raise AssertionError(sql)
     args={"paired_comparison_run_id":55,"paired_comparison_role":role,"paired_model_version_id":model_id}
     if expected:
@@ -2305,7 +2305,7 @@ def test_paired_executor_can_continue_during_valid_promoted_observation():
             return Result({"owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5,
                 "candidate_version_id":101,"incumbent_version_id":90,"status":"running",
                 "rollout_state":"active","lifecycle_candidate_version_id":None,
-                "champion_version_id":101,"previous_version_id":90,"observation_done":0})
+                "champion_version_id":101,"previous_version_id":90,"promotion_exists":1,"observation_done":0})
     _assert_rollout_manual_mutation_scope(
         Session(),"baseline-account",None,paired_comparison_run_id=55,
         paired_comparison_role="incumbent",paired_model_version_id=90,

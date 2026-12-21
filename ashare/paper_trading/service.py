@@ -262,6 +262,13 @@ def _assert_rollout_manual_mutation_scope(
                    l.candidate_version_id AS lifecycle_candidate_version_id,
                    l.champion_version_id,l.previous_version_id,
                    CASE WHEN EXISTS (
+                     SELECT 1 FROM ml_stock_pool_model_audit promoted
+                     WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
+                       AND promoted.horizon_days=l.horizon_days
+                       AND promoted.action='promoted'
+                       AND promoted.to_version_id=l.champion_version_id
+                   ) THEN 1 ELSE 0 END AS promotion_exists,
+                   CASE WHEN EXISTS (
                      SELECT 1 FROM ml_stock_pool_model_audit done
                      WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
                        AND done.horizon_days=l.horizon_days
@@ -293,6 +300,7 @@ def _assert_rollout_manual_mutation_scope(
             run["rollout_state"] == "active"
             and int(run["champion_version_id"] or 0) == int(run["candidate_version_id"])
             and int(run["previous_version_id"] or 0) == int(run["incumbent_version_id"])
+            and int(run["promotion_exists"] or 0) == 1
             and int(run["observation_done"] or 0) == 0
         )
         if not (shadow_valid or promoted_observation_valid):
