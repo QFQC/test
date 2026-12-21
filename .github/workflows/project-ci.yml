@@ -353,7 +353,9 @@ jobs:
           docker run --rm --network host -v "$PWD:/workspace" -w /workspace -e STOCK1_TEST_MYSQL_URL="$STOCK1_TEST_MYSQL_URL" python:3.13-slim bash -lc '
             python -m pip install --upgrade pip &&
             python -m pip install -r requirements-dev.txt &&
-            pytest -q tests/test_model_lifecycle_mysql_concurrency.py
+            pytest -q \
+              tests/test_model_lifecycle_mysql_concurrency.py \
+              tests/test_model_lifecycle_comparison.py
           '
       - name: Smoke-test MySQL-backed API runtime
         env:
