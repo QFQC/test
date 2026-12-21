@@ -104,6 +104,22 @@ The scheduler is opt-in and must remain disabled by default. Production activati
 
 Market refresh commands can write the configured MySQL database and contact Baostock. Paper daily matching uses free Baostock historical price-limit snapshots by default; Tushare is optional and requires an appropriately permitted token. Execute data refresh only as an explicitly approved data operation after verifying the target database, requested date range and impact. Never use production collection as an automated CI test.
 
+### Candidate-model shadow simulation (opt-in)
+
+Automatic candidate-model execution is disabled by default and is not enabled by CI. Only after the complete V1.2.1 software/acceptance gates pass and a separately approved production operation, configure the scheduler with:
+
+```dotenv
+STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true
+STOCK1_PRICE_LIMIT_PROVIDER=baostock
+STOCK1_PRICE_LIMIT_BAR_SOURCE=baostock
+STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=true
+STOCK1_MODEL_ROLLOUT_EXECUTION_HOUR=17
+STOCK1_MODEL_ROLLOUT_EXECUTION_MINUTE=45
+STOCK1_MODEL_LIFECYCLE_MONITOR_SECONDS=300
+```
+
+Keep the price-limit provider and bar source identical. The execution time must be later than the daily market refresh and price-limit refresh; if fundamental refresh is enabled, execution must also be later than that job. The scheduler validates these constraints and refuses to start the auto-execution job when they are inconsistent. Start the scheduler only through the approved Compose scheduler profile, and bind a dedicated unused simulation account to each candidate before expecting fills. This workflow submits orders only to isolated paper accounts; it has no broker integration and cannot place real-money orders. Keep the flag false until the account bindings, market-data coverage and operational monitoring have been accepted.
+
 ## Alerts
 
 The scheduler can emit structured JSON notifications for scheduled-job and recovery failures. If this capability is enabled after its own acceptance, configure `STOCK1_ALERT_WEBHOOK_URL` in the protected `.env` file and validate it with a non-production receiver. Alert delivery is supplementary; it does not replace service logs and operator monitoring.

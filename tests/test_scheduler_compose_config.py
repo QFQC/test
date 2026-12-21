@@ -63,3 +63,19 @@ def test_scheduler_rejects_mismatched_price_limit_and_bar_sources(monkeypatch):
 
     with pytest.raises(ValueError, match="数据源与行情数据源一致"):
         build_scheduler()
+
+
+def test_v121_paper_execution_is_opt_in_and_documented_with_safe_schedule():
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    deployment_guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+
+    assert "STOCK1_VERSION=1.2.1" in env_example
+    assert "STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=false" in env_example
+    assert "STOCK1_PRICE_LIMIT_REFRESH_ENABLED=false" in env_example
+    assert "STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=true" in deployment_guide
+    assert "STOCK1_PRICE_LIMIT_PROVIDER=baostock" in deployment_guide
+    assert "STOCK1_PRICE_LIMIT_BAR_SOURCE=baostock" in deployment_guide
+    assert "later than the daily market refresh and price-limit refresh" in deployment_guide
+    assert "later than that job" in deployment_guide
+    assert "isolated paper accounts" in deployment_guide
+    assert "real-money orders" in deployment_guide
