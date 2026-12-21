@@ -621,3 +621,98 @@ def test_post_promotion_observation_with_previous_champion_requires_paired_gate(
             horizon_days=5, expected_champion_version_id=7,
             expected_previous_version_id=3, observation=observation,
         )
+
+
+def test_paired_promotion_evidence_guard_recomputes_zero_tolerance_metrics():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "candidate_version_id": 201,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True,
+                "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True,
+                    "sharpe_ratio": True,
+                    "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+            },
+        },
+    }
+    model_lifecycle._require_paired_comparison_evidence(
+        observation, candidate_version_id=201, incumbent_version_id=199,
+    )
+
+
+def test_paired_promotion_evidence_guard_rejects_forged_pass_flag():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "candidate_version_id": 201,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True,
+                "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True,
+                    "sharpe_ratio": True,
+                    "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 0.9, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+            },
+        },
+    }
+    with pytest.raises(model_lifecycle.ModelLifecycleError, match="指标与零容忍"):
+        model_lifecycle._require_paired_comparison_evidence(
+            observation, candidate_version_id=201, incumbent_version_id=199,
+        )
+
+
+def test_paired_promotion_evidence_guard_rejects_boolean_version_identity():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "candidate_version_id": True,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True, "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True, "sharpe_ratio": True, "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+            },
+        },
+    }
+    with pytest.raises(model_lifecycle.ModelLifecycleError, match="版本与生命周期指针"):
+        model_lifecycle._require_paired_comparison_evidence(
+            observation, candidate_version_id=1, incumbent_version_id=199,
+        )
