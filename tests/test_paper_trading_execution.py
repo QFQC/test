@@ -733,6 +733,80 @@ def test_paper_buy_fill_rejects_costs_above_order_reservation_even_with_free_cas
     assert not any(item["event_type"] == "buy_fill" for item in list_ledger(account_id))
 
 
+
+def test_cancel_order_locks_account_and_scope_before_order(monkeypatch):
+    from types import SimpleNamespace
+    from ashare.paper_trading import service
+
+    order = SimpleNamespace(
+        id="order-lock-order", account_id="paper-lock-order",
+        status="pending", side="sell", reserved_amount=Decimal("0"),
+        version=1, reject_reason=None, updated_at=None,
+    )
+    account = SimpleNamespace(
+        id="paper-lock-order", version=1, status="active",
+        reserved_cash=Decimal("0"), cash_balance=Decimal("1000"),
+        updated_at=None,
+    )
+    events = []
+
+    class Result:
+        def one_or_none(self):
+            return self.value
+
+        def __init__(self, value):
+            self.value = value
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        class Transaction:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def begin(self):
+            return self.Transaction()
+
+        def get(self, model, key):
+            events.append("initial_order_read")
+            return order
+
+        def scalars(self, statement):
+            if statement.column_descriptions[0]["entity"] is service.PaperAccount:
+                events.append("account_for_update")
+                assert statement._for_update_arg is not None
+                return Result(account)
+            events.append("order_for_update")
+            assert statement._for_update_arg is not None
+            return Result(order)
+
+        def execute(self, statement):
+            events.append("write")
+            return SimpleNamespace(rowcount=1)
+
+        def flush(self):
+            events.append("flush")
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(service, "_assert_paired_cancel_scope", lambda *args, **kwargs: events.append("scope_lock"))
+    monkeypatch.setattr(service, "_order_dict", lambda item: {"id": item.id, "status": item.status})
+
+    result = service.cancel_order("order-lock-order")
+
+    assert result == {"id": "order-lock-order", "status": "cancelled"}
+    assert events[:4] == [
+        "initial_order_read", "account_for_update", "scope_lock", "order_for_update",
+    ]
+    assert events.count("write") == 2
+
+
+
 def test_paper_order_cancellation_does_not_mislabel_rejection_and_is_idempotent():
     from ashare.paper_trading.service import (
         cancel_order, create_account, get_order, list_ledger, submit_limit_order,
