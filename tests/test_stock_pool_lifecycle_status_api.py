@@ -167,7 +167,7 @@ def test_rollout_account_binding_uses_authenticated_owner(monkeypatch):
             headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
     assert response.status_code == 200
     assert called == [{
         "owner_id": "owner-42", "pool_id": "b" * 16,
