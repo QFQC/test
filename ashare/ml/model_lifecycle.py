@@ -288,6 +288,7 @@ def _require_paired_comparison_evidence(
     horizon_days: int,
     candidate_version_id: int,
     incumbent_version_id: int | None,
+    lifecycle_state: str,
 ) -> dict | None:
     """Reload paired evidence from MySQL; never trust caller-supplied metrics."""
     if incumbent_version_id is None:
@@ -306,16 +307,39 @@ def _require_paired_comparison_evidence(
     except ValueError as exc:
         raise ModelLifecycleError("paired comparison 统计截止交易日无效") from exc
     run = session.execute(text("""
-        SELECT id,candidate_version_id,incumbent_version_id,status
-        FROM ml_stock_pool_paired_comparison_runs
-        WHERE id=:run AND owner_id=:owner AND pool_id=:pool
-          AND horizon_days=:horizon AND candidate_version_id=:candidate
-          AND incumbent_version_id=:incumbent
+        SELECT r.id,r.candidate_version_id,r.incumbent_version_id,r.status
+        FROM ml_stock_pool_paired_comparison_runs r
+        JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
+         AND l.horizon_days=r.horizon_days
+        JOIN ml_stock_pool_paired_comparison_accounts c
+          ON c.comparison_run_id=r.id AND c.role='candidate'
+         AND c.model_version_id=r.candidate_version_id
+        JOIN ml_stock_pool_paired_comparison_accounts i
+          ON i.comparison_run_id=r.id AND i.role='incumbent'
+         AND i.model_version_id=r.incumbent_version_id
+        JOIN ml_stock_pool_rollout_accounts b
+          ON b.owner_id=r.owner_id AND b.pool_id=r.pool_id
+         AND b.horizon_days=r.horizon_days
+         AND b.candidate_version_id=r.candidate_version_id
+         AND b.account_id=c.account_id
+        WHERE r.id=:run AND r.owner_id=:owner AND r.pool_id=:pool
+          AND r.horizon_days=:horizon AND r.candidate_version_id=:candidate
+          AND r.incumbent_version_id=:incumbent
+          AND (
+            (:lifecycle_state='shadow' AND l.rollout_state='shadow'
+             AND l.candidate_version_id=:candidate
+             AND l.champion_version_id=:incumbent)
+            OR
+            (:lifecycle_state='active' AND l.rollout_state='active'
+             AND l.champion_version_id=:candidate
+             AND l.previous_version_id=:incumbent)
+          )
         FOR UPDATE
     """), {
         "run": run_id, "owner": str(owner_id), "pool": pool_id,
         "horizon": horizon_days, "candidate": candidate_version_id,
-        "incumbent": incumbent_version_id,
+        "incumbent": incumbent_version_id, "lifecycle_state": lifecycle_state,
     }).mappings().one_or_none()
     if run is None or run["status"] not in {"running", "completed"}:
         raise ModelLifecycleError("paired comparison MySQL run 与当前生命周期身份不匹配或未运行")
@@ -379,6 +403,7 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
             int(state_before["champion_version_id"])
             if state_before["champion_version_id"] is not None else None
         ),
+        lifecycle_state="shadow",
     )
     if verified_paired is not None:
         observation = {**observation, "paired_comparison": verified_paired}
@@ -566,6 +591,7 @@ def complete_champion_observation(
             int(expected_previous_version_id)
             if expected_previous_version_id is not None else None
         ),
+        lifecycle_state="active",
     )
     if verified_paired is not None:
         observation = {**observation, "paired_comparison": verified_paired}
