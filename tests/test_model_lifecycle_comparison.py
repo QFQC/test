@@ -543,6 +543,12 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
                 DELETE FROM trade_calendar
                 WHERE market='cn' AND source='paired_ci_fixture'
             """))
+            # Audit rows reference model versions through foreign keys; remove
+            # the owner/pool-scoped audit history before deleting its versions.
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_model_audit
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_model_lifecycle
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
@@ -1095,6 +1101,12 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
             """),{"owner":owner_id,"pool":pool_id})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_paired_comparison_runs
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
+            """),{"owner":owner_id,"pool":pool_id})
+            # Audit rows hold foreign keys to model versions; clear this
+            # owner/pool scope before removing the referenced versions.
+            session.execute(text("""
+                DELETE FROM ml_stock_pool_model_audit
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5
             """),{"owner":owner_id,"pool":pool_id})
             session.execute(text("DELETE FROM ml_stock_pool_model_lifecycle WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
