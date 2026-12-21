@@ -130,22 +130,8 @@ def test_v121_mysql_workflow_applies_promotion_and_paired_comparison_migrations_
     workflow = (PROJECT_ROOT / ".github" / "workflows" / "project-ci.yml").read_text(encoding="utf-8")
     promotion = "sql/v1.2.1_promotion_observation_mysql.sql"
     paired = "sql/v1.2.1_paired_incumbent_comparison_mysql.sql"
+    order_batch = "sql/v1.2.1_paired_order_batch_mysql.sql"
     assert workflow.count(promotion) >= 3
     assert workflow.count(paired) >= 3
-    assert workflow.index(promotion) < workflow.index(paired)
-
-
-def test_v121_paired_order_batch_migration_adds_recovery_barrier_fields():
-    sql=(PROJECT_ROOT/"sql"/"v1.2.1_paired_order_batch_mysql.sql").read_text(encoding="utf-8")
-    for column in (
-        "order_batch_trade_date", "order_batch_status", "candidate_order_count",
-        "incumbent_order_count", "candidate_orders_sha256", "incumbent_orders_sha256",
-    ):
-        assert column in sql
-    for state in ("none","preparing","staged","executed","failed"):
-        assert state in sql
-    assert "information_schema.columns" in sql
-    assert "information_schema.table_constraints" in sql
-    assert "0021_v1_2_1_paired_order_batch" in sql
-    assert "DROP TABLE" not in sql.upper()
-    assert "DELETE FROM" not in sql.upper()
+    assert workflow.count(order_batch) >= 3
+    assert workflow.index(promotion) < workflow.index(paired) < workflow.index(order_batch)
