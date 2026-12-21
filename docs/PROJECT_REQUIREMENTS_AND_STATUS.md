@@ -856,3 +856,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 将 paired order batch MySQL 测试扩展为真实 REPEATABLE READ 双线程竞争：并发 begin 同一 run/date、candidate/incumbent 两角色并发提交订单计划、并发执行完成标记。
 - 验收预期：两个 scheduler begin 均幂等返回 preparing；两侧订单计划均保留且 finalize 成 staged；并发 mark-executed 仅一个调用返回 True，另一个观察到已执行状态返回 False。
 - 测试尚未执行，未触发 CI；未部署。
+
+
+## 9.51 MySQL 首个冠军晋级并发测试与 paired gate 边界修正（2026-12-21）
+
+- 根据既有 MySQL 8 集成失败日志，定位两个并发晋级测试使用 incumbent 场景却未建立真实 paired comparison 证据，触发领域层正确的 fail-closed 门禁。
+- 将这两个测试明确限定为“首个 champion 晋级”和“首个 champion 晋级后观察完成”，不伪造 incumbent，也不放宽有 incumbent 时必须重新加载 MySQL paired evidence 的生产规则。
+- 测试仍使用真实 MySQL 8 REPEATABLE READ 双会话/双线程，验证晋级和观察完成只记录一次审计状态；已有 paired incumbent 端到端晋级由 paired comparison MySQL 集成测试单独覆盖。
+- 代码已提交到辅助分支；尚未执行测试或 CI，不代表 MySQL 并发验收通过，未部署。
