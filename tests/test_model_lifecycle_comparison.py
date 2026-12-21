@@ -372,3 +372,68 @@ def test_paired_non_regression_rejects_missing_and_non_finite_metrics():
             common_start_date=date(2026, 12, 1),
             minimum_observations=3,
         )
+
+
+def _valid_paired_nav_evidence(account_id, trade_date, fingerprint, ledger_hash):
+    return {
+        "account_id": account_id,
+        "trade_date": trade_date,
+        "initial_cash": "100000.0000",
+        "cash": "60000.0000",
+        "market_value": "45000.0000",
+        "nav": "105000.0000",
+        "data_quality_passed": True,
+        "ledger_reconciled": True,
+        "execution_complete": True,
+        "external_cash_flow_count": 0,
+        "unattributed_order_count": 0,
+        "invalid_fee_count": 0,
+        "execution_fingerprint": fingerprint,
+        "input_sha256": "a" * 64,
+        "ledger_sha256": ledger_hash,
+    }
+
+
+def test_normalize_paired_nav_requires_reconciled_same_day_zero_external_flow_evidence():
+    trade_date = date(2026, 12, 21)
+    evidence = _valid_paired_nav_evidence("account-candidate", trade_date, "b" * 64, "c" * 64)
+    result = model_lifecycle_comparison._normalize_paired_nav_evidence(
+        evidence,
+        role="candidate",
+        expected_account_id="account-candidate",
+        trade_date=trade_date,
+        expected_initial_cash=Decimal("100000.0000"),
+        expected_execution_fingerprint="b" * 64,
+    )
+    assert result["nav"] == Decimal("105000.0000")
+    assert result["cash"] + result["market_value"] == result["nav"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ledger_reconciled": False},
+        {"data_quality_passed": False},
+        {"execution_complete": False},
+        {"external_cash_flow_count": 1},
+        {"unattributed_order_count": 1},
+        {"invalid_fee_count": 1},
+        {"nav": "104999.0000"},
+        {"initial_cash": "90000.0000"},
+        {"execution_fingerprint": "d" * 64},
+        {"input_sha256": "invalid"},
+    ],
+)
+def test_normalize_paired_nav_fails_closed_on_untrusted_evidence(change):
+    trade_date = date(2026, 12, 21)
+    evidence = _valid_paired_nav_evidence("account-candidate", trade_date, "b" * 64, "c" * 64)
+    evidence.update(change)
+    with pytest.raises(ModelLifecycleError):
+        model_lifecycle_comparison._normalize_paired_nav_evidence(
+            evidence,
+            role="candidate",
+            expected_account_id="account-candidate",
+            trade_date=trade_date,
+            expected_initial_cash=Decimal("100000.0000"),
+            expected_execution_fingerprint="b" * 64,
+        )
