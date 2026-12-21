@@ -744,3 +744,149 @@ def test_shadow_monitor_waits_for_minimum_nav_days_without_post_promotion_timest
     }
     assert session.commits == 1
     assert session.closed
+
+
+def test_rollout_account_binding_provisions_incumbent_pair_in_same_transaction(monkeypatch):
+    from contextlib import nullcontext
+    from datetime import datetime
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.ml import model_lifecycle_comparison as comparison
+
+    class Result:
+        def __init__(self, value=None):
+            self.value = value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+        def scalar_one_or_none(self):
+            return self.value
+        def one(self):
+            return self.value
+
+    class Session:
+        def __init__(self):
+            self.statements = []
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            params = params or {}
+            self.statements.append((sql, dict(params)))
+            if "FROM app_user_paper_accounts" in sql:
+                return Result({
+                    "status": "active", "last_execution_date": None,
+                    "initial_cash": "100000", "cash_balance": "100000",
+                    "reserved_cash": "0",
+                })
+            if "FROM ml_stock_pool_model_lifecycle" in sql and "SELECT candidate_version_id,champion_version_id" in sql:
+                return Result({
+                    "candidate_version_id": 201,
+                    "champion_version_id": 199,
+                    "rollout_started_at": None,
+                })
+            if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
+                return Result(None)
+            if "SELECT id FROM ml_stock_pool_rollout_accounts" in sql and "WHERE account_id=:account" in sql:
+                return Result(None)
+            if "AS orders" in sql:
+                return Result({
+                    "orders": 0, "fills": 0, "positions": 0,
+                    "cash_movements": 0, "opening_ledger_count": 1,
+                })
+            if "FROM ml_stock_pool_model_versions" in sql:
+                return Result({"artifact_path": "/immutable/candidate.json", "artifact_sha256": "a" * 64})
+            return Result()
+
+    session = Session()
+    provisioned = []
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(
+        "ashare.ml.artifact_store.load_model_artifact",
+        lambda *args: {"data_source": "baostock", "adjust_type": "qfq"},
+    )
+    monkeypatch.setattr(monitor, "now_shanghai_naive", lambda: datetime(2026, 12, 21, 9, 30))
+    monkeypatch.setattr(
+        comparison, "provision_paired_comparison_run",
+        lambda active_session, **kwargs: (
+            provisioned.append((active_session, kwargs)) or {"comparison_run_id": 44}
+        ),
+    )
+
+    monitor.bind_rollout_account(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-new",
+    )
+
+    assert len(provisioned) == 1
+    assert provisioned[0][0] is session
+    assert provisioned[0][1] == {
+        "owner_id": "owner-1",
+        "pool_id": "a" * 16,
+        "horizon_days": 5,
+        "candidate_version_id": 201,
+        "candidate_account_id": "paper-new",
+        "common_start_date": date(2026, 12, 21),
+    }
+    assert any("INSERT INTO ml_stock_pool_rollout_accounts" in sql for sql, _ in session.statements)
+    assert any("UPDATE ml_stock_pool_model_lifecycle" in sql for sql, _ in session.statements)
+
+
+def test_existing_rollout_binding_retries_idempotent_paired_provisioning(monkeypatch):
+    from contextlib import nullcontext
+    from datetime import datetime
+    from ashare.ml import model_lifecycle_monitor as monitor
+    from ashare.ml import model_lifecycle_comparison as comparison
+
+    class Result:
+        def __init__(self, value=None):
+            self.value = value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return self.value
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            if "FROM app_user_paper_accounts" in sql:
+                return Result({
+                    "status": "active", "last_execution_date": None,
+                    "initial_cash": "100000", "cash_balance": "100000",
+                    "reserved_cash": "0",
+                })
+            if "FROM ml_stock_pool_model_lifecycle" in sql:
+                return Result({
+                    "candidate_version_id": 202,
+                    "champion_version_id": 200,
+                    "rollout_started_at": datetime(2026, 12, 20, 9, 0),
+                })
+            if "SELECT account_id FROM ml_stock_pool_rollout_accounts" in sql:
+                return Result({"account_id": "paper-existing"})
+            return Result()
+
+    session = Session()
+    provisioned = []
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(
+        comparison, "provision_paired_comparison_run",
+        lambda active_session, **kwargs: (
+            provisioned.append((active_session, kwargs)) or {"comparison_run_id": 45}
+        ),
+    )
+    monitor.bind_rollout_account(
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5, account_id="paper-existing",
+    )
+    assert len(provisioned) == 1
+    assert provisioned[0][0] is session
+    assert provisioned[0][1]["candidate_version_id"] == 202
+    assert provisioned[0][1]["common_start_date"] == date(2026, 12, 20)
