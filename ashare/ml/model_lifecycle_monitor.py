@@ -400,6 +400,63 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
     return True, "模拟执行完整性检查通过"
 
 
+def _load_shadow_paired_non_regression(
+    session, *, owner_id: str, pool_id: str, horizon_days: int,
+    candidate_version_id: int, incumbent_version_id: int | None,
+    candidate_account_id: str, through_trade_date,
+) -> dict:
+    """Load the incumbent comparison required before promoting a non-first champion."""
+    if incumbent_version_id is None:
+        return {"required": False, "ready": True}
+    binding = session.execute(text("""
+        SELECT r.id,r.incumbent_version_id,l.champion_version_id
+        FROM ml_stock_pool_paired_comparison_runs r
+        JOIN ml_stock_pool_paired_comparison_accounts b
+          ON b.comparison_run_id=r.id
+        JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
+         AND l.horizon_days=r.horizon_days
+        WHERE r.owner_id=:owner AND r.pool_id=:pool AND r.horizon_days=:horizon
+          AND r.candidate_version_id=:candidate
+          AND l.rollout_state='shadow' AND l.candidate_version_id=:candidate
+          AND b.role='candidate' AND b.model_version_id=:candidate
+          AND b.account_id=:account
+        ORDER BY r.id DESC LIMIT 1
+    """), {
+        "owner": owner_id, "pool": pool_id, "horizon": horizon_days,
+        "candidate": candidate_version_id, "account": candidate_account_id,
+    }).mappings().one_or_none()
+    if (binding is None
+            or int(binding["incumbent_version_id"]) != int(incumbent_version_id)
+            or int(binding["champion_version_id"] or 0) != int(incumbent_version_id)):
+        raise ValueError("候选 incumbent 指针与双账户同期对照运行不一致")
+    run_id = int(binding["id"])
+    observation_count = session.execute(text("""
+        SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
+        WHERE comparison_run_id=:run AND trade_date<=:through_date
+    """), {"run": run_id, "through_date": through_trade_date}).scalar_one()
+    if int(observation_count or 0) < 20:
+        return {
+            "required": True, "ready": False,
+            "comparison_run_id": run_id,
+            "observation_days": int(observation_count or 0),
+        }
+    from ashare.ml.model_lifecycle_comparison import load_paired_comparison_metrics
+    metrics = load_paired_comparison_metrics(
+        session, comparison_run_id=run_id,
+        through_trade_date=through_trade_date,
+        minimum_observations=20,
+    )
+    return {
+        "required": True, "ready": True,
+        "comparison_run_id": run_id,
+        "observation_days": metrics["relative_gate"]["observation_days"],
+        "relative_gate": metrics["relative_gate"],
+        "candidate_metrics": metrics["candidate_metrics"],
+        "incumbent_metrics": metrics["incumbent_metrics"],
+    }
+
+
 def monitor_model_rollouts() -> dict:
     """Persist daily NAV and promote only on verified risk/return evidence."""
     rolled_back = 0
@@ -412,7 +469,8 @@ def monitor_model_rollouts() -> dict:
     try:
         rollouts = session.execute(text("""
             SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
-                   l.rollout_started_at,b.account_id,b.market_source,b.adjust_type,
+                   l.champion_version_id,l.rollout_started_at,
+                   b.account_id,b.market_source,b.adjust_type,
                    a.status AS account_status
             FROM ml_stock_pool_model_lifecycle l
             LEFT JOIN ml_stock_pool_rollout_accounts b
@@ -639,10 +697,67 @@ def monitor_model_rollouts() -> dict:
                     cancellation_failures += cancellation["failed"]
                     rolled_back += 1
                     continue
+                paired_observation = _load_shadow_paired_non_regression(
+                    session, owner_id=owner_id, pool_id=pool_id,
+                    horizon_days=horizon_days,
+                    candidate_version_id=int(candidate_id),
+                    incumbent_version_id=(
+                        int(rollout["champion_version_id"])
+                        if rollout["champion_version_id"] is not None else None
+                    ),
+                    candidate_account_id=account_id,
+                    through_trade_date=trade_dates[-1],
+                )
+                if not paired_observation["ready"]:
+                    # Candidate absolute gates may be ready before the paired
+                    # baseline has 20 complete common trading days. Keep the
+                    # shadow running; the existing 60-day deadline still applies.
+                    session.commit()
+                    continue
+                if paired_observation["required"]:
+                    observation["paired_comparison"] = {
+                        "comparison_run_id": paired_observation["comparison_run_id"],
+                        "observation_days": paired_observation["observation_days"],
+                        "relative_gate": paired_observation["relative_gate"],
+                        "candidate_metrics": paired_observation["candidate_metrics"],
+                        "incumbent_metrics": paired_observation["incumbent_metrics"],
+                    }
+                    if paired_observation["relative_gate"].get("passed") is not True:
+                        regressions = paired_observation["relative_gate"].get("regressions", [])
+                        rollback_result = rollback_champion(
+                            session, owner_id=owner_id, pool_id=pool_id,
+                            horizon_days=horizon_days,
+                            reason=(
+                                "自动灰度同期 incumbent 对照退化："
+                                + ",".join(regressions or ["配对非退化证据未通过"])
+                            ),
+                            idempotency_key=(
+                                f"paired-non-regression-rollback:{candidate_id}:"
+                                f"{paired_observation['comparison_run_id']}"
+                            ),
+                            expected_candidate_version_id=int(candidate_id),
+                        )
+                        session.commit()
+                        if rollback_result.get("stale"):
+                            continue
+                        cancellation = _cancel_candidate_pending_orders(
+                            account_id=account_id, candidate_version_id=candidate_id,
+                        )
+                        cancelled_orders += cancellation["cancelled"]
+                        cancellation_failures += cancellation["failed"]
+                        paired_cleanup = _cancel_ended_rollout_pending_orders()
+                        cancelled_orders += paired_cleanup["cancelled"]
+                        cancellation_failures += paired_cleanup["failed"]
+                        rolled_back += 1
+                        continue
                 promotion_result = complete_shadow_rollout(
                     session, owner_id=owner_id, pool_id=pool_id,
                     horizon_days=horizon_days, observation=observation,
-                    reason="灰度净值、风险收益和模拟执行完整性全部通过",
+                    reason=(
+                        "灰度绝对门槛及同期 incumbent 零容忍非退化门槛全部通过"
+                        if paired_observation["required"]
+                        else "首个冠军通过灰度绝对门槛（无 incumbent 基线）"
+                    ),
                     expected_candidate_version_id=int(candidate_id),
                 )
                 session.commit()
