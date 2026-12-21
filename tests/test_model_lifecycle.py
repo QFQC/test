@@ -576,3 +576,48 @@ def test_first_champion_active_rollback_enters_safe_disabled(monkeypatch):
     )
 
     assert result == {"state": "safe_disabled", "champion_version_id": None}
+
+
+def test_shadow_promotion_with_incumbent_requires_passed_paired_comparison():
+    from ashare.ml import model_lifecycle
+
+    state = {
+        "rollout_state": "shadow", "candidate_version_id": 7,
+        "champion_version_id": 3, "previous_version_id": 2,
+    }
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: state)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    observation = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "observation_days": 20, "closed_trades": 30,
+        "sharpe_ratio": 1.0, "net_return": 0.1,
+        "max_drawdown": 0.1, "mark_to_market": True,
+        "source": "verified_paper_ledger_and_daily_bars",
+    }
+    try:
+        with pytest.raises(ModelLifecycleError, match="同期 paired comparison"):
+            model_lifecycle.complete_shadow_rollout(
+                object(), owner_id="owner-1", pool_id="a" * 16,
+                horizon_days=5, observation=observation,
+                expected_candidate_version_id=7,
+            )
+    finally:
+        monkeypatch.undo()
+
+
+def test_post_promotion_observation_with_previous_champion_requires_paired_gate():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "mark_to_market": True, "source": "verified_paper_ledger_and_daily_bars",
+        "observation_days": 20, "closed_trades": 30,
+        "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+    }
+    with pytest.raises(ModelLifecycleError, match="同期 paired comparison"):
+        model_lifecycle.complete_champion_observation(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, expected_champion_version_id=7,
+            expected_previous_version_id=3, observation=observation,
+        )
