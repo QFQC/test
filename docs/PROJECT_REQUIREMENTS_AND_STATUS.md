@@ -792,7 +792,7 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 - PR #581 新增 paired comparison run 订单批次状态字段及 MySQL 迁移 `0021_v1_2_1_paired_order_batch`；已接入 project-ci.yml 的三条 MySQL bootstrap/upgrade 路径，并纳入 schema required versions/tables；尚待审查/合并。
 - PR #581 实现两侧订单计划先登记 preparing，再分别提交订单并记录 plan digest；只有两侧 digest 均完整后才转 staged。下一交易日执行前校验订单数量、内容摘要、订单状态、创建时间和有效日期。
-- PR #581 实现 staging 中途崩溃恢复：撤销两账户残留订单并将批次标记 failed；若双侧 digest 已完成但终态标记前崩溃，则核验真实订单后幂等恢复为 staged；staged batch 在执行前也会重新核验真实订单摘要。
+- PR #581 实现 staging 中途崩溃恢复：撤销两账户残留订单并将批次标记 failed；若双侧 digest 已完成但终态标记前崩溃，则核验真实订单后幂等恢复为 staged；staged batch 在执行前也会重新核验真实订单摘要。缺失批次元数据但已有旧订单、跨 run/role/model 归因订单或已产生部分成交的 failed batch 均 fail-closed。
 - PR #581 增加 staged 执行屏障、双侧结清后标记 executed，以及 trade-date 生效过滤，禁止同日 scheduler 重放提前成交下一交易日订单。
 - PR #581 新增 MySQL 批次状态/幂等/部分 staging 恢复集成测试、订单计划 digest 测试和同日订单过滤测试。测试尚未执行；未触发 CI、未部署。
 - paired NAV 持久化、相对退化 gate 与完整晋级/回滚接线仍未完成，不能发布 V1.2.1。
