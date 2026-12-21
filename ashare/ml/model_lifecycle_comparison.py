@@ -600,6 +600,8 @@ def record_paired_nav(
         raise ModelLifecycleError("paired comparison run id 无效")
     if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
         raise ModelLifecycleError("paired comparison trade_date 必须是纯 date")
+    if session.get_bind().dialect.name != "mysql":
+        raise ModelLifecycleError("paired NAV 证据仅允许写入 MySQL")
     run = session.execute(text("""
         SELECT id,owner_id,pool_id,horizon_days,candidate_version_id,
                incumbent_version_id,common_start_date,initial_cash,
@@ -624,6 +626,11 @@ def record_paired_nav(
     bindings = {row["role"]: dict(row) for row in binding_rows}
     if set(bindings) != {"candidate", "incumbent"}:
         raise ModelLifecycleError("paired comparison 双账户绑定不完整")
+    if (int(bindings["candidate"]["model_version_id"]) != int(run["candidate_version_id"])
+            or int(bindings["incumbent"]["model_version_id"]) != int(run["incumbent_version_id"])):
+        raise ModelLifecycleError("paired comparison 账户 role 与模型版本不匹配")
+    if bindings["candidate"]["account_id"] == bindings["incumbent"]["account_id"]:
+        raise ModelLifecycleError("candidate 与 incumbent 不能共用模拟账户")
     run_cash = Decimal(str(run["initial_cash"]))
     for role, binding in bindings.items():
         if (binding["account_status"] != "active" or binding["account_currency"] != "CNY"
