@@ -1038,8 +1038,10 @@ def test_shared_api_key_only_cannot_consume_private_stock_pool_backtests(
         client.app.dependency_overrides.clear()
         client.app.dependency_overrides.update(overrides)
 
+    # Shared API keys authenticate automation, not a private user identity.
+    # Reject before looking up private stock-pool artifacts.
     assert [single.status_code, multi.status_code, optimization.status_code] == [
-        404, 404, 404,
+        401, 401, 401,
     ]
     assert service_calls == []
 
