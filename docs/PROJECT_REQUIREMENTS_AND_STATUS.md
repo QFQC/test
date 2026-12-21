@@ -589,3 +589,12 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #556 已 squash 合并至 main，merge SHA：576208fe9a91e9eacb6f0453e648c150ce6c353e。新增单策略和多策略回测 owner_id 服务边界回归；同时修复多策略首个 ML strategy 的持久化基础 BacktestConfig 仍可能保留请求方 owner_id 的问题，服务端现在同时覆盖基础配置和每个 ML strategy spec。
 - 两项 PR 均完成各自唯一一轮 Diff 范围正式审查；无 GitHub approval。测试尚未执行，未触发 CI，未进行生产部署或数据库操作。
 - Issue #466 和 #467 继续保持 open，等待全部功能开发和测试准备完成后集中 CI 与集成回归验收。
+
+
+## 9.20 晋级后冠军观察与自动回滚开发（2026-12-21）
+
+- 补齐 active champion 晋级后观察闭环：继续使用晋级版本绑定的独立模拟账户，自动执行持续运行；shadow 结束时遗留挂单在清理成功前不会作为 champion 订单成交。
+- 以 promoted 审计时间作为观察起点，重新构建晋级后的 NAV；至少 20 个有效交易日并满足最低平仓交易数、收益/Sharpe/回撤及执行完整性门槛后，写入观察完成审计并清除 previous 回滚资格。
+- 晋级后观察期发生账本/数据/执行异常或风险收益门槛失败时，按 expected champion 版本做 CAS 式回滚；有 previous 时恢复旧冠军，无 previous 时进入 safe_disabled。
+- 新增生命周期 stale champion、观察期最短天数、活动冠军账户权限、活动冠军执行失败、首个冠军 safe_disabled、晋级前遗留挂单清理/成交异常和缺少账户 fail-closed 测试。测试尚未执行；未触发 CI、未部署、未操作生产数据库。
+- 新增 MySQL 迁移 `0019_v1_2_1_promotion_observation`：以幂等审计记录将迁移前已有 active champion 标记为观察完成，避免部署时对历史冠军追溯触发新 probation；迁移后新晋级的冠军进入 20 个有效交易日观察期，60 个自然日仍未达到最低平仓交易数则 fail-closed。

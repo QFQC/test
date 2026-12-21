@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 MIN_CLOSED_TRADES = 30
+PROMOTION_OBSERVATION_MIN_NAV_DAYS = 20
 MIN_FOLDS = 3
 MAX_DRAWDOWN = 0.25
 MIN_SHARPE = 0.5
@@ -284,7 +285,9 @@ def complete_shadow_rollout(session: Session, *, owner_id: str, pool_id: str, ho
 
 def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
                       reason: str, idempotency_key: str,
-                      expected_candidate_version_id: int | None = None) -> dict:
+                      expected_candidate_version_id: int | None = None,
+                      expected_champion_version_id: int | None = None,
+                      expected_previous_version_id: int | None = None) -> dict:
     if not reason.strip() or not idempotency_key.strip():
         raise ModelLifecycleError("回滚原因和幂等键不能为空")
     prior = _prior_action(session, owner_id, pool_id, horizon_days, idempotency_key)
@@ -343,6 +346,15 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         return {"state": state["rollout_state"], "champion_version_id": restored,
                 "idempotent_replay": True}
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
+    if expected_candidate_version_id is not None and expected_champion_version_id is not None:
+        raise ModelLifecycleError("回滚不能同时指定候选版本和当前冠军版本")
+    if expected_champion_version_id is not None:
+        if (state["rollout_state"] != "active"
+                or state["champion_version_id"] is None
+                or int(state["champion_version_id"]) != int(expected_champion_version_id)
+                or int(state["previous_version_id"] or 0) != int(expected_previous_version_id or 0)):
+            return {"state": state["rollout_state"], "stale": True,
+                    "champion_version_id": state["champion_version_id"]}
     if expected_candidate_version_id is not None:
         if (state["rollout_state"] != "shadow"
                 or state["candidate_version_id"] is None
@@ -403,3 +415,82 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
     _audit(session,owner_id,pool_id,horizon_days,"rollback",old,new,reason,
       json.dumps({"safe_disabled":new is None}),idempotency_key)
     return {"state":"rolled_back" if new is not None else "safe_disabled","champion_version_id":new}
+
+
+def complete_champion_observation(
+    session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
+    expected_champion_version_id: int, expected_previous_version_id: int | None,
+    observation: Mapping[str, Any], reason: str = "晋级后观察期通过",
+) -> dict:
+    """Finalize post-promotion observation and retire previous-champion rollback eligibility."""
+    if (observation.get("data_quality_passed") is not True
+            or observation.get("execution_healthy") is not True
+            or observation.get("mark_to_market") is not True
+            or observation.get("source") != "verified_paper_ledger_and_daily_bars"):
+        raise ModelLifecycleError("晋级后观察期数据质量或执行完整性未通过")
+    days = observation.get("observation_days")
+    if isinstance(days, bool) or not isinstance(days, int) or days < PROMOTION_OBSERVATION_MIN_NAV_DAYS:
+        raise ModelLifecycleError("晋级后观察期净值有效交易日不得少于 20 个")
+    trades = observation.get("closed_trades")
+    if isinstance(trades, bool) or not isinstance(trades, int) or trades < MIN_CLOSED_TRADES:
+        raise ModelLifecycleError("晋级后观察期已平仓交易数不足")
+    if (_number(observation, "net_return") <= 0
+            or _number(observation, "sharpe_ratio") < MIN_SHARPE
+            or not 0 <= _number(observation, "max_drawdown") <= MAX_DRAWDOWN):
+        raise ModelLifecycleError("晋级后观察期风险收益表现未达到稳定门槛")
+
+    key = f"promotion-observation-complete:{expected_champion_version_id}"
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, key)
+    if prior is not None:
+        if prior["action"] != "promotion_observation_done" or int(prior["to_version_id"]) != int(expected_champion_version_id):
+            raise ModelLifecycleError("晋级后观察完成幂等键与既有操作冲突")
+        current = _lifecycle(session, owner_id, pool_id, horizon_days)
+        if (current is None or current["rollout_state"] != "active"
+                or int(current["champion_version_id"] or 0) != int(expected_champion_version_id)
+                or current["previous_version_id"] is not None):
+            raise ModelLifecycleError("晋级后观察完成已被后续生命周期操作取代")
+        return {"state": "active", "champion_version_id": expected_champion_version_id,
+                "idempotent_replay": True}
+
+    state = _lifecycle(session, owner_id, pool_id, horizon_days)
+    prior = _prior_action(session, owner_id, pool_id, horizon_days, key, current_read=True)
+    if prior is not None:
+        if prior["action"] != "promotion_observation_done" or int(prior["to_version_id"]) != int(expected_champion_version_id):
+            raise ModelLifecycleError("晋级后观察完成幂等键与既有操作冲突")
+        if (state is None or state["rollout_state"] != "active"
+                or int(state["champion_version_id"] or 0) != int(expected_champion_version_id)
+                or state["previous_version_id"] is not None):
+            raise ModelLifecycleError("晋级后观察完成已被后续生命周期操作取代")
+        return {"state": "active", "champion_version_id": expected_champion_version_id,
+                "idempotent_replay": True}
+    if (state is None or state["rollout_state"] != "active"
+            or int(state["champion_version_id"] or 0) != int(expected_champion_version_id)
+            or int(state["previous_version_id"] or 0) != int(expected_previous_version_id or 0)):
+        return {"state": state["rollout_state"] if state else "inactive", "stale": True}
+
+    champion = _version(session, expected_champion_version_id, owner_id, pool_id, horizon_days)
+    previous = (
+        _version(session, expected_previous_version_id, owner_id, pool_id, horizon_days)
+        if expected_previous_version_id is not None else None
+    )
+    if (champion["state"] != "champion"
+            or (previous is not None and previous["state"] != "previous")):
+        raise ModelLifecycleError("晋级后观察期模型版本状态不一致")
+    changed = session.execute(text("""
+        UPDATE ml_stock_pool_model_lifecycle
+        SET previous_version_id=NULL,version=version+1
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND rollout_state='active' AND champion_version_id=:champion
+          AND previous_version_id <=> :previous
+    """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
+           "champion": expected_champion_version_id,
+           "previous": expected_previous_version_id})
+    if changed.rowcount != 1:
+        raise ModelLifecycleError("晋级后观察期完成状态发生并发变化")
+    _audit(
+        session, owner_id, pool_id, horizon_days,
+        "promotion_observation_done", expected_previous_version_id,
+        expected_champion_version_id, reason,
+        json.dumps(dict(observation), ensure_ascii=False, allow_nan=False), key,
+    )
+    return {"state": "active", "champion_version_id": expected_champion_version_id}

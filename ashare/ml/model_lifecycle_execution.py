@@ -152,8 +152,9 @@ def _record_rollout_failure(results: dict, rollout: dict, error: Exception) -> N
 
 def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
                             candidate_version_id: int | None, account_id: str | None,
-                            reason: str) -> dict:
-    """Fail closed and cancel unfilled orders after a candidate execution error."""
+                            reason: str, rollout_state: str = "shadow",
+                            expected_previous_version_id: int | None = None) -> dict:
+    """Fail closed and cancel unfilled orders after a candidate/champion execution error."""
     from ashare.ml.model_lifecycle import rollback_champion
 
     with SessionLocal() as session, session.begin():
@@ -181,7 +182,12 @@ def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
                 horizon_days=horizon_days,
                 reason=reason[:1000],
                 idempotency_key=f"execution-failed:{candidate_version_id}",
-                expected_candidate_version_id=candidate_version_id,
+                **(
+                    {"expected_champion_version_id": candidate_version_id,
+                     "expected_previous_version_id": expected_previous_version_id}
+                    if rollout_state == "active"
+                    else {"expected_candidate_version_id": candidate_version_id}
+                ),
             )
     if rollback.get("stale"):
         return {"rolled_back": False, "cancelled": 0, "cancellation_failures": 0}
@@ -216,14 +222,38 @@ def run_shadow_paper_execution() -> dict:
     with SessionLocal() as session:
         rollouts = session.execute(text("""
             SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
+                   l.champion_version_id,l.previous_version_id,l.rollout_state,
+                   CASE WHEN l.rollout_state='shadow'
+                        THEN l.candidate_version_id ELSE l.champion_version_id
+                   END AS execution_version_id,
+                   (SELECT MAX(x.created_at) FROM ml_stock_pool_model_audit x
+                    WHERE x.owner_id=l.owner_id AND x.pool_id=l.pool_id
+                      AND x.horizon_days=l.horizon_days AND x.action='promoted'
+                      AND x.to_version_id=CASE WHEN l.rollout_state='shadow'
+                            THEN l.candidate_version_id ELSE l.champion_version_id END
+                   ) AS promoted_at,
                    b.account_id
             FROM ml_stock_pool_model_lifecycle l
             JOIN ml_stock_pool_rollout_accounts b
               ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
              AND b.horizon_days=l.horizon_days
-             AND b.candidate_version_id=l.candidate_version_id
+             AND b.candidate_version_id=CASE WHEN l.rollout_state='shadow'
+                   THEN l.candidate_version_id ELSE l.champion_version_id END
             JOIN paper_accounts a ON a.id=b.account_id AND a.status='active'
             WHERE l.rollout_state='shadow'
+               OR (l.rollout_state='active' AND EXISTS (
+                    SELECT 1 FROM ml_stock_pool_model_audit promoted
+                    WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
+                      AND promoted.horizon_days=l.horizon_days
+                      AND promoted.action='promoted'
+                      AND promoted.to_version_id=l.champion_version_id
+                   ) AND NOT EXISTS (
+                    SELECT 1 FROM ml_stock_pool_model_audit done
+                    WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                      AND done.horizon_days=l.horizon_days
+                      AND done.action='promotion_observation_done'
+                      AND done.to_version_id=l.champion_version_id
+                   ))
             ORDER BY l.owner_id,l.pool_id,l.horizon_days
         """)).mappings().all()
     for rollout in rollouts:
@@ -232,14 +262,37 @@ def run_shadow_paper_execution() -> dict:
             owner_id = str(rollout["owner_id"])
             pool_id = rollout["pool_id"]
             horizon = int(rollout["horizon_days"])
-            candidate_id = rollout["candidate_version_id"]
+            candidate_id = rollout["execution_version_id"]
             if candidate_id is not None:
                 candidate_id = int(candidate_id)
             account_id = rollout["account_id"]
             with SessionLocal() as session:
-                model = load_shadow_candidate_model(
-                    session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
-                )
+                if rollout["rollout_state"] == "shadow":
+                    model = load_shadow_candidate_model(
+                        session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
+                    )
+                else:
+                    from ashare.ml.model_lifecycle_runtime import load_champion_model
+                    model = load_champion_model(
+                        session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
+                    )
+            if rollout["rollout_state"] == "active":
+                promoted_at = rollout["promoted_at"]
+                if promoted_at is None:
+                    raise ModelLifecycleError("晋级后冠军缺少 promoted 审计时间")
+                with SessionLocal() as session:
+                    stale_pending = session.execute(text("""
+                        SELECT COUNT(*) FROM paper_orders
+                        WHERE account_id=:account
+                          AND status IN ('pending','partially_filled')
+                          AND created_at<=:promoted_at
+                    """), {"account": account_id,
+                           "promoted_at": promoted_at}).scalar_one()
+                if int(stale_pending or 0) > 0:
+                    # Pending orders created before promotion must be cancelled
+                    # by lifecycle monitoring, never filled as champion orders.
+                    results["deferred"] += 1
+                    continue
             source = str(model.get("data_source", "baostock"))
             adjust_type = str(model.get("adjust_type", "qfq"))
             if limit_source != bar_limit_source or bar_limit_source != source:
@@ -380,6 +433,8 @@ def run_shadow_paper_execution() -> dict:
                 owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
                 candidate_version_id=candidate_id, account_id=account_id,
                 reason=f"自动灰度模拟执行失败：{type(exc).__name__}",
+                rollout_state=str(rollout.get("rollout_state", "shadow")),
+                expected_previous_version_id=rollout.get("previous_version_id"),
             )
             if rollback["rolled_back"]:
                 results["rolled_back"] += 1

@@ -2110,3 +2110,33 @@ def test_paper_account_reconciliation_detects_nonpositive_order_quantity():
         item["code"] == "order_quantity_invalid"
         for item in report["discrepancies"]
     )
+
+
+def test_promoted_champion_probation_account_only_allows_matching_executor():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
+        def execute(self, statement, params):
+            sql = str(statement)
+            if "COALESCE(candidate_version_id,0)" in sql:
+                return Result(123)
+            assert "l.rollout_state='active'" in sql
+            assert "l.champion_version_id=b.candidate_version_id" in sql
+            assert "promotion_observation_done" in sql
+            assert "promoted.action='promoted'" in sql
+            return Result(123)
+
+    with pytest.raises(ValueError, match="禁止手动"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-promoted", None)
+    _assert_rollout_manual_mutation_scope(Session(), "paper-promoted", 123)
+    with pytest.raises(ValueError, match="灰度候选"):
+        _assert_rollout_manual_mutation_scope(Session(), "paper-promoted", 124)

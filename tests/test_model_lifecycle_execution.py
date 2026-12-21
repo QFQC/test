@@ -335,3 +335,39 @@ def test_failed_rollout_without_candidate_id_only_rolls_back_matching_shadow_sta
     assert rollback.call_args.kwargs["idempotency_key"] == (
         f"execution-failed:missing-candidate:{'a' * 16}:5"
     )
+
+
+def test_active_champion_execution_failure_uses_expected_champion_rollback(monkeypatch):
+    from contextlib import nullcontext
+    import ashare.ml.model_lifecycle_execution as execution
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext(self)
+
+    captured = {}
+    monkeypatch.setattr(execution, "SessionLocal", Session)
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle.rollback_champion",
+        lambda session, **kwargs: captured.update(kwargs) or {"state": "rolled_back"},
+    )
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_monitor._cancel_candidate_pending_orders",
+        lambda **kwargs: {"cancelled": 0, "failed": 0},
+    )
+
+    result = execution._rollback_failed_rollout(
+        owner_id="owner", pool_id="a" * 16, horizon_days=5,
+        candidate_version_id=22, account_id="paper-22",
+        reason="active champion execution failed", rollout_state="active",
+        expected_previous_version_id=11,
+    )
+
+    assert result["rolled_back"] is True
+    assert captured["expected_champion_version_id"] == 22
+    assert captured["expected_previous_version_id"] == 11
+    assert captured.get("expected_candidate_version_id") is None

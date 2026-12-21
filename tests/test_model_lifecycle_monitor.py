@@ -273,6 +273,8 @@ def test_rollout_execution_rejects_failed_paper_account_reconciliation():
     ("unattributed_order_count", "1"),
     ("cash_movement_count", True),
     ("reconciliation_failed", -1),
+    ("stale_pre_promotion_fill_count", -1),
+    ("stale_pre_promotion_fill_count", True),
 ])
 def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(field, value):
     counters = {
@@ -283,6 +285,7 @@ def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(fiel
         "unattributed_order_count": 0,
         "cash_movement_count": 0,
         "reconciliation_failed": 0,
+        "stale_pre_promotion_fill_count": 0,
     }
     counters[field] = value
     healthy, reason = assess_rollout_execution(
@@ -470,3 +473,153 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
     cancel.assert_called_once_with(account_id=None, candidate_version_id=42)
     assert session.commits == 1
     assert session.closed
+
+
+def test_candidate_pending_order_cleanup_can_limit_to_pre_promotion_orders(monkeypatch):
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    promoted_at = monitor.now_shanghai_naive()
+    captured = {}
+
+    class Scalars:
+        def all(self):
+            return ["order-before-promotion"]
+    class Result:
+        def scalars(self):
+            return Scalars()
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params):
+            captured["sql"] = str(statement)
+            captured["params"] = params
+            return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", Session)
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.cancel_order",
+        lambda order_id: {"status": "cancelled"},
+    )
+
+    result = monitor._cancel_candidate_pending_orders(
+        account_id="paper-22", candidate_version_id=22,
+        created_before=promoted_at,
+    )
+
+    assert result == {"cancelled": 1, "failed": 0}
+    assert "created_at<=:created_before" in captured["sql"]
+    assert captured["params"]["created_before"] == promoted_at
+
+
+def test_monitor_promoted_champion_rolls_back_when_dedicated_account_is_missing(monkeypatch):
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    row = {
+        "owner_id": "owner", "pool_id": "a" * 16, "horizon_days": 5,
+        "champion_version_id": 22, "previous_version_id": 11,
+        "promoted_at": monitor.now_shanghai_naive() - monitor.timedelta(days=1),
+        "account_id": None, "market_source": "baostock",
+        "adjust_type": "qfq", "account_status": None,
+    }
+    locked = {
+        "rollout_state": "active", "champion_version_id": 22,
+        "previous_version_id": 11,
+    }
+
+    class Mappings:
+        def all(self):
+            return [row]
+        def one_or_none(self):
+            return locked
+    class Result:
+        def mappings(self):
+            return Mappings()
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params=None):
+            return Result()
+        def commit(self):
+            pass
+
+    calls = []
+    monkeypatch.setattr(monitor, "SessionLocal", Session)
+    monkeypatch.setattr(
+        monitor, "rollback_champion",
+        lambda session, **kwargs: calls.append(kwargs) or {"state": "rolled_back"},
+    )
+    monkeypatch.setattr(
+        monitor, "_cancel_candidate_pending_orders",
+        lambda **kwargs: {"cancelled": 0, "failed": 0},
+    )
+
+    result = monitor.monitor_promoted_champions()
+
+    assert result["rolled_back"] == 1
+    assert calls[0]["expected_champion_version_id"] == 22
+    assert calls[0]["expected_candidate_version_id"] is None
+
+
+def test_monitor_promoted_first_champion_without_previous_fails_to_safe_disabled(monkeypatch):
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    row = {
+        "owner_id": "owner", "pool_id": "b" * 16, "horizon_days": 10,
+        "champion_version_id": 33, "previous_version_id": None,
+        "promoted_at": monitor.now_shanghai_naive() - monitor.timedelta(days=1),
+        "account_id": None, "market_source": "baostock",
+        "adjust_type": "qfq", "account_status": None,
+    }
+    locked = {
+        "rollout_state": "active", "champion_version_id": 33,
+        "previous_version_id": None,
+    }
+
+    class Mappings:
+        def all(self):
+            return [row]
+        def one_or_none(self):
+            return locked
+    class Result:
+        def mappings(self):
+            return Mappings()
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params=None):
+            return Result()
+        def commit(self):
+            pass
+
+    calls = []
+    monkeypatch.setattr(monitor, "SessionLocal", Session)
+    monkeypatch.setattr(
+        monitor, "rollback_champion",
+        lambda session, **kwargs: calls.append(kwargs) or {"state": "safe_disabled"},
+    )
+    monkeypatch.setattr(
+        monitor, "_cancel_candidate_pending_orders",
+        lambda **kwargs: {"cancelled": 0, "failed": 0},
+    )
+
+    result = monitor.monitor_promoted_champions()
+
+    assert result["rolled_back"] == 1
+    assert calls[0]["expected_champion_version_id"] == 33
+    assert calls[0]["expected_candidate_version_id"] is None
+
+
+def test_rollout_execution_rejects_pre_promotion_order_filled_after_promotion():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=12, rejected_count=1,
+        fill_count=11, invalid_fee_count=0,
+        stale_pre_promotion_fill_count=1,
+    )
+    assert not healthy
+    assert "晋级前候选挂单" in reason

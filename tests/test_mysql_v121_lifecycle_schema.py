@@ -69,3 +69,19 @@ def test_v121_candidate_scoped_rollout_account_migration_is_idempotent():
     assert "0018_v1_2_1_candidate_scoped_rollout_accounts" in sql
     assert "DROP TABLE" not in sql.upper()
     assert "DELETE FROM" not in sql.upper()
+
+
+def test_v121_promotion_observation_migration_backfills_only_legacy_active_champions():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.1_promotion_observation_mysql.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "promotion_observation_done" in sql
+    assert "l.rollout_state='active'" in sql
+    assert "promoted.action='promoted'" in sql
+    assert "completed.action='promotion_observation_done'" in sql
+    assert "SHA2(" in sql
+    assert "promotion-observation-complete:" in sql
+    assert "INSERT IGNORE INTO schema_migrations" in sql
+    assert "0019_v1_2_1_promotion_observation" in sql
+    assert "DROP TABLE" not in sql.upper()
+    assert "DELETE FROM" not in sql.upper()
