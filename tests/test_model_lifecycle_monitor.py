@@ -470,3 +470,55 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
     cancel.assert_called_once_with(account_id=None, candidate_version_id=42)
     assert session.commits == 1
     assert session.closed
+
+
+def test_monitor_promoted_champion_without_previous_rolls_back_to_safe_disabled(monkeypatch):
+    from types import SimpleNamespace
+    import ashare.ml.model_lifecycle_monitor as monitor
+
+    row = {
+        "owner_id": "owner", "pool_id": "b" * 16, "horizon_days": 10,
+        "champion_version_id": 33, "previous_version_id": None,
+        "promoted_at": monitor.now_shanghai_naive() - monitor.timedelta(days=1),
+        "account_id": None, "market_source": "baostock",
+        "adjust_type": "qfq", "account_status": None,
+    }
+    locked = {
+        "rollout_state": "active", "champion_version_id": 33,
+        "previous_version_id": None,
+    }
+
+    class Mappings:
+        def all(self):
+            return [row]
+        def one_or_none(self):
+            return locked
+    class Result:
+        def mappings(self):
+            return Mappings()
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params=None):
+            return Result()
+        def commit(self):
+            pass
+
+    calls = []
+    monkeypatch.setattr(monitor, "SessionLocal", Session)
+    monkeypatch.setattr(
+        monitor, "rollback_champion",
+        lambda session, **kwargs: calls.append(kwargs) or {"state": "safe_disabled"},
+    )
+    monkeypatch.setattr(
+        monitor, "_cancel_candidate_pending_orders",
+        lambda **kwargs: {"cancelled": 0, "failed": 0},
+    )
+
+    result = monitor.monitor_promoted_champions()
+
+    assert result["rolled_back"] == 1
+    assert calls[0]["expected_champion_version_id"] == 33
+    assert calls[0]["expected_candidate_version_id"] is None
