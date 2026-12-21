@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from ashare.ml import model_lifecycle_comparison
+from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
 from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
 
@@ -268,3 +269,100 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("DELETE FROM app_users WHERE id=:owner"), {"owner": owner_id})
         engine.dispose()
+
+
+def test_paired_non_regression_passes_equal_or_better_metrics_on_same_dates():
+    dates = [date(2026, 12, day) for day in (1, 2, 3)]
+    metrics = {"net_return": 0.05, "sharpe_ratio": 1.2, "max_drawdown": 0.10}
+    result = model_lifecycle_comparison.assess_paired_non_regression(
+        candidate_metrics={**metrics, "net_return": 0.06, "sharpe_ratio": 1.3, "max_drawdown": 0.09},
+        incumbent_metrics=metrics,
+        candidate_trade_dates=dates,
+        incumbent_trade_dates=dates,
+        initial_cash="100000.0000",
+        candidate_initial_cash=Decimal("100000"),
+        incumbent_initial_cash=100000,
+        expected_execution_fingerprint="a" * 64,
+        candidate_execution_fingerprint="a" * 64,
+        incumbent_execution_fingerprint="a" * 64,
+        minimum_observations=3,
+    )
+    assert result["passed"] is True
+    assert result["regressions"] == []
+    assert result["comparison_policy"] == "zero_tolerance_non_regression"
+
+
+@pytest.mark.parametrize(
+    ("candidate_metrics", "expected_regression"),
+    [
+        ({"net_return": 0.04, "sharpe_ratio": 1.2, "max_drawdown": 0.10}, "net_return"),
+        ({"net_return": 0.05, "sharpe_ratio": 1.1, "max_drawdown": 0.10}, "sharpe_ratio"),
+        ({"net_return": 0.05, "sharpe_ratio": 1.2, "max_drawdown": 0.11}, "max_drawdown"),
+    ],
+)
+def test_paired_non_regression_fails_closed_on_each_relative_regression(candidate_metrics, expected_regression):
+    dates = [date(2026, 12, day) for day in (1, 2, 3)]
+    incumbent = {"net_return": 0.05, "sharpe_ratio": 1.2, "max_drawdown": 0.10}
+    result = model_lifecycle_comparison.assess_paired_non_regression(
+        candidate_metrics=candidate_metrics,
+        incumbent_metrics=incumbent,
+        candidate_trade_dates=dates,
+        incumbent_trade_dates=dates,
+        initial_cash=100000,
+        candidate_initial_cash=100000,
+        incumbent_initial_cash=100000,
+        expected_execution_fingerprint="b" * 64,
+        candidate_execution_fingerprint="b" * 64,
+        incumbent_execution_fingerprint="b" * 64,
+        minimum_observations=3,
+    )
+    assert result["passed"] is False
+    assert expected_regression in result["regressions"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"incumbent_trade_dates": [date(2026, 12, 1), date(2026, 12, 3), date(2026, 12, 4)]},
+        {"candidate_initial_cash": 90000},
+        {"incumbent_execution_fingerprint": "c" * 64},
+        {"minimum_observations": 4},
+        {"candidate_trade_dates": [date(2026, 12, 1), date(2026, 12, 1), date(2026, 12, 3)]},
+    ],
+)
+def test_paired_non_regression_rejects_unpaired_or_incomplete_evidence(overrides):
+    dates = [date(2026, 12, day) for day in (1, 2, 3)]
+    args = {
+        "candidate_metrics": {"net_return": 0.06, "sharpe_ratio": 1.3, "max_drawdown": 0.09},
+        "incumbent_metrics": {"net_return": 0.05, "sharpe_ratio": 1.2, "max_drawdown": 0.10},
+        "candidate_trade_dates": dates,
+        "incumbent_trade_dates": dates,
+        "initial_cash": 100000,
+        "candidate_initial_cash": 100000,
+        "incumbent_initial_cash": 100000,
+        "expected_execution_fingerprint": "d" * 64,
+        "candidate_execution_fingerprint": "d" * 64,
+        "incumbent_execution_fingerprint": "d" * 64,
+        "minimum_observations": 3,
+    }
+    with pytest.raises(ModelLifecycleError):
+        model_lifecycle_comparison.assess_paired_non_regression(**{**args, **overrides})
+
+
+def test_paired_non_regression_rejects_missing_and_non_finite_metrics():
+    dates = [date(2026, 12, day) for day in (1, 2, 3)]
+    incumbent = {"net_return": 0.05, "sharpe_ratio": 1.2, "max_drawdown": 0.10}
+    with pytest.raises(ModelLifecycleError):
+        model_lifecycle_comparison.assess_paired_non_regression(
+            candidate_metrics={"net_return": float("nan"), "sharpe_ratio": 1.3, "max_drawdown": 0.09},
+            incumbent_metrics=incumbent,
+            candidate_trade_dates=dates,
+            incumbent_trade_dates=dates,
+            initial_cash=100000,
+            candidate_initial_cash=100000,
+            incumbent_initial_cash=100000,
+            expected_execution_fingerprint="e" * 64,
+            candidate_execution_fingerprint="e" * 64,
+            incumbent_execution_fingerprint="e" * 64,
+            minimum_observations=3,
+        )
