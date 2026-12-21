@@ -629,6 +629,10 @@ def _assert_paired_cancel_scope(
                 or paired_model_version_id is not None or allow_ended_cleanup):
             raise ValueError("paired comparison 撤单仅允许在 MySQL 中执行")
         return
+    paired_context = _validate_paired_execution_arguments(
+        paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
+        account_id=account_id,
+    )
     supplied = (
         paired_comparison_run_id is not None,
         paired_comparison_role is not None,
@@ -644,7 +648,7 @@ def _assert_paired_cancel_scope(
         if any(supplied) or allow_ended_cleanup:
             raise ValueError("paired cancel context does not match a paired account")
         return
-    if not all(supplied):
+    if not paired_context or not all(supplied):
         raise ValueError("paired comparison 账户禁止人工修改订单状态")
     if (int(binding["comparison_run_id"]) != paired_comparison_run_id
             or binding["role"] != paired_comparison_role
@@ -963,7 +967,7 @@ def evaluate_daily_limit_fill(
 
 
 def _active_shadow_rollout_account_ids(session) -> set[str]:
-    """Return dedicated accounts that only their matching candidate executor may mutate."""
+    """Exclude all rollout and paired accounts from the global paper executor."""
     if session.get_bind().dialect.name != "mysql":
         return set()
     return set(session.execute(text("""
