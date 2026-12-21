@@ -1,6 +1,8 @@
 """Automated paper-only execution for model shadow candidates."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from decimal import Decimal, ROUND_FLOOR
 
@@ -8,6 +10,62 @@ from sqlalchemy import bindparam, text
 
 from ashare.database import SessionLocal, now_shanghai_naive
 from ashare.ml.model_lifecycle import ModelLifecycleError
+
+
+def _paired_market_input_sha256(
+    history, *, stock_pool, trade_date, source: str, adjust_type: str,
+    limit_source: str, raw_prices,
+) -> str:
+    """Fingerprint the common, quality-approved market snapshot used by both models."""
+    import pandas as pd
+
+    pool_codes = sorted(set(stock_pool))
+    if not pool_codes or len(pool_codes) != len(stock_pool):
+        raise ModelLifecycleError("paired market fingerprint 股票池为空或包含重复证券")
+    if not isinstance(source, str) or not source.strip() or adjust_type not in {"qfq", "hfq", "none"}:
+        raise ModelLifecycleError("paired market fingerprint 行情源或复权口径无效")
+    if not isinstance(limit_source, str) or not limit_source.strip():
+        raise ModelLifecycleError("paired market fingerprint 涨跌停数据源无效")
+    if not hasattr(history, "columns") or not {"code", "trade_date"}.issubset(history.columns):
+        raise ModelLifecycleError("paired market fingerprint 缺少股票代码或交易日期")
+    frame = history.copy()
+    frame["code"] = frame["code"].astype(str)
+    dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+    if dates.isna().any() or any(value.date() > trade_date for value in dates):
+        raise ModelLifecycleError("paired market fingerprint 含无效或未来行情日期")
+    frame["trade_date"] = dates.dt.strftime("%Y-%m-%d")
+    if frame.duplicated(["code", "trade_date"]).any():
+        raise ModelLifecycleError("paired market fingerprint 行情存在重复证券/日期")
+    if set(frame["code"]) != set(pool_codes):
+        raise ModelLifecycleError("paired market fingerprint 行情覆盖与股票池不一致")
+    frame = frame.sort_values(["code", "trade_date"], kind="mergesort")
+    history_json = frame.to_json(
+        orient="records", date_format="iso", double_precision=15,
+    )
+    prices = {}
+    for code in pool_codes:
+        try:
+            price = Decimal(str(raw_prices[code]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ModelLifecycleError("paired market fingerprint 缺少股票池未复权收盘价") from exc
+        if not price.is_finite() or price <= 0:
+            raise ModelLifecycleError("paired market fingerprint 股票池收盘价无效")
+        prices[code] = str(price)
+    payload = {
+        "contract": "stock1-paired-market-input-v1",
+        "trade_date": trade_date.isoformat(),
+        "stock_pool": pool_codes,
+        "source": source,
+        "adjust_type": adjust_type,
+        "nav_adjust_type": "none",
+        "limit_source": limit_source,
+        "history_json": history_json,
+        "unadjusted_pool_closes": prices,
+    }
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        allow_nan=False,
+    ).encode("utf-8")).hexdigest()
 
 
 def _build_daily_serving_model(model: dict, history, *, owner_id: str,
