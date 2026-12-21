@@ -702,3 +702,12 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 修复 shadow NAV 观察天数不足路径中对未定义 `promoted_at` 的引用；新增对应回归测试。PR #569 已完成唯一一轮 Diff 范围审查，未发现阻塞问题。
 - 新增设计文档的“同期 incumbent 基线比较”待实现验收设计：双账户、同初始资金、同交易日、同成本/滑点、配对 NAV、零容忍方向性非退化门槛、缺失证据 fail-closed；明确首个 champion 不伪造 incumbent 基线。
 - 该基线比较目前仍是待实现，不代表功能已完成或验收；本次未运行测试、未触发 CI、未部署或操作生产数据库。
+
+
+## 9.33 V1.2.1 同期 incumbent 对照证据表结构准备（2026-12-21）
+
+- 新增 MySQL 迁移 `0020_v1_2_1_paired_incumbent_comparison`，建立 paired comparison run、候选/基准双账户绑定及同日 paired NAV 三张表。
+- 表结构约束 owner/account 归属、候选与 incumbent 版本区分、唯一幂等键、同一 run/role 唯一账户、同日唯一 NAV、账本/行情输入 SHA-256 与执行配置指纹；不创建账户、不生成交易、不改动既有账户或账本数据。
+- 更新 MySQL 8 CI migration job 的有序应用、重复执行和结构断言；同时补齐 workflow 对 0019 晋级后观察迁移的应用。
+- 新增迁移静态回归和 workflow 顺序断言。测试尚未执行；未触发 CI；未部署、未执行生产 MySQL migration。
+- 本 PR 仅交付数据库证据结构与验证准备；baseline account 服务端创建、mutation guard、双模型同日执行、paired NAV 生成、非退化 gate 和恢复/回滚联动仍未实现，Issue #467 保持 open。
