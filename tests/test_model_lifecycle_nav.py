@@ -165,7 +165,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         position.quantity = 200
         session.commit()
         with pytest.raises(ModelLifecycleError, match="持仓表"):
-            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
+            reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day, limit_source="tushare")
         position.quantity = 100
         session.commit()
         fill = session.get(PaperFill, "fill-1")
