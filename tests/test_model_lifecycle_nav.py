@@ -153,6 +153,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         session.commit()
         result = reconstruct_daily_nav(
             session, account_id="paper-1", trade_date=trade_day,
+            limit_source="tushare",
         )
         assert result["cash"] == Decimal("8995")
         assert result["market_value"] == Decimal("1000")
