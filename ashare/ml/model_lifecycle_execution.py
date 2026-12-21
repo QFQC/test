@@ -381,7 +381,14 @@ def run_shadow_paper_execution() -> dict:
                       AND x.to_version_id=CASE WHEN l.rollout_state='shadow'
                             THEN l.candidate_version_id ELSE l.champion_version_id END
                    ) AS promoted_at,
-                   b.account_id
+                   b.account_id,
+                   pr.id AS comparison_run_id,
+                   pr.incumbent_version_id AS paired_incumbent_version_id,
+                   pr.execution_fingerprint AS paired_execution_fingerprint,
+                   pr.common_start_date AS paired_common_start_date,
+                   pca.account_id AS paired_candidate_account_id,
+                   pai.account_id AS incumbent_account_id,
+                   ia.status AS incumbent_account_status
             FROM ml_stock_pool_model_lifecycle l
             JOIN ml_stock_pool_rollout_accounts b
               ON b.owner_id=l.owner_id AND b.pool_id=l.pool_id
@@ -389,6 +396,18 @@ def run_shadow_paper_execution() -> dict:
              AND b.candidate_version_id=CASE WHEN l.rollout_state='shadow'
                    THEN l.candidate_version_id ELSE l.champion_version_id END
             JOIN paper_accounts a ON a.id=b.account_id AND a.status='active'
+            LEFT JOIN ml_stock_pool_paired_comparison_runs pr
+              ON pr.owner_id=l.owner_id AND pr.pool_id=l.pool_id
+             AND pr.horizon_days=l.horizon_days
+             AND pr.candidate_version_id=CASE WHEN l.rollout_state='shadow'
+                   THEN l.candidate_version_id ELSE l.champion_version_id END
+             AND pr.status IN ('preparing','running')
+            LEFT JOIN ml_stock_pool_paired_comparison_accounts pca
+              ON pca.comparison_run_id=pr.id AND pca.role='candidate'
+             AND pca.account_id=b.account_id
+            LEFT JOIN ml_stock_pool_paired_comparison_accounts pai
+              ON pai.comparison_run_id=pr.id AND pai.role='incumbent'
+            LEFT JOIN paper_accounts ia ON ia.id=pai.account_id
             WHERE l.rollout_state='shadow'
                OR (l.rollout_state='active' AND EXISTS (
                     SELECT 1 FROM ml_stock_pool_model_audit promoted
@@ -425,6 +444,46 @@ def run_shadow_paper_execution() -> dict:
                     model = load_champion_model(
                         session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
                     )
+            paired_run_id = rollout.get("comparison_run_id")
+            incumbent_version_id = rollout.get("paired_incumbent_version_id")
+            incumbent_account_id = rollout.get("incumbent_account_id")
+            has_incumbent = (
+                rollout.get("champion_version_id") is not None
+                if rollout["rollout_state"] == "shadow"
+                else rollout.get("previous_version_id") is not None
+            )
+            incumbent_model = None
+            if has_incumbent:
+                expected_incumbent = (
+                    int(rollout["champion_version_id"])
+                    if rollout["rollout_state"] == "shadow"
+                    else int(rollout["previous_version_id"])
+                )
+                if (paired_run_id is None or incumbent_version_id is None
+                        or int(incumbent_version_id) != expected_incumbent
+                        or rollout.get("paired_candidate_account_id") != account_id
+                        or not incumbent_account_id
+                        or rollout.get("incumbent_account_status") != "active"
+                        or rollout.get("paired_common_start_date") is None):
+                    raise ModelLifecycleError("存在 incumbent 但 paired comparison run/双账户绑定不完整")
+                from ashare.ml.model_lifecycle_runtime import _load_version_artifact
+                from ashare.ml.model_lifecycle_comparison import _verified_execution_contract
+                expected_state = (
+                    "champion" if rollout["rollout_state"] == "shadow" else "previous"
+                )
+                with SessionLocal() as session:
+                    incumbent_model = _load_version_artifact(
+                        session, version_id=expected_incumbent, owner_id=owner_id,
+                        pool_id=pool_id, horizon_days=horizon,
+                        expected_state=expected_state,
+                    )
+                contract_source, contract_adjust, contract_fingerprint = _verified_execution_contract(
+                    model, incumbent_model, horizon_days=horizon,
+                )
+                if (contract_source != model.get("data_source", "baostock")
+                        or contract_adjust != model.get("adjust_type", "qfq")
+                        or contract_fingerprint != rollout.get("paired_execution_fingerprint")):
+                    raise ModelLifecycleError("candidate/incumbent 执行契约与 paired run 指纹不一致")
             if rollout["rollout_state"] == "active":
                 promoted_at = rollout["promoted_at"]
                 if promoted_at is None:
@@ -485,11 +544,20 @@ def run_shadow_paper_execution() -> dict:
             # The paper executor locks the dedicated account first, then the
             # lifecycle row for each fill transaction. This lock order is shared
             # with manual-mutation guards and avoids rollback/fill races.
-            executed = execute_paper_orders_for_day(
-                latest_date, bar_source=source, limit_source=limit_source,
-                account_id=account_id, slippage_rate=Decimal("0.001"),
-                rollout_candidate_version_id=candidate_id,
-            )
+            if paired_run_id is not None:
+                executed = execute_paper_orders_for_day(
+                    latest_date, bar_source=source, limit_source=limit_source,
+                    account_id=account_id, slippage_rate=Decimal("0.001"),
+                    paired_comparison_run_id=int(paired_run_id),
+                    paired_comparison_role="candidate",
+                    paired_model_version_id=int(candidate_id),
+                )
+            else:
+                executed = execute_paper_orders_for_day(
+                    latest_date, bar_source=source, limit_source=limit_source,
+                    account_id=account_id, slippage_rate=Decimal("0.001"),
+                    rollout_candidate_version_id=candidate_id,
+                )
             results["fills"] += sum(
                 1 for item in executed.get("orders", [])
                 if item.get("status") in {"filled", "partially_filled"}
@@ -500,9 +568,27 @@ def run_shadow_paper_execution() -> dict:
                     WHERE account_id=:account
                       AND status IN ('pending','partially_filled')
                 """), {"account": account_id}).scalar_one()
-            if int(remaining_active_orders or 0) > 0:
-                # Do not stack a new rebalance on top of unresolved prior-session
-                # orders; their reservations and eventual fills must settle first.
+            candidate_deferred = int(remaining_active_orders or 0) > 0
+            if paired_run_id is not None:
+                baseline_result = _execute_paired_incumbent_side(
+                    model=incumbent_model, history=history, latest_date=latest_date,
+                    source=source, adjust_type=adjust_type, owner_id=owner_id,
+                    pool_id=pool_id, horizon_days=horizon,
+                    account_id=incumbent_account_id,
+                    comparison_run_id=int(paired_run_id),
+                    model_version_id=int(incumbent_version_id),
+                    limit_source=limit_source,
+                    allow_stage_orders=not candidate_deferred,
+                )
+                results["fills"] += int(baseline_result["fills"])
+                results["orders_created"] += int(baseline_result["orders_created"])
+                results["skipped"] += int(baseline_result["skipped"])
+                if candidate_deferred or baseline_result["deferred"]:
+                    # Both sides must settle their previous-session orders before
+                    # either side stages another rebalance.
+                    results["deferred"] += 1
+                    continue
+            elif candidate_deferred:
                 results["deferred"] += 1
                 continue
             with SessionLocal() as session:
@@ -562,18 +648,34 @@ def run_shadow_paper_execution() -> dict:
                     f"rollout-{candidate_id}-{next_date.isoformat()}-"
                     f"{item['code']}-{item['side']}"
                 )
-                submit_limit_order(
-                    account_id=account_id,
-                    client_order_id=client_order_id,
-                    code=item["code"],
-                    side=item["side"],
-                    quantity=int(item["quantity"]),
-                    limit_price=item["limit_price"],
-                    reason=f"{tag}; automated candidate rebalance",
-                    expires_on=next_date,
-                    slippage_rate=Decimal("0.001"),
-                    rollout_candidate_version_id=candidate_id,
-                )
+                if paired_run_id is not None:
+                    submit_limit_order(
+                        account_id=account_id,
+                        client_order_id=(
+                            f"paired-{paired_run_id}-candidate-{candidate_id}-"
+                            f"{next_date.isoformat()}-{item['code']}-{item['side']}"
+                        ),
+                        code=item["code"], side=item["side"],
+                        quantity=int(item["quantity"]), limit_price=item["limit_price"],
+                        reason=(
+                            f"stock-pool-pair:{paired_run_id}:candidate:{candidate_id}; "
+                            "automated candidate rebalance"
+                        ),
+                        expires_on=next_date, slippage_rate=Decimal("0.001"),
+                        paired_comparison_run_id=int(paired_run_id),
+                        paired_comparison_role="candidate",
+                        paired_model_version_id=int(candidate_id),
+                    )
+                else:
+                    submit_limit_order(
+                        account_id=account_id,
+                        client_order_id=client_order_id,
+                        code=item["code"], side=item["side"],
+                        quantity=int(item["quantity"]), limit_price=item["limit_price"],
+                        reason=f"{tag}; automated candidate rebalance",
+                        expires_on=next_date, slippage_rate=Decimal("0.001"),
+                        rollout_candidate_version_id=candidate_id,
+                    )
                 results["orders_created"] += 1
 
         except (ModelLifecycleError, ValueError, KeyError, TypeError) as exc:
