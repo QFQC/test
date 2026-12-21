@@ -1089,7 +1089,7 @@ def run_shadow_paper_execution() -> dict:
                 from ashare.ml.model_lifecycle_comparison import record_paired_nav
 
                 with SessionLocal() as market_session:
-                    price_limit_rows = session.execute(text("""
+                    price_limit_rows = market_session.execute(text("""
                         SELECT code,trade_date,source,upper_limit,lower_limit,security_status
                         FROM daily_price_limits
                         WHERE code IN :codes AND trade_date=:trade_date AND source=:source
