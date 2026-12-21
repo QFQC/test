@@ -660,7 +660,7 @@ def test_monitor_promoted_first_champion_without_previous_fails_to_safe_disabled
 
     assert result["rolled_back"] == 1
     assert calls[0]["expected_champion_version_id"] == 33
-    assert calls[0]["expected_candidate_version_id"] is None
+    assert calls[0]["expected_previous_version_id"] is None
 
 
 def test_rollout_execution_rejects_pre_promotion_order_filled_after_promotion():
