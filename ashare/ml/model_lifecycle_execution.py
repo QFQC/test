@@ -250,6 +250,29 @@ def _paired_order_batch_ready(
         if run is None or run["status"] not in {"preparing", "running"}:
             return False
         batch_status = run["order_batch_status"] or "none"
+        account_roles = (
+            ("candidate", candidate_account_id, int(run["candidate_version_id"])),
+            ("incumbent", incumbent_account_id, int(run["incumbent_version_id"])),
+        )
+        for role, account_id, version_id in account_roles:
+            tag = f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%"
+            foreign_orders = session.execute(text("""
+                SELECT COUNT(*) FROM paper_orders
+                WHERE account_id=:account AND reason NOT LIKE :tag
+            """), {"account": account_id, "tag": tag}).scalar_one()
+            if int(foreign_orders or 0) > 0:
+                raise ModelLifecycleError("paired account 存在非本 run/role/model 归因订单")
+            if batch_status in {"none", "failed"}:
+                history = session.execute(text("""
+                    SELECT COUNT(*) AS order_count,
+                           COALESCE(SUM(filled_quantity),0) AS filled_quantity
+                    FROM paper_orders
+                    WHERE account_id=:account AND reason LIKE :tag
+                """), {"account": account_id, "tag": tag}).mappings().one()
+                if batch_status == "none" and int(history["order_count"] or 0) > 0:
+                    raise ModelLifecycleError("paired run 缺少批次证据但账户已有历史订单")
+                if batch_status == "failed" and int(history["filled_quantity"] or 0) > 0:
+                    raise ModelLifecycleError("failed paired batch 已产生部分成交，拒绝继续比较")
         if batch_status in {"preparing", "staged"}:
             complete = bool(
                 run["order_batch_trade_date"]
@@ -316,11 +339,17 @@ def _paired_order_batch_ready(
             SELECT COUNT(*) FROM paper_orders
             WHERE account_id=:account AND status IN ('pending','partially_filled')
         """), {"account": incumbent_account_id}).scalar_one()
+        if batch_status == "executed" and (
+            int(candidate_pending or 0) > 0 or int(incumbent_pending or 0) > 0
+        ):
+            raise ModelLifecycleError("executed paired batch 仍有未结订单")
         needs_cleanup = (
             finalize_batch_date is None
-            and (batch_status == "preparing"
-                 or int(candidate_pending or 0) > 0
-                 or int(incumbent_pending or 0) > 0)
+            and (batch_status in {"preparing", "none", "failed"}
+                 and (int(candidate_pending or 0) > 0
+                      or int(incumbent_pending or 0) > 0
+                      or batch_status == "preparing"
+                      or batch_status == "failed"))
         )
     if finalize_batch_date is not None:
         with SessionLocal() as write_session:
