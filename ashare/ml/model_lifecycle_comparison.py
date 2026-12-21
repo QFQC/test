@@ -1,0 +1,384 @@
+"""Atomic provisioning for paired candidate/incumbent paper comparisons.
+
+This module provisions comparison evidence around the already-bound, fresh
+shadow candidate account and creates its fresh incumbent counterpart. It does
+not submit orders or enable the scheduler.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import text
+
+from ashare.database import now_shanghai_naive
+from ashare.ml.model_lifecycle import ModelLifecycleError
+from ashare.ml.model_lifecycle_runtime import _load_version_artifact
+
+
+_MINIMUM_SAMPLES_MIN = 100
+_MINIMUM_SAMPLES_MAX = 2_000_000
+_TRAINING_POLICY = {
+    "frequency": "daily",
+    "window_calendar_days": 240,
+    "as_of_cutoff": "signal_date_inclusive",
+    "future_rows": "forbidden",
+    "fundamental_source": "baostock_financial",
+    "fundamental_announcement_join": "strictly_before_signal_date",
+    "fundamental_missing_values": "zero_after_point_in_time_join",
+}
+
+
+def _validate_identity(owner_id, pool_id, horizon_days, candidate_version_id,
+                       candidate_account_id, common_start_date):
+    try:
+        owner = str(uuid.UUID(str(owner_id)))
+        account_id = str(uuid.UUID(str(candidate_account_id)))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ModelLifecycleError("paired comparison owner/account identity 无效") from exc
+    if not isinstance(pool_id, str) or not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+        raise ModelLifecycleError("paired comparison pool_id 无效")
+    if (isinstance(horizon_days, bool) or not isinstance(horizon_days, int)
+            or not 1 <= horizon_days <= 60):
+        raise ModelLifecycleError("paired comparison horizon_days 无效")
+    if (isinstance(candidate_version_id, bool)
+            or not isinstance(candidate_version_id, int) or candidate_version_id <= 0):
+        raise ModelLifecycleError("paired comparison candidate_version_id 无效")
+    if not isinstance(common_start_date, date) or isinstance(common_start_date, datetime):
+        raise ModelLifecycleError("paired comparison common_start_date 必须是交易日期")
+    return owner, account_id
+
+
+def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
+                                 *, horizon_days: int) -> tuple[str, str, str]:
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+
+    source = candidate_model.get("data_source", "baostock")
+    adjust_type = candidate_model.get("adjust_type", "qfq")
+    if (not isinstance(source, str) or not source.strip() or source != source.strip()
+            or len(source) > 30 or not isinstance(adjust_type, str)
+            or adjust_type not in {"qfq", "hfq", "none"}):
+        raise ModelLifecycleError("paired comparison 行情源或复权口径无效")
+    if (incumbent_model.get("data_source", "baostock") != source
+            or incumbent_model.get("adjust_type", "qfq") != adjust_type):
+        raise ModelLifecycleError("candidate 与 incumbent 行情源/复权口径不一致")
+
+    minimum_samples = candidate_model.get("minimum_samples", 1000)
+    incumbent_minimum_samples = incumbent_model.get("minimum_samples", 1000)
+    if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
+            or not _MINIMUM_SAMPLES_MIN <= minimum_samples <= _MINIMUM_SAMPLES_MAX
+            or incumbent_minimum_samples != minimum_samples):
+        raise ModelLifecycleError("candidate 与 incumbent minimum_samples 不一致或无效")
+    expected_fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=horizon_days,
+        minimum_samples=minimum_samples,
+        data_source=source,
+        adjust_type=adjust_type,
+    )
+    if (candidate_model.get("pipeline_fingerprint") != expected_fingerprint
+            or incumbent_model.get("pipeline_fingerprint") != expected_fingerprint):
+        raise ModelLifecycleError("candidate 与 incumbent Pipeline Fingerprint 不一致")
+    if (candidate_model.get("training_policy") != _TRAINING_POLICY
+            or incumbent_model.get("training_policy") != _TRAINING_POLICY):
+        raise ModelLifecycleError("candidate 与 incumbent 训练窗口策略不一致")
+
+    limit_provider = os.getenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock").strip().lower()
+    bar_limit_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip().lower()
+    if not limit_provider or not bar_limit_source:
+        raise ModelLifecycleError("paired comparison 涨跌停数据源配置无效")
+    execution_contract = {
+        "contract_version": "stock1-paper-execution-v1",
+        "pipeline_fingerprint": expected_fingerprint,
+        "market_source": source,
+        "signal_adjust_type": adjust_type,
+        "nav_adjust_type": "none",
+        "price_limit_provider": limit_provider,
+        "price_limit_bar_source": bar_limit_source,
+        "order_type": "limit",
+        "t_plus_one": True,
+        "buy_lot_size": 100,
+        "commission_rate": "0.0003",
+        "minimum_commission": "5",
+        "stamp_duty_rate": "0.0005",
+        "transfer_fee_rate": "0.00001",
+        "slippage_rate": "0.001",
+    }
+    fingerprint = hashlib.sha256(json.dumps(
+        execution_contract, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+    return source, adjust_type, fingerprint
+
+
+def _result(run: dict, bindings: list[dict], *, replay: bool) -> dict:
+    by_role = {item["role"]: item for item in bindings}
+    if set(by_role) != {"candidate", "incumbent"}:
+        raise ModelLifecycleError("paired comparison 双账户绑定不完整，拒绝恢复")
+    expected_cash = Decimal(str(run["initial_cash"]))
+    for role, item in by_role.items():
+        if item.get("account_status", "active") != "active":
+            raise ModelLifecycleError(f"paired comparison {role} 账户已停用，拒绝恢复")
+        if item.get("account_currency", "CNY") != "CNY":
+            raise ModelLifecycleError(f"paired comparison {role} 账户币种异常，拒绝恢复")
+        if Decimal(str(item.get("account_initial_cash", item["initial_cash"]))) != expected_cash:
+            raise ModelLifecycleError(f"paired comparison {role} 账户初始资金与 run 不一致")
+        if Decimal(str(item["initial_cash"])) != expected_cash:
+            raise ModelLifecycleError(f"paired comparison {role} 绑定初始资金与 run 不一致")
+    if int(by_role["candidate"]["model_version_id"]) != int(run["candidate_version_id"]):
+        raise ModelLifecycleError("paired comparison candidate 账户模型版本不匹配")
+    if int(by_role["incumbent"]["model_version_id"]) != int(run["incumbent_version_id"]):
+        raise ModelLifecycleError("paired comparison incumbent 账户模型版本不匹配")
+    return {
+        "comparison_run_id": int(run["id"]),
+        "owner_id": str(run["owner_id"]),
+        "pool_id": run["pool_id"],
+        "horizon_days": int(run["horizon_days"]),
+        "candidate_version_id": int(run["candidate_version_id"]),
+        "incumbent_version_id": int(run["incumbent_version_id"]),
+        "common_start_date": run["common_start_date"].isoformat(),
+        "initial_cash": str(expected_cash),
+        "execution_fingerprint": run["execution_fingerprint"],
+        "market_source": run["market_source"],
+        "signal_adjust_type": run["signal_adjust_type"],
+        "nav_adjust_type": "none",
+        "status": run["status"],
+        "accounts": {
+            role: {
+                "account_id": item["account_id"],
+                "model_version_id": int(item["model_version_id"]),
+                "initial_cash": str(Decimal(str(item["initial_cash"]))),
+            }
+            for role, item in by_role.items()
+        },
+        "idempotent_replay": replay,
+    }
+
+
+def provision_paired_comparison_run(
+    session,
+    *,
+    owner_id: str,
+    pool_id: str,
+    horizon_days: int,
+    candidate_version_id: int,
+    candidate_account_id: str,
+    common_start_date: date,
+) -> dict | None:
+    """Bind the fresh shadow account and create a fresh incumbent account atomically.
+
+    Call inside the same MySQL transaction that binds the candidate rollout
+    account. Returns None for a first champion (there is no incumbent baseline).
+    """
+    owner, candidate_account = _validate_identity(
+        owner_id, pool_id, horizon_days, candidate_version_id,
+        candidate_account_id, common_start_date,
+    )
+    if session.get_bind().dialect.name != "mysql":
+        raise ModelLifecycleError("paired comparison 账户配置仅允许在 MySQL 环境中执行")
+
+    lifecycle = session.execute(text("""
+        SELECT champion_version_id,candidate_version_id,rollout_state,rollout_started_at
+        FROM ml_stock_pool_model_lifecycle
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+        FOR UPDATE
+    """), {
+        "owner": owner, "pool": pool_id, "horizon": horizon_days,
+    }).mappings().one_or_none()
+    if (lifecycle is None or lifecycle["rollout_state"] != "shadow"
+            or int(lifecycle["candidate_version_id"] or 0) != candidate_version_id):
+        raise ModelLifecycleError("paired comparison 只允许当前 shadow candidate 建立")
+    incumbent_id = lifecycle["champion_version_id"]
+    if incumbent_id is None:
+        return None
+    incumbent_id = int(incumbent_id)
+    started_at = lifecycle["rollout_started_at"]
+    if started_at is None or started_at.date() != common_start_date:
+        raise ModelLifecycleError("paired comparison 开始日必须与候选账户灰度起点一致")
+
+    rollout_binding = session.execute(text("""
+        SELECT account_id,market_source,adjust_type FROM ml_stock_pool_rollout_accounts
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate
+        FOR UPDATE
+    """), {
+        "owner": owner, "pool": pool_id, "horizon": horizon_days,
+        "candidate": candidate_version_id,
+    }).mappings().one_or_none()
+    if rollout_binding is None or rollout_binding["account_id"] != candidate_account:
+        raise ModelLifecycleError("paired comparison candidate account 与灰度账户绑定不一致")
+
+    owned_identity = session.execute(text("""
+        SELECT a.status,a.currency,a.initial_cash
+        FROM app_user_paper_accounts u
+        JOIN paper_accounts a ON a.id=u.account_id
+        WHERE u.user_id=:owner AND u.account_id=:account
+        FOR UPDATE
+    """), {"owner": owner, "account": candidate_account}).mappings().one_or_none()
+    if (owned_identity is None or owned_identity["status"] != "active"
+            or owned_identity["currency"] != "CNY"):
+        raise ModelLifecycleError("paired comparison candidate account 必须属于 owner、处于 active 状态且币种为 CNY")
+    initial_cash = Decimal(str(owned_identity["initial_cash"]))
+    if initial_cash <= 0:
+        raise ModelLifecycleError("paired comparison candidate account 初始资金无效")
+
+    candidate_model = _load_version_artifact(
+        session, version_id=candidate_version_id, owner_id=owner, pool_id=pool_id,
+        horizon_days=horizon_days, expected_state="candidate",
+    )
+    incumbent_model = _load_version_artifact(
+        session, version_id=incumbent_id, owner_id=owner, pool_id=pool_id,
+        horizon_days=horizon_days, expected_state="champion",
+    )
+    market_source, signal_adjust_type, execution_fingerprint = _verified_execution_contract(
+        candidate_model, incumbent_model, horizon_days=horizon_days,
+    )
+    if (rollout_binding["market_source"] != market_source
+            or rollout_binding["adjust_type"] != signal_adjust_type):
+        raise ModelLifecycleError("paired comparison 行情配置与候选灰度账户绑定不一致")
+    idempotency_key = hashlib.sha256(
+        f"paired-comparison:{owner}:{pool_id}:{horizon_days}:{candidate_version_id}:{incumbent_id}".encode("utf-8")
+    ).hexdigest()
+
+    existing = session.execute(text("""
+        SELECT id,owner_id,pool_id,horizon_days,candidate_version_id,
+               incumbent_version_id,common_start_date,initial_cash,
+               execution_fingerprint,market_source,signal_adjust_type,status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate
+        FOR UPDATE
+    """), {
+        "owner": owner, "pool": pool_id, "horizon": horizon_days,
+        "candidate": candidate_version_id,
+    }).mappings().one_or_none()
+    if existing is not None:
+        if (int(existing["incumbent_version_id"]) != incumbent_id
+                or existing["common_start_date"] != common_start_date
+                or Decimal(str(existing["initial_cash"])) != initial_cash
+                or existing["execution_fingerprint"] != execution_fingerprint
+                or existing["market_source"] != market_source
+                or existing["signal_adjust_type"] != signal_adjust_type):
+            raise ModelLifecycleError("paired comparison 已存在但配置不同，拒绝复用")
+        bindings = session.execute(text("""
+            SELECT b.role,b.model_version_id,b.account_id,b.initial_cash,
+                   a.status AS account_status,a.currency AS account_currency,
+                   a.initial_cash AS account_initial_cash
+            FROM ml_stock_pool_paired_comparison_accounts b
+            JOIN paper_accounts a ON a.id=b.account_id
+            WHERE b.comparison_run_id=:run
+            ORDER BY role FOR UPDATE
+        """), {"run": int(existing["id"])}).mappings().all()
+        result = _result(dict(existing), [dict(row) for row in bindings], replay=True)
+        if result["accounts"]["candidate"]["account_id"] != candidate_account:
+            raise ModelLifecycleError("paired comparison candidate 账户绑定已变化，拒绝复用")
+        return result
+
+    owned = session.execute(text("""
+        SELECT a.status,a.last_execution_date,a.cash_balance,a.reserved_cash
+        FROM app_user_paper_accounts u
+        JOIN paper_accounts a ON a.id=u.account_id
+        WHERE u.user_id=:owner AND u.account_id=:account
+        FOR UPDATE
+    """), {"owner": owner, "account": candidate_account}).mappings().one_or_none()
+    if owned is None or owned["status"] != "active" or owned["last_execution_date"] is not None:
+        raise ModelLifecycleError("paired comparison candidate account 必须属于 owner 且从未执行")
+    if Decimal(str(owned["cash_balance"])) != initial_cash or Decimal(str(owned["reserved_cash"])) != 0:
+        raise ModelLifecycleError("paired comparison candidate account 现金状态不干净")
+    activity = session.execute(text("""
+        SELECT
+          (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
+          (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
+          (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account) AS positions,
+          (SELECT COUNT(*) FROM paper_ledger_entries
+             WHERE account_id=:account
+               AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS other_ledger,
+          (SELECT COUNT(*) FROM paper_ledger_entries
+             WHERE account_id=:account AND event_type='deposit'
+               AND idempotency_key=CONCAT('account-opening:',:account)
+               AND amount=:cash AND balance_after=:cash) AS opening_count
+    """), {"account": candidate_account, "cash": initial_cash}).mappings().one()
+    if (int(activity["orders"] or 0) or int(activity["fills"] or 0)
+            or int(activity["positions"] or 0) or int(activity["other_ledger"] or 0)
+            or int(activity["opening_count"] or 0) != 1):
+        raise ModelLifecycleError("paired comparison candidate account 必须是无历史交易且账本干净的开户账户")
+
+    now = now_shanghai_naive()
+    run_insert = session.execute(text("""
+        INSERT INTO ml_stock_pool_paired_comparison_runs
+          (owner_id,pool_id,horizon_days,candidate_version_id,incumbent_version_id,
+           common_start_date,initial_cash,market_source,signal_adjust_type,
+           nav_adjust_type,execution_fingerprint,idempotency_key,status,created_at,updated_at)
+        VALUES
+          (:owner,:pool,:horizon,:candidate,:incumbent,:start_date,:cash,
+           :source,:adjust_type,'none',:fingerprint,:idempotency,'preparing',:created,:updated)
+    """), {
+        "owner": owner, "pool": pool_id, "horizon": horizon_days,
+        "candidate": candidate_version_id, "incumbent": incumbent_id,
+        "start_date": common_start_date, "cash": initial_cash,
+        "source": market_source, "adjust_type": signal_adjust_type,
+        "fingerprint": execution_fingerprint, "idempotency": idempotency_key,
+        "created": now, "updated": now,
+    })
+    run_id = int(run_insert.lastrowid)
+
+    # Reuse the candidate's just-created rollout account; only the incumbent
+    # baseline account is created here, with matching opening cash and owner.
+    baseline_account_id = str(uuid.uuid4())
+    session.execute(text("""
+        INSERT INTO paper_accounts
+          (id,name,currency,initial_cash,cash_balance,reserved_cash,status,version,created_at,updated_at)
+        VALUES (:id,:name,'CNY',:cash,:cash,0,'active',1,:created,:updated)
+    """), {
+        "id": baseline_account_id, "name": f"ML comparison {run_id} incumbent",
+        "cash": initial_cash, "created": now, "updated": now,
+    })
+    session.execute(text("""
+        INSERT INTO paper_ledger_entries
+          (id,account_id,idempotency_key,event_type,reference_id,amount,balance_after,created_at)
+        VALUES (:id,:account,:key,'deposit',:reference,:cash,:cash,:created)
+    """), {
+        "id": str(uuid.uuid4()), "account": baseline_account_id,
+        "key": f"account-opening:{baseline_account_id}", "reference": baseline_account_id,
+        "cash": initial_cash, "created": now,
+    })
+    session.execute(text("""
+        INSERT INTO app_user_paper_accounts(user_id,account_id,created_at)
+        VALUES (:owner,:account,:created)
+    """), {"owner": owner, "account": baseline_account_id, "created": now})
+
+    for role, version_id, account_id in (
+        ("candidate", candidate_version_id, candidate_account),
+        ("incumbent", incumbent_id, baseline_account_id),
+    ):
+        session.execute(text("""
+            INSERT INTO ml_stock_pool_paired_comparison_accounts
+              (comparison_run_id,owner_id,pool_id,horizon_days,role,
+               model_version_id,account_id,initial_cash,created_at)
+            VALUES (:run,:owner,:pool,:horizon,:role,:version,:account,:cash,:created)
+        """), {
+            "run": run_id, "owner": owner, "pool": pool_id,
+            "horizon": horizon_days, "role": role, "version": version_id,
+            "account": account_id, "cash": initial_cash, "created": now,
+        })
+    run = {
+        "id": run_id, "owner_id": owner, "pool_id": pool_id,
+        "horizon_days": horizon_days, "candidate_version_id": candidate_version_id,
+        "incumbent_version_id": incumbent_id, "common_start_date": common_start_date,
+        "initial_cash": initial_cash, "execution_fingerprint": execution_fingerprint,
+        "market_source": market_source, "signal_adjust_type": signal_adjust_type,
+        "status": "preparing",
+    }
+    bindings = [
+        {"role": "candidate", "model_version_id": candidate_version_id,
+         "account_id": candidate_account, "initial_cash": initial_cash,
+         "account_status": "active", "account_currency": "CNY",
+         "account_initial_cash": initial_cash},
+        {"role": "incumbent", "model_version_id": incumbent_id,
+         "account_id": baseline_account_id, "initial_cash": initial_cash,
+         "account_status": "active", "account_initial_cash": initial_cash},
+    ]
+    return _result(run, bindings, replay=False)

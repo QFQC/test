@@ -222,6 +222,14 @@ def _assert_rollout_manual_mutation_scope(session, account_id: str,
         if rollout_candidate_version_id is not None:
             raise ValueError("候选灰度订单仅允许在已迁移的 MySQL 环境中创建")
         return
+    paired_binding = session.execute(text("""
+        SELECT comparison_run_id,role,model_version_id
+        FROM ml_stock_pool_paired_comparison_accounts
+        WHERE account_id=:account
+        FOR UPDATE
+    """), {"account": account_id}).mappings().one_or_none()
+    if paired_binding is not None:
+        raise ValueError("paired comparison 账户尚未接入双模型专用执行器，禁止人工或普通执行器操作")
     # Read the binding independently from the lifecycle row. Legacy rows that
     # could not be mapped to a candidate during migration must remain locked:
     # treating a NULL candidate as "unbound" would reopen manual trading.
