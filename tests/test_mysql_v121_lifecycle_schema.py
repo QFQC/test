@@ -105,16 +105,20 @@ def test_v121_paired_incumbent_comparison_migration_enforces_identity_and_eviden
     sql = (PROJECT_ROOT / "sql" / "v1.2.1_paired_incumbent_comparison_mysql.sql").read_text(encoding="utf-8")
     for constraint in (
         "fk_pair_run_lifecycle", "fk_pair_run_candidate_version",
-        "fk_pair_run_incumbent_version", "fk_pair_account_run_owner",
+        "fk_pair_run_incumbent_version", "fk_pair_account_run_scope",
         "fk_pair_account_owner", "fk_pair_account_account",
         "fk_pair_account_model_version", "fk_pair_nav_run",
-        "fk_pair_nav_candidate_account", "fk_pair_nav_incumbent_account",
+        "fk_pair_nav_candidate_binding", "fk_pair_nav_incumbent_binding",
     ):
         assert constraint in sql
     assert "execution_fingerprint CHAR(64) NOT NULL" in sql
     assert "candidate_ledger_sha256 CHAR(64) NOT NULL" in sql
     assert "incumbent_ledger_sha256 CHAR(64) NOT NULL" in sql
     assert "candidate_version_id <> incumbent_version_id" in sql
+    assert "FOREIGN KEY(owner_id,pool_id,horizon_days,candidate_version_id)" in sql
+    assert "FOREIGN KEY(owner_id,pool_id,horizon_days,incumbent_version_id)" in sql
+    assert "FOREIGN KEY(comparison_run_id,owner_id,pool_id,horizon_days)" in sql
+    assert "candidate_role='candidate' AND incumbent_role='incumbent'" in sql
     assert "candidate_account_id <> incumbent_account_id" in sql
     assert "0020_v1_2_1_paired_incumbent_comparison" in sql
     assert "INSERT IGNORE INTO schema_migrations" in sql
