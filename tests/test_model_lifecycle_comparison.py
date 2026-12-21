@@ -232,9 +232,11 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         trade_date = date(2026, 12, 21)
         candidate_evidence = _valid_paired_nav_evidence(
             candidate_account_id, trade_date, created["execution_fingerprint"], "c" * 64,
+            input_hash="e" * 64, market_input_hash="a" * 64,
         )
         incumbent_evidence = _valid_paired_nav_evidence(
             baseline_account_id, trade_date, created["execution_fingerprint"], "d" * 64,
+            input_hash="f" * 64, market_input_hash="a" * 64,
         )
         with factory.begin() as session:
             nav_written = model_lifecycle_comparison.record_paired_nav(
@@ -255,6 +257,19 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert nav_written["status"] == "running"
         assert nav_written["idempotent_replay"] is False
         assert nav_replay["idempotent_replay"] is True
+        mismatched_market = _valid_paired_nav_evidence(
+            baseline_account_id, trade_date, created["execution_fingerprint"], "d" * 64,
+            input_hash="f" * 64, market_input_hash="9" * 64,
+        )
+        with factory.begin() as session:
+            with pytest.raises(ModelLifecycleError, match="共同市场输入指纹"):
+                model_lifecycle_comparison.record_paired_nav(
+                    session,
+                    comparison_run_id=created["comparison_run_id"],
+                    trade_date=trade_date,
+                    candidate_evidence=candidate_evidence,
+                    incumbent_evidence=mismatched_market,
+                )
 
         with factory() as session:
             nav_count = session.execute(text("""
@@ -423,7 +438,10 @@ def test_paired_non_regression_rejects_missing_and_non_finite_metrics():
         )
 
 
-def _valid_paired_nav_evidence(account_id, trade_date, fingerprint, ledger_hash):
+def _valid_paired_nav_evidence(
+    account_id, trade_date, fingerprint, ledger_hash,
+    input_hash="a" * 64, market_input_hash="b" * 64,
+):
     return {
         "account_id": account_id,
         "trade_date": trade_date,
@@ -438,7 +456,8 @@ def _valid_paired_nav_evidence(account_id, trade_date, fingerprint, ledger_hash)
         "unattributed_order_count": 0,
         "invalid_fee_count": 0,
         "execution_fingerprint": fingerprint,
-        "input_sha256": "a" * 64,
+        "input_sha256": input_hash,
+        "market_input_sha256": market_input_hash,
         "ledger_sha256": ledger_hash,
     }
 
