@@ -9,7 +9,7 @@ from ashare.ml.model_lifecycle_execution import build_rollout_order_plan
 
 def test_paired_market_input_fingerprint_is_shared_and_deterministic():
     from datetime import date
-    from ashare.ml.model_lifecycle_execution import _paired_market_input_sha256
+    from ashare.ml.model_lifecycle_execution import _paired_market_snapshot_sha256
 
     history = pd.DataFrame([
         {"code": "sh600000", "trade_date": "2026-12-18", "close": 10.1, "volume": 1000},
@@ -24,14 +24,14 @@ def test_paired_market_input_fingerprint_is_shared_and_deterministic():
         "adjust_type": "qfq",
         "limit_source": "baostock",
     }
-    first = _paired_market_input_sha256(
+    first = _paired_market_snapshot_sha256(
         history, raw_prices={"sh600000": "10.3", "sz000001": "12.4"}, **args,
     )
-    replay = _paired_market_input_sha256(
+    replay = _paired_market_snapshot_sha256(
         history.iloc[::-1].reset_index(drop=True),
         raw_prices={"sz000001": "12.4", "sh600000": "10.3"}, **args,
     )
-    changed = _paired_market_input_sha256(
+    changed = _paired_market_snapshot_sha256(
         history, raw_prices={"sh600000": "10.4", "sz000001": "12.4"}, **args,
     )
     assert len(first) == 64
@@ -41,19 +41,19 @@ def test_paired_market_input_fingerprint_is_shared_and_deterministic():
 
 def test_paired_market_input_fingerprint_rejects_future_or_incomplete_history():
     from datetime import date
-    from ashare.ml.model_lifecycle_execution import _paired_market_input_sha256
+    from ashare.ml.model_lifecycle_execution import _paired_market_snapshot_sha256
 
     history = pd.DataFrame([
         {"code": "sh600000", "trade_date": "2026-12-22", "close": 10.1},
     ])
     with pytest.raises(ModelLifecycleError, match="未来行情日期"):
-        _paired_market_input_sha256(
+        _paired_market_snapshot_sha256(
             history, stock_pool=["sh600000"], trade_date=date(2026, 12, 21),
             source="baostock", adjust_type="qfq", limit_source="baostock",
             raw_prices={"sh600000": "10.1"},
         )
     with pytest.raises(ModelLifecycleError, match="覆盖与股票池不一致"):
-        _paired_market_input_sha256(
+        _paired_market_snapshot_sha256(
             history.assign(trade_date="2026-12-21"),
             stock_pool=["sh600000", "sz000001"], trade_date=date(2026, 12, 21),
             source="baostock", adjust_type="qfq", limit_source="baostock",

@@ -12,9 +12,9 @@ from ashare.database import SessionLocal, now_shanghai_naive
 from ashare.ml.model_lifecycle import ModelLifecycleError
 
 
-def _paired_market_input_sha256(
+def _paired_market_snapshot_sha256(
     history, *, stock_pool, trade_date, source: str, adjust_type: str,
-    limit_source: str, raw_prices, price_limits,
+    limit_source: str, raw_prices, price_limits=(),
 ) -> str:
     """Fingerprint the common, quality-approved market snapshot used by both models."""
     import pandas as pd
