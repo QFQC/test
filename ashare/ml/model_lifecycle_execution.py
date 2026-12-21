@@ -292,8 +292,9 @@ def _execute_paired_incumbent_side(
             SELECT code,quantity,sellable_quantity FROM paper_positions
             WHERE account_id=:account AND quantity>0
         """), {"account": account_id}).mappings().all()
-    if (next_date is None or next_date <= now_shanghai_naive().date()
-            or account is None or account["status"] != "active"):
+    if account is None or account["status"] != "active":
+        raise ModelLifecycleError("incumbent 基准模拟账户已停用")
+    if next_date is None or next_date <= now_shanghai_naive().date():
         return {"fills": fills, "orders_created": 0, "deferred": False, "skipped": 1}
 
     codes = sorted(set(model["stock_pool"]) | {row["code"] for row in positions})
@@ -453,6 +454,8 @@ def run_shadow_paper_execution() -> dict:
                 else rollout.get("previous_version_id") is not None
             )
             incumbent_model = None
+            if not has_incumbent and paired_run_id is not None:
+                raise ModelLifecycleError("无 incumbent 的首个 champion 不得绑定 paired baseline")
             if has_incumbent:
                 expected_incumbent = (
                     int(rollout["champion_version_id"])
@@ -569,7 +572,9 @@ def run_shadow_paper_execution() -> dict:
                       AND status IN ('pending','partially_filled')
                 """), {"account": account_id}).scalar_one()
             candidate_deferred = int(remaining_active_orders or 0) > 0
-            if paired_run_id is not None:
+            if paired_run_id is not None and candidate_deferred:
+                # The incumbent still processes the same date, but neither side
+                # may stage a new rebalance while candidate orders remain open.
                 baseline_result = _execute_paired_incumbent_side(
                     model=incumbent_model, history=history, latest_date=latest_date,
                     source=source, adjust_type=adjust_type, owner_id=owner_id,
@@ -577,18 +582,13 @@ def run_shadow_paper_execution() -> dict:
                     account_id=incumbent_account_id,
                     comparison_run_id=int(paired_run_id),
                     model_version_id=int(incumbent_version_id),
-                    limit_source=limit_source,
-                    allow_stage_orders=not candidate_deferred,
+                    limit_source=limit_source, allow_stage_orders=False,
                 )
                 results["fills"] += int(baseline_result["fills"])
-                results["orders_created"] += int(baseline_result["orders_created"])
                 results["skipped"] += int(baseline_result["skipped"])
-                if candidate_deferred or baseline_result["deferred"]:
-                    # Both sides must settle their previous-session orders before
-                    # either side stages another rebalance.
-                    results["deferred"] += 1
-                    continue
-            elif candidate_deferred:
+                results["deferred"] += 1
+                continue
+            if paired_run_id is None and candidate_deferred:
                 results["deferred"] += 1
                 continue
             with SessionLocal() as session:
@@ -604,8 +604,9 @@ def run_shadow_paper_execution() -> dict:
                     SELECT code,quantity,sellable_quantity FROM paper_positions
                     WHERE account_id=:account AND quantity>0
                 """), {"account": account_id}).mappings().all()
-            if (next_date is None or next_date <= now_shanghai_naive().date()
-                    or account is None or account["status"] != "active"):
+            if account is None or account["status"] != "active":
+                raise ModelLifecycleError("candidate 模拟账户已停用")
+            if (next_date is None or next_date <= now_shanghai_naive().date()):
                 results["skipped"] += 1
                 continue
             codes = sorted(set(model["stock_pool"]) | {row["code"] for row in positions})
@@ -642,6 +643,24 @@ def run_shadow_paper_execution() -> dict:
                 prices=raw_prices, equity=equity,
                 available_cash=cash_balance - reserved_cash, top_n=int(top_n),
             )
+            if paired_run_id is not None:
+                if latest_date < rollout["paired_common_start_date"]:
+                    raise ModelLifecycleError("paired comparison 执行日期早于共同开始日")
+                baseline_result = _execute_paired_incumbent_side(
+                    model=incumbent_model, history=history, latest_date=latest_date,
+                    source=source, adjust_type=adjust_type, owner_id=owner_id,
+                    pool_id=pool_id, horizon_days=horizon,
+                    account_id=incumbent_account_id,
+                    comparison_run_id=int(paired_run_id),
+                    model_version_id=int(incumbent_version_id),
+                    limit_source=limit_source, allow_stage_orders=True,
+                )
+                results["fills"] += int(baseline_result["fills"])
+                results["orders_created"] += int(baseline_result["orders_created"])
+                results["skipped"] += int(baseline_result["skipped"])
+                if baseline_result["deferred"]:
+                    results["deferred"] += 1
+                    continue
             tag = f"stock-pool-model:{candidate_id}"
             for item in plan:
                 client_order_id = (
@@ -689,5 +708,10 @@ def run_shadow_paper_execution() -> dict:
             )
             if rollback["rolled_back"]:
                 results["rolled_back"] += 1
+                if rollout.get("incumbent_account_id"):
+                    baseline_cleanup = _cancel_all_pending_account_orders(
+                        rollout["incumbent_account_id"]
+                    )
+                    results["cancellation_failures"] += int(baseline_cleanup.get("failed", 0))
             results["cancellation_failures"] += rollback["cancellation_failures"]
     return results
