@@ -170,6 +170,29 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert created["accounts"]["candidate"]["initial_cash"] == "100000.0000"
         assert created["accounts"]["incumbent"]["initial_cash"] == "100000.0000"
 
+        expected_execution_contract = {
+            "contract_version": "stock1-paper-execution-v1",
+            "pipeline_fingerprint": fingerprint,
+            "market_source": "baostock",
+            "signal_adjust_type": "qfq",
+            "nav_adjust_type": "none",
+            "price_limit_provider": "baostock",
+            "price_limit_bar_source": "baostock",
+            "order_type": "limit",
+            "t_plus_one": True,
+            "buy_lot_size": 100,
+            "commission_rate": "0.0003",
+            "minimum_commission": "5",
+            "stamp_duty_rate": "0.0005",
+            "transfer_fee_rate": "0.00001",
+            "slippage_rate": "0.001",
+        }
+        expected_execution_fingerprint = hashlib.sha256(json.dumps(
+            expected_execution_contract, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        assert created["execution_fingerprint"] == expected_execution_fingerprint
+        assert replay["execution_fingerprint"] == expected_execution_fingerprint
+
         with factory() as session:
             baseline_account_id = created["accounts"]["incumbent"]["account_id"]
             counts = session.execute(text("""
