@@ -976,6 +976,11 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
         assert int(row["incumbent_order_count"]) == 0
         assert row["candidate_orders_sha256"] == empty_digest
         assert row["incumbent_orders_sha256"] == empty_digest
+        with factory.begin() as session:
+            with pytest.raises(ModelLifecycleError, match="必须晚于上次"):
+                model_lifecycle_comparison.begin_paired_order_batch(
+                    session, comparison_run_id=run_id, trade_date=trade_date,
+                )
 
         incomplete_date = date(2026, 12, 23)
         with factory.begin() as session:
@@ -1003,7 +1008,7 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
             """),{"run":run_id}).scalar_one()
         assert recovered == "failed"
         with factory.begin() as session:
-            with pytest.raises(ModelLifecycleError, match="同一交易日"):
+            with pytest.raises(ModelLifecycleError, match="必须晚于上次"):
                 model_lifecycle_comparison.begin_paired_order_batch(
                     session, comparison_run_id=run_id, trade_date=incomplete_date,
                 )
