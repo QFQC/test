@@ -2365,3 +2365,12 @@ def test_paired_cancel_scope_rejects_manual_cancellation_and_allows_exact_intern
             paired_comparison_role="candidate",paired_model_version_id=101,
             allow_ended_cleanup=True,
         )
+
+
+def test_unpaired_sqlite_cancel_scope_remains_available():
+    from types import SimpleNamespace
+    from ashare.paper_trading.service import _assert_paired_cancel_scope
+    class Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
+    _assert_paired_cancel_scope(Session(),"ordinary-account")

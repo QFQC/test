@@ -616,6 +616,11 @@ def _assert_paired_cancel_scope(
 ) -> None:
     if not isinstance(allow_ended_cleanup, bool):
         raise ValueError("paired cleanup authorization flag 无效")
+    if session.get_bind().dialect.name != "mysql":
+        if (paired_comparison_run_id is not None or paired_comparison_role is not None
+                or paired_model_version_id is not None or allow_ended_cleanup):
+            raise ValueError("paired comparison 撤单仅允许在 MySQL 中执行")
+        return
     supplied = (
         paired_comparison_run_id is not None,
         paired_comparison_role is not None,
