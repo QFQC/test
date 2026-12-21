@@ -409,10 +409,14 @@ def _load_shadow_paired_non_regression(
     if incumbent_version_id is None:
         return {"required": False, "ready": True}
     binding = session.execute(text("""
-        SELECT r.id,r.incumbent_version_id,l.champion_version_id
+        SELECT r.id,r.incumbent_version_id,r.status,l.champion_version_id
         FROM ml_stock_pool_paired_comparison_runs r
         JOIN ml_stock_pool_paired_comparison_accounts b
           ON b.comparison_run_id=r.id
+        JOIN ml_stock_pool_paired_comparison_accounts i
+          ON i.comparison_run_id=r.id AND i.role='incumbent'
+         AND i.model_version_id=r.incumbent_version_id
+         AND i.account_id<>b.account_id
         JOIN ml_stock_pool_model_lifecycle l
           ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
          AND l.horizon_days=r.horizon_days
@@ -430,6 +434,14 @@ def _load_shadow_paired_non_regression(
             or int(binding["incumbent_version_id"]) != int(incumbent_version_id)
             or int(binding["champion_version_id"] or 0) != int(incumbent_version_id)):
         raise ValueError("候选 incumbent 指针与双账户同期对照运行不一致")
+    if binding["status"] == "preparing":
+        return {
+            "required": True, "ready": False,
+            "comparison_run_id": int(binding["id"]),
+            "observation_days": 0,
+        }
+    if binding["status"] not in {"running", "completed"}:
+        raise ValueError("shadow paired comparison run 已失败、暂停或回滚")
     run_id = int(binding["id"])
     observation_count = session.execute(text("""
         SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
@@ -454,6 +466,103 @@ def _load_shadow_paired_non_regression(
         "relative_gate": metrics["relative_gate"],
         "candidate_metrics": metrics["candidate_metrics"],
         "incumbent_metrics": metrics["incumbent_metrics"],
+        "through_trade_date": through_trade_date.isoformat(),
+    }
+
+
+
+
+def _mark_candidate_paired_run_terminal(
+    session, *, owner_id: str, pool_id: str, horizon_days: int,
+    candidate_version_id: int, status: str,
+) -> int | None:
+    if status not in {"completed", "rolled_back", "failed"}:
+        raise ValueError("paired comparison terminal status 无效")
+    run_id = session.execute(text("""
+        SELECT id FROM ml_stock_pool_paired_comparison_runs
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+          AND candidate_version_id=:candidate
+        FOR UPDATE
+    """), {
+        "owner": str(owner_id), "pool": pool_id,
+        "horizon": horizon_days, "candidate": candidate_version_id,
+    }).scalar_one_or_none()
+    if run_id is None:
+        return None
+    session.execute(text("""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET status=:status,updated_at=:updated_at
+        WHERE id=:run AND status IN ('preparing','running')
+    """), {
+        "status": status, "updated_at": now_shanghai_naive(),
+        "run": int(run_id),
+    })
+    return int(run_id)
+
+
+def _load_promoted_paired_non_regression(
+    session, *, owner_id: str, pool_id: str, horizon_days: int,
+    champion_version_id: int, previous_version_id: int,
+    candidate_account_id: str, through_trade_date,
+) -> dict:
+    """Load the same paired run through post-promotion observation completion."""
+    binding = session.execute(text("""
+        SELECT r.id,r.incumbent_version_id,r.status
+        FROM ml_stock_pool_paired_comparison_runs r
+        JOIN ml_stock_pool_model_lifecycle l
+          ON l.owner_id=r.owner_id AND l.pool_id=r.pool_id
+         AND l.horizon_days=r.horizon_days
+        JOIN ml_stock_pool_paired_comparison_accounts c
+          ON c.comparison_run_id=r.id AND c.role='candidate'
+         AND c.model_version_id=r.candidate_version_id
+        JOIN ml_stock_pool_paired_comparison_accounts i
+          ON i.comparison_run_id=r.id AND i.role='incumbent'
+         AND i.model_version_id=r.incumbent_version_id
+        WHERE r.owner_id=:owner AND r.pool_id=:pool AND r.horizon_days=:horizon
+          AND r.candidate_version_id=:champion
+          AND r.incumbent_version_id=:previous
+          AND c.account_id=:candidate_account
+          AND l.rollout_state='active'
+          AND l.champion_version_id=:champion
+          AND l.previous_version_id=:previous
+        ORDER BY r.id DESC LIMIT 1
+        FOR UPDATE
+    """), {
+        "owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
+        "champion": champion_version_id, "previous": previous_version_id,
+        "candidate_account": candidate_account_id,
+    }).mappings().one_or_none()
+    if binding is None:
+        raise ValueError("晋级后观察缺少与当前 champion/previous 指针匹配的 paired run")
+    if binding["status"] == "preparing":
+        return {"required": True, "ready": False, "comparison_run_id": int(binding["id"])}
+    if binding["status"] not in {"running", "completed"}:
+        raise ValueError("晋级后 paired comparison 已失败或回滚")
+    run_id = int(binding["id"])
+    count = session.execute(text("""
+        SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
+        WHERE comparison_run_id=:run AND trade_date<=:through_date
+    """), {"run": run_id, "through_date": through_trade_date}).scalar_one()
+    if int(count or 0) < PROMOTION_OBSERVATION_MIN_NAV_DAYS:
+        return {
+            "required": True, "ready": False,
+            "comparison_run_id": run_id,
+            "observation_days": int(count or 0),
+        }
+    from ashare.ml.model_lifecycle_comparison import load_paired_comparison_metrics
+    metrics = load_paired_comparison_metrics(
+        session, comparison_run_id=run_id,
+        through_trade_date=through_trade_date,
+        minimum_observations=PROMOTION_OBSERVATION_MIN_NAV_DAYS,
+    )
+    return {
+        "required": True, "ready": True,
+        "comparison_run_id": run_id,
+        "observation_days": metrics["relative_gate"]["observation_days"],
+        "relative_gate": metrics["relative_gate"],
+        "candidate_metrics": metrics["candidate_metrics"],
+        "incumbent_metrics": metrics["incumbent_metrics"],
+        "through_trade_date": through_trade_date.isoformat(),
     }
 
 
@@ -521,6 +630,13 @@ def monitor_model_rollouts() -> dict:
                     idempotency_key=f"nav-fail-closed:{candidate_id}:invalid-start",
                     expected_candidate_version_id=int(candidate_id),
                 )
+                if (not rollback_result.get("stale")
+                        and rollout["champion_version_id"] is not None):
+                    _mark_candidate_paired_run_terminal(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        candidate_version_id=int(candidate_id), status="failed",
+                    )
                 session.commit()
                 if rollback_result.get("stale"):
                     continue
@@ -529,6 +645,10 @@ def monitor_model_rollouts() -> dict:
                 )
                 cancelled_orders += cancellation["cancelled"]
                 cancellation_failures += cancellation["failed"]
+                if rollout["champion_version_id"] is not None:
+                    paired_cleanup = _cancel_ended_rollout_pending_orders()
+                    cancelled_orders += paired_cleanup["cancelled"]
+                    cancellation_failures += paired_cleanup["failed"]
                 rolled_back += 1
                 continue
             if not account_id:
@@ -589,6 +709,13 @@ def monitor_model_rollouts() -> dict:
                     idempotency_key=f"monitor-rollback:{candidate_id}:{reason}",
                     expected_candidate_version_id=int(candidate_id),
                 )
+                if (not rollback_result.get("stale")
+                        and rollout["champion_version_id"] is not None):
+                    _mark_candidate_paired_run_terminal(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        candidate_version_id=int(candidate_id), status="rolled_back",
+                    )
                 session.commit()
                 if rollback_result.get("stale"):
                     continue
@@ -597,6 +724,10 @@ def monitor_model_rollouts() -> dict:
                 )
                 cancelled_orders += cancellation["cancelled"]
                 cancellation_failures += cancellation["failed"]
+                if rollout["champion_version_id"] is not None:
+                    paired_cleanup = _cancel_ended_rollout_pending_orders()
+                    cancelled_orders += paired_cleanup["cancelled"]
+                    cancellation_failures += paired_cleanup["failed"]
                 rolled_back += 1
                 continue
             try:
@@ -687,6 +818,13 @@ def monitor_model_rollouts() -> dict:
                         idempotency_key=f"nav-rollback:{candidate_id}:{metrics['observation_days']}",
                         expected_candidate_version_id=int(candidate_id),
                     )
+                    if (not rollback_result.get("stale")
+                            and rollout["champion_version_id"] is not None):
+                        _mark_candidate_paired_run_terminal(
+                            session, owner_id=owner_id, pool_id=pool_id,
+                            horizon_days=horizon_days,
+                            candidate_version_id=int(candidate_id), status="rolled_back",
+                        )
                     session.commit()
                     if rollback_result.get("stale"):
                         continue
@@ -695,6 +833,10 @@ def monitor_model_rollouts() -> dict:
                     )
                     cancelled_orders += cancellation["cancelled"]
                     cancellation_failures += cancellation["failed"]
+                    if rollout["champion_version_id"] is not None:
+                        paired_cleanup = _cancel_ended_rollout_pending_orders()
+                        cancelled_orders += paired_cleanup["cancelled"]
+                        cancellation_failures += paired_cleanup["failed"]
                     rolled_back += 1
                     continue
                 paired_observation = _load_shadow_paired_non_regression(
@@ -717,6 +859,9 @@ def monitor_model_rollouts() -> dict:
                 if paired_observation["required"]:
                     observation["paired_comparison"] = {
                         "comparison_run_id": paired_observation["comparison_run_id"],
+                        "candidate_version_id": int(candidate_id),
+                        "incumbent_version_id": int(rollout["champion_version_id"]),
+                        "through_trade_date": paired_observation["through_trade_date"],
                         "observation_days": paired_observation["observation_days"],
                         "relative_gate": paired_observation["relative_gate"],
                         "candidate_metrics": paired_observation["candidate_metrics"],
@@ -737,6 +882,12 @@ def monitor_model_rollouts() -> dict:
                             ),
                             expected_candidate_version_id=int(candidate_id),
                         )
+                        if not rollback_result.get("stale"):
+                            _mark_candidate_paired_run_terminal(
+                                session, owner_id=owner_id, pool_id=pool_id,
+                                horizon_days=horizon_days,
+                                candidate_version_id=int(candidate_id), status="rolled_back",
+                            )
                         session.commit()
                         if rollback_result.get("stale"):
                             continue
@@ -778,6 +929,13 @@ def monitor_model_rollouts() -> dict:
                     idempotency_key=f"nav-fail-closed:{candidate_id}:{type(exc).__name__}",
                     expected_candidate_version_id=int(candidate_id),
                 )
+                if (not rollback_result.get("stale")
+                        and rollout["champion_version_id"] is not None):
+                    _mark_candidate_paired_run_terminal(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        candidate_version_id=int(candidate_id), status="failed",
+                    )
                 session.commit()
                 if rollback_result.get("stale"):
                     continue
@@ -786,6 +944,10 @@ def monitor_model_rollouts() -> dict:
                 )
                 cancelled_orders += cancellation["cancelled"]
                 cancellation_failures += cancellation["failed"]
+                if rollout["champion_version_id"] is not None:
+                    paired_cleanup = _cancel_ended_rollout_pending_orders()
+                    cancelled_orders += paired_cleanup["cancelled"]
+                    cancellation_failures += paired_cleanup["failed"]
                 rolled_back += 1
     finally:
         session.close()
@@ -940,6 +1102,12 @@ def monitor_promoted_champions() -> dict:
                         expected_champion_version_id=champion_id,
                         expected_previous_version_id=previous_id,
                     )
+                    if not rollback.get("stale") and previous_id is not None:
+                        _mark_candidate_paired_run_terminal(
+                            session, owner_id=owner_id, pool_id=pool_id,
+                            horizon_days=horizon_days,
+                            candidate_version_id=champion_id, status="rolled_back",
+                        )
                     session.commit()
                     if rollback.get("stale"):
                         continue
@@ -948,6 +1116,10 @@ def monitor_promoted_champions() -> dict:
                     )
                     result["cancelled_orders"] += cancellation["cancelled"]
                     result["cancellation_failures"] += cancellation["failed"]
+                    if previous_id is not None:
+                        cleanup_pair = _cancel_ended_rollout_pending_orders()
+                        result["cancelled_orders"] += cleanup_pair["cancelled"]
+                        result["cancellation_failures"] += cleanup_pair["failed"]
                     result["rolled_back"] += 1
                     continue
 
@@ -1013,11 +1185,69 @@ def monitor_promoted_champions() -> dict:
                         session.commit()
                         continue
                     raise ValueError("晋级后观察期超过 60 天但已平仓交易数仍不足")
+                paired_observation = None
+                if previous_id is not None:
+                    paired_observation = _load_promoted_paired_non_regression(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        champion_version_id=champion_id,
+                        previous_version_id=previous_id,
+                        candidate_account_id=account_id,
+                        through_trade_date=trade_dates[-1],
+                    )
+                    if not paired_observation["ready"]:
+                        if now - promoted_at > timedelta(days=MAX_PROMOTION_OBSERVATION_DAYS):
+                            raise ValueError("晋级后观察期超过 60 天但同期 paired baseline 仍未就绪")
+                        session.commit()
+                        continue
+                    if paired_observation["relative_gate"].get("passed") is not True:
+                        regressions = paired_observation["relative_gate"].get("regressions", [])
+                        rollback = rollback_champion(
+                            session, owner_id=owner_id, pool_id=pool_id,
+                            horizon_days=horizon_days,
+                            reason=(
+                                "晋级后同期 incumbent 对照退化："
+                                + ",".join(regressions or ["paired non-regression gate failed"])
+                            ),
+                            idempotency_key=(
+                                f"post-promotion-paired-rollback:{champion_id}:"
+                                f"{paired_observation['comparison_run_id']}:"
+                                f"{paired_observation['observation_days']}"
+                            ),
+                            expected_champion_version_id=champion_id,
+                            expected_previous_version_id=previous_id,
+                        )
+                        if rollback.get("stale"):
+                            session.commit()
+                            continue
+                        _mark_candidate_paired_run_terminal(
+                            session, owner_id=owner_id, pool_id=pool_id,
+                            horizon_days=horizon_days,
+                            candidate_version_id=champion_id, status="rolled_back",
+                        )
+                        session.commit()
+                        cleanup_pair = _cancel_ended_rollout_pending_orders()
+                        result["cancelled_orders"] += cleanup_pair["cancelled"]
+                        result["cancellation_failures"] += cleanup_pair["failed"]
+                        result["rolled_back"] += 1
+                        continue
                 observation = {
                     **metrics, "data_quality_passed": True,
                     "execution_healthy": True,
                     "source": "verified_paper_ledger_and_daily_bars",
                     "mark_to_market": True,
+                    **({
+                        "paired_comparison": {
+                            "comparison_run_id": paired_observation["comparison_run_id"],
+                            "candidate_version_id": champion_id,
+                            "incumbent_version_id": previous_id,
+                            "through_trade_date": paired_observation["through_trade_date"],
+                            "observation_days": paired_observation["observation_days"],
+                            "relative_gate": paired_observation["relative_gate"],
+                            "candidate_metrics": paired_observation["candidate_metrics"],
+                            "incumbent_metrics": paired_observation["incumbent_metrics"],
+                        }
+                    } if paired_observation is not None else {}),
                 }
                 if (metrics["net_return"] <= 0
                         or metrics["sharpe_ratio"] < MIN_SHARPE
@@ -1030,6 +1260,12 @@ def monitor_promoted_champions() -> dict:
                         expected_champion_version_id=champion_id,
                         expected_previous_version_id=previous_id,
                     )
+                    if not rollback.get("stale") and previous_id is not None:
+                        _mark_candidate_paired_run_terminal(
+                            session, owner_id=owner_id, pool_id=pool_id,
+                            horizon_days=horizon_days,
+                            candidate_version_id=champion_id, status="rolled_back",
+                        )
                     session.commit()
                     if rollback.get("stale"):
                         continue
@@ -1038,6 +1274,10 @@ def monitor_promoted_champions() -> dict:
                     )
                     result["cancelled_orders"] += cancellation["cancelled"]
                     result["cancellation_failures"] += cancellation["failed"]
+                    if previous_id is not None:
+                        cleanup_pair = _cancel_ended_rollout_pending_orders()
+                        result["cancelled_orders"] += cleanup_pair["cancelled"]
+                        result["cancellation_failures"] += cleanup_pair["failed"]
                     result["rolled_back"] += 1
                     continue
                 completed = complete_champion_observation(
@@ -1047,6 +1287,12 @@ def monitor_promoted_champions() -> dict:
                     expected_previous_version_id=previous_id,
                     observation=observation,
                 )
+                if not completed.get("stale") and previous_id is not None:
+                    _mark_candidate_paired_run_terminal(
+                        session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        candidate_version_id=champion_id, status="completed",
+                    )
                 session.commit()
                 if completed.get("stale"):
                     continue
@@ -1055,6 +1301,10 @@ def monitor_promoted_champions() -> dict:
                 )
                 result["cancelled_orders"] += cancellation["cancelled"]
                 result["cancellation_failures"] += cancellation["failed"]
+                if previous_id is not None:
+                    cleanup_pair = _cancel_ended_rollout_pending_orders()
+                    result["cancelled_orders"] += cleanup_pair["cancelled"]
+                    result["cancellation_failures"] += cleanup_pair["failed"]
                 result["completed"] += 1
         except Exception as exc:
             with SessionLocal() as rollback_session:
@@ -1066,6 +1316,12 @@ def monitor_promoted_champions() -> dict:
                     expected_champion_version_id=champion_id,
                     expected_previous_version_id=previous_id,
                 )
+                if not rollback.get("stale") and previous_id is not None:
+                    _mark_candidate_paired_run_terminal(
+                        rollback_session, owner_id=owner_id, pool_id=pool_id,
+                        horizon_days=horizon_days,
+                        candidate_version_id=champion_id, status="failed",
+                    )
                 rollback_session.commit()
             if rollback.get("stale"):
                 continue
@@ -1074,6 +1330,10 @@ def monitor_promoted_champions() -> dict:
             )
             result["cancelled_orders"] += cancellation["cancelled"]
             result["cancellation_failures"] += cancellation["failed"]
+            if previous_id is not None:
+                cleanup_pair = _cancel_ended_rollout_pending_orders()
+                result["cancelled_orders"] += cleanup_pair["cancelled"]
+                result["cancellation_failures"] += cleanup_pair["failed"]
             result["rolled_back"] += 1
     return result
 

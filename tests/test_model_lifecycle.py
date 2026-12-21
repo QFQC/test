@@ -505,6 +505,26 @@ def test_complete_champion_observation_fails_closed_without_twenty_nav_days():
                 "source": "verified_paper_ledger_and_daily_bars",
                 "observation_days": 19, "closed_trades": 30,
                 "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+                "paired_comparison": {
+                    "comparison_run_id": 44,
+                    "candidate_version_id": 22,
+                    "incumbent_version_id": 11,
+                    "relative_gate": {
+                        "passed": True, "status": "passed",
+                        "comparison_policy": "zero_tolerance_non_regression",
+                        "observation_days": 20,
+                        "checks": {
+                            "net_return": True, "sharpe_ratio": True,
+                            "max_drawdown": True,
+                        },
+                    },
+                    "candidate_metrics": {
+                        "net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.1,
+                    },
+                    "incumbent_metrics": {
+                        "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+                    },
+                },
             },
         )
 
@@ -576,3 +596,335 @@ def test_first_champion_active_rollback_enters_safe_disabled(monkeypatch):
     )
 
     assert result == {"state": "safe_disabled", "champion_version_id": None}
+
+
+def test_shadow_promotion_with_incumbent_requires_passed_paired_comparison():
+    from ashare.ml import model_lifecycle
+
+    state = {
+        "rollout_state": "shadow", "candidate_version_id": 7,
+        "champion_version_id": 3, "previous_version_id": 2,
+    }
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: state)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    observation = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "observation_days": 20, "closed_trades": 30,
+        "sharpe_ratio": 1.0, "net_return": 0.1,
+        "max_drawdown": 0.1, "mark_to_market": True,
+        "source": "verified_paper_ledger_and_daily_bars",
+    }
+    try:
+        with pytest.raises(ModelLifecycleError, match="同期 paired comparison"):
+            model_lifecycle.complete_shadow_rollout(
+                object(), owner_id="owner-1", pool_id="a" * 16,
+                horizon_days=5, observation=observation,
+                expected_candidate_version_id=7,
+            )
+    finally:
+        monkeypatch.undo()
+
+
+def test_post_promotion_observation_with_previous_champion_requires_paired_gate():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "mark_to_market": True, "source": "verified_paper_ledger_and_daily_bars",
+        "observation_days": 20, "closed_trades": 30,
+        "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+    }
+    with pytest.raises(ModelLifecycleError, match="同期 paired comparison"):
+        model_lifecycle.complete_champion_observation(
+            object(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, expected_champion_version_id=7,
+            expected_previous_version_id=3, observation=observation,
+        )
+
+
+def test_paired_promotion_evidence_guard_recomputes_zero_tolerance_metrics():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "candidate_version_id": 201,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True,
+                "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True,
+                    "sharpe_ratio": True,
+                    "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+            },
+        },
+    }
+    model_lifecycle._validate_paired_comparison_payload(
+        observation, candidate_version_id=201, incumbent_version_id=199,
+    )
+
+
+def test_paired_promotion_evidence_guard_rejects_forged_pass_flag():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "candidate_version_id": 201,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True,
+                "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True,
+                    "sharpe_ratio": True,
+                    "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 0.9, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+            },
+        },
+    }
+    with pytest.raises(model_lifecycle.ModelLifecycleError, match="指标与零容忍"):
+        model_lifecycle._validate_paired_comparison_payload(
+            observation, candidate_version_id=201, incumbent_version_id=199,
+        )
+
+
+def test_paired_promotion_evidence_guard_rejects_boolean_version_identity():
+    from ashare.ml import model_lifecycle
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "candidate_version_id": True,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True, "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True, "sharpe_ratio": True, "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+            },
+        },
+    }
+    with pytest.raises(model_lifecycle.ModelLifecycleError, match="版本与生命周期指针"):
+        model_lifecycle._validate_paired_comparison_payload(
+            observation, candidate_version_id=1, incumbent_version_id=199,
+        )
+
+
+def test_lifecycle_boundary_reloads_paired_gate_from_mysql_not_caller_flag(monkeypatch):
+    from ashare.ml import model_lifecycle, model_lifecycle_comparison
+
+    state = {
+        "rollout_state": "shadow", "candidate_version_id": 201,
+        "champion_version_id": 199, "previous_version_id": None,
+    }
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: state)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self):
+            return {
+                "id": 44, "candidate_version_id": 201,
+                "incumbent_version_id": 199, "status": "running",
+            }
+
+    class Session:
+        def execute(self, *args, **kwargs): return Result()
+
+    caller_claim = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "observation_days": 20, "closed_trades": 30,
+        "sharpe_ratio": 1.0, "net_return": 0.1,
+        "max_drawdown": 0.1, "mark_to_market": True,
+        "source": "verified_paper_ledger_and_daily_bars",
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "through_trade_date": "2026-12-21",
+            "candidate_version_id": 201,
+            "incumbent_version_id": 199,
+            "relative_gate": {
+                "passed": True, "status": "passed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "checks": {
+                    "net_return": True, "sharpe_ratio": True, "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 1.3, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.2, "max_drawdown": 0.12,
+            },
+        },
+    }
+    monkeypatch.setattr(
+        model_lifecycle_comparison, "load_paired_comparison_metrics",
+        lambda *args, **kwargs: {
+            "relative_gate": {
+                "passed": False, "status": "regressed",
+                "comparison_policy": "zero_tolerance_non_regression",
+                "observation_days": 20,
+                "regressions": ["sharpe_ratio"],
+                "checks": {
+                    "net_return": True, "sharpe_ratio": False, "max_drawdown": True,
+                },
+            },
+            "candidate_metrics": {
+                "net_return": 0.12, "sharpe_ratio": 0.9, "max_drawdown": 0.10,
+            },
+            "incumbent_metrics": {
+                "net_return": 0.10, "sharpe_ratio": 1.2, "max_drawdown": 0.12,
+            },
+        },
+    )
+    with pytest.raises(ModelLifecycleError, match="相对非退化门禁未通过"):
+        model_lifecycle.complete_shadow_rollout(
+            Session(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, observation=caller_claim,
+            expected_candidate_version_id=201,
+        )
+
+
+def test_lifecycle_boundary_rejects_paired_run_identity_mismatch(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    state = {
+        "rollout_state": "shadow", "candidate_version_id": 201,
+        "champion_version_id": 199, "previous_version_id": None,
+    }
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: state)
+    monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self): return None
+
+    class Session:
+        def execute(self, *args, **kwargs): return Result()
+
+    observation = {
+        "paired_comparison": {
+            "comparison_run_id": 44,
+            "through_trade_date": "2026-12-21",
+        },
+    }
+    with pytest.raises(ModelLifecycleError, match="MySQL run 与当前生命周期身份"):
+        model_lifecycle.complete_shadow_rollout(
+            Session(), owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, observation=observation,
+            expected_candidate_version_id=201,
+        )
+
+
+@pytest.mark.parametrize("lifecycle_state", ["shadow", "active"])
+def test_paired_evidence_reload_binds_live_lifecycle_and_candidate_rollout_account(monkeypatch, lifecycle_state):
+    from ashare.ml import model_lifecycle, model_lifecycle_comparison
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self):
+            return {
+                "id": 44, "candidate_version_id": 201,
+                "incumbent_version_id": 199, "status": "running",
+            }
+
+    class Session:
+        def __init__(self): self.statement = ""; self.params = {}
+        def execute(self, statement, params=None):
+            self.statement = str(statement)
+            self.params = params or {}
+            return Result()
+
+    metrics = {
+        "relative_gate": {
+            "passed": True, "status": "passed",
+            "comparison_policy": "zero_tolerance_non_regression",
+            "observation_days": 20,
+            "checks": {"net_return": True, "sharpe_ratio": True, "max_drawdown": True},
+        },
+        "candidate_metrics": {"net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.10},
+        "incumbent_metrics": {"net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12},
+    }
+    monkeypatch.setattr(
+        model_lifecycle_comparison, "load_paired_comparison_metrics",
+        lambda *args, **kwargs: metrics,
+    )
+    session = Session()
+    verified = model_lifecycle._require_paired_comparison_evidence(
+        session,
+        {"paired_comparison": {
+            "comparison_run_id": 44,
+            "through_trade_date": "2026-12-21",
+        }},
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+        candidate_version_id=201, incumbent_version_id=199,
+        lifecycle_state=lifecycle_state,
+    )
+    assert verified["relative_gate"]["passed"] is True
+    assert "JOIN ml_stock_pool_model_lifecycle" in session.statement
+    assert "JOIN ml_stock_pool_rollout_accounts" in session.statement
+    assert "b.account_id=c.account_id" in session.statement
+    assert ":lifecycle_state='shadow'" in session.statement
+    assert ":lifecycle_state='active'" in session.statement
+    assert session.params["lifecycle_state"] == lifecycle_state
+
+
+def test_post_promotion_observation_idempotent_replay_does_not_reopen_pair_run(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    state = {
+        "rollout_state": "active",
+        "champion_version_id": 7,
+        "previous_version_id": None,
+    }
+    monkeypatch.setattr(
+        model_lifecycle, "_prior_action",
+        lambda *args, **kwargs: {
+            "action": "promotion_observation_done", "to_version_id": 7,
+        },
+    )
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args, **kwargs: state)
+    observation = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "mark_to_market": True, "source": "verified_paper_ledger_and_daily_bars",
+        "observation_days": 20, "closed_trades": 30,
+        "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+    }
+    result = model_lifecycle.complete_champion_observation(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, expected_champion_version_id=7,
+        expected_previous_version_id=3, observation=observation,
+    )
+    assert result == {
+        "state": "active", "champion_version_id": 7,
+        "idempotent_replay": True,
+    }
