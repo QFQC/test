@@ -207,8 +207,14 @@ def test_ended_rollout_order_cancellation_is_retried(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, statement):
-            assert "rollout_state<>'shadow'" in str(statement)
-            assert "EXISTS" in str(statement)
+            sql = str(statement)
+            if "ml_stock_pool_paired_comparison_accounts" in sql:
+                class Empty:
+                    def scalars(self): return self
+                    def all(self): return []
+                return Empty()
+            assert "rollout_state<>'shadow'" in sql
+            assert "EXISTS" in sql
             return Result()
 
     attempts = []
@@ -237,6 +243,10 @@ def test_pending_order_cleanup_counts_non_cancelled_results_as_failures(monkeypa
             return self
         def all(self):
             return ["order-1"]
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def __enter__(self):
@@ -890,3 +900,28 @@ def test_existing_rollout_binding_retries_idempotent_paired_provisioning(monkeyp
     assert provisioned[0][0] is session
     assert provisioned[0][1]["candidate_version_id"] == 202
     assert provisioned[0][1]["common_start_date"] == date(2026, 12, 20)
+
+
+def test_ended_paired_baseline_accounts_have_pending_orders_cancelled(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+    class Result:
+        def __init__(self, rows): self.rows=rows
+        def mappings(self): return self
+        def all(self): return self.rows
+        def scalars(self): return self
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def execute(self,statement):
+            if "ml_stock_pool_paired_comparison_accounts" in str(statement):
+                return Result(["baseline-account"])
+            return Result([])
+    attempts=[]
+    monkeypatch.setattr(monitor,"SessionLocal",lambda:Session())
+    monkeypatch.setattr(
+        monitor,"_cancel_all_pending_account_orders",
+        lambda account_id: attempts.append(account_id) or {"cancelled":2,"failed":0},
+    )
+    result=monitor._cancel_ended_rollout_pending_orders()
+    assert attempts == ["baseline-account"]
+    assert result == {"cancelled":2,"failed":0}
