@@ -409,7 +409,6 @@ def _paired_order_batch_ready(
             if batch_status == "staged" and not complete:
                 raise ModelLifecycleError("staged paired batch 缺少完整日期或双侧 digest")
             if complete:
-                date_tag = run["order_batch_trade_date"].isoformat()
                 expected = (
                     ("candidate", candidate_account_id, int(run["candidate_version_id"]),
                      int(run["candidate_order_count"]), run["candidate_orders_sha256"]),
