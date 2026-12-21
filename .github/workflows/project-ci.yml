@@ -104,6 +104,8 @@ jobs:
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_nav_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_account_source_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_promotion_observation_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_paired_incumbent_comparison_mysql.sql
           docker run --rm -i --network host \
             -e STOCK1_DATABASE_URL="$STOCK1_DATABASE_URL" \
             -e STOCK1_DATABASE_AUTO_INIT=false \
@@ -292,12 +294,16 @@ jobs:
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_nav_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_account_source_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_promotion_observation_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_paired_incumbent_comparison_mysql.sql
           # Re-run the compatibility migrations as part of the idempotency check.
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_model_lifecycle_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_nav_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_rollout_account_source_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql
-          lifecycle_tables="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='stock1' AND table_name IN ('ml_stock_pool_model_versions','ml_stock_pool_model_lifecycle','ml_stock_pool_model_audit','ml_stock_pool_rollout_accounts','ml_stock_pool_rollout_nav_snapshots')")"
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_promotion_observation_mysql.sql
+          mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_paired_incumbent_comparison_mysql.sql
+          lifecycle_tables="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='stock1' AND table_name IN ('ml_stock_pool_model_versions','ml_stock_pool_model_lifecycle','ml_stock_pool_model_audit','ml_stock_pool_rollout_accounts','ml_stock_pool_rollout_nav_snapshots','ml_stock_pool_paired_comparison_runs','ml_stock_pool_paired_comparison_accounts','ml_stock_pool_paired_comparison_nav')")"
           migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0014_v1_2_1_model_lifecycle'")"
           binding_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0015_v1_2_1_rollout_account_binding'")"
           nav_migration_count="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0016_v1_2_1_rollout_nav_snapshots'")"
@@ -310,19 +316,21 @@ jobs:
 
 
           binding_columns="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='stock1' AND table_name='ml_stock_pool_rollout_accounts' AND column_name IN ('market_source','adjust_type')")"
-          foreign_keys="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='stock1' AND constraint_name IN ('fk_pool_lifecycle_champion','fk_pool_lifecycle_previous','fk_pool_lifecycle_candidate','fk_pool_model_audit_from','fk_pool_model_audit_to','fk_pool_rollout_lifecycle','fk_pool_rollout_account_owner','fk_pool_rollout_account','fk_pool_rollout_nav_lifecycle','fk_pool_rollout_nav_candidate','fk_pool_rollout_nav_account','fk_pool_rollout_candidate')")"
-          test "$lifecycle_tables" = "5"
+          foreign_keys="$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema='stock1' AND constraint_name IN ('fk_pool_lifecycle_champion','fk_pool_lifecycle_previous','fk_pool_lifecycle_candidate','fk_pool_model_audit_from','fk_pool_model_audit_to','fk_pool_rollout_lifecycle','fk_pool_rollout_account_owner','fk_pool_rollout_account','fk_pool_rollout_nav_lifecycle','fk_pool_rollout_nav_candidate','fk_pool_rollout_nav_account','fk_pool_rollout_candidate','fk_pair_run_lifecycle','fk_pair_run_candidate_version','fk_pair_run_incumbent_version','fk_pair_account_run_owner','fk_pair_account_owner','fk_pair_account_account','fk_pair_account_model_version','fk_pair_nav_run','fk_pair_nav_candidate_account','fk_pair_nav_incumbent_account')")"
+          test "$lifecycle_tables" = "8"
           test "$migration_count" = "1"
           test "$binding_migration_count" = "1"
           test "$nav_migration_count" = "1"
           test "$account_source_migration_count" = "1"
           test "$candidate_binding_migration_count" = "1"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0019_v1_2_1_promotion_observation'")" = "1"
+          test "$(mysql --batch --skip-column-names --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 -e "SELECT COUNT(*) FROM schema_migrations WHERE version='0020_v1_2_1_paired_incumbent_comparison'")" = "1"
           test "$candidate_binding_column_count" = "1"
           test "$candidate_binding_primary_count" = "1"
           test "$candidate_binding_unique_count" = "4"
           test "$account_binding_unique_count" = "1"
           test "$binding_columns" = "2"
-          test "$foreign_keys" = "12"
+          test "$foreign_keys" = "22"
           echo "mysql_v121_lifecycle_migration_and_idempotency=passed"
 
       - name: Exercise MySQL 8 REPEATABLE READ lifecycle concurrency

@@ -85,3 +85,47 @@ def test_v121_promotion_observation_migration_backfills_only_legacy_active_champ
     assert "0019_v1_2_1_promotion_observation" in sql
     assert "DROP TABLE" not in sql.upper()
     assert "DELETE FROM" not in sql.upper()
+
+
+def test_v121_paired_incumbent_comparison_migration_creates_scoped_tables():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.1_paired_incumbent_comparison_mysql.sql").read_text(encoding="utf-8")
+    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\\s+([a-zA-Z0-9_]+)", sql, re.I))
+    assert created == {
+        "ml_stock_pool_paired_comparison_runs",
+        "ml_stock_pool_paired_comparison_accounts",
+        "ml_stock_pool_paired_comparison_nav",
+    }
+    assert "uq_pair_run_candidate(owner_id,pool_id,horizon_days,candidate_version_id)" in sql
+    assert "uq_pair_run_idempotency(owner_id,idempotency_key)" in sql
+    assert "uq_pair_account_role(comparison_run_id,role)" in sql
+    assert "uq_pair_nav_run_day(comparison_run_id,trade_date)" in sql
+
+
+def test_v121_paired_incumbent_comparison_migration_enforces_identity_and_evidence():
+    sql = (PROJECT_ROOT / "sql" / "v1.2.1_paired_incumbent_comparison_mysql.sql").read_text(encoding="utf-8")
+    for constraint in (
+        "fk_pair_run_lifecycle", "fk_pair_run_candidate_version",
+        "fk_pair_run_incumbent_version", "fk_pair_account_run_owner",
+        "fk_pair_account_owner", "fk_pair_account_account",
+        "fk_pair_account_model_version", "fk_pair_nav_run",
+        "fk_pair_nav_candidate_account", "fk_pair_nav_incumbent_account",
+    ):
+        assert constraint in sql
+    assert "execution_fingerprint CHAR(64) NOT NULL" in sql
+    assert "candidate_ledger_sha256 CHAR(64) NOT NULL" in sql
+    assert "incumbent_ledger_sha256 CHAR(64) NOT NULL" in sql
+    assert "candidate_version_id <> incumbent_version_id" in sql
+    assert "candidate_account_id <> incumbent_account_id" in sql
+    assert "0020_v1_2_1_paired_incumbent_comparison" in sql
+    assert "INSERT IGNORE INTO schema_migrations" in sql
+    assert "DROP TABLE" not in sql.upper()
+    assert "DELETE FROM" not in sql.upper()
+
+
+def test_v121_mysql_workflow_applies_promotion_and_paired_comparison_migrations_in_order():
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "project-ci.yml").read_text(encoding="utf-8")
+    promotion = "sql/v1.2.1_promotion_observation_mysql.sql"
+    paired = "sql/v1.2.1_paired_incumbent_comparison_mysql.sql"
+    assert workflow.count(promotion) >= 3
+    assert workflow.count(paired) >= 3
+    assert workflow.index(promotion) < workflow.index(paired)
