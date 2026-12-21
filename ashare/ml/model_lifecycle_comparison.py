@@ -209,14 +209,15 @@ def provision_paired_comparison_run(
         raise ModelLifecycleError("paired comparison candidate account 与灰度账户绑定不一致")
 
     owned_identity = session.execute(text("""
-        SELECT a.status,a.initial_cash
+        SELECT a.status,a.currency,a.initial_cash
         FROM app_user_paper_accounts u
         JOIN paper_accounts a ON a.id=u.account_id
         WHERE u.user_id=:owner AND u.account_id=:account
         FOR UPDATE
     """), {"owner": owner, "account": candidate_account}).mappings().one_or_none()
-    if owned_identity is None or owned_identity["status"] != "active":
-        raise ModelLifecycleError("paired comparison candidate account 必须属于 owner 且处于 active 状态")
+    if (owned_identity is None or owned_identity["status"] != "active"
+            or owned_identity["currency"] != "CNY"):
+        raise ModelLifecycleError("paired comparison candidate account 必须属于 owner、处于 active 状态且币种为 CNY")
     initial_cash = Decimal(str(owned_identity["initial_cash"]))
     if initial_cash <= 0:
         raise ModelLifecycleError("paired comparison candidate account 初始资金无效")
