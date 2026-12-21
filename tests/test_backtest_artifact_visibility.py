@@ -828,3 +828,21 @@ def test_ml_stock_pool_optimization_injects_authenticated_owner_id(
         "parameter_space": {"top_n": [5, 10]},
         "task_store_dir": str(tmp_path),
     }
+
+
+@pytest.mark.parametrize("strategy_name", ["", "   ", "\\t\\n"])
+def test_optimization_batch_rejects_blank_strategy_identity_without_trials(strategy_name):
+    from fastapi import HTTPException
+
+    class Registry:
+        def get_run(self, run_id):
+            raise AssertionError("empty trial list must not query runs")
+
+    with pytest.raises(HTTPException) as exc:
+        web._assert_stock_pool_optimization_batch_access({
+            "batch": {
+                "strategy_identity": {"strategy_name": strategy_name},
+                "trial_records": [],
+            },
+        }, Registry(), {"id": "requesting-user"})
+    assert exc.value.status_code == 404
