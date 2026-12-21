@@ -512,6 +512,9 @@ def run_shadow_paper_execution() -> dict:
             history, latest_date = _load_recent_verified_stock_pool_bars(
                 model["stock_pool"], source, adjust_type,
             )
+            if paired_run_id is not None and latest_date < rollout["paired_common_start_date"]:
+                results["skipped"] += 1
+                continue
             deployment = model.get("deployment_params")
             if not isinstance(deployment, dict):
                 raise ModelLifecycleError("候选模型缺少部署参数")
@@ -644,8 +647,6 @@ def run_shadow_paper_execution() -> dict:
                 available_cash=cash_balance - reserved_cash, top_n=int(top_n),
             )
             if paired_run_id is not None:
-                if latest_date < rollout["paired_common_start_date"]:
-                    raise ModelLifecycleError("paired comparison 执行日期早于共同开始日")
                 baseline_result = _execute_paired_incumbent_side(
                     model=incumbent_model, history=history, latest_date=latest_date,
                     source=source, adjust_type=adjust_type, owner_id=owner_id,
