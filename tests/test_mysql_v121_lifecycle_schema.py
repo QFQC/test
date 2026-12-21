@@ -137,6 +137,9 @@ def test_v121_mysql_workflow_applies_promotion_and_paired_comparison_migrations_
     assert workflow.count(order_batch) >= 3
     assert workflow.count(market_input) >= 3
     assert workflow.index(promotion) < workflow.index(paired) < workflow.index(order_batch) < workflow.index(market_input)
+    assert "paired_order_batch_migration_count" in workflow
+    assert "market_input_migration_count" in workflow
+    assert "market_input_column_count" in workflow
 
 
 def test_v121_paired_market_input_migration_adds_shared_fingerprint():
