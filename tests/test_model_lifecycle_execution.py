@@ -685,7 +685,7 @@ def test_paired_order_batch_rejects_role_tagged_orders_with_unexpected_client_id
 
 
 def test_paired_order_batch_recovery_ignores_valid_prior_batch_orders(monkeypatch):
-    from datetime import date, datetime
+    from datetime import date, datetime, timedelta
     from ashare.ml import model_lifecycle_comparison as comparison
     from ashare.ml import model_lifecycle_execution as execution
 
@@ -709,7 +709,7 @@ def test_paired_order_batch_recovery_ignores_valid_prior_batch_orders(monkeypatc
             **plan[0],
             "status": status,
             "expires_on": day,
-            "created_at": datetime.combine(day, datetime.min.time()).replace(hour=18) - __import__("datetime").timedelta(days=1),
+            "created_at": datetime.combine(day, datetime.min.time()).replace(hour=18) - timedelta(days=1),
             "client_order_id": f"paired-77-{role}-{version}-{day.isoformat()}-sh600000-buy",
         }
 
