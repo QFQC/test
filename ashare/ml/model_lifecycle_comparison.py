@@ -628,6 +628,7 @@ def _normalize_paired_nav_evidence(
         "market_value": market_value,
         "nav": nav,
         "input_sha256": _sha256("input_sha256"),
+        "market_input_sha256": _sha256("market_input_sha256"),
         "ledger_sha256": _sha256("ledger_sha256"),
     }
 
@@ -702,15 +703,15 @@ def record_paired_nav(
     )
     if candidate["account_id"] == incumbent["account_id"]:
         raise ModelLifecycleError("candidate 与 incumbent 不能共用模拟账户")
-    if candidate["input_sha256"] != incumbent["input_sha256"]:
-        raise ModelLifecycleError("candidate/incumbent 当日行情输入指纹不一致")
+    if candidate["market_input_sha256"] != incumbent["market_input_sha256"]:
+        raise ModelLifecycleError("candidate/incumbent 共同市场输入指纹不一致")
 
     existing = session.execute(text("""
         SELECT candidate_account_id,incumbent_account_id,
                candidate_cash,candidate_market_value,candidate_nav,
                incumbent_cash,incumbent_market_value,incumbent_nav,
                execution_fingerprint,candidate_input_sha256,incumbent_input_sha256,
-               candidate_ledger_sha256,incumbent_ledger_sha256
+               market_input_sha256,candidate_ledger_sha256,incumbent_ledger_sha256
         FROM ml_stock_pool_paired_comparison_nav
         WHERE comparison_run_id=:run AND trade_date=:trade_date
         FOR UPDATE
@@ -727,6 +728,7 @@ def record_paired_nav(
         "execution_fingerprint": run["execution_fingerprint"],
         "candidate_input_sha256": candidate["input_sha256"],
         "incumbent_input_sha256": incumbent["input_sha256"],
+        "market_input_sha256": candidate["market_input_sha256"],
         "candidate_ledger_sha256": candidate["ledger_sha256"],
         "incumbent_ledger_sha256": incumbent["ledger_sha256"],
     }
