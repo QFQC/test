@@ -431,10 +431,17 @@ def test_paired_incumbent_side_executes_and_stages_orders_with_exact_role_tag(mo
         history=object(),latest_date=date(2026,12,21),source="baostock",
         adjust_type="qfq",owner_id="owner-1",pool_id="a"*16,horizon_days=5,
         account_id="baseline-account",comparison_run_id=55,model_version_id=90,
-        limit_source="baostock",allow_stage_orders=True,
+        limit_source="baostock",
     )
     assert result["deferred"] is False
-    assert result["orders_created"] == 1
+    assert result["orders_created"] == 0
+    assert len(result["plan"]) == 1
+    assert result["next_date"] == date(2026,12,22)
+    created = execution._submit_paired_incumbent_order_plan(
+        plan=result["plan"], next_date=result["next_date"],
+        account_id="baseline-account", comparison_run_id=55, model_version_id=90,
+    )
+    assert created == 1
     execute_call=next(args for name,args in calls if name=="execute")
     submit_call=next(args for name,args in calls if name=="submit")
     assert execute_call["paired_comparison_run_id"] == 55
@@ -474,7 +481,7 @@ def test_paired_incumbent_side_defers_when_prior_orders_remain_open(monkeypatch)
         history=object(),latest_date=date(2026,12,21),source="baostock",
         adjust_type="qfq",owner_id="owner-1",pool_id="a"*16,horizon_days=5,
         account_id="baseline-account",comparison_run_id=55,model_version_id=90,
-        limit_source="baostock",allow_stage_orders=True,
+        limit_source="baostock",
     )
     assert result["deferred"] is True
     assert result["orders_created"] == 0
