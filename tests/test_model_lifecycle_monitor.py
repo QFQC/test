@@ -623,3 +623,120 @@ def test_rollout_execution_rejects_pre_promotion_order_filled_after_promotion():
     )
     assert not healthy
     assert "晋级前候选挂单" in reason
+
+
+
+def test_shadow_monitor_waits_for_minimum_nav_days_without_post_promotion_timestamp(monkeypatch):
+    """An incomplete shadow NAV window waits; it must not read promoted_at."""
+    from datetime import datetime, timedelta
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    now = datetime(2026, 12, 21, 21, 0, 0)
+    rollout = {
+        "owner_id": "owner-nav",
+        "pool_id": "c" * 16,
+        "horizon_days": 5,
+        "candidate_version_id": 71,
+        "rollout_started_at": now - timedelta(days=1),
+        "account_id": "paper-nav",
+        "market_source": "baostock",
+        "adjust_type": "qfq",
+        "account_status": "active",
+    }
+
+    class Result:
+        def __init__(self, rows=None, scalar=None, one=None):
+            self.rows = rows or []
+            self.scalar = scalar
+            self.one_value = one
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+        def one(self):
+            return self.one_value
+
+        def scalar_one_or_none(self):
+            return self.scalar
+
+        def scalar_one(self):
+            return self.scalar
+
+        def scalars(self):
+            return self
+
+    class Session:
+        def __init__(self):
+            self.commits = 0
+            self.closed = False
+
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            if "SELECT l.owner_id" in sql:
+                return Result(rows=[rollout])
+            if "SELECT candidate_version_id FROM ml_stock_pool_model_lifecycle" in sql:
+                return Result(scalar=71)
+            if "AS order_count" in sql:
+                return Result(one={
+                    "order_count": 0,
+                    "rejected_count": 0,
+                    "fill_count": 0,
+                    "invalid_fee_count": 0,
+                    "unattributed_order_count": 0,
+                    "cash_movement_count": 0,
+                })
+            if "SELECT DISTINCT trade_date FROM trade_calendar" in sql:
+                return Result(rows=[now.date()])
+            if "SELECT COUNT(*) FROM ml_stock_pool_rollout_nav_snapshots" in sql:
+                return Result(scalar=0)
+            raise AssertionError(f"unexpected monitor query: {sql}")
+
+        def commit(self):
+            self.commits += 1
+
+        def rollback(self):
+            raise AssertionError("shadow monitor should not roll back an incomplete NAV window")
+
+        def close(self):
+            self.closed = True
+
+    session = Session()
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(monitor, "now_shanghai_naive", lambda: now)
+    monkeypatch.setattr(
+        monitor, "_cancel_ended_rollout_pending_orders",
+        lambda: {"cancelled": 0, "failed": 0},
+    )
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_shadow_candidate_model",
+        lambda *args, **kwargs: {
+            "minimum_samples": 1000,
+            "pipeline_fingerprint": "trusted-fingerprint",
+            "data_source": "baostock",
+            "adjust_type": "qfq",
+        },
+    )
+    monkeypatch.setattr(
+        "ashare.ml.stock_pool_pipeline.stock_pool_pipeline_fingerprint",
+        lambda **kwargs: "trusted-fingerprint",
+    )
+    monkeypatch.setattr(monitor, "persist_rollout_nav", lambda *args, **kwargs: {})
+    monkeypatch.setattr(monitor, "monitor_promoted_champions", lambda: {
+        "completed": 0, "rolled_back": 0,
+        "cancelled_orders": 0, "cancellation_failures": 0,
+    })
+
+    result = monitor.monitor_model_rollouts()
+
+    assert result == {
+        "monitored": 1, "rolled_back": 0, "promoted": 0,
+        "promotion_observations_completed": 0,
+        "promotion_rolled_back": 0,
+        "cancelled_orders": 0,
+        "cancellation_failures": 0,
+    }
+    assert session.commits == 1
+    assert session.closed
