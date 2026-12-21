@@ -285,6 +285,7 @@ def test_paired_non_regression_passes_equal_or_better_metrics_on_same_dates():
         expected_execution_fingerprint="a" * 64,
         candidate_execution_fingerprint="a" * 64,
         incumbent_execution_fingerprint="a" * 64,
+        common_start_date=date(2026, 12, 1),
         minimum_observations=3,
     )
     assert result["passed"] is True
@@ -314,6 +315,7 @@ def test_paired_non_regression_fails_closed_on_each_relative_regression(candidat
         expected_execution_fingerprint="b" * 64,
         candidate_execution_fingerprint="b" * 64,
         incumbent_execution_fingerprint="b" * 64,
+        common_start_date=date(2026, 12, 1),
         minimum_observations=3,
     )
     assert result["passed"] is False
@@ -327,6 +329,7 @@ def test_paired_non_regression_fails_closed_on_each_relative_regression(candidat
         {"candidate_initial_cash": 90000},
         {"incumbent_execution_fingerprint": "c" * 64},
         {"minimum_observations": 4},
+        {"common_start_date": date(2026, 11, 30)},
         {"candidate_trade_dates": [date(2026, 12, 1), date(2026, 12, 1), date(2026, 12, 3)]},
     ],
 )
@@ -343,6 +346,7 @@ def test_paired_non_regression_rejects_unpaired_or_incomplete_evidence(overrides
         "expected_execution_fingerprint": "d" * 64,
         "candidate_execution_fingerprint": "d" * 64,
         "incumbent_execution_fingerprint": "d" * 64,
+        "common_start_date": date(2026, 12, 1),
         "minimum_observations": 3,
     }
     with pytest.raises(ModelLifecycleError):
@@ -364,5 +368,6 @@ def test_paired_non_regression_rejects_missing_and_non_finite_metrics():
             expected_execution_fingerprint="e" * 64,
             candidate_execution_fingerprint="e" * 64,
             incumbent_execution_fingerprint="e" * 64,
+            common_start_date=date(2026, 12, 1),
             minimum_observations=3,
         )

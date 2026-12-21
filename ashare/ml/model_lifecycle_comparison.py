@@ -396,6 +396,7 @@ def assess_paired_non_regression(
     expected_execution_fingerprint,
     candidate_execution_fingerprint,
     incumbent_execution_fingerprint,
+    common_start_date,
     minimum_observations: int,
 ) -> dict:
     """Apply the zero-tolerance candidate-vs-incumbent paired evidence gate.
@@ -462,6 +463,9 @@ def assess_paired_non_regression(
     incumbent_dates = _dates(incumbent_trade_dates, "incumbent")
     if candidate_dates != incumbent_dates:
         raise ModelLifecycleError("candidate/incumbent NAV 交易日期不完全配对")
+    if (not isinstance(common_start_date, date) or isinstance(common_start_date, datetime)
+            or candidate_dates[0] < common_start_date):
+        raise ModelLifecycleError("paired comparison 交易日期早于共同开始日或开始日无效")
     if len(candidate_dates) < minimum_observations:
         raise ModelLifecycleError("paired comparison 共同交易日样本不足")
 
@@ -497,6 +501,7 @@ def assess_paired_non_regression(
         "status": "passed" if not regressions else "regressed",
         "regressions": regressions,
         "observation_days": len(candidate_dates),
+        "common_start_date": common_start_date.isoformat(),
         "first_trade_date": candidate_dates[0].isoformat(),
         "last_trade_date": candidate_dates[-1].isoformat(),
         "initial_cash": str(cash_values[0]),
