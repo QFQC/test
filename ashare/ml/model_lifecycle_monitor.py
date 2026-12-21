@@ -735,6 +735,16 @@ def monitor_promoted_champions() -> dict:
                 """), {"start_date": start_date,
                        "latest_completed_date": latest_completed_date}).scalars().all()
                 if not trade_dates:
+                    calendar_coverage = session.execute(text("""
+                        SELECT COUNT(*) FROM trade_calendar
+                        WHERE market='cn' AND trade_date>=:start_date
+                          AND trade_date<=:latest_completed_date
+                    """), {"start_date": start_date,
+                           "latest_completed_date": latest_completed_date}).scalar_one()
+                    if int(calendar_coverage or 0) > 0:
+                        # Covered closed-market days are not missing observations.
+                        session.commit()
+                        continue
                     raise ValueError("晋级后观察期缺少交易日历")
                 for trade_date in trade_dates:
                     persist_rollout_nav(
