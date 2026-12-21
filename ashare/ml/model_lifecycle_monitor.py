@@ -245,7 +245,8 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
                              rejected_count: int, fill_count: int,
                              invalid_fee_count: int, unattributed_order_count: int = 0,
                              cash_movement_count: int = 0,
-                             reconciliation_failed: int = 0) -> tuple[bool, str]:
+                             reconciliation_failed: int = 0,
+                             stale_pre_promotion_fill_count: int = 0) -> tuple[bool, str]:
     """Assess only execution integrity; never infer portfolio profitability."""
     if account_status != "active":
         return False, "绑定的模拟账户不存在或已停用"
@@ -374,6 +375,10 @@ def monitor_model_rollouts() -> dict:
                       (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
                          AND trade_date>=:start_date
                          AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
+                      (SELECT COUNT(*) FROM paper_fills f
+                         JOIN paper_orders o ON o.id=f.order_id
+                         WHERE o.account_id=:account AND o.created_at<:promoted_at
+                           AND f.trade_date>=:start_date) AS stale_pre_promotion_fill_count,
                       (SELECT COUNT(*) FROM paper_fills f
                          JOIN paper_orders o ON o.id=f.order_id
                          WHERE o.account_id=:account AND o.created_at<:promoted_at
