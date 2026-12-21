@@ -843,3 +843,55 @@ def test_lifecycle_boundary_rejects_paired_run_identity_mismatch(monkeypatch):
             horizon_days=5, observation=observation,
             expected_candidate_version_id=201,
         )
+
+
+@pytest.mark.parametrize("lifecycle_state", ["shadow", "active"])
+def test_paired_evidence_reload_binds_live_lifecycle_and_candidate_rollout_account(monkeypatch, lifecycle_state):
+    from ashare.ml import model_lifecycle, model_lifecycle_comparison
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self):
+            return {
+                "id": 44, "candidate_version_id": 201,
+                "incumbent_version_id": 199, "status": "running",
+            }
+
+    class Session:
+        def __init__(self): self.statement = ""; self.params = {}
+        def execute(self, statement, params=None):
+            self.statement = str(statement)
+            self.params = params or {}
+            return Result()
+
+    metrics = {
+        "relative_gate": {
+            "passed": True, "status": "passed",
+            "comparison_policy": "zero_tolerance_non_regression",
+            "observation_days": 20,
+            "checks": {"net_return": True, "sharpe_ratio": True, "max_drawdown": True},
+        },
+        "candidate_metrics": {"net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.10},
+        "incumbent_metrics": {"net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12},
+    }
+    monkeypatch.setattr(
+        model_lifecycle_comparison, "load_paired_comparison_metrics",
+        lambda *args, **kwargs: metrics,
+    )
+    session = Session()
+    verified = model_lifecycle._require_paired_comparison_evidence(
+        session,
+        {"paired_comparison": {
+            "comparison_run_id": 44,
+            "through_trade_date": "2026-12-21",
+        }},
+        owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+        candidate_version_id=201, incumbent_version_id=199,
+        lifecycle_state=lifecycle_state,
+    )
+    assert verified["relative_gate"]["passed"] is True
+    assert "JOIN ml_stock_pool_model_lifecycle" in session.statement
+    assert "JOIN ml_stock_pool_rollout_accounts" in session.statement
+    assert "b.account_id=c.account_id" in session.statement
+    assert "l.rollout_state=:lifecycle_state" in session.statement
+    assert session.params["lifecycle_state"] == lifecycle_state
