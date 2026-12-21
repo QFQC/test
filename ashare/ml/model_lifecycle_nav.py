@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Mapping
 
 from sqlalchemy import text
@@ -149,10 +149,28 @@ def reconstruct_daily_nav(
     paired_comparison_run_id: int | None = None,
     paired_role: str | None = None,
     paired_model_version_id: int | None = None,
+    commission_rate: Decimal = Decimal("0.0003"),
+    min_commission: Decimal = Decimal("5"),
+    stamp_duty_rate: Decimal = Decimal("0.0005"),
+    transfer_fee_rate: Decimal = Decimal("0.00001"),
+    slippage_rate: Decimal = Decimal("0.001"),
 ) -> dict:
     """Rebuild one day's cash/holdings and, when paired, bind shared market evidence."""
     limit_source = limit_source or source
     paired_context = (paired_comparison_run_id, paired_role, paired_model_version_id)
+    fee_policy = (commission_rate, min_commission, stamp_duty_rate, transfer_fee_rate, slippage_rate)
+    if any(isinstance(value, bool) for value in fee_policy):
+        raise ModelLifecycleError("模拟交易费用参数无效")
+    try:
+        commission_rate, min_commission, stamp_duty_rate, transfer_fee_rate, slippage_rate = (
+            Decimal(str(value)) for value in fee_policy
+        )
+    except Exception as exc:
+        raise ModelLifecycleError("模拟交易费用参数无效") from exc
+    if (any(not value.is_finite() or value < 0 or value > Decimal("0.1")
+            for value in (commission_rate, stamp_duty_rate, transfer_fee_rate, slippage_rate))
+            or not min_commission.is_finite() or min_commission < 0):
+        raise ModelLifecycleError("模拟交易费用参数超出范围")
     if any(value is not None for value in paired_context):
         if (isinstance(paired_comparison_run_id, bool)
                 or not isinstance(paired_comparison_run_id, int)
@@ -249,6 +267,9 @@ def reconstruct_daily_nav(
     closed_trades = 0
     expected_fill_ledger: dict[tuple[str, date, str], Decimal] = {}
     cumulative_order_fills: dict[str, int] = {}
+    cumulative_order_gross: dict[str, Decimal] = {}
+    cumulative_order_commission: dict[str, Decimal] = {}
+    invalid_fee_count = 0
     for fill in fills:
         if isinstance(fill["trade_date"], str):
             fill_date = date.fromisoformat(fill["trade_date"][:10])
@@ -301,6 +322,21 @@ def reconstruct_daily_nav(
         )
         if abs(net_cash_change - expected_cash_change) > Decimal("0.0001"):
             raise ModelLifecycleError("模拟成交净现金变动与费用明细不一致")
+        money = lambda value: Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        cumulative_gross = cumulative_order_gross.get(order_id, Decimal("0")) + gross_amount
+        prior_commission = cumulative_order_commission.get(order_id, Decimal("0"))
+        expected_total_commission = max(cumulative_gross * commission_rate, min_commission)
+        expected_commission = money(max(Decimal("0"), expected_total_commission - prior_commission))
+        expected_stamp_duty = money(gross_amount * stamp_duty_rate) if fill["side"] == "sell" else Decimal("0")
+        expected_transfer_fee = money(gross_amount * transfer_fee_rate)
+        expected_slippage = money(gross_amount * slippage_rate)
+        if any(abs(actual - expected) > Decimal("0.0001") for actual, expected in (
+            (commission, expected_commission), (stamp_duty, expected_stamp_duty),
+            (transfer_fee, expected_transfer_fee), (slippage, expected_slippage),
+        )):
+            invalid_fee_count += 1
+        cumulative_order_gross[order_id] = cumulative_gross
+        cumulative_order_commission[order_id] = prior_commission + commission
         expected_fill_ledger[key] = expected_fill_ledger.get(key, Decimal("0")) + net_cash_change
         next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
         if next_quantity < 0:
@@ -338,6 +374,8 @@ def reconstruct_daily_nav(
         persisted = {str(row["code"]): int(row["quantity"]) for row in persisted_positions}
         if persisted != held:
             raise ModelLifecycleError("模拟持仓表与成交账本重建结果不一致")
+    if invalid_fee_count and paired_comparison_run_id is None:
+        raise ModelLifecycleError("模拟成交费用与执行费用策略不一致")
     unattributed_order_count = 0
     execution_complete = True
     if paired_comparison_run_id is not None:
@@ -465,7 +503,7 @@ def reconstruct_daily_nav(
         "execution_complete": execution_complete,
         "external_cash_flow_count": external_cash_flow_count,
         "unattributed_order_count": unattributed_order_count,
-        "invalid_fee_count": 0,
+        "invalid_fee_count": invalid_fee_count,
         "fingerprint": fingerprint,
     }
 
