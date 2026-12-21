@@ -112,7 +112,7 @@ def test_backtest_entrypoints_cannot_bypass_stock_pool_owner_check_with_whitespa
     ]
 
 
-@pytest.mark.parametrize("identity_key", ["pool_id", " horizon ", "pool_id "])
+@pytest.mark.parametrize("identity_key", ["pool_id", " horizon ", "pool_id ", " owner_id "])
 def test_ml_stock_pool_backtest_optimization_rejects_model_identity_override(identity_key):
     from datetime import date
     from fastapi import HTTPException
@@ -127,7 +127,13 @@ def test_ml_stock_pool_backtest_optimization_rejects_model_identity_override(ide
             codes=["sh600000"],
         ),
         experiment_id="identity-override",
-        parameter_space={identity_key: ["b" * 16] if identity_key.strip() == "pool_id" else [10]},
+        parameter_space={
+            identity_key: (
+                ["b" * 16] if identity_key.strip() == "pool_id"
+                else ["attacker"] if identity_key.strip() == "owner_id"
+                else [10]
+            ),
+        },
     )
     with pytest.raises(HTTPException) as exc:
         web.execute_backtest_optimization_api(
@@ -766,4 +772,59 @@ def test_multi_strategy_backtest_overrides_each_ml_owner_id_with_authenticated_u
     assert captured == {
         "base_owner": "authenticated-user",
         "owners": ["authenticated-user"],
+    }
+
+
+def test_ml_stock_pool_optimization_injects_authenticated_owner_id(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    owner_checks = []
+    captured = {}
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: owner_checks.append(
+            (pool_id, horizon, user["id"])
+        ),
+    )
+
+    def run_registered_optimization(config, parameter_space, **kwargs):
+        captured["owner_id"] = config.strategy_params["owner_id"]
+        captured["parameter_space"] = parameter_space
+        captured["task_store_dir"] = kwargs["task_store_dir"]
+        return {"batch": {"batch_id": "batch-owner"}, "result": {"status": "ok"}}
+
+    monkeypatch.setattr(
+        "ashare.backtest.optimization_service.run_registered_optimization",
+        run_registered_optimization,
+    )
+    client = TestClient(web.app)
+    overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {
+        "id": "authenticated-owner",
+    }
+    client.app.dependency_overrides[web.require_compute_slot] = lambda: None
+    try:
+        response = client.post("/api/v1/backtests/optimization-batches", json={
+            "backtest": {
+                "start_date": "2024-01-01", "end_date": "2024-12-31",
+                "strategy_name": "ml_stock_pool",
+                "strategy_params": {
+                    "pool_id": "e" * 16, "horizon": 5, "owner_id": "attacker",
+                },
+                "codes": ["sh600000"],
+            },
+            "experiment_id": "owner-injection",
+            "parameter_space": {"top_n": [5, 10]},
+        })
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(overrides)
+
+    assert response.status_code == 200
+    assert owner_checks == [("e" * 16, 5, "authenticated-owner")]
+    assert captured == {
+        "owner_id": "authenticated-owner",
+        "parameter_space": {"top_n": [5, 10]},
+        "task_store_dir": str(tmp_path),
     }

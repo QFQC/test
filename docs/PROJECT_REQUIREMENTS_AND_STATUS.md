@@ -609,3 +609,10 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 新增晋级前遗留挂单撤销重试、执行 defer、旧挂单晋级后成交检测；新增相应 lifecycle/monitor/execution/account scope/migration 回归。
 - PR 完成唯一一轮 Diff 范围正式审查；无 GitHub approval。测试尚未执行，未触发 CI，未部署。
 - 验收剩余：Issue #467 的 incumbent 同期基线相对退化比较仍需补齐；Issue #466/#467 均保持 open。不得据此 PR 宣称 V1.2.1 全部验收完成。
+
+
+## 9.22 普通回测优化入口 owner_id 注入回归（2026-12-21）
+
+- 发现通用 `POST /api/v1/backtests/optimization-batches` 虽执行股票池模型 owner check，但未将认证用户 owner_id 注入基础 BacktestConfig；请求方也可能将 owner_id 放入参数搜索空间。
+- 已补齐：拒绝 pool_id/horizon/owner_id 身份字段调参；模型归属检查通过后，将认证用户 ID 服务端覆盖注入优化基础配置，避免请求体伪造或缺失 owner_id。
+- 新增 route-level regression 验证优化 service 实际收到的 owner_id；测试尚未执行，未触发 CI、未部署、未操作生产数据库。
