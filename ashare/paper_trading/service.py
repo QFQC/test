@@ -675,12 +675,20 @@ def cancel_order(
     now = now_shanghai_naive()
     with SessionLocal() as session:
         with session.begin():
+            # Match the executor's lock order (account -> paired binding/lifecycle
+            # -> order). Reading the order first is non-locking and only supplies
+            # the immutable account key needed to acquire the account lock.
             order = session.get(PaperOrder, order_id)
             if order is None:
                 return None
             if order.status not in _ACTIVE_ORDER_STATUSES:
                 return _order_dict(order)
-            account = session.get(PaperAccount, order.account_id)
+            order_account_id = order.account_id
+            account = session.scalars(
+                select(PaperAccount).where(
+                    PaperAccount.id == order_account_id
+                ).with_for_update()
+            ).one_or_none()
             if account is None:
                 raise ValueError("模拟账户不存在，拒绝撤销订单")
             _assert_paired_cancel_scope(
@@ -690,6 +698,19 @@ def cancel_order(
                 paired_model_version_id=paired_model_version_id,
                 allow_ended_cleanup=allow_ended_paired_cleanup,
             )
+            # Re-read and lock the order only after the account/scope locks.
+            # A concurrent fill or cancellation may have completed meanwhile.
+            order = session.scalars(
+                select(PaperOrder).where(
+                    PaperOrder.id == order_id
+                ).with_for_update()
+            ).one_or_none()
+            if order is None:
+                return None
+            if order.account_id != order_account_id:
+                raise ValueError("订单所属账户已变化，拒绝撤销")
+            if order.status not in _ACTIVE_ORDER_STATUSES:
+                return _order_dict(order)
             order_changed = session.execute(update(PaperOrder).where(
                 PaperOrder.id == order.id,
                 PaperOrder.version == order.version,
