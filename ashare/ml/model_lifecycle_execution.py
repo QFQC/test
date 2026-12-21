@@ -317,11 +317,52 @@ def _paired_account_orders_have_limits(
 
 def _paired_order_batch_ready(
     *, comparison_run_id: int, candidate_account_id: str, incumbent_account_id: str,
+    trade_date,
 ) -> bool:
     """Recover incomplete paired staging before either account can execute."""
+    from datetime import date
     from ashare.ml.model_lifecycle_comparison import (
         finalize_paired_order_batch, fail_paired_order_batch, paired_order_plan_sha256,
     )
+
+    if type(trade_date) is not date:
+        raise ModelLifecycleError("paired batch 当前执行日期必须是纯 date")
+
+    # A staged batch is executable only on its exact intended trading date.
+    # If market data has advanced beyond that date, its paired execution window
+    # has been missed and the comparison must fail closed rather than process
+    # one side on a later date. If data has not reached the batch date yet,
+    # defer without changing either account.
+    stale_staged_batch = False
+    with SessionLocal() as gate_session:
+        gate_run = gate_session.execute(text("""
+            SELECT status,order_batch_trade_date,order_batch_status
+            FROM ml_stock_pool_paired_comparison_runs
+            WHERE id=:run FOR UPDATE
+        """), {"run": comparison_run_id}).mappings().one_or_none()
+        if gate_run is None or gate_run["status"] not in {"preparing", "running"}:
+            return False
+        gate_status = gate_run["order_batch_status"] or "none"
+        if gate_status == "staged":
+            batch_date = gate_run["order_batch_trade_date"]
+            if batch_date is None:
+                raise ModelLifecycleError("staged paired batch 缺少目标交易日")
+            if batch_date > trade_date:
+                return False
+            if batch_date < trade_date:
+                fail_paired_order_batch(
+                    gate_session, comparison_run_id=comparison_run_id,
+                )
+                gate_session.commit()
+                stale_staged_batch = True
+    if stale_staged_batch:
+        from ashare.ml.model_lifecycle_monitor import _cancel_all_pending_account_orders
+        candidate_cleanup = _cancel_all_pending_account_orders(candidate_account_id)
+        incumbent_cleanup = _cancel_all_pending_account_orders(incumbent_account_id)
+        if (int(candidate_cleanup.get("failed", 0))
+                or int(incumbent_cleanup.get("failed", 0))):
+            return False
+        return False
 
     finalize_batch_date = None
     with SessionLocal() as session:
@@ -803,6 +844,7 @@ def run_shadow_paper_execution() -> dict:
                 comparison_run_id=int(paired_run_id),
                 candidate_account_id=account_id,
                 incumbent_account_id=incumbent_account_id,
+                trade_date=latest_date,
             ):
                 results["skipped"] += 1
                 continue
