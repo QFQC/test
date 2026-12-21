@@ -2905,7 +2905,7 @@ def execute_backtest_optimization_api(
         identity_parameters = {
             key.strip() for key in payload.parameter_space if isinstance(key, str)
         }
-        if identity_parameters.intersection({"pool_id", "horizon"}):
+        if identity_parameters.intersection({"pool_id", "horizon", "owner_id"}):
             raise HTTPException(
                 status_code=422,
                 detail="股票池模型优化不得覆盖 pool_id 或 horizon 模型身份字段",
@@ -2920,6 +2920,11 @@ def execute_backtest_optimization_api(
         raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
     try:
         config, parameter_space, options = payload.to_execution()
+        if config.strategy_name.strip() == "ml_stock_pool":
+            config.strategy_params = {
+                **dict(config.strategy_params or {}),
+                "owner_id": str(user["id"]),
+            }
         from ashare.backtest.optimization_service import run_registered_optimization
 
         registered = run_registered_optimization(
