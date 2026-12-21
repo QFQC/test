@@ -42,7 +42,18 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
     candidate_id = None
     incumbent_id = None
     candidate_account_id = str(uuid.uuid4())
-    start_date = date(2026, 12, 21)
+    with factory() as calendar_session:
+        trade_dates = calendar_session.execute(text("""
+            SELECT trade_date FROM trade_calendar
+            WHERE market='cn' AND is_open=1 AND trade_date<=:as_of
+            ORDER BY trade_date DESC LIMIT 20
+        """), {"as_of": date(2026, 12, 21)}).scalars().all()
+    if len(trade_dates) < 20:
+        engine.dispose()
+        pytest.skip("paired lifecycle evidence requires 20 open CN trade-calendar dates")
+    trade_dates = sorted(trade_dates)
+    start_date = trade_dates[0]
+    trade_date = trade_dates[-1]
     initial_cash = Decimal("100000.0000")
     fingerprint = stock_pool_pipeline_fingerprint(
         horizon=horizon, minimum_samples=1000,
@@ -117,7 +128,7 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             """), {
                 "owner": owner_id, "pool": pool_id, "horizon": horizon,
                 "incumbent": incumbent_id, "candidate": candidate_id,
-                "started": datetime(2026, 12, 21, 9, 0, 0),
+                "started": datetime.combine(start_date, datetime.min.time()),
             })
             session.execute(text("""
                 INSERT INTO paper_accounts
@@ -160,9 +171,24 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             created = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
         with factory.begin() as session:
             session.execute(text("""
-                UPDATE paper_accounts SET last_execution_date='2026-12-21'
-                WHERE id=:account
-            """), {"account": candidate_account_id})
+                UPDATE paper_accounts
+                SET last_execution_date=:trade_date,created_at=:created_at,updated_at=:created_at
+                WHERE id IN (:candidate,:baseline)
+            """), {
+                "trade_date": trade_date, "created_at": datetime.combine(start_date, datetime.min.time()),
+                "candidate": candidate_account_id,
+                "baseline": created["accounts"]["incumbent"]["account_id"],
+            })
+            session.execute(text("""
+                UPDATE paper_ledger_entries
+                SET created_at=:created_at
+                WHERE account_id IN (:candidate,:baseline)
+                  AND idempotency_key LIKE 'account-opening:%'
+            """), {
+                "created_at": datetime.combine(start_date, datetime.min.time()),
+                "candidate": candidate_account_id,
+                "baseline": created["accounts"]["incumbent"]["account_id"],
+            })
         with factory.begin() as session:
             replay = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
         assert created["status"] == "preparing"
@@ -229,7 +255,6 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert int(counts["fills"]) == 0
         assert int(counts["positions"]) == 0
 
-        trade_date = date(2026, 12, 21)
         from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
 
         def rebuild_evidence(account_id, role, version_id, market_hash):
@@ -288,6 +313,71 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert nav_written["status"] == "running"
         assert nav_written["idempotent_replay"] is False
         assert nav_replay["idempotent_replay"] is True
+
+        # Backfill the other 19 complete paired dates under the same run. The
+        # last date above is produced by the real ledger/NAV reconstruction path;
+        # these earlier rows isolate the MySQL paired-evidence loader/domain guard.
+        with factory.begin() as session:
+            for paired_date in trade_dates[:-1]:
+                session.execute(text("""
+                    INSERT INTO ml_stock_pool_paired_comparison_nav
+                      (comparison_run_id,trade_date,candidate_role,candidate_account_id,
+                       incumbent_role,incumbent_account_id,candidate_cash,candidate_market_value,
+                       candidate_nav,incumbent_cash,incumbent_market_value,incumbent_nav,
+                       execution_fingerprint,candidate_input_sha256,incumbent_input_sha256,
+                       market_input_sha256,candidate_ledger_sha256,incumbent_ledger_sha256,created_at)
+                    VALUES
+                      (:run,:trade_date,'candidate',:candidate,'incumbent',:incumbent,
+                       :cash,0,:cash,:cash,0,:cash,:fingerprint,:candidate_input,
+                       :incumbent_input,:market_input,:candidate_ledger,:incumbent_ledger,NOW(6))
+                """), {
+                    "run": created["comparison_run_id"],
+                    "trade_date": paired_date,
+                    "candidate": candidate_account_id,
+                    "incumbent": baseline_account_id,
+                    "cash": initial_cash,
+                    "fingerprint": created["execution_fingerprint"],
+                    "candidate_input": hashlib.sha256(
+                        f"candidate:{paired_date.isoformat()}".encode()
+                    ).hexdigest(),
+                    "incumbent_input": hashlib.sha256(
+                        f"incumbent:{paired_date.isoformat()}".encode()
+                    ).hexdigest(),
+                    "market_input": hashlib.sha256(
+                        f"market:{paired_date.isoformat()}".encode()
+                    ).hexdigest(),
+                    "candidate_ledger": hashlib.sha256(
+                        f"candidate-ledger:{paired_date.isoformat()}".encode()
+                    ).hexdigest(),
+                    "incumbent_ledger": hashlib.sha256(
+                        f"incumbent-ledger:{paired_date.isoformat()}".encode()
+                    ).hexdigest(),
+                })
+
+        with factory.begin() as session:
+            paired_metrics = model_lifecycle_comparison.load_paired_comparison_metrics(
+                session,
+                comparison_run_id=created["comparison_run_id"],
+                through_trade_date=trade_date,
+                minimum_observations=20,
+            )
+            from ashare.ml import model_lifecycle
+            verified = model_lifecycle._require_paired_comparison_evidence(
+                session,
+                {"paired_comparison": {
+                    "comparison_run_id": created["comparison_run_id"],
+                    "through_trade_date": trade_date.isoformat(),
+                }},
+                owner_id=owner_id, pool_id=pool_id, horizon_days=horizon,
+                candidate_version_id=candidate_id, incumbent_version_id=incumbent_id,
+                lifecycle_state="shadow",
+            )
+        assert paired_metrics["relative_gate"]["passed"] is True
+        assert verified["relative_gate"]["passed"] is True
+        assert verified["candidate_version_id"] == candidate_id
+        assert verified["incumbent_version_id"] == incumbent_id
+        assert verified["through_trade_date"] == trade_date.isoformat()
+
         mismatched_market = rebuild_evidence(
             baseline_account_id, "incumbent", incumbent_id, "9" * 64,
         )
@@ -306,7 +396,7 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
                 SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
                 WHERE comparison_run_id=:run AND trade_date=:trade_date
             """), {"run": created["comparison_run_id"], "trade_date": trade_date}).scalar_one()
-        assert int(nav_count) == 1
+        assert int(nav_count) == 20
 
         with factory() as session:
             with pytest.raises(ValueError, match="paired comparison"):
