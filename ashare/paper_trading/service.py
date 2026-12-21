@@ -703,7 +703,7 @@ def cancel_order(
             order = session.scalars(
                 select(PaperOrder).where(
                     PaperOrder.id == order_id
-                ).with_for_update()
+                ).with_for_update().execution_options(populate_existing=True)
             ).one_or_none()
             if order is None:
                 return None
