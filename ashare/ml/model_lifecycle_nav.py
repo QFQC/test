@@ -216,6 +216,8 @@ def reconstruct_daily_nav(
         if row["event_type"] in {"deposit", "withdrawal"}
         and str(row["id"]) not in opening_entry_ids
     )
+    if external_cash_flow_count:
+        raise ModelLifecycleError("模拟账户存在非开户资金变动，净值核算失败关闭")
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
