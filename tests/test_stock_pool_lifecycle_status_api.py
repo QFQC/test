@@ -48,6 +48,7 @@ class _Session:
 
 def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeypatch):
     monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
+    calls = []
     lifecycle = {
         "champion_version_id": 11,
         "previous_version_id": 9,
@@ -178,7 +179,6 @@ def test_shared_api_key_cannot_train_predict_shadow_or_optimize_private_stock_po
     monkeypatch,
 ):
     monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
-    calls = []
     monkeypatch.setattr(
         ml_api, "SessionLocal",
         lambda: (_ for _ in ()).throw(AssertionError("API-key-only request must not query private model data")),
@@ -192,14 +192,14 @@ def test_shared_api_key_cannot_train_predict_shadow_or_optimize_private_stock_po
         "end_date": "2024-12-31",
     }
     train = client.post(
-            "/api/v1/models/stock-pool/train",
-            json={
-                "codes": ["sh600000"],
-                "start_date": "2024-01-01",
-                "end_date": "2024-12-31",
-            },
-            headers=headers,
-        )
+        "/api/v1/models/stock-pool/train",
+        json={
+            "codes": ["sh600000"],
+            "start_date": "2024-01-01",
+            "end_date": "2024-12-31",
+        },
+        headers=headers,
+    )
     prediction = client.get(
         "/api/v1/predictions/stock-pool",
         params={"pool_id": "c" * 16, "horizon": 5},
