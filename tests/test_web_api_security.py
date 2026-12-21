@@ -931,6 +931,7 @@ def test_backtest_resume_api_requires_failed_run_and_safe_checkpoint(
                 "run_id": run_id,
                 "status": "completed",
                 "checkpoint_path": None,
+                "config": {"strategy_name": "momentum", "strategy_params": {}},
             }
 
     monkeypatch.setattr(
@@ -966,7 +967,7 @@ def test_backtest_resume_api_rejects_checkpoint_symlink(
                 "run_id": run_id,
                 "status": "failed",
                 "checkpoint_path": str(checkpoint),
-                "config": {},
+                "config": {"strategy_name": "momentum", "strategy_params": {}},
             }
 
     monkeypatch.setattr(
