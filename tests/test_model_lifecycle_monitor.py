@@ -953,7 +953,7 @@ def test_shadow_paired_gate_rejects_missing_incumbent_comparison():
     class Session:
         def execute(self, *args, **kwargs): return Result()
 
-    with pytest.raises(ValueError, match="缺少匹配的双账户同期对照"):
+    with pytest.raises(ValueError, match="incumbent 指针"):
         _load_shadow_paired_non_regression(
             Session(), owner_id="owner-1", pool_id="a" * 16,
             horizon_days=5, candidate_version_id=201,
@@ -1007,7 +1007,7 @@ def test_shadow_paired_gate_returns_zero_tolerance_decision(monkeypatch, passed)
         def execute(self, *args, **kwargs):
             self.calls += 1
             if self.calls == 1:
-                return Result({"id": 44, "incumbent_version_id": 199})
+                return Result({"id": 44, "incumbent_version_id": 199, "champion_version_id": 199})
             return Result(20)
 
     expected = {
