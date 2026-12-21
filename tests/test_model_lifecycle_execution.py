@@ -1,9 +1,73 @@
+import pandas as pd
 from decimal import Decimal
 
 import pytest
 
 from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.model_lifecycle_execution import build_rollout_order_plan
+
+
+def test_paired_market_input_fingerprint_is_shared_and_deterministic():
+    from datetime import date
+    from ashare.ml.model_lifecycle_execution import _paired_market_snapshot_sha256
+
+    history = pd.DataFrame([
+        {"code": "sh600000", "trade_date": "2026-12-18", "close": 10.1, "volume": 1000},
+        {"code": "sz000001", "trade_date": "2026-12-18", "close": 12.2, "volume": 2000},
+        {"code": "sh600000", "trade_date": "2026-12-21", "close": 10.3, "volume": 1100},
+        {"code": "sz000001", "trade_date": "2026-12-21", "close": 12.4, "volume": 2100},
+    ])
+    args = {
+        "stock_pool": ["sh600000", "sz000001"],
+        "trade_date": date(2026, 12, 21),
+        "source": "baostock",
+        "adjust_type": "qfq",
+        "limit_source": "baostock",
+        "price_limits": [
+            {"code": "sh600000", "trade_date": date(2026, 12, 21), "source": "baostock",
+             "upper_limit": "11.33", "lower_limit": "9.27", "security_status": "active"},
+            {"code": "sz000001", "trade_date": date(2026, 12, 21), "source": "baostock",
+             "upper_limit": "13.64", "lower_limit": "11.16", "security_status": "active"},
+        ],
+    }
+    first = _paired_market_snapshot_sha256(
+        history, raw_prices={"sh600000": "10.3", "sz000001": "12.4"}, **args,
+    )
+    replay = _paired_market_snapshot_sha256(
+        history.iloc[::-1].reset_index(drop=True),
+        raw_prices={"sz000001": "12.4", "sh600000": "10.3"}, **args,
+    )
+    changed = _paired_market_snapshot_sha256(
+        history, raw_prices={"sh600000": "10.4", "sz000001": "12.4"}, **args,
+    )
+    assert len(first) == 64
+    assert first == replay
+    assert first != changed
+
+
+def test_paired_market_input_fingerprint_rejects_future_or_incomplete_history():
+    from datetime import date
+    from ashare.ml.model_lifecycle_execution import _paired_market_snapshot_sha256
+
+    history = pd.DataFrame([
+        {"code": "sh600000", "trade_date": "2026-12-22", "close": 10.1},
+    ])
+    with pytest.raises(ModelLifecycleError, match="未来行情日期"):
+        _paired_market_snapshot_sha256(
+            history, stock_pool=["sh600000"], trade_date=date(2026, 12, 21),
+            source="baostock", adjust_type="qfq", limit_source="baostock",
+            raw_prices={"sh600000": "10.1"},
+            price_limits=[{"code": "sh600000", "trade_date": date(2026, 12, 21),
+                           "source": "baostock", "upper_limit": "11.11",
+                           "lower_limit": "9.09", "security_status": "active"}],
+        )
+    with pytest.raises(ModelLifecycleError, match="覆盖与股票池不一致"):
+        _paired_market_snapshot_sha256(
+            history.assign(trade_date="2026-12-21"),
+            stock_pool=["sh600000", "sz000001"], trade_date=date(2026, 12, 21),
+            source="baostock", adjust_type="qfq", limit_source="baostock",
+            raw_prices={"sh600000": "10.1", "sz000001": "12.2"},
+        )
 
 
 def test_rollout_plan_buys_selected_stocks_and_sells_removed_stocks():
@@ -515,3 +579,39 @@ def test_paired_account_order_preflight_requires_complete_price_limits(
         account_id="paired-account",trade_date=date(2026,12,21),
         limit_source="baostock",
     ) is expected
+
+
+def test_paired_market_input_fingerprint_rejects_missing_same_day_or_price_limit_coverage():
+    from datetime import date
+    from ashare.ml.model_lifecycle_execution import _paired_market_snapshot_sha256
+
+    trade_date = date(2026, 12, 21)
+    history = pd.DataFrame([
+        {"code": "sh600000", "trade_date": "2026-12-18", "close": 10.1},
+        {"code": "sh600000", "trade_date": "2026-12-21", "close": 10.3},
+        {"code": "sz000001", "trade_date": "2026-12-18", "close": 12.2},
+    ])
+    limits = [
+        {"code": "sh600000", "trade_date": trade_date, "source": "baostock",
+         "upper_limit": "11.33", "lower_limit": "9.27", "security_status": "active"},
+        {"code": "sz000001", "trade_date": trade_date, "source": "baostock",
+         "upper_limit": "13.64", "lower_limit": "11.16", "security_status": "active"},
+    ]
+    with pytest.raises(ModelLifecycleError, match="缺少股票池当日共同行情"):
+        _paired_market_snapshot_sha256(
+            history, stock_pool=["sh600000", "sz000001"], trade_date=trade_date,
+            source="baostock", adjust_type="qfq", limit_source="baostock",
+            raw_prices={"sh600000": "10.3", "sz000001": "12.4"},
+            price_limits=limits,
+        )
+    complete_history = pd.concat([
+        history,
+        pd.DataFrame([{"code": "sz000001", "trade_date": "2026-12-21", "close": 12.4}]),
+    ], ignore_index=True)
+    with pytest.raises(ModelLifecycleError, match="涨跌停数据未完整覆盖"):
+        _paired_market_snapshot_sha256(
+            complete_history, stock_pool=["sh600000", "sz000001"], trade_date=trade_date,
+            source="baostock", adjust_type="qfq", limit_source="baostock",
+            raw_prices={"sh600000": "10.3", "sz000001": "12.4"},
+            price_limits=limits[:1],
+        )

@@ -85,7 +85,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         ))
         session.add(PaperAccount(
             id="paper-1", name="NAV test", currency="CNY",
-            initial_cash=Decimal("10000"), cash_balance=Decimal("7995"),
+            initial_cash=Decimal("10000"), cash_balance=Decimal("7993.99"),
             reserved_cash=Decimal("0"), status="active", version=3,
             created_at=datetime(2026, 12, 17), updated_at=datetime(2026, 12, 18),
             last_execution_date=trade_day,
@@ -113,16 +113,16 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             idempotency_key="paper-fill-1", code="sh600000", side="buy",
             trade_date=trade_day, quantity=100, price=Decimal("10"),
             gross_amount=Decimal("1000"), commission=Decimal("5"),
-            stamp_duty=Decimal("0"), transfer_fee=Decimal("0"),
-            slippage=Decimal("0"), net_cash_change=Decimal("-1005"),
-            market_snapshot_id="sh600000:2026-12-18:baostock:baostock",
+            stamp_duty=Decimal("0"), transfer_fee=Decimal("0.01"),
+            slippage=Decimal("1.00"), net_cash_change=Decimal("-1006.01"),
+            market_snapshot_id="sh600000:2026-12-18:baostock:tushare",
             created_at=datetime(2026, 12, 18),
         ))
         session.add(PaperLedgerEntry(
             id="ledger-buy", account_id="paper-1",
             idempotency_key="paper-ledger:order-1:2026-12-18",
             event_type="buy_fill", reference_id="order-1",
-            amount=Decimal("-1005"), balance_after=Decimal("8995"),
+            amount=Decimal("-1006.01"), balance_after=Decimal("8993.99"),
             created_at=datetime(2026, 12, 18),
         ))
         # A later withdrawal must not invalidate a prior day's NAV rebuild.
@@ -130,7 +130,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
             id="ledger-future-withdrawal", account_id="paper-1",
             idempotency_key="future-withdrawal-1", event_type="withdrawal",
             reference_id="withdrawal-1", amount=Decimal("-1000"),
-            balance_after=Decimal("7995"), created_at=datetime(2026, 12, 19),
+            balance_after=Decimal("7993.99"), created_at=datetime(2026, 12, 19),
         ))
         session.add(DailyBar(
             code="sh600000", trade_date=trade_day, open=8, high=8.16,
@@ -153,10 +153,13 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         session.commit()
         result = reconstruct_daily_nav(
             session, account_id="paper-1", trade_date=trade_day,
+            limit_source="tushare",
         )
-        assert result["cash"] == Decimal("8995")
+        assert result["cash"] == Decimal("8993.99")
         assert result["market_value"] == Decimal("1000")
-        assert result["nav"] == Decimal("9995")
+        assert result["nav"] == Decimal("9993.99")
+        assert len(result["input_sha256"]) == 64
+        assert len(result["ledger_sha256"]) == 64
         assert result["closed_trades"] == 0
         position = session.get(PaperPosition, ("paper-1", "sh600000"))
         position.quantity = 200

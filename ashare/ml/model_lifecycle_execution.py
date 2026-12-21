@@ -1,6 +1,8 @@
 """Automated paper-only execution for model shadow candidates."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from decimal import Decimal, ROUND_FLOOR
 
@@ -8,6 +10,90 @@ from sqlalchemy import bindparam, text
 
 from ashare.database import SessionLocal, now_shanghai_naive
 from ashare.ml.model_lifecycle import ModelLifecycleError
+
+
+def _paired_market_snapshot_sha256(
+    history, *, stock_pool, trade_date, source: str, adjust_type: str,
+    limit_source: str, raw_prices, price_limits=(),
+) -> str:
+    """Fingerprint the common, quality-approved market snapshot used by both models."""
+    import pandas as pd
+
+    pool_codes = sorted(set(stock_pool))
+    if not pool_codes or len(pool_codes) != len(stock_pool):
+        raise ModelLifecycleError("paired market fingerprint 股票池为空或包含重复证券")
+    if not isinstance(source, str) or not source.strip() or adjust_type not in {"qfq", "hfq", "none"}:
+        raise ModelLifecycleError("paired market fingerprint 行情源或复权口径无效")
+    if not isinstance(limit_source, str) or not limit_source.strip():
+        raise ModelLifecycleError("paired market fingerprint 涨跌停数据源无效")
+    if not hasattr(history, "columns") or not {"code", "trade_date"}.issubset(history.columns):
+        raise ModelLifecycleError("paired market fingerprint 缺少股票代码或交易日期")
+    frame = history.copy()
+    frame["code"] = frame["code"].astype(str)
+    dates = pd.to_datetime(frame["trade_date"], errors="coerce")
+    if dates.isna().any() or any(value.date() > trade_date for value in dates):
+        raise ModelLifecycleError("paired market fingerprint 含无效或未来行情日期")
+    frame["trade_date"] = dates.dt.strftime("%Y-%m-%d")
+    if frame.duplicated(["code", "trade_date"]).any():
+        raise ModelLifecycleError("paired market fingerprint 行情存在重复证券/日期")
+    if set(frame["code"]) != set(pool_codes):
+        raise ModelLifecycleError("paired market fingerprint 行情覆盖与股票池不一致")
+    latest_date = trade_date.isoformat()
+    latest_codes = set(frame.loc[frame["trade_date"] == latest_date, "code"])
+    if latest_codes != set(pool_codes):
+        raise ModelLifecycleError("paired market fingerprint 缺少股票池当日共同行情")
+    frame = frame.sort_values(["code", "trade_date"], kind="mergesort")
+    history_json = frame.to_json(
+        orient="records", date_format="iso", double_precision=15,
+    )
+    prices = {}
+    for code in pool_codes:
+        try:
+            price = Decimal(str(raw_prices[code]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ModelLifecycleError("paired market fingerprint 缺少股票池未复权收盘价") from exc
+        if not price.is_finite() or price <= 0:
+            raise ModelLifecycleError("paired market fingerprint 股票池收盘价无效")
+        prices[code] = str(price)
+    normalized_limits = []
+    seen_limit_codes = set()
+    for row in price_limits:
+        code = str(row["code"])
+        if (code not in pool_codes or code in seen_limit_codes
+                or row["source"] != limit_source or row["trade_date"] != trade_date
+                or row["security_status"] not in {"active", "suspended", "delisted", "unknown", "no_limit"}):
+            raise ModelLifecycleError("paired market fingerprint 涨跌停行情归属或状态无效")
+        if row["security_status"] == "no_limit":
+            if row["upper_limit"] is not None or row["lower_limit"] is not None:
+                raise ModelLifecycleError("paired market fingerprint 无涨跌停证券的价格字段必须为空")
+            upper = lower = None
+        else:
+            upper = Decimal(str(row["upper_limit"]))
+            lower = Decimal(str(row["lower_limit"]))
+            if not upper.is_finite() or not lower.is_finite() or upper <= 0 or lower <= 0 or upper < lower:
+                raise ModelLifecycleError("paired market fingerprint 涨跌停价格无效")
+            upper, lower = str(upper), str(lower)
+        normalized_limits.append((code, upper, lower, row["security_status"]))
+        seen_limit_codes.add(code)
+    if seen_limit_codes != set(pool_codes):
+        raise ModelLifecycleError("paired market fingerprint 涨跌停数据未完整覆盖股票池")
+    normalized_limits.sort()
+    payload = {
+        "contract": "stock1-paired-market-input-v1",
+        "trade_date": trade_date.isoformat(),
+        "stock_pool": pool_codes,
+        "source": source,
+        "adjust_type": adjust_type,
+        "nav_adjust_type": "none",
+        "limit_source": limit_source,
+        "history_json": history_json,
+        "unadjusted_pool_closes": prices,
+        "price_limits": normalized_limits,
+    }
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        allow_nan=False,
+    ).encode("utf-8")).hexdigest()
 
 
 def _build_daily_serving_model(model: dict, history, *, owner_id: str,
@@ -372,6 +458,7 @@ def _paired_order_batch_ready(
         with session.begin():
             fail_paired_order_batch(session, comparison_run_id=comparison_run_id)
     return True
+
 
 
 
@@ -819,6 +906,69 @@ def run_shadow_paper_execution() -> dict:
             if set(codes) - set(raw_prices):
                 results["skipped"] += 1
                 continue
+            if paired_run_id is not None:
+                from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+                from ashare.ml.model_lifecycle_comparison import record_paired_nav
+
+                with SessionLocal() as market_session:
+                    price_limit_rows = market_session.execute(text("""
+                        SELECT code,trade_date,source,upper_limit,lower_limit,security_status
+                        FROM daily_price_limits
+                        WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+                        ORDER BY code
+                    """).bindparams(bindparam("codes", expanding=True)), {
+                        "codes": sorted(set(model["stock_pool"])),
+                        "trade_date": latest_date, "source": limit_source,
+                    }).mappings().all()
+                market_input_sha256 = _paired_market_input_sha256(
+                    history, stock_pool=model["stock_pool"], trade_date=latest_date,
+                    source=source, adjust_type=adjust_type,
+                    limit_source=limit_source, raw_prices=raw_prices,
+                    price_limits=price_limit_rows,
+                )
+
+                def _paired_evidence(account, role, version_id):
+                    with SessionLocal() as nav_session:
+                        rebuilt = reconstruct_daily_nav(
+                            nav_session, account_id=account, trade_date=latest_date,
+                            source=source, adjust_type="none", limit_source=limit_source,
+                            market_input_sha256=market_input_sha256,
+                            paired_comparison_run_id=int(paired_run_id),
+                            paired_role=role, paired_model_version_id=int(version_id),
+                        )
+                    return {
+                        "account_id": account,
+                        "trade_date": latest_date,
+                        "data_quality_passed": rebuilt["data_quality_passed"],
+                        "ledger_reconciled": rebuilt["ledger_reconciled"],
+                        "execution_complete": rebuilt["execution_complete"],
+                        "external_cash_flow_count": rebuilt["external_cash_flow_count"],
+                        "unattributed_order_count": rebuilt["unattributed_order_count"],
+                        "invalid_fee_count": rebuilt["invalid_fee_count"],
+                        "initial_cash": rebuilt["initial_cash"],
+                        "cash": rebuilt["cash"],
+                        "market_value": rebuilt["market_value"],
+                        "nav": rebuilt["nav"],
+                        "execution_fingerprint": rollout["paired_execution_fingerprint"],
+                        "input_sha256": rebuilt["input_sha256"],
+                        "market_input_sha256": rebuilt["market_input_sha256"],
+                        "ledger_sha256": rebuilt["ledger_sha256"],
+                    }
+
+                candidate_nav_evidence = _paired_evidence(
+                    account_id, "candidate", candidate_id,
+                )
+                incumbent_nav_evidence = _paired_evidence(
+                    incumbent_account_id, "incumbent", incumbent_version_id,
+                )
+                with SessionLocal() as nav_session:
+                    with nav_session.begin():
+                        record_paired_nav(
+                            nav_session, comparison_run_id=int(paired_run_id),
+                            trade_date=latest_date,
+                            candidate_evidence=candidate_nav_evidence,
+                            incumbent_evidence=incumbent_nav_evidence,
+                        )
             cash_balance = Decimal(str(account["cash_balance"]))
             reserved_cash = Decimal(str(account["reserved_cash"]))
             market_value = sum(

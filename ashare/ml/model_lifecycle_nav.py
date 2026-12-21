@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Mapping
 
 from sqlalchemy import text
@@ -141,9 +141,52 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
 
 
 
-def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
-                          source: str = "baostock", adjust_type: str = "none") -> dict:
-    """Rebuild one day's cash and long-only holdings using point-in-time rows."""
+def reconstruct_daily_nav(
+    session, *, account_id: str, trade_date: date,
+    source: str = "baostock", adjust_type: str = "none",
+    limit_source: str | None = None,
+    market_input_sha256: str | None = None,
+    paired_comparison_run_id: int | None = None,
+    paired_role: str | None = None,
+    paired_model_version_id: int | None = None,
+    commission_rate: Decimal = Decimal("0.0003"),
+    min_commission: Decimal = Decimal("5"),
+    stamp_duty_rate: Decimal = Decimal("0.0005"),
+    transfer_fee_rate: Decimal = Decimal("0.00001"),
+    slippage_rate: Decimal = Decimal("0.001"),
+) -> dict:
+    """Rebuild one day's cash/holdings and, when paired, bind shared market evidence."""
+    limit_source = limit_source or source
+    paired_context = (paired_comparison_run_id, paired_role, paired_model_version_id)
+    fee_policy = (commission_rate, min_commission, stamp_duty_rate, transfer_fee_rate, slippage_rate)
+    if any(isinstance(value, bool) for value in fee_policy):
+        raise ModelLifecycleError("模拟交易费用参数无效")
+    try:
+        commission_rate, min_commission, stamp_duty_rate, transfer_fee_rate, slippage_rate = (
+            Decimal(str(value)) for value in fee_policy
+        )
+    except Exception as exc:
+        raise ModelLifecycleError("模拟交易费用参数无效") from exc
+    if (any(not value.is_finite() or value < 0 or value > Decimal("0.1")
+            for value in (commission_rate, stamp_duty_rate, transfer_fee_rate, slippage_rate))
+            or not min_commission.is_finite() or min_commission < 0):
+        raise ModelLifecycleError("模拟交易费用参数超出范围")
+    if any(value is not None for value in paired_context):
+        if (isinstance(paired_comparison_run_id, bool)
+                or not isinstance(paired_comparison_run_id, int)
+                or paired_comparison_run_id <= 0
+                or paired_role not in {"candidate", "incumbent"}
+                or isinstance(paired_model_version_id, bool)
+                or not isinstance(paired_model_version_id, int)
+                or paired_model_version_id <= 0):
+            raise ModelLifecycleError("paired NAV 执行归因上下文无效")
+        if (not isinstance(market_input_sha256, str) or len(market_input_sha256) != 64
+                or any(ch not in "0123456789abcdef" for ch in market_input_sha256)):
+            raise ModelLifecycleError("paired NAV 缺少共同市场输入 SHA-256")
+    elif market_input_sha256 is not None:
+        raise ModelLifecycleError("非 paired NAV 不接受 paired market fingerprint")
+    if not isinstance(limit_source, str) or not limit_source.strip():
+        raise ModelLifecycleError("模拟成交涨跌停数据源无效")
     account = session.execute(text("""
         SELECT id,status,initial_cash,cash_balance,last_execution_date
         FROM paper_accounts WHERE id=:account
@@ -167,6 +210,12 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
             or Decimal(str(opening_entries[0]["amount"])) != initial_cash
             or Decimal(str(opening_entries[0]["balance_after"])) != initial_cash):
         raise ModelLifecycleError("模拟账户开户现金账本与初始资金不一致")
+    opening_entry_ids = {str(row["id"]) for row in opening_entries}
+    external_cash_flow_count = sum(
+        1 for row in ledger
+        if row["event_type"] in {"deposit", "withdrawal"}
+        and str(row["id"]) not in opening_entry_ids
+    )
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
@@ -218,6 +267,9 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     closed_trades = 0
     expected_fill_ledger: dict[tuple[str, date, str], Decimal] = {}
     cumulative_order_fills: dict[str, int] = {}
+    cumulative_order_gross: dict[str, Decimal] = {}
+    cumulative_order_commission: dict[str, Decimal] = {}
+    invalid_fee_count = 0
     for fill in fills:
         if isinstance(fill["trade_date"], str):
             fill_date = date.fromisoformat(fill["trade_date"][:10])
@@ -248,7 +300,7 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
                 or cumulative_order_fills[order_id] > int(fill["order_filled_quantity"])):
             raise ModelLifecycleError("模拟成交累计数量超过订单数量或已成交数量")
         expected_snapshot_id = (
-            f"{code}:{fill_date.isoformat()}:{source}:{source}"
+            f"{code}:{fill_date.isoformat()}:{source}:{limit_source}"
         )
         if fill["market_snapshot_id"] != expected_snapshot_id:
             raise ModelLifecycleError("模拟成交行情或涨跌停数据源与候选灰度配置不一致")
@@ -270,6 +322,21 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         )
         if abs(net_cash_change - expected_cash_change) > Decimal("0.0001"):
             raise ModelLifecycleError("模拟成交净现金变动与费用明细不一致")
+        money = lambda value: Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        cumulative_gross = cumulative_order_gross.get(order_id, Decimal("0")) + gross_amount
+        prior_commission = cumulative_order_commission.get(order_id, Decimal("0"))
+        expected_total_commission = max(cumulative_gross * commission_rate, min_commission)
+        expected_commission = money(max(Decimal("0"), expected_total_commission - prior_commission))
+        expected_stamp_duty = money(gross_amount * stamp_duty_rate) if fill["side"] == "sell" else Decimal("0")
+        expected_transfer_fee = money(gross_amount * transfer_fee_rate)
+        expected_slippage = money(gross_amount * slippage_rate)
+        if any(abs(actual - expected) > Decimal("0.0001") for actual, expected in (
+            (commission, expected_commission), (stamp_duty, expected_stamp_duty),
+            (transfer_fee, expected_transfer_fee), (slippage, expected_slippage),
+        )):
+            invalid_fee_count += 1
+        cumulative_order_gross[order_id] = cumulative_gross
+        cumulative_order_commission[order_id] = prior_commission + commission
         expected_fill_ledger[key] = expected_fill_ledger.get(key, Decimal("0")) + net_cash_change
         next_quantity = current + quantity if fill["side"] == "buy" else current - quantity
         if next_quantity < 0:
@@ -307,6 +374,34 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         persisted = {str(row["code"]): int(row["quantity"]) for row in persisted_positions}
         if persisted != held:
             raise ModelLifecycleError("模拟持仓表与成交账本重建结果不一致")
+    if invalid_fee_count and paired_comparison_run_id is None:
+        raise ModelLifecycleError("模拟成交费用与执行费用策略不一致")
+    unattributed_order_count = 0
+    execution_complete = True
+    if paired_comparison_run_id is not None:
+        client_prefix = (
+            f"paired-{paired_comparison_run_id}-{paired_role}-"
+            f"{paired_model_version_id}-%"
+        )
+        reason_prefix = (
+            f"stock-pool-pair:{paired_comparison_run_id}:{paired_role}:"
+            f"{paired_model_version_id};%"
+        )
+        unattributed_order_count = int(session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account AND created_at<=:cutoff
+              AND (client_order_id NOT LIKE :client_prefix
+                   OR reason NOT LIKE :reason_prefix)
+        """), {
+            "account": account_id, "cutoff": cutoff,
+            "client_prefix": client_prefix, "reason_prefix": reason_prefix,
+        }).scalar_one() or 0)
+        active_orders = int(session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account AND created_at<=:cutoff
+              AND status IN ('pending','partially_filled')
+        """), {"account": account_id, "cutoff": cutoff}).scalar_one() or 0)
+        execution_complete = active_orders == 0
     market_value = Decimal("0")
     price_evidence = []
     for code, quantity in quantities.items():
@@ -350,13 +445,18 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     nav = cash + market_value
     if not nav.is_finite() or nav <= 0:
         raise ModelLifecycleError("模拟账户净值不是正数")
-    evidence = {
+    input_evidence = {
         "account_id": account_id,
         "trade_date": trade_date.isoformat(),
-        "cash": str(cash),
-        "market_value": str(market_value),
+        "source": source,
+        "adjust_type": adjust_type,
+        "limit_source": limit_source,
         "prices": price_evidence,
         "historical_price_quality": historical_price_evidence,
+    }
+    ledger_evidence = {
+        "account_id": account_id,
+        "trade_date": trade_date.isoformat(),
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),
              row["side"], int(row["quantity"]), row["trade_date"].isoformat(),
@@ -368,21 +468,42 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         ],
         "ledger": [
             (str(row["id"]), row["event_type"], str(row["amount"]),
-             str(row["balance_after"]), (row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"])),
+             str(row["balance_after"]),
+             (row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"])),
              str(row["reference_id"]) if row["reference_id"] is not None else None,
              row["idempotency_key"])
             for row in ledger
         ],
     }
-    fingerprint = hashlib.sha256(json.dumps(
-        evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-    ).encode("utf-8")).hexdigest()
+    evidence = {
+        **input_evidence,
+        "cash": str(cash),
+        "market_value": str(market_value),
+        **ledger_evidence,
+    }
+    def _sha256(payload):
+        return hashlib.sha256(json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("utf-8")).hexdigest()
+    fingerprint = _sha256(evidence)
     return {
         "trade_date": trade_date,
         "cash": cash,
         "market_value": market_value,
         "nav": nav,
+        "account_id": account_id,
+        "trade_date": trade_date,
+        "initial_cash": initial_cash,
         "closed_trades": closed_trades,
+        "input_sha256": _sha256(input_evidence),
+        "market_input_sha256": market_input_sha256,
+        "ledger_sha256": _sha256(ledger_evidence),
+        "data_quality_passed": True,
+        "ledger_reconciled": True,
+        "execution_complete": execution_complete,
+        "external_cash_flow_count": external_cash_flow_count,
+        "unattributed_order_count": unattributed_order_count,
+        "invalid_fee_count": invalid_fee_count,
         "fingerprint": fingerprint,
     }
 
