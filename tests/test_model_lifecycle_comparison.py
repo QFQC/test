@@ -152,6 +152,11 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         with factory.begin() as session:
             created = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
         with factory.begin() as session:
+            session.execute(text("""
+                UPDATE paper_accounts SET last_execution_date='2026-12-22'
+                WHERE id=:account
+            """), {"account": candidate_account_id})
+        with factory.begin() as session:
             replay = model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
         assert created["status"] == "preparing"
         assert created["idempotent_replay"] is False
@@ -188,13 +193,7 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert int(counts["fills"]) == 0
         assert int(counts["positions"]) == 0
 
-        with pytest.raises(ModelLifecycleError, match="现金状态不干净"):
-            with factory.begin() as session:
-                session.execute(text("""
-                    UPDATE paper_accounts SET cash_balance=cash_balance-1
-                    WHERE id=:account
-                """), {"account": candidate_account_id})
-                model_lifecycle_comparison.provision_paired_comparison_run(session, **args)
+        assert replay["accounts"]["candidate"]["account_id"] == candidate_account_id
     finally:
         with factory.begin() as session:
             session.execute(text("""

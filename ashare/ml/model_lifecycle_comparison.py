@@ -204,36 +204,6 @@ def provision_paired_comparison_run(
     if rollout_binding != candidate_account:
         raise ModelLifecycleError("paired comparison candidate account 与灰度账户绑定不一致")
 
-    owned = session.execute(text("""
-        SELECT a.status,a.last_execution_date,a.initial_cash,a.cash_balance,a.reserved_cash
-        FROM app_user_paper_accounts u
-        JOIN paper_accounts a ON a.id=u.account_id
-        WHERE u.user_id=:owner AND u.account_id=:account
-        FOR UPDATE
-    """), {"owner": owner, "account": candidate_account}).mappings().one_or_none()
-    if owned is None or owned["status"] != "active" or owned["last_execution_date"] is not None:
-        raise ModelLifecycleError("paired comparison candidate account 必须属于 owner 且从未执行")
-    initial_cash = Decimal(str(owned["initial_cash"]))
-    if initial_cash <= 0 or Decimal(str(owned["cash_balance"])) != initial_cash or Decimal(str(owned["reserved_cash"])) != 0:
-        raise ModelLifecycleError("paired comparison candidate account 现金状态不干净")
-    activity = session.execute(text("""
-        SELECT
-          (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
-          (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
-          (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account) AS positions,
-          (SELECT COUNT(*) FROM paper_ledger_entries
-             WHERE account_id=:account
-               AND idempotency_key<>CONCAT('account-opening:',:account)) AS other_ledger,
-          (SELECT COUNT(*) FROM paper_ledger_entries
-             WHERE account_id=:account AND event_type='deposit'
-               AND idempotency_key=CONCAT('account-opening:',:account)
-               AND amount=:cash AND balance_after=:cash) AS opening_count
-    """), {"account": candidate_account, "cash": initial_cash}).mappings().one()
-    if (int(activity["orders"] or 0) or int(activity["fills"] or 0)
-            or int(activity["positions"] or 0) or int(activity["other_ledger"] or 0)
-            or int(activity["opening_count"] or 0) != 1):
-        raise ModelLifecycleError("paired comparison candidate account 必须是无历史交易且账本干净的开户账户")
-
     candidate_model = _load_version_artifact(
         session, version_id=candidate_version_id, owner_id=owner, pool_id=pool_id,
         horizon_days=horizon_days, expected_state="candidate",
@@ -279,6 +249,36 @@ def provision_paired_comparison_run(
         if result["accounts"]["candidate"]["account_id"] != candidate_account:
             raise ModelLifecycleError("paired comparison candidate 账户绑定已变化，拒绝复用")
         return result
+
+    owned = session.execute(text("""
+        SELECT a.status,a.last_execution_date,a.initial_cash,a.cash_balance,a.reserved_cash
+        FROM app_user_paper_accounts u
+        JOIN paper_accounts a ON a.id=u.account_id
+        WHERE u.user_id=:owner AND u.account_id=:account
+        FOR UPDATE
+    """), {"owner": owner, "account": candidate_account}).mappings().one_or_none()
+    if owned is None or owned["status"] != "active" or owned["last_execution_date"] is not None:
+        raise ModelLifecycleError("paired comparison candidate account 必须属于 owner 且从未执行")
+    initial_cash = Decimal(str(owned["initial_cash"]))
+    if initial_cash <= 0 or Decimal(str(owned["cash_balance"])) != initial_cash or Decimal(str(owned["reserved_cash"])) != 0:
+        raise ModelLifecycleError("paired comparison candidate account 现金状态不干净")
+    activity = session.execute(text("""
+        SELECT
+          (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account) AS orders,
+          (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account) AS fills,
+          (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account) AS positions,
+          (SELECT COUNT(*) FROM paper_ledger_entries
+             WHERE account_id=:account
+               AND idempotency_key<>CONCAT('account-opening:',:account)) AS other_ledger,
+          (SELECT COUNT(*) FROM paper_ledger_entries
+             WHERE account_id=:account AND event_type='deposit'
+               AND idempotency_key=CONCAT('account-opening:',:account)
+               AND amount=:cash AND balance_after=:cash) AS opening_count
+    """), {"account": candidate_account, "cash": initial_cash}).mappings().one()
+    if (int(activity["orders"] or 0) or int(activity["fills"] or 0)
+            or int(activity["positions"] or 0) or int(activity["other_ledger"] or 0)
+            or int(activity["opening_count"] or 0) != 1):
+        raise ModelLifecycleError("paired comparison candidate account 必须是无历史交易且账本干净的开户账户")
 
     now = now_shanghai_naive()
     run_insert = session.execute(text("""
