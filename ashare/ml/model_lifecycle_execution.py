@@ -152,7 +152,8 @@ def _record_rollout_failure(results: dict, rollout: dict, error: Exception) -> N
 
 def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
                             candidate_version_id: int | None, account_id: str | None,
-                            reason: str, rollout_state: str = "shadow") -> dict:
+                            reason: str, rollout_state: str = "shadow",
+                            expected_previous_version_id: int | None = None) -> dict:
     """Fail closed and cancel unfilled orders after a candidate/champion execution error."""
     from ashare.ml.model_lifecycle import rollback_champion
 
@@ -182,7 +183,8 @@ def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
                 reason=reason[:1000],
                 idempotency_key=f"execution-failed:{candidate_version_id}",
                 **(
-                    {"expected_champion_version_id": candidate_version_id}
+                    {"expected_champion_version_id": candidate_version_id,
+                     "expected_previous_version_id": expected_previous_version_id}
                     if rollout_state == "active"
                     else {"expected_candidate_version_id": candidate_version_id}
                 ),
@@ -220,7 +222,7 @@ def run_shadow_paper_execution() -> dict:
     with SessionLocal() as session:
         rollouts = session.execute(text("""
             SELECT l.owner_id,l.pool_id,l.horizon_days,l.candidate_version_id,
-                   l.champion_version_id,l.rollout_state,
+                   l.champion_version_id,l.previous_version_id,l.rollout_state,
                    CASE WHEN l.rollout_state='shadow'
                         THEN l.candidate_version_id ELSE l.champion_version_id
                    END AS execution_version_id,
@@ -432,6 +434,7 @@ def run_shadow_paper_execution() -> dict:
                 candidate_version_id=candidate_id, account_id=account_id,
                 reason=f"自动灰度模拟执行失败：{type(exc).__name__}",
                 rollout_state=str(rollout.get("rollout_state", "shadow")),
+                expected_previous_version_id=rollout.get("previous_version_id"),
             )
             if rollback["rolled_back"]:
                 results["rolled_back"] += 1

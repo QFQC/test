@@ -364,8 +364,10 @@ def test_active_champion_execution_failure_uses_expected_champion_rollback(monke
         owner_id="owner", pool_id="a" * 16, horizon_days=5,
         candidate_version_id=22, account_id="paper-22",
         reason="active champion execution failed", rollout_state="active",
+        expected_previous_version_id=11,
     )
 
     assert result["rolled_back"] is True
     assert captured["expected_champion_version_id"] == 22
+    assert captured["expected_previous_version_id"] == 11
     assert captured.get("expected_candidate_version_id") is None

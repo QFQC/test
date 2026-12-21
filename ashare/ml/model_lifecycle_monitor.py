@@ -629,6 +629,9 @@ def monitor_promoted_champions() -> dict:
                         or int(locked["previous_version_id"] or 0) != int(previous_id or 0)):
                     session.commit()
                     continue
+                # Release the lifecycle row lock before cancel_order acquires
+                # the paper-account lock and rechecks lifecycle ownership.
+                session.commit()
                 if promoted_at is None or promoted_at > now_shanghai_naive() + timedelta(minutes=5):
                     raise ValueError("冠军晋级审计时间缺失或位于未来")
                 if not account_id or rollout["account_status"] != "active":
@@ -696,6 +699,7 @@ def monitor_promoted_champions() -> dict:
                         reason=f"晋级后冠军观察失败：{reason}",
                         idempotency_key=f"post-promotion-rollback:{champion_id}:{reason}",
                         expected_champion_version_id=champion_id,
+                        expected_previous_version_id=previous_id,
                     )
                     session.commit()
                     if rollback.get("stale"):
