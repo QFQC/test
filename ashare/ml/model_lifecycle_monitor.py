@@ -1,7 +1,7 @@
 """Paper-account binding and verified shadow-rollout monitoring."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import text
