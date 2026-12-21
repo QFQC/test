@@ -131,7 +131,18 @@ def test_v121_mysql_workflow_applies_promotion_and_paired_comparison_migrations_
     promotion = "sql/v1.2.1_promotion_observation_mysql.sql"
     paired = "sql/v1.2.1_paired_incumbent_comparison_mysql.sql"
     order_batch = "sql/v1.2.1_paired_order_batch_mysql.sql"
+    market_input = "sql/v1.2.1_paired_market_input_fingerprint_mysql.sql"
     assert workflow.count(promotion) >= 3
     assert workflow.count(paired) >= 3
     assert workflow.count(order_batch) >= 3
-    assert workflow.index(promotion) < workflow.index(paired) < workflow.index(order_batch)
+    assert workflow.count(market_input) >= 3
+    assert workflow.index(promotion) < workflow.index(paired) < workflow.index(order_batch) < workflow.index(market_input)
+
+
+def test_v121_paired_market_input_migration_adds_shared_fingerprint():
+    sql=(PROJECT_ROOT/"sql"/"v1.2.1_paired_market_input_fingerprint_mysql.sql").read_text(encoding="utf-8")
+    assert "market_input_sha256 CHAR(64) NULL" in sql
+    assert "information_schema.columns" in sql
+    assert "0022_v1_2_1_paired_market_input_fingerprint" in sql
+    assert "DROP TABLE" not in sql.upper()
+    assert "DELETE FROM" not in sql.upper()
