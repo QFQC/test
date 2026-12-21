@@ -405,7 +405,7 @@ def _paired_order_batch_ready(
                             raise ModelLifecycleError("paired batch 订单客户端交易日期无效") from exc
                         expected_order_prefix = f"{role_prefix}{order_trade_date.isoformat()}-"
                         order_day_start = datetime.combine(order_trade_date, time.min)
-                        if (not client_order_id.startswith(expected_order_prefix)
+                        if (client_order_id != f"{expected_order_prefix}{row['code']}-{row['side']}"
                                 or row["expires_on"] != order_trade_date
                                 or row["created_at"] >= order_day_start
                                 or row["status"] not in historical_statuses):
