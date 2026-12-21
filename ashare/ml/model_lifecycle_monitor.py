@@ -329,7 +329,7 @@ def _cancel_ended_rollout_pending_orders() -> dict:
               AND (
                 r.status NOT IN ('preparing','running')
                 OR l.owner_id IS NULL
-                OR NOT (
+                OR COALESCE((
                     (l.rollout_state='shadow'
                      AND l.candidate_version_id=r.candidate_version_id
                      AND l.champion_version_id=r.incumbent_version_id)
@@ -344,7 +344,7 @@ def _cancel_ended_rollout_pending_orders() -> dict:
                           AND done.action='promotion_observation_done'
                           AND done.to_version_id=l.champion_version_id
                      ))
-                )
+                ),0)=0
               )
             ORDER BY p.account_id
         """)).scalars().all()
