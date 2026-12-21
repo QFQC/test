@@ -47,7 +47,7 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             SELECT trade_date FROM trade_calendar
             WHERE market='cn' AND is_open=1 AND trade_date<=:as_of
             ORDER BY trade_date DESC LIMIT 20
-        """), {"as_of": date(2026, 12, 21)}).scalars().all()
+        """), {"as_of": date.today()}).scalars().all()
     if len(trade_dates) < 20:
         engine.dispose()
         pytest.skip("paired lifecycle evidence requires 20 open CN trade-calendar dates")
