@@ -7,7 +7,7 @@ import os
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -44,12 +44,34 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
     candidate_id = None
     incumbent_id = None
     candidate_account_id = str(uuid.uuid4())
-    with factory() as calendar_session:
+    with factory.begin() as calendar_session:
+        as_of = date.today()
         trade_dates = calendar_session.execute(text("""
             SELECT trade_date FROM trade_calendar
             WHERE market='cn' AND is_open=1 AND trade_date<=:as_of
             ORDER BY trade_date DESC LIMIT 20
-        """), {"as_of": date.today()}).scalars().all()
+        """), {"as_of": as_of}).scalars().all()
+        if len(trade_dates) < 20:
+            # The CI MySQL database is disposable and may contain only the
+            # single calendar row used by the API bootstrap smoke test. Seed
+            # isolated weekday calendar fixtures so this integration test
+            # exercises the full 20-day evidence gate instead of silently skip.
+            day = as_of
+            seeded = 0
+            while seeded < 60:
+                if day.weekday() < 5:
+                    calendar_session.execute(text("""
+                        INSERT IGNORE INTO trade_calendar
+                          (market,trade_date,is_open,source)
+                        VALUES ('cn',:trade_date,1,'paired_ci_fixture')
+                    """), {"trade_date": day})
+                    seeded += 1
+                day -= timedelta(days=1)
+            trade_dates = calendar_session.execute(text("""
+                SELECT trade_date FROM trade_calendar
+                WHERE market='cn' AND is_open=1 AND trade_date<=:as_of
+                ORDER BY trade_date DESC LIMIT 20
+            """), {"as_of": as_of}).scalars().all()
     if len(trade_dates) < 20:
         engine.dispose()
         pytest.skip("paired lifecycle evidence requires 20 open CN trade-calendar dates")
