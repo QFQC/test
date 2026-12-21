@@ -204,6 +204,30 @@ def _rollback_failed_rollout(*, owner_id: str, pool_id: str, horizon_days: int,
 
 
 
+
+def _paired_account_orders_have_limits(
+    *, account_id: str, trade_date, limit_source: str,
+) -> bool:
+    """Preflight order price-limit coverage before either paired account mutates."""
+    with SessionLocal() as session:
+        active_orders = session.execute(text("""
+            SELECT DISTINCT code FROM paper_orders
+            WHERE account_id=:account AND status IN ('pending','partially_filled')
+        """), {"account": account_id}).scalars().all()
+        if not active_orders:
+            return True
+        limit_statement = text("""
+            SELECT COUNT(DISTINCT code) FROM daily_price_limits
+            WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+        """).bindparams(bindparam("codes", expanding=True))
+        available_limits = session.execute(
+            limit_statement, {"codes": list(active_orders),
+                              "trade_date": trade_date, "source": limit_source}
+        ).scalar_one()
+    return int(available_limits or 0) == len(set(active_orders))
+
+
+
 def _execute_paired_incumbent_side(
     *,
     model: dict,
@@ -538,24 +562,19 @@ def run_shadow_paper_execution() -> dict:
                 horizon_days=horizon, as_of_date=latest_date,
                 source=source, adjust_type=adjust_type,
             )
-            with SessionLocal() as session:
-                active_orders = session.execute(text("""
-                    SELECT DISTINCT code FROM paper_orders
-                    WHERE account_id=:account AND status IN ('pending','partially_filled')
-                """), {"account": account_id}).scalars().all()
-                if active_orders:
-                    limit_statement = text("""
-                        SELECT COUNT(DISTINCT code) FROM daily_price_limits
-                        WHERE code IN :codes AND trade_date=:trade_date AND source=:source
-                    """).bindparams(bindparam("codes", expanding=True))
-                    available_limits = session.execute(
-                        limit_statement, {"codes": list(active_orders),
-                                          "trade_date": latest_date,
-                                          "source": limit_source}
-                    ).scalar_one()
-                    if int(available_limits or 0) != len(set(active_orders)):
-                        results["skipped"] += 1
-                        continue
+            if not _paired_account_orders_have_limits(
+                account_id=account_id, trade_date=latest_date, limit_source=limit_source,
+            ):
+                results["skipped"] += 1
+                continue
+            if paired_run_id is not None and not _paired_account_orders_have_limits(
+                account_id=incumbent_account_id,
+                trade_date=latest_date, limit_source=limit_source,
+            ):
+                # Preflight both sides before the first fill so missing price-limit
+                # data cannot advance only one account for this comparison date.
+                results["skipped"] += 1
+                continue
             # The paper executor locks the dedicated account first, then the
             # lifecycle row for each fill transaction. This lock order is shared
             # with manual-mutation guards and avoids rollback/fill races.
