@@ -379,7 +379,7 @@ def test_reconstruct_daily_nav_does_not_accept_an_older_matching_ledger_balance(
         ])
         session.commit()
 
-        with pytest.raises(ModelLifecycleError, match="现金账本余额不一致"):
+        with pytest.raises(ModelLifecycleError, match="非开户资金变动"):
             reconstruct_daily_nav(
                 session, account_id="paper-ledger-corrupt",
                 trade_date=date(2026, 12, 18),
