@@ -105,7 +105,7 @@ def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
         "minimum_commission": "5",
         "stamp_duty_rate": "0.0005",
         "transfer_fee_rate": "0.00001",
-        "slippage_rate": "0",
+        "slippage_rate": "0.001",
     }
     fingerprint = hashlib.sha256(json.dumps(
         execution_contract, sort_keys=True, separators=(",", ":"), allow_nan=False,

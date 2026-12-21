@@ -1,6 +1,8 @@
 """MySQL integration coverage for paired comparison account provisioning."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import uuid
 from datetime import date, datetime
@@ -30,6 +32,8 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         engine.dispose()
         pytest.skip("paired comparison provisioning requires MySQL 8")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
     owner_id = str(uuid.uuid4())
     pool_id = uuid.uuid4().hex[:16]
     horizon = 5
