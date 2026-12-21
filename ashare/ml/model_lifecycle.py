@@ -516,9 +516,18 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             return {"state": state["rollout_state"], "stale": True,
                     "champion_version_id": state["champion_version_id"]}
     if expected_candidate_version_id is not None:
-        if (state["rollout_state"] != "shadow"
-                or state["candidate_version_id"] is None
-                or int(state["candidate_version_id"]) != int(expected_candidate_version_id)):
+        if expected_candidate_version_id == -1:
+            candidate_snapshot_matches = (
+                state["rollout_state"] == "shadow"
+                and state["candidate_version_id"] is None
+            )
+        else:
+            candidate_snapshot_matches = (
+                state["rollout_state"] == "shadow"
+                and state["candidate_version_id"] is not None
+                and int(state["candidate_version_id"]) == int(expected_candidate_version_id)
+            )
+        if not candidate_snapshot_matches:
             return {"state": state["rollout_state"], "stale": True,
                     "champion_version_id": state["champion_version_id"]}
     old,new=state["champion_version_id"],state["previous_version_id"]
