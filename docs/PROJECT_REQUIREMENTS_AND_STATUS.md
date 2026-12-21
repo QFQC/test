@@ -876,4 +876,5 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 
 - 审查发现 `tests/test_model_lifecycle_comparison.py` 中真实 MySQL 配对账户/NAV 证据和 paired order batch 幂等测试虽然已存在，但原 MySQL 8 作业只执行 `tests/test_model_lifecycle_mysql_concurrency.py`，导致这两项真实 MySQL 集成覆盖会在全量 pytest 作业中因未配置 `STOCK1_TEST_MYSQL_URL` 而跳过。
 - 已调整 MySQL 8 作业，在同一已应用 V1.2.1 全部迁移的 MySQL 8 数据库上同时执行 `tests/test_model_lifecycle_mysql_concurrency.py` 与 `tests/test_model_lifecycle_comparison.py`，使 paired comparison provisioning/NAV evidence 与订单批次幂等测试获得真实 MySQL 验证机会。
-- workflow 修改已提交到辅助开发分支；尚未触发 CI，需待全部功能、代码审查和测试准备完成后集中运行。
+- 配对 MySQL 集成测试现已在测试函数内为 disposable DB 补齐 60 个工作日历样本；样本仍不足 20 日时使用 pytest.fail，避免环境缺数据造成静默 skip。
+- workflow 和测试夹具修改已提交到辅助开发分支；尚未触发 CI，需待全部功能、代码审查和测试准备完成后集中运行。
