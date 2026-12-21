@@ -142,8 +142,12 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
 
 
 def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
-                          source: str = "baostock", adjust_type: str = "none") -> dict:
+                          source: str = "baostock", adjust_type: str = "none",
+                          limit_source: str | None = None) -> dict:
     """Rebuild one day's cash and long-only holdings using point-in-time rows."""
+    limit_source = limit_source or source
+    if not isinstance(limit_source, str) or not limit_source.strip():
+        raise ModelLifecycleError("模拟成交涨跌停数据源无效")
     account = session.execute(text("""
         SELECT id,status,initial_cash,cash_balance,last_execution_date
         FROM paper_accounts WHERE id=:account
@@ -248,7 +252,7 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
                 or cumulative_order_fills[order_id] > int(fill["order_filled_quantity"])):
             raise ModelLifecycleError("模拟成交累计数量超过订单数量或已成交数量")
         expected_snapshot_id = (
-            f"{code}:{fill_date.isoformat()}:{source}:{source}"
+            f"{code}:{fill_date.isoformat()}:{source}:{limit_source}"
         )
         if fill["market_snapshot_id"] != expected_snapshot_id:
             raise ModelLifecycleError("模拟成交行情或涨跌停数据源与候选灰度配置不一致")
@@ -350,13 +354,18 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
     nav = cash + market_value
     if not nav.is_finite() or nav <= 0:
         raise ModelLifecycleError("模拟账户净值不是正数")
-    evidence = {
+    input_evidence = {
         "account_id": account_id,
         "trade_date": trade_date.isoformat(),
-        "cash": str(cash),
-        "market_value": str(market_value),
+        "source": source,
+        "adjust_type": adjust_type,
+        "limit_source": limit_source,
         "prices": price_evidence,
         "historical_price_quality": historical_price_evidence,
+    }
+    ledger_evidence = {
+        "account_id": account_id,
+        "trade_date": trade_date.isoformat(),
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),
              row["side"], int(row["quantity"]), row["trade_date"].isoformat(),
@@ -368,21 +377,32 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         ],
         "ledger": [
             (str(row["id"]), row["event_type"], str(row["amount"]),
-             str(row["balance_after"]), (row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"])),
+             str(row["balance_after"]),
+             (row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"])),
              str(row["reference_id"]) if row["reference_id"] is not None else None,
              row["idempotency_key"])
             for row in ledger
         ],
     }
-    fingerprint = hashlib.sha256(json.dumps(
-        evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-    ).encode("utf-8")).hexdigest()
+    evidence = {
+        **input_evidence,
+        "cash": str(cash),
+        "market_value": str(market_value),
+        **ledger_evidence,
+    }
+    def _sha256(payload):
+        return hashlib.sha256(json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("utf-8")).hexdigest()
+    fingerprint = _sha256(evidence)
     return {
         "trade_date": trade_date,
         "cash": cash,
         "market_value": market_value,
         "nav": nav,
         "closed_trades": closed_trades,
+        "input_sha256": _sha256(input_evidence),
+        "ledger_sha256": _sha256(ledger_evidence),
         "fingerprint": fingerprint,
     }
 
