@@ -130,6 +130,8 @@ def test_v121_mysql_workflow_applies_promotion_and_paired_comparison_migrations_
     workflow = (PROJECT_ROOT / ".github" / "workflows" / "project-ci.yml").read_text(encoding="utf-8")
     promotion = "sql/v1.2.1_promotion_observation_mysql.sql"
     paired = "sql/v1.2.1_paired_incumbent_comparison_mysql.sql"
+    order_batch = "sql/v1.2.1_paired_order_batch_mysql.sql"
     assert workflow.count(promotion) >= 3
     assert workflow.count(paired) >= 3
-    assert workflow.index(promotion) < workflow.index(paired)
+    assert workflow.count(order_batch) >= 3
+    assert workflow.index(promotion) < workflow.index(paired) < workflow.index(order_batch)

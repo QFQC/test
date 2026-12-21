@@ -2392,3 +2392,18 @@ def test_manual_reject_is_blocked_for_paired_account():
             return Result()
     with pytest.raises(ValueError,match="禁止人工修改订单状态"):
         _assert_paired_cancel_scope(Session(),"paired-candidate")
+
+
+def test_paired_order_execution_query_excludes_orders_created_on_same_trade_date():
+    from datetime import date, datetime, time
+    from sqlalchemy import select
+    from ashare.database import PaperOrder
+    from ashare.paper_trading.service import _apply_paired_order_execution_date_filter
+    trade_date=date(2026,12,22)
+    query=select(PaperOrder).where(PaperOrder.status.in_({"pending","partially_filled"}))
+    query=_apply_paired_order_execution_date_filter(
+        query,trade_date=trade_date,paired_context=True,
+    )
+    compiled=str(query.compile(compile_kwargs={"literal_binds":True}))
+    assert "created_at <" in compiled
+    assert "2026-12-22 00:00:00" in compiled

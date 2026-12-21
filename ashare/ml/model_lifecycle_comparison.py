@@ -979,3 +979,184 @@ def load_paired_comparison_metrics(
         "incumbent_metrics": incumbent_metrics,
         "relative_gate": gate,
     }
+
+
+def paired_order_plan_sha256(plan) -> str:
+    """Canonical digest for one role's complete next-session order plan."""
+    if not isinstance(plan, list):
+        raise ModelLifecycleError("paired order plan 必须是列表")
+    normalized = []
+    for item in plan:
+        if not isinstance(item, dict):
+            raise ModelLifecycleError("paired order plan 项无效")
+        code, side = item.get("code"), item.get("side")
+        quantity, price = item.get("quantity"), item.get("limit_price")
+        if (not isinstance(code, str) or not code or code != code.strip()
+                or side not in {"buy", "sell"}
+                or isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0):
+            raise ModelLifecycleError("paired order plan 身份或数量无效")
+        try:
+            amount = Decimal(str(price))
+        except Exception as exc:
+            raise ModelLifecycleError("paired order plan 限价无效") from exc
+        if not amount.is_finite() or amount <= 0:
+            raise ModelLifecycleError("paired order plan 限价无效")
+        normalized.append({
+            "code": code,
+            "side": side,
+            "quantity": quantity,
+            "limit_price": format(amount.quantize(Decimal("0.0001")), "f"),
+        })
+    normalized.sort(key=lambda row: (row["code"], row["side"], row["quantity"], row["limit_price"]))
+    return hashlib.sha256(json.dumps(
+        normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")).hexdigest()
+
+
+def begin_paired_order_batch(session, *, comparison_run_id: int, trade_date: date) -> str:
+    if (isinstance(comparison_run_id, bool) or not isinstance(comparison_run_id, int)
+            or comparison_run_id <= 0 or not isinstance(trade_date, date)
+            or isinstance(trade_date, datetime)):
+        raise ModelLifecycleError("paired order batch run/date 无效")
+    run = session.execute(text("""
+        SELECT status,order_batch_trade_date,order_batch_status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run FOR UPDATE
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if run is None or run["status"] not in {"preparing", "running"}:
+        raise ModelLifecycleError("paired comparison run 不存在或已结束")
+    batch_status = run["order_batch_status"] or "none"
+    if batch_status == "staged":
+        if run["order_batch_trade_date"] != trade_date:
+            raise ModelLifecycleError("上一 paired order batch 尚未执行完成")
+        return "staged"
+    if batch_status == "preparing":
+        if run["order_batch_trade_date"] != trade_date:
+            raise ModelLifecycleError("未完成的 paired order batch 必须先恢复")
+        return "preparing"
+    if batch_status not in {"none", "failed", "executed"}:
+        raise ModelLifecycleError("paired order batch 状态无效")
+    session.execute(text("""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET order_batch_trade_date=:trade_date,
+            order_batch_status='preparing',
+            candidate_order_count=0,
+            incumbent_order_count=0,
+            candidate_orders_sha256=NULL,
+            incumbent_orders_sha256=NULL,
+            updated_at=:updated_at
+        WHERE id=:run AND status IN ('preparing','running')
+    """), {
+        "run": comparison_run_id, "trade_date": trade_date,
+        "updated_at": now_shanghai_naive(),
+    })
+    return "preparing"
+
+
+def mark_paired_order_batch_side(
+    session, *, comparison_run_id: int, trade_date: date, role: str,
+    order_count: int, orders_sha256: str,
+) -> None:
+    if role not in {"candidate", "incumbent"}:
+        raise ModelLifecycleError("paired order batch role 无效")
+    if (isinstance(order_count, bool) or not isinstance(order_count, int)
+            or order_count < 0 or not isinstance(orders_sha256, str)
+            or len(orders_sha256) != 64
+            or any(ch not in "0123456789abcdef" for ch in orders_sha256)):
+        raise ModelLifecycleError("paired order batch digest/count 无效")
+    column_count = f"{role}_order_count"
+    column_digest = f"{role}_orders_sha256"
+    run = session.execute(text("""
+        SELECT order_batch_trade_date,order_batch_status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run FOR UPDATE
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if run is None or run["order_batch_trade_date"] != trade_date:
+        raise ModelLifecycleError("paired order batch 日期不匹配")
+    if run["order_batch_status"] == "staged":
+        existing = session.execute(text(f"""
+            SELECT {column_count},{column_digest}
+            FROM ml_stock_pool_paired_comparison_runs WHERE id=:run
+        """), {"run": comparison_run_id}).mappings().one_or_none()
+        if (int(existing[column_count]) != order_count
+                or existing[column_digest] != orders_sha256):
+            raise ModelLifecycleError("已 staged paired order batch 内容不一致")
+        return
+    if run["order_batch_status"] != "preparing":
+        raise ModelLifecycleError("paired order batch 不处于 preparing 状态")
+    existing = session.execute(text(f"""
+        SELECT {column_count},{column_digest}
+        FROM ml_stock_pool_paired_comparison_runs WHERE id=:run
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if existing[column_digest] is not None:
+        if int(existing[column_count]) != order_count or existing[column_digest] != orders_sha256:
+            raise ModelLifecycleError("paired order batch role digest 冲突")
+        return
+    session.execute(text(f"""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET {column_count}=:count,{column_digest}=:digest,updated_at=:updated_at
+        WHERE id=:run AND order_batch_status='preparing'
+          AND order_batch_trade_date=:trade_date
+    """), {
+        "count": order_count, "digest": orders_sha256,
+        "updated_at": now_shanghai_naive(),
+        "run": comparison_run_id, "trade_date": trade_date,
+    })
+
+
+def finalize_paired_order_batch(session, *, comparison_run_id: int, trade_date: date) -> None:
+    run = session.execute(text("""
+        SELECT order_batch_trade_date,order_batch_status,
+               candidate_orders_sha256,incumbent_orders_sha256
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run FOR UPDATE
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if run is None or run["order_batch_trade_date"] != trade_date:
+        raise ModelLifecycleError("paired order batch 日期不匹配")
+    if run["order_batch_status"] == "staged":
+        return
+    if (run["order_batch_status"] != "preparing"
+            or not run["candidate_orders_sha256"]
+            or not run["incumbent_orders_sha256"]):
+        raise ModelLifecycleError("candidate/incumbent 双侧订单计划尚未全部提交")
+    session.execute(text("""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET order_batch_status='staged',updated_at=:updated_at
+        WHERE id=:run AND order_batch_status='preparing'
+          AND order_batch_trade_date=:trade_date
+          AND candidate_orders_sha256 IS NOT NULL
+          AND incumbent_orders_sha256 IS NOT NULL
+    """), {
+        "updated_at": now_shanghai_naive(),
+        "run": comparison_run_id, "trade_date": trade_date,
+    })
+
+
+def mark_paired_order_batch_executed(
+    session, *, comparison_run_id: int, trade_date: date,
+) -> bool:
+    run = session.execute(text("""
+        SELECT order_batch_trade_date,order_batch_status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run FOR UPDATE
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if run is None:
+        raise ModelLifecycleError("paired comparison run 不存在")
+    if run["order_batch_status"] != "staged":
+        return False
+    if run["order_batch_trade_date"] > trade_date:
+        return False
+    session.execute(text("""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET order_batch_status='executed',updated_at=:updated_at
+        WHERE id=:run AND order_batch_status='staged'
+    """), {"run": comparison_run_id, "updated_at": now_shanghai_naive()})
+    return True
+
+
+def fail_paired_order_batch(session, *, comparison_run_id: int) -> None:
+    session.execute(text("""
+        UPDATE ml_stock_pool_paired_comparison_runs
+        SET order_batch_status='failed',updated_at=:updated_at
+        WHERE id=:run AND order_batch_status IN ('none','preparing','staged','executed','failed')
+    """), {"run": comparison_run_id, "updated_at": now_shanghai_naive()})
