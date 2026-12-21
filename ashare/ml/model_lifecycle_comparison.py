@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 
+from ashare.database import now_shanghai_naive
 from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.model_lifecycle_runtime import _load_version_artifact
 
