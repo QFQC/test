@@ -737,3 +737,199 @@ def record_paired_nav(
         "status": "running",
         "idempotent_replay": False,
     }
+
+
+def _calculate_paired_nav_metrics(rows, *, initial_cash: Decimal,
+                                  minimum_observations: int = 20) -> dict:
+    """Calculate each side's metrics from one exact paired NAV date sequence.
+
+    The common initial cash is the starting NAV, so the first observed day's
+    return and drawdown are not silently discarded.
+    """
+    import math
+    from datetime import date, datetime
+    from decimal import Decimal, InvalidOperation
+
+    if (isinstance(minimum_observations, bool)
+            or not isinstance(minimum_observations, int)
+            or minimum_observations < 20):
+        raise ModelLifecycleError("paired NAV 至少需要 20 个完整交易日")
+    try:
+        starting_nav = Decimal(str(initial_cash))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ModelLifecycleError("paired NAV 初始资金无效") from exc
+    if not starting_nav.is_finite() or starting_nav <= 0:
+        raise ModelLifecycleError("paired NAV 初始资金必须为正数")
+    if not isinstance(rows, (list, tuple)) or len(rows) < minimum_observations:
+        raise ModelLifecycleError("paired NAV 共同交易日样本不足")
+
+    dates = []
+    values = []
+    for row in rows:
+        if not isinstance(row, dict) and not hasattr(row, "get"):
+            raise ModelLifecycleError("paired NAV 记录格式无效")
+        trade_day = row.get("trade_date")
+        if isinstance(trade_day, datetime) or not isinstance(trade_day, date):
+            raise ModelLifecycleError("paired NAV 交易日期无效")
+        dates.append(trade_day)
+        try:
+            value = Decimal(str(row.get("nav")))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ModelLifecycleError("paired NAV 数值无效") from exc
+        if not value.is_finite() or value <= 0:
+            raise ModelLifecycleError("paired NAV 必须为正数且有限")
+        values.append(value)
+
+    if dates != sorted(dates) or len(dates) != len(set(dates)):
+        raise ModelLifecycleError("paired NAV 日期必须严格递增且唯一")
+    decimal_values = [starting_nav, *values]
+    returns = [
+        float(decimal_values[index] / decimal_values[index - 1] - Decimal("1"))
+        for index in range(1, len(decimal_values))
+    ]
+    if any(not math.isfinite(value) for value in returns):
+        raise ModelLifecycleError("paired NAV 日收益包含非有限值")
+    mean_return = sum(returns) / len(returns)
+    variance = sum((value - mean_return) ** 2 for value in returns) / max(1, len(returns) - 1)
+    deviation = math.sqrt(variance)
+    sharpe = mean_return / deviation * math.sqrt(252) if deviation > 0 else 0.0
+    peak = starting_nav
+    max_drawdown = 0.0
+    for value in values:
+        peak = max(peak, value)
+        max_drawdown = max(max_drawdown, float((peak - value) / peak))
+    result = {
+        "net_return": float(values[-1] / starting_nav - Decimal("1")),
+        "sharpe_ratio": sharpe,
+        "max_drawdown": max_drawdown,
+        "observation_days": len(values),
+        "first_trade_date": dates[0].isoformat(),
+        "last_trade_date": dates[-1].isoformat(),
+    }
+    if any(not math.isfinite(value) for value in result.values() if isinstance(value, float)):
+        raise ModelLifecycleError("paired NAV 指标包含非有限值")
+    return result
+
+
+def load_paired_comparison_metrics(
+    session,
+    *,
+    comparison_run_id: int,
+    through_trade_date: date,
+    minimum_observations: int = 20,
+) -> dict:
+    """Load complete, paired MySQL evidence through an explicit market date."""
+    if session.get_bind().dialect.name != "mysql":
+        raise ModelLifecycleError("paired comparison metrics 仅允许从 MySQL 读取")
+    if (isinstance(comparison_run_id, bool) or not isinstance(comparison_run_id, int)
+            or comparison_run_id <= 0):
+        raise ModelLifecycleError("paired comparison run id 无效")
+    if not isinstance(through_trade_date, date) or isinstance(through_trade_date, datetime):
+        raise ModelLifecycleError("paired comparison through_trade_date 必须是纯 date")
+    run = session.execute(text("""
+        SELECT id,owner_id,pool_id,horizon_days,candidate_version_id,
+               incumbent_version_id,common_start_date,initial_cash,
+               execution_fingerprint,status
+        FROM ml_stock_pool_paired_comparison_runs
+        WHERE id=:run
+    """), {"run": comparison_run_id}).mappings().one_or_none()
+    if run is None or run["status"] not in {"running", "completed"}:
+        raise ModelLifecycleError("paired comparison run 不存在或尚未开始")
+    if through_trade_date < run["common_start_date"]:
+        raise ModelLifecycleError("paired comparison 统计截止日早于共同开始日")
+
+    bindings = session.execute(text("""
+        SELECT b.role,b.model_version_id,b.account_id,b.initial_cash,
+               a.status AS account_status,a.currency AS account_currency,
+               a.initial_cash AS account_initial_cash
+        FROM ml_stock_pool_paired_comparison_accounts b
+        JOIN paper_accounts a ON a.id=b.account_id
+        WHERE b.comparison_run_id=:run
+        ORDER BY b.role
+    """), {"run": comparison_run_id}).mappings().all()
+    by_role = {row["role"]: row for row in bindings}
+    if set(by_role) != {"candidate", "incumbent"}:
+        raise ModelLifecycleError("paired comparison 双账户绑定不完整")
+    if (int(by_role["candidate"]["model_version_id"]) != int(run["candidate_version_id"])
+            or int(by_role["incumbent"]["model_version_id"]) != int(run["incumbent_version_id"])
+            or by_role["candidate"]["account_id"] == by_role["incumbent"]["account_id"]):
+        raise ModelLifecycleError("paired comparison 账户 role/model version 绑定异常")
+    starting_cash = Decimal(str(run["initial_cash"]))
+    for role, binding in by_role.items():
+        if (binding["account_status"] != "active" or binding["account_currency"] != "CNY"
+                or Decimal(str(binding["initial_cash"])) != starting_cash
+                or Decimal(str(binding["account_initial_cash"])) != starting_cash):
+            raise ModelLifecycleError(f"paired comparison {role} 账户状态或初始资金异常")
+
+    nav_rows = session.execute(text("""
+        SELECT trade_date,candidate_account_id,incumbent_account_id,
+               candidate_nav,incumbent_nav,execution_fingerprint,
+               candidate_input_sha256,incumbent_input_sha256
+        FROM ml_stock_pool_paired_comparison_nav
+        WHERE comparison_run_id=:run AND trade_date>=:start_date
+          AND trade_date<=:through_date
+        ORDER BY trade_date
+    """), {
+        "run": comparison_run_id,
+        "start_date": run["common_start_date"],
+        "through_date": through_trade_date,
+    }).mappings().all()
+    if not nav_rows:
+        raise ModelLifecycleError("paired comparison 尚无共同 NAV 证据")
+
+    expected_dates = session.execute(text("""
+        SELECT trade_date FROM trade_calendar
+        WHERE market='cn' AND is_open=1
+          AND trade_date>=:start_date AND trade_date<=:through_date
+        ORDER BY trade_date
+    """), {
+        "start_date": run["common_start_date"],
+        "through_date": through_trade_date,
+    }).scalars().all()
+    actual_dates = [row["trade_date"] for row in nav_rows]
+    if actual_dates != expected_dates:
+        raise ModelLifecycleError("paired comparison 存在缺失交易日或非配对 NAV，拒绝计算指标")
+
+    candidate_rows = []
+    incumbent_rows = []
+    for row in nav_rows:
+        if (row["candidate_account_id"] != by_role["candidate"]["account_id"]
+                or row["incumbent_account_id"] != by_role["incumbent"]["account_id"]
+                or row["execution_fingerprint"] != run["execution_fingerprint"]
+                or row["candidate_input_sha256"] != row["incumbent_input_sha256"]):
+            raise ModelLifecycleError("paired comparison NAV 账户、执行指纹或行情输入证据不一致")
+        candidate_rows.append({"trade_date": row["trade_date"], "nav": row["candidate_nav"]})
+        incumbent_rows.append({"trade_date": row["trade_date"], "nav": row["incumbent_nav"]})
+
+    candidate_metrics = _calculate_paired_nav_metrics(
+        candidate_rows, initial_cash=starting_cash,
+        minimum_observations=minimum_observations,
+    )
+    incumbent_metrics = _calculate_paired_nav_metrics(
+        incumbent_rows, initial_cash=starting_cash,
+        minimum_observations=minimum_observations,
+    )
+    candidate_dates = [row["trade_date"] for row in candidate_rows]
+    incumbent_dates = [row["trade_date"] for row in incumbent_rows]
+    gate = assess_paired_non_regression(
+        candidate_metrics=candidate_metrics,
+        incumbent_metrics=incumbent_metrics,
+        candidate_trade_dates=candidate_dates,
+        incumbent_trade_dates=incumbent_dates,
+        initial_cash=starting_cash,
+        candidate_initial_cash=by_role["candidate"]["initial_cash"],
+        incumbent_initial_cash=by_role["incumbent"]["initial_cash"],
+        expected_execution_fingerprint=run["execution_fingerprint"],
+        candidate_execution_fingerprint=run["execution_fingerprint"],
+        incumbent_execution_fingerprint=run["execution_fingerprint"],
+        common_start_date=run["common_start_date"],
+        minimum_observations=minimum_observations,
+    )
+    return {
+        "comparison_run_id": comparison_run_id,
+        "status": run["status"],
+        "through_trade_date": through_trade_date.isoformat(),
+        "candidate_metrics": candidate_metrics,
+        "incumbent_metrics": incumbent_metrics,
+        "relative_gate": gate,
+    }
