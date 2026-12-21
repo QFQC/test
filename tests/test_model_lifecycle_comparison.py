@@ -491,8 +491,8 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         with factory() as session:
             nav_count = session.execute(text("""
                 SELECT COUNT(*) FROM ml_stock_pool_paired_comparison_nav
-                WHERE comparison_run_id=:run AND trade_date=:trade_date
-            """), {"run": created["comparison_run_id"], "trade_date": trade_date}).scalar_one()
+                WHERE comparison_run_id=:run
+            """), {"run": created["comparison_run_id"]}).scalar_one()
         assert int(nav_count) == 20
 
         with factory() as session:
