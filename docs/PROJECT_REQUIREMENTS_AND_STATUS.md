@@ -768,3 +768,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - Shadow 期间仅允许当前 candidate 和 incumbent 的对应角色执行；晋级后仅在 champion/previous 对应且观察期未完成时允许继续执行。run 终态、观察完成、身份错配和未绑定账户均 fail-closed。
 - paired 订单使用 run/role/model 专属归因前缀；普通/人工下单、人工撤单/拒单及全局 paper executor 不得操作 paired 账户。生命周期内部清理仅允许基于精确 paired role/model 绑定执行风险降低型撤单，并会在 run 终态/生命周期结束时清理 candidate 与 incumbent 两侧残留挂单。当前尚未接入双模型 scheduler，专用授权只是执行入口保护。
 - 新增 guard/归因测试准备；测试尚未执行，未触发 CI、未部署。
+
+
+## 9.41 paired execution fingerprint 固定相同股票池与部署策略（2026-12-21）
+
+- PR #578 已合并至 main，merge SHA：`60eff03544d30e98098debc5ceb32390f5c401b0`；paired 执行授权、run/role/model 归因、普通操作隔离和双账户终态挂单清理已进入 main。
+- 本轮加强 paired execution contract：candidate/incumbent 必须使用完全相同的股票池成分、top_n、min_probability、训练窗口和行情/费用/执行约束；股票池摘要、部署策略和交易约束进入 SHA-256 execution fingerprint。
+- 股票池缺失、重复证券、成分不同、部署参数缺失/无效或 candidate/incumbent 部署策略不同均拒绝创建 paired comparison，防止将不同策略参数误判为模型本身表现差异。
+- 新增 execution contract 单元测试准备；测试尚未执行，未触发 CI、未部署。

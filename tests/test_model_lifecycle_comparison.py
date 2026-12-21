@@ -56,6 +56,8 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         "adjust_type": "qfq",
         "minimum_samples": 1000,
         "pipeline_fingerprint": fingerprint,
+        "stock_pool": ["sh600000", "sz000001"],
+        "deployment_params": {"top_n": 5, "min_probability": 0.6},
         "training_policy": {
             "frequency": "daily",
             "window_calendar_days": 240,
@@ -539,4 +541,61 @@ def test_calculate_paired_nav_metrics_does_not_allow_lowering_the_20_day_floor()
     with pytest.raises(ModelLifecycleError, match="20"):
         model_lifecycle_comparison._calculate_paired_nav_metrics(
             rows, initial_cash=Decimal("100000"), minimum_observations=19,
+        )
+
+
+def _verified_contract_model():
+    return {
+        "data_source": "baostock",
+        "adjust_type": "qfq",
+        "minimum_samples": 1000,
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+            horizon=5, minimum_samples=1000, data_source="baostock", adjust_type="qfq",
+        ),
+        "stock_pool": ["sh600000", "sz000001"],
+        "deployment_params": {"top_n": 5, "min_probability": 0.6},
+        "training_policy": {
+            "frequency": "daily",
+            "window_calendar_days": 240,
+            "as_of_cutoff": "signal_date_inclusive",
+            "future_rows": "forbidden",
+            "fundamental_source": "baostock_financial",
+            "fundamental_announcement_join": "strictly_before_signal_date",
+            "fundamental_missing_values": "zero_after_point_in_time_join",
+        },
+    }
+
+
+def test_verified_execution_contract_pins_identical_universe_and_deployment_policy(monkeypatch):
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    candidate = _verified_contract_model()
+    incumbent = _verified_contract_model()
+    source, adjust_type, fingerprint = model_lifecycle_comparison._verified_execution_contract(
+        candidate, incumbent, horizon_days=5,
+    )
+    assert source == "baostock"
+    assert adjust_type == "qfq"
+    assert len(fingerprint) == 64
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("stock_pool", ["sh600000"], "股票池成分不一致"),
+        ("deployment_params", {"top_n": 3, "min_probability": 0.6}, "部署参数不一致"),
+        ("deployment_params", {"top_n": 5, "min_probability": 0.7}, "部署参数不一致"),
+        ("stock_pool", ["sh600000", "sh600000"], "存在重复证券"),
+        ("deployment_params", {"top_n": True, "min_probability": 0.6}, "部署参数无效"),
+    ],
+)
+def test_verified_execution_contract_rejects_unpaired_universe_or_policy(field,value,message,monkeypatch):
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock")
+    monkeypatch.setenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock")
+    candidate = _verified_contract_model()
+    incumbent = _verified_contract_model()
+    incumbent[field] = value
+    with pytest.raises(ModelLifecycleError, match=message):
+        model_lifecycle_comparison._verified_execution_contract(
+            candidate, incumbent, horizon_days=5,
         )

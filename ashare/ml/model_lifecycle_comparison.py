@@ -57,6 +57,7 @@ def _validate_identity(owner_id, pool_id, horizon_days, candidate_version_id,
 def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
                                  *, horizon_days: int) -> tuple[str, str, str]:
     from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    import math
 
     source = candidate_model.get("data_source", "baostock")
     adjust_type = candidate_model.get("adjust_type", "qfq")
@@ -87,13 +88,55 @@ def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
             or incumbent_model.get("training_policy") != _TRAINING_POLICY):
         raise ModelLifecycleError("candidate 与 incumbent 训练窗口策略不一致")
 
+    def _universe(model, role):
+        value = model.get("stock_pool")
+        if not isinstance(value, list) or not value:
+            raise ModelLifecycleError(f"paired comparison {role} stock_pool 缺失")
+        if any(not isinstance(code, str) or not code.strip() or code != code.strip()
+               for code in value):
+            raise ModelLifecycleError(f"paired comparison {role} stock_pool 证券代码无效")
+        if len(value) != len(set(value)):
+            raise ModelLifecycleError(f"paired comparison {role} stock_pool 存在重复证券")
+        return sorted(value)
+
+    candidate_universe = _universe(candidate_model, "candidate")
+    incumbent_universe = _universe(incumbent_model, "incumbent")
+    if candidate_universe != incumbent_universe:
+        raise ModelLifecycleError("candidate 与 incumbent 股票池成分不一致")
+
+    def _deployment(model, role):
+        value = model.get("deployment_params")
+        if not isinstance(value, dict):
+            raise ModelLifecycleError(f"paired comparison {role} deployment_params 缺失")
+        top_n = value.get("top_n")
+        threshold = value.get("min_probability")
+        if (isinstance(top_n, bool) or not isinstance(top_n, int) or not 1 <= top_n <= 100
+                or isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+                or not math.isfinite(float(threshold)) or not 0 <= float(threshold) <= 1):
+            raise ModelLifecycleError(f"paired comparison {role} 部署参数无效")
+        try:
+            canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ModelLifecycleError(f"paired comparison {role} 部署参数不可规范化") from exc
+        return canonical
+
+    candidate_deployment = _deployment(candidate_model, "candidate")
+    incumbent_deployment = _deployment(incumbent_model, "incumbent")
+    if candidate_deployment != incumbent_deployment:
+        raise ModelLifecycleError("candidate 与 incumbent 部署参数不一致")
+
     limit_provider = os.getenv("STOCK1_PRICE_LIMIT_PROVIDER", "baostock").strip().lower()
     bar_limit_source = os.getenv("STOCK1_PRICE_LIMIT_BAR_SOURCE", "baostock").strip().lower()
     if not limit_provider or not bar_limit_source:
         raise ModelLifecycleError("paired comparison 涨跌停数据源配置无效")
+    universe_sha256 = hashlib.sha256(json.dumps(
+        candidate_universe, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")).hexdigest()
     execution_contract = {
         "contract_version": "stock1-paper-execution-v1",
         "pipeline_fingerprint": expected_fingerprint,
+        "stock_pool_sha256": universe_sha256,
+        "deployment_params": json.loads(candidate_deployment),
         "market_source": source,
         "signal_adjust_type": adjust_type,
         "nav_adjust_type": "none",
@@ -102,6 +145,8 @@ def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
         "order_type": "limit",
         "t_plus_one": True,
         "buy_lot_size": 100,
+        "max_participation_rate": "0.05",
+        "max_single_stock_weight": "0.20",
         "commission_rate": "0.0003",
         "minimum_commission": "5",
         "stamp_duty_rate": "0.0005",
@@ -112,6 +157,7 @@ def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
         execution_contract, sort_keys=True, separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")).hexdigest()
     return source, adjust_type, fingerprint
+
 
 
 def _result(run: dict, bindings: list[dict], *, replay: bool) -> dict:
