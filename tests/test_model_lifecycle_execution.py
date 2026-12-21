@@ -681,6 +681,7 @@ def test_paired_order_batch_rejects_role_tagged_orders_with_unexpected_client_id
             comparison_run_id=77,
             candidate_account_id="candidate-account",
             incumbent_account_id="incumbent-account",
+            trade_date=trade_date,
         )
 
 
@@ -754,4 +755,5 @@ def test_paired_order_batch_recovery_ignores_valid_prior_batch_orders(monkeypatc
         comparison_run_id=77,
         candidate_account_id="candidate-account",
         incumbent_account_id="incumbent-account",
+        trade_date=current_date,
     ) is True
