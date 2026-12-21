@@ -820,4 +820,6 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 在 PR #583 的 shadow gate 基础上补齐领域层强制校验：有 incumbent 时，complete_shadow_rollout 和 complete_champion_observation 均要求 paired run、candidate/incumbent 版本指针、至少 20 个共同交易日、零容忍相对门禁通过及两侧指标有效；首个 champion 仍不要求虚构基线。
 - 新增晋级后观察阶段继续读取原 paired run 的 candidate/incumbent 同期 NAV；达到 20 个共同日后才允许完成观察，任何相对退化触发回滚；观察完成时 paired run 标记 completed，回滚/异常时标记 rolled_back/failed。
 - shadow 和 post-promotion 回滚均终结 paired run，并通过既有 ended-paired recovery 清理 candidate/incumbent 两侧残留挂单。
-- 新增 domain guard、post-promotion gate helper、观察样本不足和终态 fail-closed 测试准备。尚未执行测试、未触发 CI、未部署。
+- 生命周期领域层不再信任调用方提交的 paired metrics/通过标志：按 run ID 从 MySQL 重新加载并核对 owner/pool/horizon、candidate/incumbent 版本、shadow/active 生命周期指针、candidate rollout account 与 paired role binding，再按明确统计截止日重新计算 paired NAV 指标及零容忍 gate。
+- 保留 post-promotion 完成操作的幂等重放语义：已完成的 replay 在检查当前 paired run 前返回既有审计结果，不因 previous 指针已清空而误判失败。
+- 新增 domain guard、MySQL 证据重载、生命周期/账户绑定校验、post-promotion gate helper、观察样本不足、终态 fail-closed 和幂等重放测试准备。尚未执行测试、未触发 CI、未部署。
