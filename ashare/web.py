@@ -2997,21 +2997,44 @@ def resume_backtest_optimization_registration_api(
     try:
         payload_record = registry.get_optimization_batch(batch_id)
         _assert_stock_pool_optimization_batch_access(payload_record, registry, user)
-        if payload.backtest.strategy_name == "ml_stock_pool":
+        strategy_name = payload.backtest.strategy_name.strip()
+        strategy_params = dict(payload.backtest.strategy_params or {})
+        is_stock_pool_model = strategy_name == "ml_stock_pool"
+        batch = payload_record.get("batch") or {}
+        batch_identity = batch.get("strategy_identity")
+        if is_stock_pool_model:
             _assert_stock_pool_model_access(
-                (payload.backtest.strategy_params or {}).get("pool_id"),
-                (payload.backtest.strategy_params or {}).get("horizon", 5),
+                strategy_params.get("pool_id"),
+                strategy_params.get("horizon", 5),
                 user,
             )
-        batch = payload_record.get("batch") or {}
+            stored_name = (
+                batch_identity.get("strategy_name")
+                if isinstance(batch_identity, dict) else None
+            )
+            if (not isinstance(stored_name, str)
+                    or stored_name.strip() != "ml_stock_pool"
+                    or batch_identity.get("pool_id") != strategy_params.get("pool_id")
+                    or batch_identity.get("horizon", 5) != strategy_params.get("horizon", 5)):
+                raise HTTPException(status_code=404, detail="Optimization batch not found.")
+        elif isinstance(batch_identity, dict):
+            stored_name = batch_identity.get("strategy_name")
+            if isinstance(stored_name, str) and stored_name.strip() == "ml_stock_pool":
+                raise HTTPException(status_code=404, detail="Optimization batch not found.")
         result = payload_record.get("result")
         if batch.get("registration_status") == "completed":
             return _json_safe({"batch": batch, "resumed": False})
         if batch.get("registration_status") != "registering" or not isinstance(result, dict):
             raise HTTPException(status_code=409, detail="Optimization batch is not resumable.")
+        base_config = payload.backtest.to_backtest_config()
+        if is_stock_pool_model:
+            base_config.strategy_params = {
+                **dict(base_config.strategy_params or {}),
+                "owner_id": str(user["id"]),
+            }
         completed = registry.register_optimization_result(
             result=result,
-            base_config=payload.backtest.to_backtest_config(),
+            base_config=base_config,
             experiment_id=payload.experiment_id.strip(),
             batch_id=batch_id,
             tags=payload.tags,

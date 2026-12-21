@@ -608,6 +608,132 @@ def test_optimization_registration_resume_route_denies_cross_account_model_befor
     assert registration_calls == []
 
 
+
+def test_optimization_registration_resume_normalizes_model_identity_and_injects_authenticated_owner(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    owner_checks = []
+    registration_calls = []
+
+    monkeypatch.setattr(
+        web, "_assert_stock_pool_model_access",
+        lambda pool_id, horizon, user: owner_checks.append(
+            (pool_id, horizon, user["id"])
+        ),
+    )
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_optimization_batch(self, batch_id):
+            return {
+                "batch": {
+                    "strategy_identity": {
+                        "strategy_name": "ml_stock_pool",
+                        "pool_id": "a" * 16,
+                        "horizon": 5,
+                    },
+                    "trial_records": [],
+                    "registration_status": "registering",
+                },
+                "result": {"method": "grid_search", "trials": []},
+            }
+
+        def register_optimization_result(self, **kwargs):
+            registration_calls.append(kwargs)
+            return {"registration_status": "completed"}
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = (
+        lambda: {"id": "authenticated-owner"}
+    )
+    try:
+        response = client.post(
+            "/api/v1/backtests/optimization-batches/private-batch/resume-registration",
+            json={
+                "backtest": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "strategy_name": " ml_stock_pool ",
+                    "strategy_params": {
+                        "pool_id": "a" * 16,
+                        "horizon": 5,
+                        "owner_id": "attacker-supplied-owner",
+                    },
+                    "codes": ["sh600000"],
+                },
+                "experiment_id": "private-experiment",
+            },
+        )
+        assert response.status_code == 200
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+    assert owner_checks == [("a" * 16, 5, "authenticated-owner")]
+    assert len(registration_calls) == 1
+    assert registration_calls[0]["base_config"].strategy_params["owner_id"] == "authenticated-owner"
+
+
+def test_optimization_registration_resume_rejects_batch_identity_mismatch_before_registration(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    registration_calls = []
+
+    class FakeRegistry:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def get_optimization_batch(self, batch_id):
+            return {
+                "batch": {
+                    "strategy_identity": {
+                        "strategy_name": "ml_stock_pool",
+                        "pool_id": "b" * 16,
+                        "horizon": 5,
+                    },
+                    "trial_records": [],
+                    "registration_status": "registering",
+                },
+                "result": {"method": "grid_search", "trials": []},
+            }
+
+        def register_optimization_result(self, **kwargs):
+            registration_calls.append(kwargs)
+            return {"registration_status": "completed"}
+
+    monkeypatch.setattr("ashare.backtest.run_registry.BacktestRunRegistry", FakeRegistry)
+    monkeypatch.setattr(web, "_assert_stock_pool_model_access", lambda *args: None)
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner"}
+    try:
+        response = client.post(
+            "/api/v1/backtests/optimization-batches/private-batch/resume-registration",
+            json={
+                "backtest": {
+                    "start_date": "2024-01-01",
+                    "end_date": "2024-12-31",
+                    "strategy_name": "ml_stock_pool",
+                    "strategy_params": {"pool_id": "c" * 16, "horizon": 5},
+                    "codes": ["sh600000"],
+                },
+                "experiment_id": "private-experiment",
+            },
+        )
+        assert response.status_code == 404
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
+
+    assert registration_calls == []
+
+
 def test_backtest_execution_entrypoints_deny_real_cross_account_model_before_work(
     monkeypatch, tmp_path: Path
 ):
