@@ -1710,6 +1710,10 @@ def test_legacy_rollout_binding_without_candidate_fails_closed():
     class Result:
         def scalar_one_or_none(self):
             return 0
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def get_bind(self):
@@ -1727,6 +1731,10 @@ def test_rollout_order_scope_rejects_candidate_without_active_binding():
 
     class Result:
         def scalar_one_or_none(self):
+            return None
+        def mappings(self):
+            return self
+        def one_or_none(self):
             return None
 
     class Session:
@@ -1771,6 +1779,10 @@ def test_unscoped_execution_cannot_process_active_shadow_account(monkeypatch):
             self.value = value
         def scalar_one_or_none(self):
             return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def __enter__(self):
@@ -1780,6 +1792,8 @@ def test_unscoped_execution_cannot_process_active_shadow_account(monkeypatch):
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self, statement, params):
+            if "FROM ml_stock_pool_paired_comparison_accounts" in str(statement):
+                return Result(None)
             if "COALESCE(candidate_version_id,0)" in str(statement):
                 return Result(123)
             return Result(123)
@@ -1824,12 +1838,18 @@ def test_ended_rollout_account_stays_locked_until_candidate_orders_are_cancelled
             return self.value
         def scalar_one(self):
             return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self, statement, params):
             sql = str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result(None)
             if "COALESCE(candidate_version_id,0)" in sql:
                 return Result(123)
             if "ml_stock_pool_model_lifecycle" in sql:
