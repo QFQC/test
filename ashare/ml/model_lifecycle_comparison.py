@@ -193,15 +193,15 @@ def provision_paired_comparison_run(
         raise ModelLifecycleError("paired comparison 开始日必须与候选账户灰度起点一致")
 
     rollout_binding = session.execute(text("""
-        SELECT account_id FROM ml_stock_pool_rollout_accounts
+        SELECT account_id,market_source,adjust_type FROM ml_stock_pool_rollout_accounts
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
           AND candidate_version_id=:candidate
         FOR UPDATE
     """), {
         "owner": owner, "pool": pool_id, "horizon": horizon_days,
         "candidate": candidate_version_id,
-    }).scalar_one_or_none()
-    if rollout_binding != candidate_account:
+    }).mappings().one_or_none()
+    if rollout_binding is None or rollout_binding["account_id"] != candidate_account:
         raise ModelLifecycleError("paired comparison candidate account 与灰度账户绑定不一致")
 
     candidate_model = _load_version_artifact(
@@ -215,6 +215,9 @@ def provision_paired_comparison_run(
     market_source, signal_adjust_type, execution_fingerprint = _verified_execution_contract(
         candidate_model, incumbent_model, horizon_days=horizon_days,
     )
+    if (rollout_binding["market_source"] != market_source
+            or rollout_binding["adjust_type"] != signal_adjust_type):
+        raise ModelLifecycleError("paired comparison 行情配置与候选灰度账户绑定不一致")
     idempotency_key = hashlib.sha256(
         f"paired-comparison:{owner}:{pool_id}:{horizon_days}:{candidate_version_id}:{incumbent_id}".encode("utf-8")
     ).hexdigest()
