@@ -1052,8 +1052,9 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
     if not isinstance(batch, dict):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
     identity = batch.get("strategy_identity")
-    valid_identity = isinstance(identity, dict) and isinstance(identity.get("strategy_name"), str)
-    if valid_identity and identity["strategy_name"].strip() == "ml_stock_pool":
+    strategy_name = identity.get("strategy_name") if isinstance(identity, dict) else None
+    valid_identity = isinstance(strategy_name, str) and bool(strategy_name.strip())
+    if valid_identity and strategy_name.strip() == "ml_stock_pool":
         _assert_stock_pool_model_access(identity.get("pool_id"), identity.get("horizon", 5), user)
     trial_records = batch.get("trial_records")
     if not isinstance(trial_records, list):
