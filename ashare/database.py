@@ -772,6 +772,20 @@ else:
 SessionLocal = create_session_factory(engine)
 
 
+MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
+    "0013_v1_2_0_accounts_and_ml",
+    "0014_v1_2_1_model_lifecycle",
+    "0015_v1_2_1_rollout_account_binding",
+    "0016_v1_2_1_rollout_nav_snapshots",
+    "0017_v1_2_1_rollout_account_source",
+    "0018_v1_2_1_candidate_scoped_rollout_accounts",
+    "0019_v1_2_1_promotion_observation",
+    "0020_v1_2_1_paired_incumbent_comparison",
+    "0021_v1_2_1_paired_order_batch",
+    "0022_v1_2_1_paired_market_input_fingerprint",
+})
+
+
 def assert_schema_migrated(db_engine=None) -> dict:
     """Fail closed unless the versioned migration registry and bootstrap recovery point exist."""
     target_engine = db_engine or engine
@@ -828,17 +842,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0012_paper_order_expiry",
         }
         if target_engine.dialect.name == "mysql":
-            required_versions.update({
-                "0013_v1_2_0_accounts_and_ml",
-                "0014_v1_2_1_model_lifecycle",
-                "0015_v1_2_1_rollout_account_binding",
-                "0016_v1_2_1_rollout_nav_snapshots",
-                "0017_v1_2_1_rollout_account_source",
-                "0018_v1_2_1_candidate_scoped_rollout_accounts",
-                "0020_v1_2_1_paired_incumbent_comparison",
-                "0021_v1_2_1_paired_order_batch",
-                "0022_v1_2_1_paired_market_input_fingerprint",
-            })
+            required_versions.update(MYSQL_REQUIRED_MIGRATION_VERSIONS)
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
             raise RuntimeError(
