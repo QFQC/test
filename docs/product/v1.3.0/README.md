@@ -18,7 +18,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [SCOPE_DECISIONS.md](./SCOPE_DECISIONS.md) | 单人使用范围、明确不做事项和保留约束 |
+| [SCOPE_DECISIONS.md](./SCOPE_DECISIONS.md) | 单人使用范围、明确不做事项和保留约束 |\n| [REQUIREMENTS_CHECKLIST.md](./REQUIREMENTS_CHECKLIST.md) | 全部功能需求 ID、验收要点与追踪状态 |
 | [PRD.md](./PRD.md) | 产品定位、用户任务、完整功能需求 |
 | [INFORMATION_ARCHITECTURE.md](./INFORMATION_ARCHITECTURE.md) | 导航、页面关系与核心对象 |
 | [UI_DESIGN_SYSTEM.md](./UI_DESIGN_SYSTEM.md) | 视觉、布局、组件和交互规范 |
