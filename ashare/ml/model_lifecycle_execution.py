@@ -377,19 +377,21 @@ def _paired_order_batch_ready(
                 )
                 for role, account_id, version_id, count, digest in expected:
                     rows = session.execute(text("""
-                        SELECT code,side,quantity,limit_price,status,expires_on,created_at
+                        SELECT code,side,quantity,limit_price,status,expires_on,created_at,
+                               client_order_id
                         FROM paper_orders
                         WHERE account_id=:account
                           AND reason LIKE :reason
-                          AND client_order_id LIKE :client_prefix
                         ORDER BY code,side,client_order_id
                     """), {
                         "account": account_id,
                         "reason": f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%",
-                        "client_prefix": f"paired-{comparison_run_id}-{role}-{version_id}-{date_tag}-%",
                     }).mappings().all()
                     from datetime import datetime, time
                     batch_start = datetime.combine(run["order_batch_trade_date"], time.min)
+                    expected_client_prefix = (
+                        f"paired-{comparison_run_id}-{role}-{version_id}-{date_tag}-"
+                    )
                     allowed_statuses = (
                         {"pending"} if batch_status == "preparing"
                         else {"pending", "partially_filled", "filled", "cancelled", "rejected", "expired"}
@@ -398,9 +400,11 @@ def _paired_order_batch_ready(
                         row["status"] not in allowed_statuses
                         or row["expires_on"] != run["order_batch_trade_date"]
                         or row["created_at"] >= batch_start
-                        for row in rows
+                        or not isinstance(row["client_order_id"], str)
+                        or not row["client_order_id"].startswith(expected_client_prefix)
+                    for row in rows
                     ):
-                        raise ModelLifecycleError("paired batch 订单状态/有效日期异常，拒绝执行或恢复")
+                        raise ModelLifecycleError("paired batch 订单状态、归属或有效日期异常，拒绝执行或恢复")
                     actual_plan = [{
                         "code": row["code"], "side": row["side"],
                         "quantity": int(row["quantity"]), "limit_price": row["limit_price"],
