@@ -664,6 +664,10 @@ def monitor_promoted_champions() -> dict:
                       (SELECT COUNT(*) FROM paper_fills WHERE account_id=:account
                          AND trade_date>=:start_date
                          AND (commission<0 OR stamp_duty<0 OR transfer_fee<0 OR slippage<0)) AS invalid_fee_count,
+                      (SELECT COUNT(*) FROM paper_fills f
+                         JOIN paper_orders o ON o.id=f.order_id
+                         WHERE o.account_id=:account AND o.created_at<:promoted_at
+                           AND f.trade_date>=:start_date) AS stale_pre_promotion_fill_count,
                       (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
                          AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
                       (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
