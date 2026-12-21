@@ -2317,7 +2317,8 @@ def test_paired_comparison_executor_rejects_completed_observation():
             return Result({"owner_id":"owner-1","pool_id":"a"*16,"horizon_days":5,
                 "candidate_version_id":101,"incumbent_version_id":90,"status":"running",
                 "rollout_state":"active","lifecycle_candidate_version_id":None,
-                "champion_version_id":101,"previous_version_id":90,"observation_done":1})
+                "champion_version_id":101,"previous_version_id":90,
+                "promotion_exists":1,"observation_done":1})
     with pytest.raises(ValueError,match="生命周期已结束"):
         _assert_rollout_manual_mutation_scope(Session(),"paired-account",None,
             paired_comparison_run_id=55,paired_comparison_role="candidate",paired_model_version_id=101)
