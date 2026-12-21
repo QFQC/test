@@ -722,6 +722,7 @@ def test_multi_strategy_backtest_overrides_each_ml_owner_id_with_authenticated_u
     captured = {}
 
     def run_multi_strategy_backtest_service(**kwargs):
+        captured["base_owner"] = kwargs["config"].strategy_params["owner_id"]
         captured["owners"] = [
             spec.params.get("owner_id")
             for spec in kwargs["multi_strategy_config"].strategies
@@ -762,4 +763,7 @@ def test_multi_strategy_backtest_overrides_each_ml_owner_id_with_authenticated_u
         client.app.dependency_overrides.update(overrides)
 
     assert response.status_code == 200
-    assert captured == {"owners": ["authenticated-user"]}
+    assert captured == {
+        "base_owner": "authenticated-user",
+        "owners": ["authenticated-user"],
+    }
