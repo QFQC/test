@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 
 from ashare.ml import model_lifecycle_comparison
 from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
 
 
 @pytest.mark.skipif(
@@ -218,6 +219,16 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert int(counts["orders"]) == 0
         assert int(counts["fills"]) == 0
         assert int(counts["positions"]) == 0
+
+        with factory() as session:
+            with pytest.raises(ValueError, match="paired comparison"):
+                _assert_rollout_manual_mutation_scope(
+                    session, candidate_account_id, candidate_id,
+                )
+            with pytest.raises(ValueError, match="paired comparison"):
+                _assert_rollout_manual_mutation_scope(
+                    session, baseline_account_id, None,
+                )
 
         assert replay["accounts"]["candidate"]["account_id"] == candidate_account_id
     finally:

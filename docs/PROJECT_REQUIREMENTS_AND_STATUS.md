@@ -726,4 +726,4 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #571 已 squash 合并至 main，merge SHA：`514e5d5f88c52361a309d9d715dea8ab2dd86881`；新增 paired comparison run、双账户绑定和 paired NAV 的 MySQL schema，MySQL workflow 同步执行 0019/0020 迁移及结构断言。该 PR 不创建账户、不执行交易。
 - PR #572 已 squash 合并至 main，merge SHA：`b4a21465fc796668657af65e1c073cf4328e0852`；新增 MySQL 8 REPEATABLE READ 晋级后观察完成并发幂等回归准备。测试尚未执行。
 - 当前新增服务端配对账户 provisioning 开发：验证当前 shadow candidate/champion、模型工件身份与 Pipeline Fingerprint/训练策略一致，在单一 MySQL 事务内复用刚绑定且无历史活动的 candidate 专用模拟账户，并创建等额全新的 incumbent baseline 账户、开户账本、owner 归属和双 role 绑定；重复请求幂等返回，不同配置拒绝复用。
-- 配对账户 provisioning 尚未接入 scheduler，不能生成订单或成交；测试尚未执行，未触发 CI、未部署、未操作生产数据库。
+- 配对账户 provisioning 尚未接入 scheduler，不能生成订单或成交；同时 paper-trading mutation guard 已对所有 paired comparison 账户 fail-closed，阻止人工或普通执行器下单、成交、撤单及现金变动，直至双模型专用执行器接入。测试尚未执行，未触发 CI、未部署、未操作生产数据库。
