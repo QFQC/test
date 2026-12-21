@@ -927,6 +927,12 @@ def _active_shadow_rollout_account_ids(session) -> set[str]:
                WHERE o.account_id=b.account_id
                  AND o.status IN ('pending','partially_filled')
            )
+        UNION
+        SELECT p.account_id
+        FROM ml_stock_pool_paired_comparison_accounts p
+        JOIN ml_stock_pool_paired_comparison_runs r
+          ON r.id=p.comparison_run_id
+        WHERE r.status IN ('preparing','running')
     """)).scalars().all())
 
 
