@@ -2357,7 +2357,7 @@ def test_paired_cancel_scope_rejects_manual_cancellation_and_allows_exact_intern
         def execute(self,statement,params):
             return Result(self.binding)
     binding={"comparison_run_id":55,"role":"incumbent","model_version_id":90}
-    with pytest.raises(ValueError,match="禁止人工撤单"):
+    with pytest.raises(ValueError,match="禁止人工修改订单状态"):
         _assert_paired_cancel_scope(Session(binding),"baseline-account")
     _assert_paired_cancel_scope(
         Session(binding),"baseline-account",paired_comparison_run_id=55,
