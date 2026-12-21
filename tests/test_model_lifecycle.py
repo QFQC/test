@@ -505,6 +505,26 @@ def test_complete_champion_observation_fails_closed_without_twenty_nav_days():
                 "source": "verified_paper_ledger_and_daily_bars",
                 "observation_days": 19, "closed_trades": 30,
                 "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+                "paired_comparison": {
+                    "comparison_run_id": 44,
+                    "candidate_version_id": 22,
+                    "incumbent_version_id": 11,
+                    "relative_gate": {
+                        "passed": True, "status": "passed",
+                        "comparison_policy": "zero_tolerance_non_regression",
+                        "observation_days": 20,
+                        "checks": {
+                            "net_return": True, "sharpe_ratio": True,
+                            "max_drawdown": True,
+                        },
+                    },
+                    "candidate_metrics": {
+                        "net_return": 0.12, "sharpe_ratio": 1.2, "max_drawdown": 0.1,
+                    },
+                    "incumbent_metrics": {
+                        "net_return": 0.10, "sharpe_ratio": 1.0, "max_drawdown": 0.12,
+                    },
+                },
             },
         )
 
