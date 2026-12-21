@@ -177,6 +177,10 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         expected_execution_contract = {
             "contract_version": "stock1-paper-execution-v1",
             "pipeline_fingerprint": fingerprint,
+            "stock_pool_sha256": hashlib.sha256(json.dumps(
+                sorted(model["stock_pool"]), separators=(",", ":"), ensure_ascii=True,
+            ).encode("utf-8")).hexdigest(),
+            "deployment_params": model["deployment_params"],
             "market_source": "baostock",
             "signal_adjust_type": "qfq",
             "nav_adjust_type": "none",
@@ -185,6 +189,8 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
             "order_type": "limit",
             "t_plus_one": True,
             "buy_lot_size": 100,
+            "max_participation_rate": "0.05",
+            "max_single_stock_weight": "0.20",
             "commission_rate": "0.0003",
             "minimum_commission": "5",
             "stamp_duty_rate": "0.0005",
@@ -599,3 +605,142 @@ def test_verified_execution_contract_rejects_unpaired_universe_or_policy(field,v
         model_lifecycle_comparison._verified_execution_contract(
             candidate, incumbent, horizon_days=5,
         )
+
+
+def test_paired_order_plan_digest_is_order_independent_and_strict():
+    digest = model_lifecycle_comparison.paired_order_plan_sha256([
+        {"code":"sz000001","side":"buy","quantity":100,"limit_price":Decimal("10.1234")},
+        {"code":"sh600000","side":"sell","quantity":200,"limit_price":Decimal("11.0000")},
+    ])
+    reordered = model_lifecycle_comparison.paired_order_plan_sha256([
+        {"code":"sh600000","side":"sell","quantity":200,"limit_price":Decimal("11")},
+        {"code":"sz000001","side":"buy","quantity":100,"limit_price":Decimal("10.1234")},
+    ])
+    assert digest == reordered
+    with pytest.raises(ModelLifecycleError):
+        model_lifecycle_comparison.paired_order_plan_sha256([
+            {"code":"sh600000","side":"buy","quantity":0,"limit_price":"10"},
+        ])
+
+
+def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatch):
+    mysql_url = os.getenv("STOCK1_TEST_MYSQL_URL")
+    if not mysql_url:
+        pytest.skip("paired order batch requires STOCK1_TEST_MYSQL_URL")
+    engine = create_engine(
+        mysql_url,
+        isolation_level="REPEATABLE READ",
+        pool_pre_ping=True,
+        pool_size=2,
+        max_overflow=0,
+    )
+    if engine.dialect.name != "mysql":
+        engine.dispose()
+        pytest.skip("paired order batch requires MySQL 8")
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    owner_id = str(uuid.uuid4())
+    pool_id = uuid.uuid4().hex[:16]
+    trade_date = date(2026, 12, 22)
+    run_id = None
+    try:
+        with factory.begin() as session:
+            session.execute(text("""
+                INSERT INTO app_users(id,email,username,password_hash,role,is_active,
+                                      failed_login_count,created_at,updated_at)
+                VALUES (:id,:email,:username,'test-hash','user',1,0,NOW(6),NOW(6))
+            """), {"id":owner_id,"email":f"{owner_id}@batch.test","username":f"batch-{owner_id[:8]}"})
+            version_ids=[]
+            for state in ("candidate","champion"):
+                session.execute(text("""
+                    INSERT INTO ml_stock_pool_model_versions
+                      (owner_id,pool_id,horizon_days,model_version,artifact_path,
+                       artifact_sha256,evaluation_json,closed_trades,state)
+                    VALUES (:owner,:pool,5,:version,'/tmp/batch.json',:sha,'{}',35,:state)
+                """), {"owner":owner_id,"pool":pool_id,"version":f"batch-{state}-{uuid.uuid4().hex[:6]}",
+                       "sha":"a"*64,"state":state})
+                version_ids.append(int(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one()))
+            session.execute(text("""
+                INSERT INTO ml_stock_pool_model_lifecycle
+                  (owner_id,pool_id,horizon_days,champion_version_id,candidate_version_id,
+                   rollout_state,rollout_started_at)
+                VALUES (:owner,:pool,5,:incumbent,:candidate,'shadow',NOW(6))
+            """), {"owner":owner_id,"pool":pool_id,"candidate":version_ids[0],"incumbent":version_ids[1]})
+            session.execute(text("""
+                INSERT INTO ml_stock_pool_paired_comparison_runs
+                  (owner_id,pool_id,horizon_days,candidate_version_id,incumbent_version_id,
+                   common_start_date,initial_cash,market_source,signal_adjust_type,
+                   nav_adjust_type,execution_fingerprint,idempotency_key,status)
+                VALUES (:owner,:pool,5,:candidate,:incumbent,:start,100000,'baostock','qfq',
+                        'none',:fingerprint,:key,'preparing')
+            """), {"owner":owner_id,"pool":pool_id,"candidate":version_ids[0],
+                   "incumbent":version_ids[1],"start":trade_date,"fingerprint":"b"*64,
+                   "key":hashlib.sha256(uuid.uuid4().bytes).hexdigest()})
+            run_id=int(session.execute(text("SELECT LAST_INSERT_ID()")).scalar_one())
+
+        empty_digest=model_lifecycle_comparison.paired_order_plan_sha256([])
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session,comparison_run_id=run_id,trade_date=trade_date) == "preparing"
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session,comparison_run_id=run_id,trade_date=trade_date,role="candidate",
+                order_count=0,orders_sha256=empty_digest)
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session,comparison_run_id=run_id,trade_date=trade_date,role="incumbent",
+                order_count=0,orders_sha256=empty_digest)
+            model_lifecycle_comparison.finalize_paired_order_batch(
+                session,comparison_run_id=run_id,trade_date=trade_date)
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session,comparison_run_id=run_id,trade_date=trade_date) == "staged"
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session,comparison_run_id=run_id,trade_date=trade_date,role="candidate",
+                order_count=0,orders_sha256=empty_digest)
+            assert model_lifecycle_comparison.mark_paired_order_batch_executed(
+                session,comparison_run_id=run_id,trade_date=trade_date) is True
+        with factory() as session:
+            row=session.execute(text("""
+                SELECT order_batch_status,candidate_order_count,incumbent_order_count,
+                       candidate_orders_sha256,incumbent_orders_sha256
+                FROM ml_stock_pool_paired_comparison_runs WHERE id=:run
+            """),{"run":run_id}).mappings().one()
+        assert row["order_batch_status"] == "executed"
+        assert int(row["candidate_order_count"]) == 0
+        assert int(row["incumbent_order_count"]) == 0
+        assert row["candidate_orders_sha256"] == empty_digest
+        assert row["incumbent_orders_sha256"] == empty_digest
+
+        incomplete_date = date(2026, 12, 23)
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session,comparison_run_id=run_id,trade_date=incomplete_date) == "preparing"
+            model_lifecycle_comparison.mark_paired_order_batch_side(
+                session,comparison_run_id=run_id,trade_date=incomplete_date,role="candidate",
+                order_count=0,orders_sha256=empty_digest)
+        from ashare.ml import model_lifecycle_execution as lifecycle_execution
+        monkeypatch.setattr(lifecycle_execution,"SessionLocal",factory)
+        cleanup_calls=[]
+        monkeypatch.setattr(
+            "ashare.ml.model_lifecycle_monitor._cancel_all_pending_account_orders",
+            lambda account_id: cleanup_calls.append(account_id) or {"cancelled":0,"failed":0},
+        )
+        assert lifecycle_execution._paired_order_batch_ready(
+            comparison_run_id=run_id,candidate_account_id="missing-candidate",
+            incumbent_account_id="missing-incumbent",
+        ) is True
+        assert cleanup_calls == ["missing-candidate","missing-incumbent"]
+        with factory() as session:
+            recovered=session.execute(text("""
+                SELECT order_batch_status FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run
+            """),{"run":run_id}).scalar_one()
+        assert recovered == "failed"
+    finally:
+        if run_id is not None:
+            with factory.begin() as session:
+                session.execute(text("DELETE FROM ml_stock_pool_paired_comparison_nav WHERE comparison_run_id=:run"),{"run":run_id})
+                session.execute(text("DELETE FROM ml_stock_pool_paired_comparison_accounts WHERE comparison_run_id=:run"),{"run":run_id})
+                session.execute(text("DELETE FROM ml_stock_pool_paired_comparison_runs WHERE id=:run"),{"run":run_id})
+                session.execute(text("DELETE FROM ml_stock_pool_model_lifecycle WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
+                session.execute(text("DELETE FROM ml_stock_pool_model_versions WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=5"),{"owner":owner_id,"pool":pool_id})
+                session.execute(text("DELETE FROM app_users WHERE id=:owner"),{"owner":owner_id})
+    engine.dispose()

@@ -228,6 +228,112 @@ def _paired_account_orders_have_limits(
 
 
 
+
+def _paired_order_batch_ready(
+    *, comparison_run_id: int, candidate_account_id: str, incumbent_account_id: str,
+) -> bool:
+    """Recover incomplete paired staging before either account can execute."""
+    from ashare.ml.model_lifecycle_comparison import (
+        finalize_paired_order_batch, fail_paired_order_batch, paired_order_plan_sha256,
+    )
+
+    finalize_batch_date = None
+    with SessionLocal() as session:
+        run = session.execute(text("""
+            SELECT status,order_batch_trade_date,order_batch_status,
+                   candidate_version_id,incumbent_version_id,
+                   candidate_order_count,incumbent_order_count,
+                   candidate_orders_sha256,incumbent_orders_sha256
+            FROM ml_stock_pool_paired_comparison_runs
+            WHERE id=:run FOR UPDATE
+        """), {"run": comparison_run_id}).mappings().one_or_none()
+        if run is None or run["status"] not in {"preparing", "running"}:
+            return False
+        batch_status = run["order_batch_status"] or "none"
+        if batch_status == "staged":
+            return True
+        if batch_status == "preparing":
+            complete = bool(run["candidate_orders_sha256"] and run["incumbent_orders_sha256"])
+            if complete:
+                date_tag = run["order_batch_trade_date"].isoformat()
+                expected = (
+                    ("candidate", candidate_account_id, int(run["candidate_version_id"]),
+                     int(run["candidate_order_count"]), run["candidate_orders_sha256"]),
+                    ("incumbent", incumbent_account_id, int(run["incumbent_version_id"]),
+                     int(run["incumbent_order_count"]), run["incumbent_orders_sha256"]),
+                )
+                for role, account_id, version_id, count, digest in expected:
+                    rows = session.execute(text("""
+                        SELECT code,side,quantity,limit_price,status,expires_on,created_at
+                        FROM paper_orders
+                        WHERE account_id=:account
+                          AND reason LIKE :reason
+                          AND client_order_id LIKE :client_prefix
+                        ORDER BY code,side,client_order_id
+                    """), {
+                        "account": account_id,
+                        "reason": f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%",
+                        "client_prefix": f"paired-{comparison_run_id}-{role}-{version_id}-{date_tag}-%",
+                    }).mappings().all()
+                    from datetime import datetime, time
+                    batch_start = datetime.combine(run["order_batch_trade_date"], time.min)
+                    if any(
+                        row["status"] != "pending"
+                        or row["expires_on"] != run["order_batch_trade_date"]
+                        or row["created_at"] >= batch_start
+                        for row in rows
+                    ):
+                        raise ModelLifecycleError("preparing paired batch 订单状态/有效日期异常，拒绝恢复")
+                    actual_plan = [{
+                        "code": row["code"], "side": row["side"],
+                        "quantity": int(row["quantity"]), "limit_price": row["limit_price"],
+                    } for row in rows]
+                    if len(actual_plan) != count or paired_order_plan_sha256(actual_plan) != digest:
+                        complete = False
+                        break
+                if complete:
+                    finalize_batch_date = run["order_batch_trade_date"]
+        elif batch_status not in {"none", "failed", "executed"}:
+            raise ModelLifecycleError("paired order batch 状态无效")
+
+        candidate_pending = session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account AND status IN ('pending','partially_filled')
+        """), {"account": candidate_account_id}).scalar_one()
+        incumbent_pending = session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account AND status IN ('pending','partially_filled')
+        """), {"account": incumbent_account_id}).scalar_one()
+        needs_cleanup = (
+            finalize_batch_date is None
+            and (batch_status == "preparing"
+                 or int(candidate_pending or 0) > 0
+                 or int(incumbent_pending or 0) > 0)
+        )
+    if finalize_batch_date is not None:
+        with SessionLocal() as write_session:
+            with write_session.begin():
+                finalize_paired_order_batch(
+                    write_session, comparison_run_id=comparison_run_id,
+                    trade_date=finalize_batch_date,
+                )
+        return True
+    if not needs_cleanup:
+        return True
+
+    from ashare.ml.model_lifecycle_monitor import _cancel_all_pending_account_orders
+    candidate_cleanup = _cancel_all_pending_account_orders(candidate_account_id)
+    incumbent_cleanup = _cancel_all_pending_account_orders(incumbent_account_id)
+    if (int(candidate_cleanup.get("failed", 0))
+            or int(incumbent_cleanup.get("failed", 0))):
+        return False
+    with SessionLocal() as session:
+        with session.begin():
+            fail_paired_order_batch(session, comparison_run_id=comparison_run_id)
+    return True
+
+
+
 def _execute_paired_incumbent_side(
     *,
     model: dict,
@@ -548,6 +654,13 @@ def run_shadow_paper_execution() -> dict:
             if paired_run_id is not None and latest_date < rollout["paired_common_start_date"]:
                 results["skipped"] += 1
                 continue
+            if paired_run_id is not None and not _paired_order_batch_ready(
+                comparison_run_id=int(paired_run_id),
+                candidate_account_id=account_id,
+                incumbent_account_id=incumbent_account_id,
+            ):
+                results["skipped"] += 1
+                continue
             deployment = model.get("deployment_params")
             if not isinstance(deployment, dict):
                 raise ModelLifecycleError("候选模型缺少部署参数")
@@ -619,6 +732,13 @@ def run_shadow_paper_execution() -> dict:
                 if candidate_deferred or baseline_result["deferred"]:
                     results["deferred"] += 1
                     continue
+                from ashare.ml.model_lifecycle_comparison import mark_paired_order_batch_executed
+                with SessionLocal() as batch_session:
+                    with batch_session.begin():
+                        mark_paired_order_batch_executed(
+                            batch_session, comparison_run_id=int(paired_run_id),
+                            trade_date=latest_date,
+                        )
             elif candidate_deferred:
                 results["deferred"] += 1
                 continue
@@ -677,6 +797,16 @@ def run_shadow_paper_execution() -> dict:
             if paired_run_id is not None:
                 if baseline_result is None or baseline_result["next_date"] != next_date:
                     raise ModelLifecycleError("candidate/incumbent 下一交易日不一致，拒绝单边下单")
+                from ashare.ml.model_lifecycle_comparison import (
+                    begin_paired_order_batch, mark_paired_order_batch_side,
+                    finalize_paired_order_batch, paired_order_plan_sha256,
+                )
+                with SessionLocal() as batch_session:
+                    with batch_session.begin():
+                        begin_paired_order_batch(
+                            batch_session, comparison_run_id=int(paired_run_id),
+                            trade_date=next_date,
+                        )
                 baseline_created = _submit_paired_incumbent_order_plan(
                     plan=baseline_result["plan"], next_date=next_date,
                     account_id=incumbent_account_id,
@@ -684,6 +814,14 @@ def run_shadow_paper_execution() -> dict:
                     model_version_id=int(incumbent_version_id),
                 )
                 results["orders_created"] += baseline_created
+                with SessionLocal() as batch_session:
+                    with batch_session.begin():
+                        mark_paired_order_batch_side(
+                            batch_session, comparison_run_id=int(paired_run_id),
+                            trade_date=next_date, role="incumbent",
+                            order_count=len(baseline_result["plan"]),
+                            orders_sha256=paired_order_plan_sha256(baseline_result["plan"]),
+                        )
             tag = f"stock-pool-model:{candidate_id}"
             for item in plan:
                 client_order_id = (
@@ -719,6 +857,19 @@ def run_shadow_paper_execution() -> dict:
                         rollout_candidate_version_id=candidate_id,
                     )
                 results["orders_created"] += 1
+            if paired_run_id is not None:
+                with SessionLocal() as batch_session:
+                    with batch_session.begin():
+                        mark_paired_order_batch_side(
+                            batch_session, comparison_run_id=int(paired_run_id),
+                            trade_date=next_date, role="candidate",
+                            order_count=len(plan),
+                            orders_sha256=paired_order_plan_sha256(plan),
+                        )
+                        finalize_paired_order_batch(
+                            batch_session, comparison_run_id=int(paired_run_id),
+                            trade_date=next_date,
+                        )
 
         except (ModelLifecycleError, ValueError, KeyError, TypeError) as exc:
             _record_rollout_failure(results, rollout, exc)

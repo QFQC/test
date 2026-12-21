@@ -1144,6 +1144,21 @@ def expire_paper_orders_for_day(
     }
 
 
+
+def _apply_paired_order_execution_date_filter(query, *, trade_date, paired_context: bool):
+    if not paired_context:
+        return query
+    from datetime import date, datetime, time
+    if not isinstance(trade_date, date) or isinstance(trade_date, datetime):
+        raise ValueError("paired order trade_date 必须是纯 date")
+    # Paired plans are staged after the prior session close. Same-day scheduler
+    # replays must not fill orders intended for the next trading session.
+    return query.where(
+        PaperOrder.created_at < datetime.combine(trade_date, time.min)
+    )
+
+
+
 def execute_paper_orders_for_day(
     trade_date,
     *,
@@ -1236,6 +1251,9 @@ def execute_paper_orders_for_day(
 
     with SessionLocal() as session:
         query = select(PaperOrder).where(PaperOrder.status.in_(_ACTIVE_ORDER_STATUSES))
+        query = _apply_paired_order_execution_date_filter(
+            query, trade_date=trade_date, paired_context=paired_context,
+        )
         if account_id is not None:
             query = query.where(PaperOrder.account_id == account_id)
         elif shadow_accounts:

@@ -786,3 +786,13 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 两侧任一方仍有未结订单时，不允许任何一侧追加新 rebalance；提交订单前先核验两边活动订单的涨跌停数据覆盖，防止缺失数据造成单边执行。
 - 任一侧执行/配置异常触发既有 lifecycle fail-closed rollback，并对 incumbent 基准账户残留挂单执行内部清理。
 - 本次仍未接入 paired NAV 重建/持久化及相对退化晋级门禁；paired run 尚不能形成完整晋级证据，生产发布不得启用。新增 helper 单测尚未执行；未触发 CI、未部署。
+
+
+## 9.43 paired order staging barrier 与崩溃恢复（2026-12-21）
+
+- 为 paired comparison run 增加订单批次状态字段：目标交易日、candidate/incumbent 订单数量和 SHA-256、批次状态（none/preparing/staged/executed/failed）；新增 MySQL 迁移 `0021_v1_2_1_paired_order_batch`，并纳入 schema required versions/tables。
+- 两侧订单计划先登记 preparing，再分别提交订单并记录 plan digest；只有两侧 digest 均完整后才转 staged。下一交易日执行前校验订单数量、内容摘要、订单状态、创建时间和有效日期。
+- 若进程在双侧 staging 中途崩溃，恢复流程撤销两账户残留订单并将批次标记 failed；若双侧 digest 已完成但终态标记前崩溃，则核验真实订单后幂等恢复为 staged。
+- 双侧订单只有在 staged 后才可执行；只有 candidate/incumbent 两侧均无未结订单时才标记 executed。paired 订单增加 trade-date 生效过滤，禁止同日 scheduler 重放提前成交下一交易日订单。
+- 新增 MySQL 批次状态/幂等/部分 staging 恢复集成测试、订单计划 digest 测试和同日订单过滤测试。测试尚未执行；未触发 CI、未部署。
+- paired NAV 持久化、相对退化 gate 与完整晋级/回滚接线仍未完成，不能发布 V1.2.1。
