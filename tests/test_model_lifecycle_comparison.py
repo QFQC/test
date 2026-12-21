@@ -529,3 +529,14 @@ def test_calculate_paired_nav_metrics_includes_initial_cash_drawdown():
     )
     assert metrics["net_return"] == pytest.approx(-0.04)
     assert metrics["max_drawdown"] == pytest.approx(0.05)
+
+
+def test_calculate_paired_nav_metrics_does_not_allow_lowering_the_20_day_floor():
+    rows = [
+        {"trade_date": date(2026, 3, day), "nav": 100000}
+        for day in range(1, 21)
+    ]
+    with pytest.raises(ModelLifecycleError, match="20"):
+        model_lifecycle_comparison._calculate_paired_nav_metrics(
+            rows, initial_cash=Decimal("100000"), minimum_observations=19,
+        )
