@@ -89,7 +89,7 @@ def test_v121_promotion_observation_migration_backfills_only_legacy_active_champ
 
 def test_v121_paired_incumbent_comparison_migration_creates_scoped_tables():
     sql = (PROJECT_ROOT / "sql" / "v1.2.1_paired_incumbent_comparison_mysql.sql").read_text(encoding="utf-8")
-    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\\s+([a-zA-Z0-9_]+)", sql, re.I))
+    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+([a-zA-Z0-9_]+)", sql, re.I))
     assert created == {
         "ml_stock_pool_paired_comparison_runs",
         "ml_stock_pool_paired_comparison_accounts",
