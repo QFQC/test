@@ -742,4 +742,4 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - PR #574 已 squash 合并至 main，merge SHA：`0fc12065894a2fb01857e58480a3e5458d22dc64`；新增零容忍 paired non-regression gate，校验共同交易日、初始资金、执行指纹及收益/Sharpe/最大回撤方向，不替代绝对晋级门槛。
 - 当前新增 paired NAV 持久化服务：只有 candidate/incumbent 同日执行完整、数据质量通过、账本对账通过、无外部资金流/未归因订单/无效费用，且行情输入指纹相同，才写入同一 run/date 的 paired NAV。
 - 同日重复提交仅在证据完全一致时幂等返回；不同证据拒绝覆盖；run 结束后禁止追加 NAV。
-- 新增证据规范化单元测试准备。尚未接入 scheduler，测试尚未执行；未触发 CI、未部署。
+- 新增证据规范化单元测试及 MySQL 集成测试准备，覆盖 paired NAV 首次写入、同日同证据幂等重放和 run/date 唯一记录。尚未接入 scheduler，测试尚未执行；未触发 CI、未部署。
