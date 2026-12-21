@@ -217,6 +217,13 @@ def _cancel_ended_rollout_pending_orders() -> dict:
                       OR
                       (l.rollout_state='active'
                        AND l.champion_version_id=b.candidate_version_id
+                       AND EXISTS (
+                           SELECT 1 FROM ml_stock_pool_model_audit promoted
+                           WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
+                             AND promoted.horizon_days=l.horizon_days
+                             AND promoted.action='promoted'
+                             AND promoted.to_version_id=l.champion_version_id
+                       )
                        AND NOT EXISTS (
                            SELECT 1 FROM ml_stock_pool_model_audit done
                            WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
