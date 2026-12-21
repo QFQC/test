@@ -432,6 +432,7 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
         "pool_id": "b" * 16,
         "horizon_days": 10,
         "candidate_version_id": 42,
+        "champion_version_id": None,
         "rollout_started_at": now - timedelta(hours=25),
         "account_id": None,
         "market_source": "baostock",
