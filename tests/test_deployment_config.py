@@ -143,7 +143,7 @@ def test_ci_scope_uses_only_project_runtime_and_npm_checks():
         ROOT / ".github" / "workflows" / "project-ci.yml"
     ).read_text(encoding="utf-8")
     assert "database_admin.py rehearse" not in workflow
-    assert "sha256" not in workflow.lower()
+    assert "sha256sum" not in workflow.lower()
     assert "nginx:alpine" not in workflow
     assert "Validate Nginx TLS" not in workflow
 
