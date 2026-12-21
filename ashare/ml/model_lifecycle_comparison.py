@@ -294,7 +294,7 @@ def provision_paired_comparison_run(
           (SELECT COUNT(*) FROM paper_positions WHERE account_id=:account) AS positions,
           (SELECT COUNT(*) FROM paper_ledger_entries
              WHERE account_id=:account
-               AND idempotency_key<>CONCAT('account-opening:',:account)) AS other_ledger,
+               AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS other_ledger,
           (SELECT COUNT(*) FROM paper_ledger_entries
              WHERE account_id=:account AND event_type='deposit'
                AND idempotency_key=CONCAT('account-opening:',:account)
