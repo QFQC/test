@@ -603,6 +603,7 @@ def monitor_model_rollouts() -> dict:
                     horizon_days=horizon_days,
                     reason="自动灰度监控失败：shadow 生命周期缺少候选版本",
                     idempotency_key=f"nav-fail-closed:{pool_id}:{horizon_days}:missing-candidate",
+                    expected_candidate_version_id=-1,
                 )
                 session.commit()
                 rolled_back += 1
