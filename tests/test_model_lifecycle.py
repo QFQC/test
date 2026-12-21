@@ -896,3 +896,35 @@ def test_paired_evidence_reload_binds_live_lifecycle_and_candidate_rollout_accou
     assert ":lifecycle_state='shadow'" in session.statement
     assert ":lifecycle_state='active'" in session.statement
     assert session.params["lifecycle_state"] == lifecycle_state
+
+
+def test_post_promotion_observation_idempotent_replay_does_not_reopen_pair_run(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    state = {
+        "rollout_state": "active",
+        "champion_version_id": 7,
+        "previous_version_id": None,
+    }
+    monkeypatch.setattr(
+        model_lifecycle, "_prior_action",
+        lambda *args, **kwargs: {
+            "action": "promotion_observation_done", "to_version_id": 7,
+        },
+    )
+    monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args, **kwargs: state)
+    observation = {
+        "data_quality_passed": True, "execution_healthy": True,
+        "mark_to_market": True, "source": "verified_paper_ledger_and_daily_bars",
+        "observation_days": 20, "closed_trades": 30,
+        "net_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": 0.1,
+    }
+    result = model_lifecycle.complete_champion_observation(
+        object(), owner_id="owner-1", pool_id="a" * 16,
+        horizon_days=5, expected_champion_version_id=7,
+        expected_previous_version_id=3, observation=observation,
+    )
+    assert result == {
+        "state": "active", "champion_version_id": 7,
+        "idempotent_replay": True,
+    }
