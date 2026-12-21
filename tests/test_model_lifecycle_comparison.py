@@ -378,6 +378,78 @@ def test_paired_comparison_provisioning_reuses_fresh_candidate_and_creates_incum
         assert verified["incumbent_version_id"] == incumbent_id
         assert verified["through_trade_date"] == trade_date.isoformat()
 
+        from ashare.ml import model_lifecycle
+        lifecycle_stage = {"promoted": False}
+
+        def fake_version(_session, version_id, *_args, **_kwargs):
+            version_id = int(version_id)
+            if version_id == int(candidate_id):
+                return {
+                    "id": candidate_id,
+                    "state": "champion" if lifecycle_stage["promoted"] else "candidate",
+                }
+            if version_id == int(incumbent_id):
+                return {
+                    "id": incumbent_id,
+                    "state": "previous" if lifecycle_stage["promoted"] else "champion",
+                }
+            raise AssertionError("unexpected model version lookup")
+
+        monkeypatch.setattr(model_lifecycle, "_version", fake_version)
+        promotion_observation = {
+            "data_quality_passed": True,
+            "execution_healthy": True,
+            "observation_days": 20,
+            "closed_trades": 35,
+            "sharpe_ratio": 1.0,
+            "net_return": 0.10,
+            "max_drawdown": 0.10,
+            "mark_to_market": True,
+            "source": "verified_paper_ledger_and_daily_bars",
+            "paired_comparison": {
+                "comparison_run_id": created["comparison_run_id"],
+                "through_trade_date": trade_date.isoformat(),
+            },
+        }
+        with factory.begin() as session:
+            promoted = model_lifecycle.complete_shadow_rollout(
+                session, owner_id=owner_id, pool_id=pool_id,
+                horizon_days=horizon, observation=promotion_observation,
+                expected_candidate_version_id=candidate_id,
+            )
+        lifecycle_stage["promoted"] = True
+        assert promoted["state"] == "active"
+        assert promoted["champion_version_id"] == candidate_id
+        assert promoted["previous_version_id"] == incumbent_id
+
+        with factory.begin() as session:
+            observed = model_lifecycle.complete_champion_observation(
+                session, owner_id=owner_id, pool_id=pool_id,
+                horizon_days=horizon,
+                expected_champion_version_id=candidate_id,
+                expected_previous_version_id=incumbent_id,
+                observation=promotion_observation,
+            )
+            session.execute(text("""
+                UPDATE ml_stock_pool_paired_comparison_runs
+                SET status='completed',updated_at=NOW(6)
+                WHERE id=:run AND status='running'
+            """), {"run": created["comparison_run_id"]})
+        assert observed["state"] == "active"
+        with factory() as session:
+            lifecycle_state = session.execute(text("""
+                SELECT rollout_state,champion_version_id,previous_version_id
+                FROM ml_stock_pool_model_lifecycle
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+            """), {"owner": owner_id, "pool": pool_id, "horizon": horizon}).mappings().one()
+            paired_status = session.execute(text("""
+                SELECT status FROM ml_stock_pool_paired_comparison_runs WHERE id=:run
+            """), {"run": created["comparison_run_id"]}).scalar_one()
+        assert lifecycle_state["rollout_state"] == "active"
+        assert int(lifecycle_state["champion_version_id"]) == int(candidate_id)
+        assert lifecycle_state["previous_version_id"] is None
+        assert paired_status == "completed"
+
         mismatched_market = rebuild_evidence(
             baseline_account_id, "incumbent", incumbent_id, "9" * 64,
         )
