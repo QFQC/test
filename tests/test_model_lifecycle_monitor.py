@@ -1281,3 +1281,46 @@ def test_shadow_paired_gate_fails_closed_for_terminal_run_before_sample_threshol
             incumbent_version_id=199, candidate_account_id="candidate-account",
             through_trade_date=date(2026, 12, 21),
         )
+
+
+def test_monitor_missing_candidate_rollback_is_scoped_to_empty_candidate_snapshot(monkeypatch):
+    from unittest.mock import Mock
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    rollout = {
+        "owner_id": "owner-missing", "pool_id": "f" * 16,
+        "horizon_days": 5, "candidate_version_id": None,
+        "champion_version_id": 22, "rollout_started_at": None,
+        "account_id": None, "market_source": "baostock",
+        "adjust_type": "qfq", "account_status": None,
+    }
+
+    class Result:
+        def mappings(self): return self
+        def all(self): return [rollout]
+
+    class Session:
+        def __init__(self): self.commits = 0
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, statement, params=None):
+            assert "SELECT l.owner_id" in str(statement)
+            return Result()
+        def commit(self): self.commits += 1
+        def close(self): pass
+
+    session = Session()
+    rollback = Mock(return_value={"state": "active", "champion_version_id": 22, "stale": True})
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(monitor, "rollback_champion", rollback)
+    monkeypatch.setattr(
+        monitor, "_cancel_ended_rollout_pending_orders",
+        lambda: {"cancelled": 0, "failed": 0},
+    )
+
+    result = monitor.monitor_model_rollouts()
+
+    assert result["monitored"] == 1
+    assert result["rolled_back"] == 0
+    assert rollback.call_args.kwargs["expected_candidate_version_id"] == -1
+    assert session.commits == 1
