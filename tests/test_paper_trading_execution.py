@@ -2349,6 +2349,8 @@ def test_paired_cancel_scope_rejects_manual_cancellation_and_allows_exact_intern
         def one_or_none(self): return self.value
     class Session:
         def __init__(self,binding): self.binding=binding
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self,statement,params):
             return Result(self.binding)
     binding={"comparison_run_id":55,"role":"incumbent","model_version_id":90}
