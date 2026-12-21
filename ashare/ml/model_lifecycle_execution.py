@@ -375,6 +375,57 @@ def _paired_order_batch_ready(
 
 
 
+
+def _paired_market_input_sha256(
+    session, *, history, stock_pool: list[str], trade_date,
+    source: str, adjust_type: str, limit_source: str,
+    execution_fingerprint: str,
+) -> str:
+    import hashlib
+    import json
+
+    codes = sorted({str(code) for code in stock_pool})
+    if not codes or any(not code or code != code.strip() for code in codes):
+        raise ModelLifecycleError("paired market input 股票池无效")
+    if not hasattr(history, "to_json") or not {"code", "trade_date"}.issubset(history.columns):
+        raise ModelLifecycleError("paired market input 历史行情格式无效")
+    ordered_history = history.sort_values(["trade_date", "code"])
+    history_dates = {str(value)[:10] for value in ordered_history["trade_date"].tolist()}
+    if trade_date.isoformat() not in history_dates:
+        raise ModelLifecycleError("paired market input 缺少当日共同行情")
+    limit_rows = session.execute(text("""
+        SELECT code,upper_limit,lower_limit,security_status,source
+        FROM daily_price_limits
+        WHERE code IN :codes AND trade_date=:trade_date AND source=:source
+        ORDER BY code
+    """).bindparams(bindparam("codes", expanding=True)), {
+        "codes": codes, "trade_date": trade_date, "source": limit_source,
+    }).mappings().all()
+    limits = [{
+        "code": row["code"], "upper_limit": str(row["upper_limit"]),
+        "lower_limit": str(row["lower_limit"]),
+        "security_status": row["security_status"], "source": row["source"],
+    } for row in limit_rows]
+    present = {row["code"] for row in limit_rows}
+    payload = {
+        "trade_date": trade_date.isoformat(),
+        "source": source,
+        "adjust_type": adjust_type,
+        "limit_source": limit_source,
+        "stock_pool": codes,
+        "execution_fingerprint": execution_fingerprint,
+        "history_json": ordered_history.to_json(
+            orient="records", date_format="iso", double_precision=15,
+        ),
+        "price_limits": limits,
+        "missing_price_limit_codes": sorted(set(codes) - present),
+    }
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")).hexdigest()
+
+
+
 def _execute_paired_incumbent_side(
     *,
     model: dict,
