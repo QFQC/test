@@ -1008,7 +1008,7 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
         )
         assert lifecycle_execution._paired_order_batch_ready(
             comparison_run_id=run_id,candidate_account_id="missing-candidate",
-            incumbent_account_id="missing-incumbent",
+            incumbent_account_id="missing-incumbent",trade_date=incomplete_date,
         ) is True
         assert cleanup_calls == ["missing-candidate","missing-incumbent"]
         with factory() as session:
