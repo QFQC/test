@@ -1002,6 +1002,15 @@ def test_paired_order_batch_state_transitions_are_idempotent_on_mysql(monkeypatc
                 WHERE id=:run
             """),{"run":run_id}).scalar_one()
         assert recovered == "failed"
+        with factory.begin() as session:
+            with pytest.raises(ModelLifecycleError, match="同一交易日"):
+                model_lifecycle_comparison.begin_paired_order_batch(
+                    session, comparison_run_id=run_id, trade_date=incomplete_date,
+                )
+        with factory.begin() as session:
+            assert model_lifecycle_comparison.begin_paired_order_batch(
+                session, comparison_run_id=run_id, trade_date=date(2026, 12, 24),
+            ) == "preparing"
     finally:
         with factory.begin() as session:
             session.execute(text("""
