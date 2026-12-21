@@ -141,11 +141,32 @@ def _assert_no_unhandled_adjustment_event(session, *, code: str, start_date: dat
 
 
 
-def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
-                          source: str = "baostock", adjust_type: str = "none",
-                          limit_source: str | None = None) -> dict:
-    """Rebuild one day's cash and long-only holdings using point-in-time rows."""
+def reconstruct_daily_nav(
+    session, *, account_id: str, trade_date: date,
+    source: str = "baostock", adjust_type: str = "none",
+    limit_source: str | None = None,
+    market_input_sha256: str | None = None,
+    paired_comparison_run_id: int | None = None,
+    paired_role: str | None = None,
+    paired_model_version_id: int | None = None,
+) -> dict:
+    """Rebuild one day's cash/holdings and, when paired, bind shared market evidence."""
     limit_source = limit_source or source
+    paired_context = (paired_comparison_run_id, paired_role, paired_model_version_id)
+    if any(value is not None for value in paired_context):
+        if (isinstance(paired_comparison_run_id, bool)
+                or not isinstance(paired_comparison_run_id, int)
+                or paired_comparison_run_id <= 0
+                or paired_role not in {"candidate", "incumbent"}
+                or isinstance(paired_model_version_id, bool)
+                or not isinstance(paired_model_version_id, int)
+                or paired_model_version_id <= 0):
+            raise ModelLifecycleError("paired NAV 执行归因上下文无效")
+        if (not isinstance(market_input_sha256, str) or len(market_input_sha256) != 64
+                or any(ch not in "0123456789abcdef" for ch in market_input_sha256)):
+            raise ModelLifecycleError("paired NAV 缺少共同市场输入 SHA-256")
+    elif market_input_sha256 is not None:
+        raise ModelLifecycleError("非 paired NAV 不接受 paired market fingerprint")
     if not isinstance(limit_source, str) or not limit_source.strip():
         raise ModelLifecycleError("模拟成交涨跌停数据源无效")
     account = session.execute(text("""
@@ -171,6 +192,12 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
             or Decimal(str(opening_entries[0]["amount"])) != initial_cash
             or Decimal(str(opening_entries[0]["balance_after"])) != initial_cash):
         raise ModelLifecycleError("模拟账户开户现金账本与初始资金不一致")
+    opening_entry_ids = {str(row["id"]) for row in opening_entries}
+    external_cash_flow_count = sum(
+        1 for row in ledger
+        if row["event_type"] in {"deposit", "withdrawal"}
+        and str(row["id"]) not in opening_entry_ids
+    )
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
@@ -311,6 +338,32 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         persisted = {str(row["code"]): int(row["quantity"]) for row in persisted_positions}
         if persisted != held:
             raise ModelLifecycleError("模拟持仓表与成交账本重建结果不一致")
+    unattributed_order_count = 0
+    execution_complete = True
+    if paired_comparison_run_id is not None:
+        client_prefix = (
+            f"paired-{paired_comparison_run_id}-{paired_role}-"
+            f"{paired_model_version_id}-%"
+        )
+        reason_prefix = (
+            f"stock-pool-pair:{paired_comparison_run_id}:{paired_role}:"
+            f"{paired_model_version_id};%"
+        )
+        unattributed_order_count = int(session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account AND created_at<=:cutoff
+              AND (client_order_id NOT LIKE :client_prefix
+                   OR reason NOT LIKE :reason_prefix)
+        """), {
+            "account": account_id, "cutoff": cutoff,
+            "client_prefix": client_prefix, "reason_prefix": reason_prefix,
+        }).scalar_one() or 0)
+        active_orders = int(session.execute(text("""
+            SELECT COUNT(*) FROM paper_orders
+            WHERE account_id=:account AND created_at<=:cutoff
+              AND status IN ('pending','partially_filled')
+        """), {"account": account_id, "cutoff": cutoff}).scalar_one() or 0)
+        execution_complete = active_orders == 0
     market_value = Decimal("0")
     price_evidence = []
     for code, quantity in quantities.items():
@@ -400,9 +453,19 @@ def reconstruct_daily_nav(session, *, account_id: str, trade_date: date,
         "cash": cash,
         "market_value": market_value,
         "nav": nav,
+        "account_id": account_id,
+        "trade_date": trade_date,
+        "initial_cash": initial_cash,
         "closed_trades": closed_trades,
         "input_sha256": _sha256(input_evidence),
+        "market_input_sha256": market_input_sha256,
         "ledger_sha256": _sha256(ledger_evidence),
+        "data_quality_passed": True,
+        "ledger_reconciled": True,
+        "execution_complete": execution_complete,
+        "external_cash_flow_count": external_cash_flow_count,
+        "unattributed_order_count": unattributed_order_count,
+        "invalid_fee_count": 0,
         "fingerprint": fingerprint,
     }
 
