@@ -830,7 +830,7 @@ def test_ml_stock_pool_optimization_injects_authenticated_owner_id(
     }
 
 
-@pytest.mark.parametrize("strategy_name", ["", "   ", "\\t\\n"])
+@pytest.mark.parametrize("strategy_name", ["", "   ", "\t\n"])
 def test_optimization_batch_rejects_blank_strategy_identity_without_trials(strategy_name):
     from fastapi import HTTPException
 
