@@ -1068,6 +1068,58 @@ def run_shadow_paper_execution() -> dict:
             if set(codes) - set(raw_prices):
                 results["skipped"] += 1
                 continue
+            if paired_run_id is not None:
+                from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+                from ashare.ml.model_lifecycle_comparison import record_paired_nav
+
+                market_input_sha256 = _paired_market_input_sha256(
+                    history, stock_pool=model["stock_pool"], trade_date=latest_date,
+                    source=source, adjust_type=adjust_type,
+                    limit_source=limit_source, raw_prices=raw_prices,
+                )
+
+                def _paired_evidence(account, role, version_id):
+                    with SessionLocal() as nav_session:
+                        rebuilt = reconstruct_daily_nav(
+                            nav_session, account_id=account, trade_date=latest_date,
+                            source=source, adjust_type="none", limit_source=limit_source,
+                            market_input_sha256=market_input_sha256,
+                            paired_comparison_run_id=int(paired_run_id),
+                            paired_role=role, paired_model_version_id=int(version_id),
+                        )
+                    return {
+                        "account_id": account,
+                        "trade_date": latest_date,
+                        "data_quality_passed": rebuilt["data_quality_passed"],
+                        "ledger_reconciled": rebuilt["ledger_reconciled"],
+                        "execution_complete": rebuilt["execution_complete"],
+                        "external_cash_flow_count": rebuilt["external_cash_flow_count"],
+                        "unattributed_order_count": rebuilt["unattributed_order_count"],
+                        "invalid_fee_count": rebuilt["invalid_fee_count"],
+                        "initial_cash": rebuilt["initial_cash"],
+                        "cash": rebuilt["cash"],
+                        "market_value": rebuilt["market_value"],
+                        "nav": rebuilt["nav"],
+                        "execution_fingerprint": rollout["paired_execution_fingerprint"],
+                        "input_sha256": rebuilt["input_sha256"],
+                        "market_input_sha256": rebuilt["market_input_sha256"],
+                        "ledger_sha256": rebuilt["ledger_sha256"],
+                    }
+
+                candidate_nav_evidence = _paired_evidence(
+                    account_id, "candidate", candidate_id,
+                )
+                incumbent_nav_evidence = _paired_evidence(
+                    incumbent_account_id, "incumbent", incumbent_version_id,
+                )
+                with SessionLocal() as nav_session:
+                    with nav_session.begin():
+                        record_paired_nav(
+                            nav_session, comparison_run_id=int(paired_run_id),
+                            trade_date=latest_date,
+                            candidate_evidence=candidate_nav_evidence,
+                            incumbent_evidence=incumbent_nav_evidence,
+                        )
             cash_balance = Decimal(str(account["cash_balance"]))
             reserved_cash = Decimal(str(account["reserved_cash"]))
             market_value = sum(
