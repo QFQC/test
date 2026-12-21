@@ -86,7 +86,7 @@ def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeyp
         "SessionLocal",
         lambda: _Session(calls, lifecycle, versions, audit, rollout_accounts),
     )
-    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
     try:
         response = TestClient(web.app).get(
             "/api/v1/models/stock-pool/lifecycle",
@@ -94,7 +94,7 @@ def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeyp
             headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
         )
     finally:
-        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
 
     assert response.status_code == 200
     payload = response.json()
@@ -119,7 +119,7 @@ def test_lifecycle_status_requires_a_signed_in_user_even_with_shared_api_key(mon
 
 def test_lifecycle_status_rejects_invalid_pool_id_before_database_access(monkeypatch):
     monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
-    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
     monkeypatch.setattr(
         ml_api,
         "SessionLocal",
@@ -132,7 +132,7 @@ def test_lifecycle_status_rejects_invalid_pool_id_before_database_access(monkeyp
             headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
         )
     finally:
-        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
     assert response.status_code == 422
 
 
@@ -167,7 +167,7 @@ def test_rollout_account_binding_uses_authenticated_owner(monkeypatch):
             headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
         )
     finally:
-        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
     assert response.status_code == 200
     assert called == [{
         "owner_id": "owner-42", "pool_id": "b" * 16,
