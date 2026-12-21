@@ -179,17 +179,20 @@ def test_paired_comparison_provisioning_is_atomic_scoped_and_idempotent(monkeypa
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
             """), {"owner": owner_id, "pool": pool_id, "horizon": horizon})
             session.execute(text("""
-                DELETE FROM app_user_paper_accounts WHERE user_id=:owner
-            """), {"owner": owner_id})
-            session.execute(text("""
                 DELETE FROM paper_ledger_entries
                 WHERE account_id IN (
-                  SELECT id FROM paper_accounts WHERE name LIKE 'ML comparison %'
+                  SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
                 )
-            """))
+            """), {"owner": owner_id})
             session.execute(text("""
-                DELETE FROM paper_accounts WHERE name LIKE 'ML comparison %'
-            """))
+                DELETE FROM paper_accounts
+                WHERE id IN (
+                  SELECT account_id FROM app_user_paper_accounts WHERE user_id=:owner
+                )
+            """), {"owner": owner_id})
+            session.execute(text("""
+                DELETE FROM app_user_paper_accounts WHERE user_id=:owner
+            """), {"owner": owner_id})
             session.execute(text("""
                 DELETE FROM ml_stock_pool_model_lifecycle
                 WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon

@@ -78,7 +78,8 @@ def _verified_execution_contract(candidate_model: dict, incumbent_model: dict,
 
     source = candidate_model.get("data_source", "baostock")
     adjust_type = candidate_model.get("adjust_type", "qfq")
-    if (not isinstance(source, str) or not source.strip() or len(source.strip()) > 30
+    if (not isinstance(source, str) or not source.strip() or source != source.strip()
+            or len(source) > 30 or not isinstance(adjust_type, str)
             or adjust_type not in {"qfq", "hfq", "none"}):
         raise ModelLifecycleError("paired comparison 行情源或复权口径无效")
     if (incumbent_model.get("data_source", "baostock") != source
