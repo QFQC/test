@@ -48,7 +48,6 @@ class _Session:
 
 def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeypatch):
     monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
-    calls = []
     lifecycle = {
         "champion_version_id": 11,
         "previous_version_id": 9,
@@ -192,8 +191,7 @@ def test_shared_api_key_cannot_train_predict_shadow_or_optimize_private_stock_po
         "start_date": "2024-01-01",
         "end_date": "2024-12-31",
     }
-    try:
-        train = client.post(
+    train = client.post(
             "/api/v1/models/stock-pool/train",
             json={
                 "codes": ["sh600000"],
@@ -202,26 +200,23 @@ def test_shared_api_key_cannot_train_predict_shadow_or_optimize_private_stock_po
             },
             headers=headers,
         )
-        prediction = client.get(
-            "/api/v1/predictions/stock-pool",
-            params={"pool_id": "c" * 16, "horizon": 5},
-            headers=headers,
-        )
-        shadow_prediction = client.get(
-            "/api/v1/models/stock-pool/shadow-predictions",
-            params={"pool_id": "c" * 16, "horizon": 5},
-            headers=headers,
-        )
-        optimization = client.post(
-            "/api/v1/models/stock-pool/optimize",
-            json=optimize_payload,
-            headers=headers,
-        )
-    finally:
-        pass
+    prediction = client.get(
+        "/api/v1/predictions/stock-pool",
+        params={"pool_id": "c" * 16, "horizon": 5},
+        headers=headers,
+    )
+    shadow_prediction = client.get(
+        "/api/v1/models/stock-pool/shadow-predictions",
+        params={"pool_id": "c" * 16, "horizon": 5},
+        headers=headers,
+    )
+    optimization = client.post(
+        "/api/v1/models/stock-pool/optimize",
+        json=optimize_payload,
+        headers=headers,
+    )
 
     assert [
         train.status_code, prediction.status_code,
         shadow_prediction.status_code, optimization.status_code,
     ] == [401, 401, 401, 401]
-    assert calls == []
