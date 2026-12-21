@@ -535,6 +535,7 @@ def test_paired_incumbent_side_defers_when_prior_orders_remain_open(monkeypatch)
             raise AssertionError(sql)
     calls=[]
     monkeypatch.setattr(execution,"SessionLocal",lambda:Session())
+    monkeypatch.setattr(execution,"_build_daily_serving_model",lambda *args,**kwargs:{"serving":True})
     monkeypatch.setattr(
         "ashare.paper_trading.service.execute_paper_orders_for_day",
         lambda *args,**kwargs: calls.append(kwargs) or {"orders":[]},
