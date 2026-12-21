@@ -840,3 +840,11 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 新增 API Key-only 回归，确认上述私有模型操作在访问 MySQL/模型工件/优化执行前返回 401；普通公共研究接口继续沿用共享 API Key 兼容策略。
 - 现有 lifecycle status 与 rollout-account tests 已覆盖必须使用登录用户会话，且 owner_id 由服务端认证主体提供。
 - 测试尚未执行，CI 未触发；Issue #466 保持开放，待集中 CI 与跨账户集成验收。
+
+
+## 9.49 paired comparison MySQL 8 端到端证据加载测试准备（2026-12-21）
+
+- PR #589 已合并至 main，merge SHA：c31d8da6dbe922cd91c2c1c34091536c37f71f58；API Key-only 对私有股票池 train/champion prediction/shadow prediction/optimize 的拒绝路由测试已合并。
+- 扩展 paired comparison MySQL 8 集成测试：从真实 trade_calendar 选取连续 20 个开市日，保留最后一日通过实际 paper ledger/NAV reconstruction 与 record_paired_nav 写入，其余日期用于构建同一 run 的完整配对证据。
+- 集成测试调用 load_paired_comparison_metrics 和 lifecycle domain _require_paired_comparison_evidence，核验 MySQL run、owner/pool/horizon、shadow lifecycle 指针、candidate rollout account、paired 双角色绑定、共同日期、初始资金及零容忍 gate。
+- 测试仅在 STOCK1_TEST_MYSQL_URL 配置时运行；当前未执行，未触发 CI。
