@@ -598,3 +598,14 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 晋级后观察期发生账本/数据/执行异常或风险收益门槛失败时，按 expected champion 版本做 CAS 式回滚；有 previous 时恢复旧冠军，无 previous 时进入 safe_disabled。
 - 新增生命周期 stale champion、观察期最短天数、活动冠军账户权限、活动冠军执行失败、首个冠军 safe_disabled、晋级前遗留挂单清理/成交异常和缺少账户 fail-closed 测试。测试尚未执行；未触发 CI、未部署、未操作生产数据库。
 - 新增 MySQL 迁移 `0019_v1_2_1_promotion_observation`：以幂等审计记录将迁移前已有 active champion 标记为观察完成，避免部署时对历史冠军追溯触发新 probation；迁移后新晋级的冠军进入 20 个有效交易日观察期，60 个自然日仍未达到最低平仓交易数则 fail-closed。
+
+
+## 9.21 PR #558 晋级后冠军观察闭环合并（2026-12-21）
+
+- PR #558 已 squash 合并至 main，merge SHA：49d1aaba3ad6c57bb87020d991f3e35fa1de01b4。
+- 新增 active champion 晋级后模拟观察：使用独立 paper account、promoted audit 起点、20 个有效 NAV 交易日、最低平仓交易数、收益/Sharpe/最大回撤及执行完整性 gate；60 个自然日仍不足最低有效 NAV/平仓交易数时 fail-closed。
+- 新增 active champion expected champion + previous pointer CAS rollback；存在 previous 时恢复上一冠军，首个冠军无 previous 时 safe_disabled。观察通过后以幂等 audit 完成并清除 previous 回滚资格。
+- 新增迁移 `0019_v1_2_1_promotion_observation`，对迁移前已有 active champion 做幂等完成审计 backfill；生产数据库尚未执行该迁移。
+- 新增晋级前遗留挂单撤销重试、执行 defer、旧挂单晋级后成交检测；新增相应 lifecycle/monitor/execution/account scope/migration 回归。
+- PR 完成唯一一轮 Diff 范围正式审查；无 GitHub approval。测试尚未执行，未触发 CI，未部署。
+- 验收剩余：Issue #467 的 incumbent 同期基线相对退化比较仍需补齐；Issue #466/#467 均保持 open。不得据此 PR 宣称 V1.2.1 全部验收完成。
