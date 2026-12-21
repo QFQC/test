@@ -963,3 +963,15 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 上述新增测试均已进入 main，但尚未执行；未触发 CI，遵循集中触发规则。
 - 本轮只修改文档、示例配置和测试；未修改生产环境变量、MySQL 数据库、容器、服务或数据卷，未启用 scheduler/候选自动模拟执行。
 - 当前 main（本节记录时）：`043383a44dbef0b5a36f86c92ba3f79175174c31`。V1.2.1 CI、MySQL 8 集成验收、镜像发布、正式 Release 和生产部署仍待完成。
+
+
+---
+
+## 10.2 2026-12-21 MySQL 启动迁移门禁遗漏修复
+
+- PR #598 已合并，merge SHA：`fcf1b0c423bf150e506572c3f9cc8590e5a987d3`。
+- 修复发现：`ashare.database.assert_schema_migrated()` 的 MySQL 必需迁移清单遗漏 `0019_v1_2_1_promotion_observation`。若该迁移未登记，启动门禁此前仍可能放行，导致晋级后冠军观察迁移未被强制要求。
+- 将 V1.2.0/V1.2.1 MySQL 必需迁移版本集中为 `MYSQL_REQUIRED_MIGRATION_VERSIONS`，加入 0019，并由启动门禁统一引用。
+- 新增 `test_mysql_schema_guard_requires_every_v120_v121_migration`，精确核对 0013 至 0022 的完整迁移集合。
+- PR #598 的两文件 Diff 已审查并合并；新增测试尚未执行。未触发 CI，未操作生产数据库或服务。
+- 当前 main：`fcf1b0c423bf150e506572c3f9cc8590e5a987d3`。Issue #466/#467 仍待集中验收；MySQL 8 集成回归、正式 Release、镜像发布和生产部署均未完成。
