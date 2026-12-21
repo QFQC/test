@@ -1901,12 +1901,18 @@ def test_ended_rollout_account_remains_locked_after_pending_orders_are_cleared()
             return self.value
         def scalar_one(self):
             return self.value
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return None
 
     class Session:
         def get_bind(self):
             return SimpleNamespace(dialect=SimpleNamespace(name="mysql"))
         def execute(self, statement, params):
             sql = str(statement)
+            if "FROM ml_stock_pool_paired_comparison_accounts" in sql:
+                return Result(None)
             if "COALESCE(candidate_version_id,0)" in sql:
                 return Result(123)
             if "ml_stock_pool_model_lifecycle" in sql:
