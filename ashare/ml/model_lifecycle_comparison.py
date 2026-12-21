@@ -1171,5 +1171,5 @@ def fail_paired_order_batch(session, *, comparison_run_id: int) -> None:
     session.execute(text("""
         UPDATE ml_stock_pool_paired_comparison_runs
         SET order_batch_status='failed',updated_at=:updated_at
-        WHERE id=:run AND order_batch_status IN ('none','preparing','staged','executed','failed')
+        WHERE id=:run AND order_batch_status IN ('none','preparing','staged','failed')
     """), {"run": comparison_run_id, "updated_at": now_shanghai_naive()})
