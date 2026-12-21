@@ -213,7 +213,9 @@ def _validate_paired_execution_arguments(run_id, role, model_version_id, *, roll
     supplied = (run_id is not None, role is not None, model_version_id is not None)
     if not any(supplied):
         return False
-    if not all(supplied) or account_id is None or rollout_candidate_version_id is not None:
+    if account_id is None:
+        raise ValueError("paired comparison 执行必须使用专用账户")
+    if not all(supplied) or rollout_candidate_version_id is not None:
         raise ValueError("paired comparison 执行必须提供完整 run/role/model 身份且不能混用普通候选授权")
     if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
         raise ValueError("paired_comparison_run_id 无效")
