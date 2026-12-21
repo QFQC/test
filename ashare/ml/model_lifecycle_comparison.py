@@ -1040,6 +1040,11 @@ def begin_paired_order_batch(session, *, comparison_run_id: int, trade_date: dat
         if run["order_batch_trade_date"] != trade_date:
             raise ModelLifecycleError("未完成的 paired order batch 必须先恢复")
         return "preparing"
+    if batch_status == "failed" and run["order_batch_trade_date"] == trade_date:
+        # A partially staged batch may have left cancelled rows under the same
+        # idempotency keys. Reusing those keys would replay terminal orders and
+        # could falsely stage an empty side. Retry only on a later trading date.
+        raise ModelLifecycleError("同一交易日的 failed paired order batch 不允许重建")
     if batch_status not in {"none", "failed", "executed"}:
         raise ModelLifecycleError("paired order batch 状态无效")
     session.execute(text("""
