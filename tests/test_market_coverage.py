@@ -521,6 +521,7 @@ def test_market_coverage_api_rejects_unsupported_market():
             market="us",
             source="baostock",
             adjust_type="qfq",
+            sample_limit=100,
         )
 
     assert error.value.status_code == 422

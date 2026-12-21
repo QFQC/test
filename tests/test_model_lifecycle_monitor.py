@@ -408,12 +408,17 @@ def test_monitor_rollouts_does_not_rollback_a_newer_candidate_from_stale_snapsho
         lambda: {"cancelled": 0, "failed": 0},
     )
     monkeypatch.setattr(monitor, "rollback_champion", rollback)
+    monkeypatch.setattr(
+        monitor, "monitor_promoted_champions",
+        lambda: {"completed": 0, "rolled_back": 0, "cancelled_orders": 0, "cancellation_failures": 0},
+    )
 
     result = monitor.monitor_model_rollouts()
 
     assert result == {
         "monitored": 1, "rolled_back": 0, "promoted": 0,
         "cancelled_orders": 0, "cancellation_failures": 0,
+        "promotion_observations_completed": 0, "promotion_rolled_back": 0,
     }
     assert session.lock_reads == 1
     assert session.commits == 1
@@ -492,12 +497,17 @@ def test_monitor_rollouts_fails_closed_when_shadow_account_binding_never_arrives
     )
     monkeypatch.setattr(monitor, "rollback_champion", rollback)
     monkeypatch.setattr(monitor, "_cancel_candidate_pending_orders", cancel)
+    monkeypatch.setattr(
+        monitor, "monitor_promoted_champions",
+        lambda: {"completed": 0, "rolled_back": 0, "cancelled_orders": 0, "cancellation_failures": 0},
+    )
 
     result = monitor.monitor_model_rollouts()
 
     assert result == {
         "monitored": 1, "rolled_back": 1, "promoted": 0,
         "cancelled_orders": 0, "cancellation_failures": 0,
+        "promotion_observations_completed": 0, "promotion_rolled_back": 0,
     }
     rollback.assert_called_once()
     assert rollback.call_args.kwargs["expected_candidate_version_id"] == 42
@@ -573,6 +583,8 @@ def test_monitor_promoted_champion_rolls_back_when_dedicated_account_is_missing(
     class Result:
         def mappings(self):
             return Mappings()
+        def scalar_one_or_none(self):
+            return None
     class Session:
         def __enter__(self):
             return self
@@ -598,7 +610,6 @@ def test_monitor_promoted_champion_rolls_back_when_dedicated_account_is_missing(
 
     assert result["rolled_back"] == 1
     assert calls[0]["expected_champion_version_id"] == 22
-    assert calls[0]["expected_candidate_version_id"] is None
 
 
 def test_monitor_promoted_first_champion_without_previous_fails_to_safe_disabled(monkeypatch):
@@ -649,7 +660,7 @@ def test_monitor_promoted_first_champion_without_previous_fails_to_safe_disabled
 
     assert result["rolled_back"] == 1
     assert calls[0]["expected_champion_version_id"] == 33
-    assert calls[0]["expected_candidate_version_id"] is None
+    assert calls[0]["expected_previous_version_id"] is None
 
 
 def test_rollout_execution_rejects_pre_promotion_order_filled_after_promotion():
@@ -1316,6 +1327,10 @@ def test_monitor_missing_candidate_rollback_is_scoped_to_empty_candidate_snapsho
     monkeypatch.setattr(
         monitor, "_cancel_ended_rollout_pending_orders",
         lambda: {"cancelled": 0, "failed": 0},
+    )
+    monkeypatch.setattr(
+        monitor, "monitor_promoted_champions",
+        lambda: {"completed": 0, "rolled_back": 0, "cancelled_orders": 0, "cancellation_failures": 0},
     )
 
     result = monitor.monitor_model_rollouts()

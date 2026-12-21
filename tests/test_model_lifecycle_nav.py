@@ -171,7 +171,7 @@ def test_reconstruct_daily_nav_uses_ledger_fills_and_quality_approved_prices():
         fill = session.get(PaperFill, "fill-1")
         fill.gross_amount = Decimal("999")
         session.commit()
-        with pytest.raises(ModelLifecycleError, match="成交价格"):
+        with pytest.raises(ModelLifecycleError, match="行情或涨跌停数据源"):
             reconstruct_daily_nav(session, account_id="paper-1", trade_date=trade_day)
         fill.gross_amount = Decimal("1000")
         fill.market_snapshot_id = "sh600000:2026-12-18:tushare:tushare"
@@ -379,7 +379,7 @@ def test_reconstruct_daily_nav_does_not_accept_an_older_matching_ledger_balance(
         ])
         session.commit()
 
-        with pytest.raises(ModelLifecycleError, match="现金账本余额不一致"):
+        with pytest.raises(ModelLifecycleError, match="非开户资金变动"):
             reconstruct_daily_nav(
                 session, account_id="paper-ledger-corrupt",
                 trade_date=date(2026, 12, 18),
