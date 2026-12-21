@@ -941,3 +941,24 @@ def test_post_promotion_observation_idempotent_replay_does_not_reopen_pair_run(m
         "state": "active", "champion_version_id": 7,
         "idempotent_replay": True,
     }
+
+
+def test_missing_candidate_rollback_does_not_reject_a_newer_candidate(monkeypatch):
+    import ashare.ml.model_lifecycle as lifecycle
+
+    monkeypatch.setattr(lifecycle, "_prior_action", lambda *args, **kwargs: None)
+    monkeypatch.setattr(lifecycle, "_lifecycle", lambda *args, **kwargs: {
+        "rollout_state": "shadow",
+        "candidate_version_id": 88,
+        "champion_version_id": 22,
+        "previous_version_id": 11,
+    })
+    result = lifecycle.rollback_champion(
+        object(), owner_id="owner", pool_id="e" * 16, horizon_days=5,
+        reason="stale monitor observed missing candidate",
+        idempotency_key="missing-candidate-stale-monitor",
+        expected_candidate_version_id=-1,
+    )
+    assert result == {
+        "state": "shadow", "stale": True, "champion_version_id": 22,
+    }
