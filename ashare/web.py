@@ -2522,6 +2522,13 @@ def execute_multi_strategy_backtest_api(
         config, multi_config = payload.to_configs()
         if any(spec.name.strip() == "ml_stock_pool" for spec in multi_config.strategies):
             from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+            # The base BacktestConfig is persisted with the run and its first
+            # strategy identity is used by later ownership checks as well.
+            if config.strategy_name.strip() == "ml_stock_pool":
+                config.strategy_params = {
+                    **dict(config.strategy_params or {}),
+                    "owner_id": str(user["id"]),
+                }
             multi_config = MultiStrategyConfig(
                 [
                     StrategySpec(
