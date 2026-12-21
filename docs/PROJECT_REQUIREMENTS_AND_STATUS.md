@@ -871,3 +871,9 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 在获取账户及生命周期范围锁后重新读取订单状态和账户归属；若订单已成交/撤销或归属发生变化则安全退出或拒绝操作，避免按陈旧订单快照释放资金/持仓预留。
 - 新增撤单锁顺序单元测试，核验账户锁、scope 锁、订单锁的调用顺序。
 - 代码和测试已提交至辅助开发分支；尚未执行当前 HEAD 测试、未触发 CI、未合并或部署。
+
+## 9.53 将 paired comparison 真实 MySQL 集成测试纳入 CI MySQL 作业（2026-12-21）
+
+- 审查发现 `tests/test_model_lifecycle_comparison.py` 中真实 MySQL 配对账户/NAV 证据和 paired order batch 幂等测试虽然已存在，但原 MySQL 8 作业只执行 `tests/test_model_lifecycle_mysql_concurrency.py`，导致这两项真实 MySQL 集成覆盖会在全量 pytest 作业中因未配置 `STOCK1_TEST_MYSQL_URL` 而跳过。
+- 已调整 MySQL 8 作业，在同一已应用 V1.2.1 全部迁移的 MySQL 8 数据库上同时执行 `tests/test_model_lifecycle_mysql_concurrency.py` 与 `tests/test_model_lifecycle_comparison.py`，使 paired comparison provisioning/NAV evidence 与订单批次幂等测试获得真实 MySQL 验证机会。
+- workflow 修改已提交到辅助开发分支；尚未触发 CI，需待全部功能、代码审查和测试准备完成后集中运行。
