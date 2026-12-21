@@ -206,7 +206,13 @@ def _cancel_ended_rollout_pending_orders() -> dict:
                       OR
                       (l.rollout_state='active'
                        AND l.champion_version_id=b.candidate_version_id
-                       AND l.previous_version_id IS NOT NULL)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM ml_stock_pool_model_audit done
+                           WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                             AND done.horizon_days=l.horizon_days
+                             AND done.action='promotion_observation_completed'
+                             AND done.to_version_id=l.champion_version_id
+                       ))
                  ))
                  AND EXISTS (
                     SELECT 1 FROM paper_orders o
@@ -568,7 +574,21 @@ def monitor_promoted_champions() -> dict:
              AND b.horizon_days=l.horizon_days
              AND b.candidate_version_id=l.champion_version_id
             LEFT JOIN paper_accounts a ON a.id=b.account_id
-            WHERE l.rollout_state='active' AND l.previous_version_id IS NOT NULL
+            WHERE l.rollout_state='active'
+              AND EXISTS (
+                  SELECT 1 FROM ml_stock_pool_model_audit promoted
+                  WHERE promoted.owner_id=l.owner_id AND promoted.pool_id=l.pool_id
+                    AND promoted.horizon_days=l.horizon_days
+                    AND promoted.action='promoted'
+                    AND promoted.to_version_id=l.champion_version_id
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM ml_stock_pool_model_audit done
+                  WHERE done.owner_id=l.owner_id AND done.pool_id=l.pool_id
+                    AND done.horizon_days=l.horizon_days
+                    AND done.action='promotion_observation_completed'
+                    AND done.to_version_id=l.champion_version_id
+              )
             ORDER BY l.owner_id,l.pool_id,l.horizon_days
         """)).mappings().all()
 
@@ -577,7 +597,10 @@ def monitor_promoted_champions() -> dict:
         pool_id = rollout["pool_id"]
         horizon_days = int(rollout["horizon_days"])
         champion_id = int(rollout["champion_version_id"])
-        previous_id = int(rollout["previous_version_id"])
+        previous_id = (
+            int(rollout["previous_version_id"])
+            if rollout["previous_version_id"] is not None else None
+        )
         account_id = rollout["account_id"]
         promoted_at = rollout["promoted_at"]
         try:
@@ -591,7 +614,7 @@ def monitor_promoted_champions() -> dict:
                        "horizon": horizon_days}).mappings().one_or_none()
                 if (locked is None or locked["rollout_state"] != "active"
                         or int(locked["champion_version_id"] or 0) != champion_id
-                        or int(locked["previous_version_id"] or 0) != previous_id):
+                        or int(locked["previous_version_id"] or 0) != int(previous_id or 0)):
                     session.commit()
                     continue
                 if promoted_at is None or promoted_at > now_shanghai_naive() + timedelta(minutes=5):

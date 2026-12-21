@@ -349,8 +349,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
     if expected_champion_version_id is not None:
         if (state["rollout_state"] != "active"
                 or state["champion_version_id"] is None
-                or int(state["champion_version_id"]) != int(expected_champion_version_id)
-                or state["previous_version_id"] is None):
+                or int(state["champion_version_id"]) != int(expected_champion_version_id)):
             return {"state": state["rollout_state"], "stale": True,
                     "champion_version_id": state["champion_version_id"]}
     if expected_candidate_version_id is not None:
@@ -417,7 +416,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
 
 def complete_champion_observation(
     session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
-    expected_champion_version_id: int, expected_previous_version_id: int,
+    expected_champion_version_id: int, expected_previous_version_id: int | None,
     observation: Mapping[str, Any], reason: str = "晋级后观察期通过",
 ) -> dict:
     """Finalize post-promotion observation and retire previous-champion rollback eligibility."""
@@ -463,19 +462,23 @@ def complete_champion_observation(
                 "idempotent_replay": True}
     if (state is None or state["rollout_state"] != "active"
             or int(state["champion_version_id"] or 0) != int(expected_champion_version_id)
-            or int(state["previous_version_id"] or 0) != int(expected_previous_version_id)):
+            or int(state["previous_version_id"] or 0) != int(expected_previous_version_id or 0)):
         return {"state": state["rollout_state"] if state else "inactive", "stale": True}
 
     champion = _version(session, expected_champion_version_id, owner_id, pool_id, horizon_days)
-    previous = _version(session, expected_previous_version_id, owner_id, pool_id, horizon_days)
-    if champion["state"] != "champion" or previous["state"] != "previous":
+    previous = (
+        _version(session, expected_previous_version_id, owner_id, pool_id, horizon_days)
+        if expected_previous_version_id is not None else None
+    )
+    if (champion["state"] != "champion"
+            or (previous is not None and previous["state"] != "previous")):
         raise ModelLifecycleError("晋级后观察期模型版本状态不一致")
     changed = session.execute(text("""
         UPDATE ml_stock_pool_model_lifecycle
         SET previous_version_id=NULL,version=version+1
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
           AND rollout_state='active' AND champion_version_id=:champion
-          AND previous_version_id=:previous
+          AND previous_version_id <=> :previous
     """), {"owner": str(owner_id), "pool": pool_id, "horizon": horizon_days,
            "champion": expected_champion_version_id,
            "previous": expected_previous_version_id})
