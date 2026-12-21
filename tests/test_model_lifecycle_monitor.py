@@ -723,6 +723,10 @@ def test_shadow_monitor_waits_for_minimum_nav_days_without_post_promotion_timest
         "ashare.ml.stock_pool_pipeline.stock_pool_pipeline_fingerprint",
         lambda **kwargs: "trusted-fingerprint",
     )
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.reconcile_paper_account",
+        lambda account_id: {"status": "consistent"},
+    )
     monkeypatch.setattr(monitor, "persist_rollout_nav", lambda *args, **kwargs: {})
     monkeypatch.setattr(monitor, "monitor_promoted_champions", lambda: {
         "completed": 0, "rolled_back": 0,
