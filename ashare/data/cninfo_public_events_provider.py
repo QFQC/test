@@ -239,18 +239,21 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
         selected_pages = min(total_pages, max_pages)
         chunks = []
         page_records = []
-        remaining = MAX_EXTRACTED_CHARS
+        used_characters = 0
         for index in range(selected_pages):
-            page_text = reader.pages[index].extract_text() or ""
-            page_text = page_text[:remaining]
+            separator_length = 2 if chunks else 0
+            remaining = max(0, MAX_EXTRACTED_CHARS - used_characters - separator_length)
+            if remaining <= 0:
+                break
+            page_text = (reader.pages[index].extract_text() or "")[:remaining]
             chunks.append(page_text)
             page_records.append({
                 "page_number": index + 1,
                 "text": page_text,
                 "text_sha256": hashlib.sha256(page_text.encode("utf-8")).hexdigest(),
             })
-            remaining -= len(page_text)
-            if remaining <= 0:
+            used_characters += separator_length + len(page_text)
+            if used_characters >= MAX_EXTRACTED_CHARS:
                 break
     except ValueError:
         raise
