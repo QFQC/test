@@ -175,3 +175,24 @@ def test_industry_heat_uses_latest_quality_check_after_historical_failure(indust
     result = _endpoint()(user={"id": "reader"}, limit=30)
     bank = next(row for row in result["items"] if row["industry"] == "银行")
     assert bank["members"] == 2
+
+
+def test_industry_heat_ignores_future_dated_bars_when_selecting_snapshot_date(industry_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 23), open=10, high=12,
+        low=9, close=11, volume=100, amount=1000, preclose=10,
+        pct_chg=10, source="baostock", adjust_type="none",
+        quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 23), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+    assert result["trade_date"] == "2026-12-21"
+    assert result["coverage"]["bars_on_date"] == 3
