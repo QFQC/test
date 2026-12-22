@@ -602,6 +602,56 @@ def build_router(
         }
 
 
+    @router.get("/models/stock-pool/paired-comparisons")
+    def list_stock_pool_paired_comparisons(
+        pool_id: str = Query(..., min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=20, ge=1, le=100),
+        user: dict = Depends(current_user_dependency),
+    ):
+        if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+            raise HTTPException(status_code=422, detail="股票池模型标识无效")
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT id,candidate_version_id,incumbent_version_id,
+                       common_start_date,status,created_at,updated_at
+                FROM ml_stock_pool_paired_comparison_runs
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                ORDER BY id DESC LIMIT :limit
+            """), {
+                "owner": str(user["id"]), "pool": pool_id,
+                "horizon": horizon, "limit": limit,
+            }).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
+    @router.get("/models/stock-pool/paired-comparisons/{comparison_run_id}/metrics")
+    def stock_pool_paired_comparison_metrics(
+        comparison_run_id: int,
+        through_trade_date: date = Query(...),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """Return paired candidate/incumbent evidence only to its owning account."""
+        if isinstance(comparison_run_id, bool) or comparison_run_id <= 0:
+            raise HTTPException(status_code=422, detail="paired comparison run ID 无效")
+        owner_id = str(user["id"])
+        with SessionLocal() as session:
+            owned = session.execute(text("""
+                SELECT id FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run AND owner_id=:owner
+            """), {"run": comparison_run_id, "owner": owner_id}).scalar_one_or_none()
+            if owned is None:
+                raise HTTPException(status_code=404, detail="paired comparison run 不存在")
+            try:
+                from ashare.ml.model_lifecycle_comparison import load_paired_comparison_metrics
+                return load_paired_comparison_metrics(
+                    session,
+                    comparison_run_id=comparison_run_id,
+                    through_trade_date=through_trade_date,
+                    minimum_observations=20,
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @router.get("/models/stock-pool/lifecycle")
     def stock_pool_lifecycle_status(
         pool_id: str = Query(..., min_length=16, max_length=16),

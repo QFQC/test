@@ -1078,6 +1078,27 @@ def test_model_lifecycle_monitor_job_alerts_on_promotion(monkeypatch):
     alert.assert_called_once()
     assert alert.call_args.args[0] == "model_rollout_auto_promoted"
 
+def test_model_lifecycle_monitor_alerts_when_stale_order_cancellation_fails(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monitor = Mock(return_value={
+        "monitored": 1, "rolled_back": 1, "promoted": 0,
+        "cancelled_orders": 0, "cancellation_failures": 2,
+    })
+    monkeypatch.setattr("ashare.ml.model_lifecycle_monitor.monitor_model_rollouts", monitor)
+    alert = Mock(return_value=True)
+    monkeypatch.setattr(scheduler, "_send_alert", alert)
+
+    result = scheduler.run_model_lifecycle_monitor_job()
+
+    assert result["cancellation_failures"] == 2
+    events = [call.args[0] for call in alert.call_args_list]
+    assert "model_rollout_auto_rollback" in events
+    assert "model_rollout_order_cancellation_failed" in events
+    assert alert.call_count == 2
+
+
 def test_rollout_execution_job_alerts_on_candidate_local_failures(monkeypatch):
     import ashare.scheduler as scheduler_module
 
@@ -1173,3 +1194,20 @@ def test_rollout_auto_execution_accepts_schedule_after_enabled_fundamental_refre
     built = scheduler.build_scheduler()
     assert built.get_job("daily_fundamental_refresh") is not None
     assert built.get_job("model_rollout_paper_execution") is not None
+
+
+def test_price_alert_evaluation_is_separately_opt_in(monkeypatch):
+    monkeypatch.delenv("STOCK1_PRICE_ALERT_EVALUATION_ENABLED", raising=False)
+    assert "price_alert_rule_evaluation" not in {
+        job.id for job in scheduler.build_scheduler().get_jobs()
+    }
+
+    monkeypatch.setenv("STOCK1_PRICE_ALERT_EVALUATION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_ALERT_EVALUATION_SECONDS", "180")
+    enabled = scheduler.build_scheduler()
+    job = enabled.get_job("price_alert_rule_evaluation")
+    assert job is not None
+    assert job.trigger.interval.total_seconds() == 180
+    assert job.max_instances == 1
+    assert job.coalesce is True
+

@@ -3,6 +3,8 @@ from math import isfinite
 from copy import copy, deepcopy
 from dataclasses import asdict
 from pathlib import Path
+import os
+import tempfile
 import pandas as pd
 from io import BytesIO
 import hashlib
@@ -55,8 +57,46 @@ _EXTERNAL_CSV_FIELDS = (
 )
 
 
-def _capture_external_csv_inputs(config):
-    """Read every configured external CSV once for a run-wide immutable input set."""
+def _persist_external_input_artifact(artifact_root, raw: bytes, digest: str) -> str:
+    """Persist bytes under a content-addressed name; never overwrite a mismatch."""
+    root = Path(artifact_root).expanduser().resolve()
+    target_dir = root / "external_inputs"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir = target_dir.resolve()
+    if not target_dir.is_relative_to(root):
+        raise BacktestError("回测输入工件目录越界")
+    target = target_dir / f"{digest}.csv"
+    if target.is_symlink():
+        raise BacktestError("回测输入工件不能是符号链接")
+    if target.exists():
+        existing = target.read_bytes()
+        if hashlib.sha256(existing).hexdigest() != digest or len(existing) != len(raw):
+            raise BacktestError("同一 SHA-256 地址下存在不一致的回测输入工件")
+    else:
+        fd, temporary = tempfile.mkstemp(prefix=".input-", suffix=".tmp", dir=str(target_dir))
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Atomic create semantics: an existing content-addressed artifact is
+            # verified on the next read; replacement cannot change its digest.
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                existing = target.read_bytes()
+                if hashlib.sha256(existing).hexdigest() != digest or len(existing) != len(raw):
+                    raise BacktestError("并发写入的回测输入工件校验失败")
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+    return f"external_inputs/{digest}.csv"
+
+
+def _capture_external_csv_inputs(config, artifact_root=None):
+    """Read each external CSV once and optionally retain its exact bytes for replay."""
     snapshots = {}
     manifest = {}
     for field_name in _EXTERNAL_CSV_FIELDS:
@@ -70,11 +110,14 @@ def _capture_external_csv_inputs(config):
             raw = source.read_bytes()
         except OSError as exc:
             raise BacktestError(f"读取回测输入文件 {field_name} 失败：{exc}") from exc
+        digest = hashlib.sha256(raw).hexdigest()
+        item = {"sha256": digest, "size_bytes": len(raw)}
+        if artifact_root is not None:
+            item["artifact_ref"] = _persist_external_input_artifact(
+                artifact_root, raw, digest,
+            )
         snapshots[field_name] = raw
-        manifest[field_name] = {
-            "sha256": hashlib.sha256(raw).hexdigest(),
-            "size_bytes": len(raw),
-        }
+        manifest[field_name] = item
     return snapshots, manifest
 
 
@@ -666,7 +709,8 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name, *, sourc
 
 
 def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
-                 resume_from=None, checkpoint_every=1, run_id=None):
+                 resume_from=None, checkpoint_every=1, run_id=None,
+                 external_input_artifact_dir=None):
     """
     T日收盘生成信号，下一交易日开盘执行。
     历史行情通过 SQLite mode=ro 读取，不执行 schema 初始化。
@@ -699,7 +743,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
         clear_walk_forward_model_cache()
     history_start = config.start_date - timedelta(days=365 * 5 if uses_ml_stock_pool else 400)
-    external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(config)
+    external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(
+        config, artifact_root=external_input_artifact_dir,
+    )
     from .data_loader import backtest_read_snapshot
 
     # All SQLite-backed inputs are read before releasing the transaction; the
@@ -852,7 +898,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         "signal_data": _frame_fingerprint(signal_data),
         "execution_data": _frame_fingerprint(execution_data),
         "calendar": [d.isoformat() for d in calendar],
-        "stock_metadata": metadata,
+        "stock_metadata": _frame_fingerprint(pd.DataFrame.from_dict(metadata, orient="index").sort_index()),
         "status_data": _frame_fingerprint(status_data),
         "corporate_actions": _frame_fingerprint(corporate_actions),
         "corporate_action_coverage": corporate_action_coverage,
@@ -1662,6 +1708,11 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             _save_engine_checkpoint(i + 1)
             continue
 
+        current_positions = [
+            {"code": code, "quantity": position.quantity}
+            for code, position in portfolio.positions.items()
+            if position.quantity > 0
+        ]
         if multi_strategy_config is None:
             factor_history = None
             if factor_data is not None:
@@ -1669,7 +1720,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             context = StrategyContext(
                 signal_date=day, execute_date=next_day, market_data=history,
                 factor_data=factor_history, stock_pool=config.stock_pool or codes,
-                metadata={"backtest": True, "factor_data_loaded": factor_data is not None},
+                metadata={
+                    "backtest": True, "factor_data_loaded": factor_data is not None,
+                    "positions": current_positions,
+                },
             )
             result = run_strategy(
                 config.strategy_name, context, params=config.strategy_params,
@@ -1691,12 +1745,16 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 if not pool:
                     signals_by_strategy[spec.name] = []
                     continue
+                if sleeve_ledger is None:
+                    raise BacktestError("多策略规则执行缺少策略虚拟持仓账本")
+                strategy_positions = sleeve_ledger.positions_for_strategy(spec.name)
                 context = StrategyContext(
                     signal_date=day, execute_date=next_day, market_data=history,
                     factor_data=factor_history, stock_pool=pool,
                     metadata={
                         "backtest": True, "factor_data_loaded": strategy_factor_data is not None,
                         "multi_strategy": True, "strategy_name": spec.name,
+                        "positions": strategy_positions,
                     },
                 )
                 result = run_strategy(
@@ -1954,6 +2012,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
             "data_fingerprint": data_fingerprint,
+            "data_manifest": data_manifest,
             # ML promotion evidence is emitted only after the loader's
             # strict mode has verified that every loaded signal/execution bar
             # has exactly one passed DataQuality record. Ordinary backtests
@@ -2063,7 +2122,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
 
 
 def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_path=None,
-                                resume_from=None, checkpoint_every=1, run_id=None):
+                                resume_from=None, checkpoint_every=1, run_id=None,
+                                external_input_artifact_dir=None):
     """Run multiple strategies in one shared cash/position/broker account.
 
     All strategies generate T-close signals; one consolidated order per security
@@ -2076,4 +2136,5 @@ def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_pat
         config, multi_strategy_config=multi_strategy_config,
         checkpoint_path=checkpoint_path, resume_from=resume_from,
         checkpoint_every=checkpoint_every, run_id=run_id,
+        external_input_artifact_dir=external_input_artifact_dir,
     )

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +18,27 @@ from ashare.ml.model_lifecycle import (
 )
 MAX_PROMOTION_OBSERVATION_DAYS = 60
 
+_ROLLOUT_COUNTER_FIELDS = (
+    "order_count", "rejected_count", "fill_count", "invalid_fee_count",
+    "unattributed_order_count", "cash_movement_count",
+)
+
+
+def _strict_rollout_count(value, field: str) -> int:
+    """Accept only canonical nonnegative SQL COUNT integers within BIGINT range."""
+    if type(value) is not int or value < 0 or value > 2**63 - 1:
+        raise ValueError(f"invalid persisted rollout execution counter: {field}")
+    return value
+
+
+def _rollout_execution_counters(row) -> dict:
+    counters = {}
+    for key in _ROLLOUT_COUNTER_FIELDS:
+        counters[key] = _strict_rollout_count(row[key], key)
+    return counters
+
+
+
 from ashare.ml.model_lifecycle_nav import (
     load_rollout_nav_metrics,
     persist_rollout_nav,
@@ -26,7 +47,10 @@ from ashare.ml.model_lifecycle_nav import (
 
 def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, account_id: str) -> None:
     """Bind a dedicated paper account to one immutable candidate version."""
-    if not owner_id or len(pool_id) != 16 or not account_id or horizon_days <= 0:
+    if (not isinstance(owner_id, str) or not owner_id.strip()
+            or not isinstance(pool_id, str) or len(pool_id) != 16
+            or not isinstance(account_id, str) or not account_id.strip()
+            or type(horizon_days) is not int or not 1 <= horizon_days <= 60):
         raise ValueError("rollout/account identity is invalid")
     with SessionLocal() as session, session.begin():
         owned = session.execute(text("""
@@ -43,10 +67,16 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             raise ValueError("灰度模拟账户必须处于 active 状态")
         if owned["last_execution_date"] is not None:
             raise ValueError("灰度模拟账户必须是从未执行过的全新账户")
-        initial_cash = Decimal(str(owned["initial_cash"]))
-        cash_balance = Decimal(str(owned["cash_balance"]))
-        reserved_cash = Decimal(str(owned["reserved_cash"]))
-        if initial_cash <= 0 or cash_balance != initial_cash or reserved_cash != 0:
+        try:
+            initial_cash = Decimal(str(owned["initial_cash"]))
+            cash_balance = Decimal(str(owned["cash_balance"]))
+            reserved_cash = Decimal(str(owned["reserved_cash"]))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("灰度模拟账户现金或预留资金状态无效") from exc
+        if (not initial_cash.is_finite() or not cash_balance.is_finite()
+                or not reserved_cash.is_finite()
+                or initial_cash <= 0 or cash_balance != initial_cash
+                or reserved_cash != 0):
             raise ValueError("灰度模拟账户现金或预留资金状态不干净")
         lifecycle = session.execute(text("""
             SELECT candidate_version_id,champion_version_id,rollout_started_at
@@ -165,8 +195,16 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
                                      candidate_version_id: int | None,
                                      created_before=None) -> dict:
     """Release all unexecuted candidate orders after promotion or rollback."""
-    if not account_id or candidate_version_id is None:
+    if candidate_version_id is None:
         return {"cancelled": 0, "failed": 0}
+    if (type(candidate_version_id) is not int
+            or not 1 <= candidate_version_id <= 2**63 - 1):
+        return {"cancelled": 0, "failed": 1}
+    if not isinstance(account_id, str) or not account_id.strip():
+        # A known candidate without its bound account cannot be proven clean.
+        # Report a cleanup failure so promotion/rollback observability remains
+        # fail-closed instead of silently treating missing identity as success.
+        return {"cancelled": 0, "failed": 1}
     from ashare.paper_trading.service import cancel_order
 
     with SessionLocal() as session:
@@ -176,12 +214,17 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
             WHERE account_id=:account
         """), {"account": account_id}).mappings().one_or_none()
         if paired_binding is not None:
+            comparison_run_id = paired_binding["comparison_run_id"]
+            bound_model_version_id = paired_binding["model_version_id"]
             if (paired_binding["role"] != "candidate"
-                    or int(paired_binding["model_version_id"]) != int(candidate_version_id)):
-                raise ValueError("paired candidate cleanup role/model binding mismatch")
+                    or type(comparison_run_id) is not int
+                    or not 1 <= comparison_run_id <= 2**63 - 1
+                    or type(bound_model_version_id) is not int
+                    or bound_model_version_id != candidate_version_id):
+                return {"cancelled": 0, "failed": 1}
             order_tag = (
-                f"stock-pool-pair:{int(paired_binding['comparison_run_id'])}:"
-                f"candidate:{int(candidate_version_id)};%"
+                f"stock-pool-pair:{comparison_run_id}:"
+                f"candidate:{candidate_version_id};%"
             )
         else:
             order_tag = f"stock-pool-model:{candidate_version_id};%"
@@ -203,9 +246,9 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
             if paired_binding is not None:
                 result = cancel_order(
                     str(order_id),
-                    paired_comparison_run_id=int(paired_binding["comparison_run_id"]),
+                    paired_comparison_run_id=paired_binding["comparison_run_id"],
                     paired_comparison_role=paired_binding["role"],
-                    paired_model_version_id=int(paired_binding["model_version_id"]),
+                    paired_model_version_id=paired_binding["model_version_id"],
                     allow_ended_paired_cleanup=True,
                 )
             else:
@@ -229,6 +272,17 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
             FROM ml_stock_pool_paired_comparison_accounts
             WHERE account_id=:account
         """), {"account": account_id}).mappings().one_or_none()
+        if paired_binding is not None:
+            comparison_run_id = paired_binding["comparison_run_id"]
+            model_version_id = paired_binding["model_version_id"]
+            if (
+                paired_binding["role"] not in {"candidate", "incumbent"}
+                or type(comparison_run_id) is not int
+                or not 1 <= comparison_run_id <= 2**63 - 1
+                or type(model_version_id) is not int
+                or not 1 <= model_version_id <= 2**63 - 1
+            ):
+                return {"cancelled": 0, "failed": 1}
         order_ids = session.execute(text("""
             SELECT id FROM paper_orders
             WHERE account_id=:account AND status IN ('pending','partially_filled')
@@ -241,9 +295,9 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
             if paired_binding is not None:
                 result = cancel_order(
                     str(order_id),
-                    paired_comparison_run_id=int(paired_binding["comparison_run_id"]),
+                    paired_comparison_run_id=paired_binding["comparison_run_id"],
                     paired_comparison_role=paired_binding["role"],
-                    paired_model_version_id=int(paired_binding["model_version_id"]),
+                    paired_model_version_id=paired_binding["model_version_id"],
                     allow_ended_paired_cleanup=True,
                 )
             else:
@@ -367,17 +421,21 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
                              invalid_fee_count: int, unattributed_order_count: int = 0,
                              cash_movement_count: int = 0,
                              reconciliation_failed: int = 0,
-                             stale_pre_promotion_fill_count: int = 0) -> tuple[bool, str]:
+                             stale_pre_promotion_fill_count: int = 0,
+                             stale_pre_promotion_pending_count: int = 0) -> tuple[bool, str]:
     """Assess only execution integrity; never infer portfolio profitability."""
     if account_status != "active":
         return False, "绑定的模拟账户不存在或已停用"
     counters = (
         order_count, rejected_count, fill_count, invalid_fee_count,
         unattributed_order_count, cash_movement_count, reconciliation_failed,
-        stale_pre_promotion_fill_count,
+        stale_pre_promotion_fill_count, stale_pre_promotion_pending_count,
     )
-    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
-           for value in counters):
+    if any(
+        isinstance(value, bool) or not isinstance(value, int)
+        or value < 0 or value > 2**63 - 1
+        for value in counters
+    ):
         return False, "模拟交易监控数据无效"
     if rejected_count > order_count:
         return False, "模拟交易拒绝订单数超过订单总数"
@@ -393,7 +451,9 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
         return False, "模拟账户账本、订单、成交或持仓对账失败"
     if stale_pre_promotion_fill_count:
         return False, "晋级前候选挂单在晋级后发生成交"
-    if order_count >= 10 and rejected_count / order_count > 0.25:
+    if stale_pre_promotion_pending_count:
+        return False, "晋级前候选挂单未能全部撤销"
+    if order_count >= 10 and rejected_count * 4 > order_count:
         return False, "模拟订单拒绝率超过 25%"
     if invalid_fee_count:
         return False, "模拟成交费用记录异常"
@@ -684,20 +744,20 @@ def monitor_model_rollouts() -> dict:
                          AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count
                 """), {"account": account_id, "started_at": started_at,
                        "start_date": start_date, "tag": tag}).mappings().one()
-                stats = {
-                    key: int(row[key] or 0)
-                    for key in (
-                        "order_count", "rejected_count", "fill_count",
-                        "invalid_fee_count", "unattributed_order_count",
-                        "cash_movement_count",
-                    )
-                }
+                try:
+                    stats = _rollout_execution_counters(row)
+                except (KeyError, TypeError, ValueError):
+                    # Malformed persisted counters are execution-integrity
+                    # failures and must enter the normal rollback path.
+                    stats = {key: 0 for key in _ROLLOUT_COUNTER_FIELDS}
+                    stats["reconciliation_failed"] = 1
                 try:
                     from ashare.paper_trading.service import reconcile_paper_account
                     reconciliation = reconcile_paper_account(account_id)
-                    stats["reconciliation_failed"] = int(
-                        reconciliation is None
-                        or reconciliation.get("status") != "consistent"
+                    stats["reconciliation_failed"] = max(
+                        stats.get("reconciliation_failed", 0),
+                        int(reconciliation is None
+                            or reconciliation.get("status") != "consistent"),
                     )
                 except Exception:
                     stats["reconciliation_failed"] = 1
@@ -1020,6 +1080,9 @@ def monitor_promoted_champions() -> dict:
         account_id = rollout["account_id"]
         promoted_at = rollout["promoted_at"]
         try:
+            # Keep all post-promotion date/time decisions on one request
+            # snapshot, including the completed-market-day cutoff.
+            observed_at = now_shanghai_naive()
             with SessionLocal() as session:
                 locked = session.execute(text("""
                     SELECT rollout_state,champion_version_id,previous_version_id
@@ -1036,7 +1099,7 @@ def monitor_promoted_champions() -> dict:
                 # Release the lifecycle row lock before cancel_order acquires
                 # the paper-account lock and rechecks lifecycle ownership.
                 session.commit()
-                if promoted_at is None or promoted_at > now_shanghai_naive() + timedelta(minutes=5):
+                if promoted_at is None or promoted_at > observed_at + timedelta(minutes=5):
                     raise ValueError("冠军晋级审计时间缺失或位于未来")
                 if not account_id or rollout["account_status"] != "active":
                     raise ValueError("晋级后冠军专用模拟账户不存在或已停用")
@@ -1048,7 +1111,7 @@ def monitor_promoted_champions() -> dict:
                 result["cancelled_orders"] += stale_cleanup["cancelled"]
                 result["cancellation_failures"] += stale_cleanup["failed"]
                 start_date = promoted_at.date() + timedelta(days=1)
-                now = now_shanghai_naive()
+                now = observed_at
                 latest_completed_date = (
                     now.date() if now.hour >= 20 else now.date() - timedelta(days=1)
                 )
@@ -1071,6 +1134,9 @@ def monitor_promoted_champions() -> dict:
                          JOIN paper_orders o ON o.id=f.order_id
                          WHERE o.account_id=:account AND o.created_at<=:promoted_at
                            AND f.trade_date>=:start_date) AS stale_pre_promotion_fill_count,
+                      (SELECT COUNT(*) FROM paper_orders
+                         WHERE account_id=:account AND created_at<=:promoted_at
+                           AND status IN ('pending','partially_filled')) AS stale_pre_promotion_pending_count,
                       (SELECT COUNT(*) FROM paper_orders WHERE account_id=:account
                          AND COALESCE(reason,'') NOT LIKE :tag) AS unattributed_order_count,
                       (SELECT COUNT(*) FROM paper_ledger_entries WHERE account_id=:account
@@ -1080,10 +1146,11 @@ def monitor_promoted_champions() -> dict:
                        "start_date": start_date,
                        "tag": f"stock-pool-model:{champion_id};%"}).mappings().one()
                 stats = {
-                    key: int(stats_row[key] or 0)
+                    key: _strict_rollout_count(stats_row[key], key)
                     for key in ("order_count", "rejected_count", "fill_count",
                                 "invalid_fee_count", "unattributed_order_count",
-                                "cash_movement_count", "stale_pre_promotion_fill_count")
+                                "cash_movement_count", "stale_pre_promotion_fill_count",
+                                "stale_pre_promotion_pending_count")
                 }
                 try:
                     from ashare.paper_trading.service import reconcile_paper_account
@@ -1175,7 +1242,7 @@ def monitor_promoted_champions() -> dict:
                       AND candidate_version_id=:champion AND trade_date>=:start_date
                 """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days,
                        "champion": champion_id, "start_date": start_date}).scalar_one()
-                if int(nav_count or 0) < 20:
+                if _strict_rollout_count(nav_count, "nav_count") < 20:
                     session.commit()
                     continue
                 metrics = load_rollout_nav_metrics(

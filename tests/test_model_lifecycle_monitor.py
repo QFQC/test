@@ -292,6 +292,8 @@ def test_rollout_execution_rejects_failed_paper_account_reconciliation():
     ("reconciliation_failed", -1),
     ("stale_pre_promotion_fill_count", -1),
     ("stale_pre_promotion_fill_count", True),
+    ("stale_pre_promotion_pending_count", -1),
+    ("stale_pre_promotion_pending_count", True),
 ])
 def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(field, value):
     counters = {
@@ -303,6 +305,7 @@ def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(fiel
         "cash_movement_count": 0,
         "reconciliation_failed": 0,
         "stale_pre_promotion_fill_count": 0,
+        "stale_pre_promotion_pending_count": 0,
     }
     counters[field] = value
     healthy, reason = assess_rollout_execution(
@@ -1345,3 +1348,352 @@ def test_monitor_missing_candidate_rollback_is_scoped_to_empty_candidate_snapsho
     assert result["rolled_back"] == 0
     assert rollback.call_args.kwargs["expected_candidate_version_id"] == -1
     assert session.commits == 1
+
+
+def test_execution_assessment_fails_closed_when_pre_promotion_orders_remain_pending():
+    from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
+
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=3,
+        rejected_count=0,
+        fill_count=1,
+        invalid_fee_count=0,
+        stale_pre_promotion_pending_count=1,
+    )
+
+    assert healthy is False
+    assert reason == "晋级前候选挂单未能全部撤销"
+
+
+def test_execution_assessment_accepts_zero_pre_promotion_pending_orders():
+    from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
+
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=3,
+        rejected_count=0,
+        fill_count=1,
+        invalid_fee_count=0,
+        stale_pre_promotion_pending_count=0,
+    )
+
+    assert healthy is True
+    assert reason == "模拟执行完整性检查通过"
+
+
+@pytest.mark.parametrize("horizon_days", [True, False, 0, -1, 61, 1.5, "5", None])
+def test_rollout_account_binding_rejects_invalid_horizon_before_database_access(
+    monkeypatch, horizon_days,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    def unexpected_session():
+        raise AssertionError("invalid horizon must be rejected before database access")
+
+    monkeypatch.setattr(monitor, "SessionLocal", unexpected_session)
+    with pytest.raises(ValueError, match="identity is invalid"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=horizon_days, account_id="paper-1",
+        )
+
+
+@pytest.mark.parametrize("initial_cash,cash_balance,reserved_cash", [
+    ("NaN", "NaN", "0"),
+    ("Infinity", "Infinity", "0"),
+    ("100000", "NaN", "0"),
+    ("100000", "100000", "Infinity"),
+    ("not-a-number", "100000", "0"),
+])
+def test_rollout_account_binding_rejects_non_finite_or_invalid_cash_snapshots(
+    monkeypatch, initial_cash, cash_balance, reserved_cash,
+):
+    from contextlib import nullcontext
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "status": "active",
+                "last_execution_date": None,
+                "initial_cash": initial_cash,
+                "cash_balance": cash_balance,
+                "reserved_cash": reserved_cash,
+            }
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params=None):
+            assert "FROM app_user_paper_accounts" in str(statement)
+            return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    with pytest.raises(ValueError, match="现金|资金"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, account_id="paper-invalid-cash",
+        )
+
+
+
+def test_rollout_execution_rejects_monitor_counters_outside_database_integer_range():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=2**63, rejected_count=0,
+        fill_count=0, invalid_fee_count=0,
+    )
+    assert not healthy
+    assert "数据无效" in reason
+
+
+@pytest.mark.parametrize(
+    "counter_name",
+    [
+        "order_count",
+        "rejected_count",
+        "fill_count",
+        "invalid_fee_count",
+        "unattributed_order_count",
+        "cash_movement_count",
+        "reconciliation_failed",
+        "stale_pre_promotion_fill_count",
+        "stale_pre_promotion_pending_count",
+    ],
+)
+@pytest.mark.parametrize("invalid_value", [True, -1, 2**63])
+def test_rollout_execution_rejects_invalid_values_for_every_monitor_counter(
+    counter_name, invalid_value,
+):
+    counters = {
+        "order_count": 2,
+        "rejected_count": 0,
+        "fill_count": 1,
+        "invalid_fee_count": 0,
+        "unattributed_order_count": 0,
+        "cash_movement_count": 0,
+        "reconciliation_failed": 0,
+        "stale_pre_promotion_fill_count": 0,
+        "stale_pre_promotion_pending_count": 0,
+    }
+    counters[counter_name] = invalid_value
+
+    healthy, reason = assess_rollout_execution(
+        account_status="active", **counters,
+    )
+
+    assert healthy is False
+    assert reason == "模拟交易监控数据无效"
+
+
+
+@pytest.mark.parametrize(
+    "order_count,rejected_count,expected",
+    [
+        (9, 3, True),       # Below the minimum sample size: no rate gate.
+        (10, 2, True),      # 20% rejection rate.
+        (10, 3, False),     # Just above 25%.
+        (20, 5, True),      # Exactly 25% is permitted.
+        (20, 6, False),     # 30% is rejected.
+        (100, 25, True),    # Boundary remains inclusive at scale.
+        (100, 26, False),
+    ],
+)
+def test_rollout_execution_rejection_rate_gate_has_explicit_boundaries(
+    order_count, rejected_count, expected,
+):
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=order_count,
+        rejected_count=rejected_count,
+        fill_count=order_count - rejected_count,
+        invalid_fee_count=0,
+    )
+
+    assert healthy is expected
+    if expected:
+        assert reason == "模拟执行完整性检查通过"
+    else:
+        assert "拒绝率" in reason
+
+
+@pytest.mark.parametrize("account_id", [None, "", "   "])
+def test_candidate_pending_cleanup_reports_failure_without_bound_account(
+    monkeypatch, account_id,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: pytest.fail("missing account identity must not query orders"),
+    )
+    assert monitor._cancel_candidate_pending_orders(
+        account_id=account_id, candidate_version_id=17,
+    ) == {"cancelled": 0, "failed": 1}
+
+
+def test_candidate_pending_cleanup_without_candidate_is_noop(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: pytest.fail("no candidate means no cleanup query"),
+    )
+    assert monitor._cancel_candidate_pending_orders(
+        account_id=None, candidate_version_id=None,
+    ) == {"cancelled": 0, "failed": 0}
+
+
+@pytest.mark.parametrize("candidate_version_id", [True, 0, -1, 2**63, "17", 17.0])
+def test_candidate_pending_cleanup_rejects_invalid_candidate_identity_before_database_access(
+    monkeypatch, candidate_version_id,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: pytest.fail("invalid candidate identity must not query orders"),
+    )
+    assert monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=candidate_version_id,
+    ) == {"cancelled": 0, "failed": 1}
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"comparison_run_id": 0, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 2**63, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": True, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "incumbent", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "candidate", "model_version_id": True},
+        {"comparison_run_id": 44, "role": "candidate", "model_version_id": 18},
+    ],
+)
+def test_candidate_pending_cleanup_fails_closed_for_invalid_paired_binding(
+    monkeypatch, binding,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self): return binding
+
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, *args, **kwargs): return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    assert monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=17,
+    ) == {"cancelled": 0, "failed": 1}
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"comparison_run_id": 0, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 2**63, "role": "incumbent", "model_version_id": 17},
+        {"comparison_run_id": True, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "unknown", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "incumbent", "model_version_id": False},
+        {"comparison_run_id": 44, "role": "candidate", "model_version_id": "17"},
+    ],
+)
+def test_legacy_pending_cleanup_rejects_invalid_paired_binding_before_order_query(
+    monkeypatch, binding,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    calls = []
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return binding
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement, *args, **kwargs):
+            calls.append(str(statement))
+            if "ml_stock_pool_paired_comparison_accounts" in str(statement):
+                return Result()
+            pytest.fail("invalid binding must be rejected before querying pending orders")
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    assert monitor._cancel_all_pending_account_orders("paper-1") == {
+        "cancelled": 0, "failed": 1,
+    }
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "rejected_count,expected_healthy",
+    [(3, True), (4, False)],
+)
+def test_rollout_execution_rejection_rate_uses_exact_quarter_boundary(
+    rejected_count, expected_healthy,
+):
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=12,
+        rejected_count=rejected_count,
+        fill_count=12 - rejected_count,
+        invalid_fee_count=0,
+    )
+
+    assert healthy is expected_healthy
+    if not expected_healthy:
+        assert "拒绝率" in reason
+
+@pytest.mark.parametrize(
+    "value",
+    [None, True, -1, 1.5, "3", 2**63],
+)
+def test_rollout_execution_counter_parser_rejects_noncanonical_values(value):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    row = {key: 0 for key in monitor._ROLLOUT_COUNTER_FIELDS}
+    row["order_count"] = value
+
+    with pytest.raises(ValueError, match="invalid persisted rollout execution counter"):
+        monitor._rollout_execution_counters(row)
+
+
+@pytest.mark.parametrize("value", [None, True, -1, 1.5, "20", 2**63])
+def test_strict_rollout_count_rejects_noncanonical_values(value):
+    from ashare.ml.model_lifecycle_monitor import _strict_rollout_count
+
+    with pytest.raises(ValueError, match="invalid persisted rollout execution counter"):
+        _strict_rollout_count(value, "nav_count")
+
+
+def test_strict_rollout_count_accepts_zero_and_bigint_boundary():
+    from ashare.ml.model_lifecycle_monitor import _strict_rollout_count
+
+    assert _strict_rollout_count(0, "nav_count") == 0
+    assert _strict_rollout_count(2**63 - 1, "nav_count") == 2**63 - 1
+
+
+def test_rollout_execution_counter_parser_accepts_bigint_boundary():
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    row = {key: 0 for key in monitor._ROLLOUT_COUNTER_FIELDS}
+    row["order_count"] = 2**63 - 1
+
+    assert monitor._rollout_execution_counters(row)["order_count"] == 2**63 - 1
+

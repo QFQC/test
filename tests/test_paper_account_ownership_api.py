@@ -117,3 +117,89 @@ def test_paper_valuation_uses_latest_quality_approved_price(
     assert result["total_equity"] == "11100.0000"
     assert result["price_source"] == "baostock/none"
 
+
+
+def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
+    reset_global_test_database, monkeypatch,
+):
+    from datetime import date, timedelta
+    from ashare.database import SessionLocal, TradeCalendar
+    from ashare.ml import model_lifecycle_nav
+    from ashare.paper_trading.service import create_account
+    from ashare.web import paper_account_nav_history_api
+
+    account_id = create_account("nav-history", "10000")["account_id"]
+    trade_day = date.today()
+    with SessionLocal() as session, session.begin():
+        session.add_all([
+            TradeCalendar(market="cn", trade_date=trade_day, is_open=1, source="test"),
+            TradeCalendar(market="cn", trade_date=date.today() - timedelta(days=1), is_open=1, source="test"),
+        ])
+
+    calls = []
+    monkeypatch.setattr(
+        model_lifecycle_nav,
+        "reconstruct_daily_nav",
+        lambda session, **kwargs: calls.append(kwargs) or {
+            "cash": Decimal("10000"),
+            "market_value": Decimal("0"),
+            "nav": Decimal("10000"),
+            "input_sha256": "a" * 64,
+        },
+    )
+
+    result = paper_account_nav_history_api(
+        account_id,
+        start_date=trade_day - timedelta(days=2),
+        end_date=trade_day,
+        user=None,
+    )
+
+    assert len(result["items"]) == 1
+    assert result["items"][0]["trade_date"] == trade_day.isoformat()
+    assert result["items"][0]["cash"] == "10000"
+    assert result["items"][0]["market_value"] == "0"
+    assert result["items"][0]["nav"] == "10000"
+    assert result["reconstruction"] == "paper_ledger_and_fills_with_quality_approved_daily_bars"
+    assert calls[0]["account_id"] == account_id
+    assert calls[0]["trade_date"] == trade_day
+    assert calls[0]["source"] == "baostock"
+
+
+def test_paper_nav_history_fails_closed_without_partial_curve(
+    reset_global_test_database, monkeypatch,
+):
+    from datetime import date
+    import pytest
+    from fastapi import HTTPException
+    from ashare.database import SessionLocal, TradeCalendar
+    from ashare.ml import model_lifecycle_nav
+    from ashare.ml.model_lifecycle import ModelLifecycleError
+    from ashare.paper_trading.service import create_account
+    from ashare.web import paper_account_nav_history_api
+
+    account_id = create_account("nav-history-fail-closed", "10000")["account_id"]
+    trade_day = date.today()
+    with SessionLocal() as session, session.begin():
+        session.add(TradeCalendar(
+            market="cn", trade_date=trade_day, is_open=1, source="test",
+        ))
+
+    monkeypatch.setattr(
+        model_lifecycle_nav,
+        "reconstruct_daily_nav",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            ModelLifecycleError("缺少质量通过的真实行情")
+        ),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        paper_account_nav_history_api(
+            account_id,
+            start_date=trade_day,
+            end_date=trade_day,
+            user=None,
+        )
+    assert error.value.status_code == 409
+    assert "已停止返回部分曲线" in error.value.detail
+

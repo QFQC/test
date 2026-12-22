@@ -375,6 +375,29 @@ class FinancialStatementSnapshot(Base):
 
 
 # 3. 数据源登记
+class StockMoneyFlow(Base):
+    """Daily provider-reported capital-flow aggregates; values retain provider semantics."""
+    __tablename__ = "stock_money_flows"
+
+    code: Mapped[str] = mapped_column(String(10), primary_key=True)
+    trade_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    source: Mapped[str] = mapped_column(String(30), primary_key=True)
+    buy_small_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sell_small_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    buy_medium_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sell_medium_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    buy_large_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sell_large_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    buy_extra_large_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sell_extra_large_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    net_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        Index("idx_stock_money_flows_date_source", "trade_date", "source", "code"),
+    )
+
+
 class DataSource(Base):
     __tablename__ = "data_sources"
 
@@ -783,6 +806,13 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0020_v1_2_1_paired_incumbent_comparison",
     "0021_v1_2_1_paired_order_batch",
     "0022_v1_2_1_paired_market_input_fingerprint",
+    "0023_v1_3_0_stock_money_flows",
+    "0024_v1_3_0_price_alert_rules",
+    "0025_v1_3_0_strategy_versions",
+    "0026_v1_3_0_research_notes",
+    "0027_v1_3_0_saved_screener_scans",
+    "0028_v1_3_0_screener_run_history",
+    "0029_v1_3_0_screener_result_snapshots",
 })
 
 
@@ -814,6 +844,10 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "ml_stock_pool_paired_comparison_runs",
                 "ml_stock_pool_paired_comparison_accounts",
                 "ml_stock_pool_paired_comparison_nav",
+                "stock_price_alert_rules", "stock_price_alert_events",
+                "stock_strategy_definitions", "stock_strategy_versions",
+                "stock_research_notes",
+                "stock_screener_runs", "stock_screener_run_results",
             })
         missing = sorted(required_tables - table_names)
         if missing:

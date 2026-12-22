@@ -55,6 +55,8 @@ class BacktestConfig:
     risk_budget_per_position: float = 0.03
     volatility_lookback: int = 20
     historical_fee_schedule_path: Optional[str] = None
+    # Immutable owner-scoped strategy snapshot identity used for reproducible runs.
+    strategy_version_ref: Optional[dict] = None
 
     def __post_init__(self):
         if not isinstance(self.start_date, date) or not isinstance(self.end_date, date):

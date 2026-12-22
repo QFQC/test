@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -27,12 +28,29 @@ def _resolve_config(config, config_path, overrides):
 
 
 def _checkpoint_run_id(path):
+    def reject_duplicate_keys(pairs):
+        payload = {}
+        for key, value in pairs:
+            if key in payload:
+                raise BacktestError("续跑检查点包含重复 JSON 字段")
+            payload[key] = value
+        return payload
+
+    def reject_non_finite(_value):
+        raise BacktestError("续跑检查点包含非有限 JSON 数值")
+
     try:
-        payload = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-        value = payload.get("run_id") if isinstance(payload, dict) else None
-    except (OSError, json.JSONDecodeError) as exc:
+        payload = json.loads(
+            Path(path).expanduser().read_text(encoding="utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_non_finite,
+        )
+    except BacktestError:
+        raise
+    except (OSError, json.JSONDecodeError, RecursionError, TypeError, UnicodeError, ValueError) as exc:
         raise BacktestError(f"无法读取续跑检查点任务标识：{path}") from exc
-    if not isinstance(value, str) or not value.strip():
+    value = payload.get("run_id") if isinstance(payload, dict) else None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", value):
         raise BacktestError("续跑检查点缺少有效 run_id")
     return value
 
@@ -40,7 +58,8 @@ def _checkpoint_run_id(path):
 def _run_managed(config, runner, *, config_path=None, output_dir=None,
                  checkpoint_path=None, resume_from=None, checkpoint_every=1,
                  run_id=None, task_store_dir=None, experiment_id=None,
-                 tags=None, notes="", runner_kwargs=None, task_config=None, resume_expected_status=None):
+                 tags=None, notes="", runner_kwargs=None, task_config=None, resume_expected_status=None,
+                 persist_external_inputs=False):
     if os.getenv("STOCK1_DATABASE_AUTO_INIT", "true").strip().lower() in {
         "0", "false", "no", "off"
     }:
@@ -80,10 +99,15 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
             )
 
     try:
+        effective_runner_kwargs = dict(runner_kwargs or {})
+        if persist_external_inputs and registry is not None:
+            effective_runner_kwargs["external_input_artifact_dir"] = (
+                registry.root / "artifacts"
+            )
         result = runner(
             config, checkpoint_path=checkpoint_path, resume_from=resume_from,
             checkpoint_every=checkpoint_every, run_id=resolved_run_id,
-            **(runner_kwargs or {}),
+            **effective_runner_kwargs,
         )
         if output_dir is not None:
             export_result_bundle(result, output_dir)
@@ -129,6 +153,7 @@ def run_backtest_service(config: BacktestConfig | None = None, *, config_path: s
         checkpoint_every=checkpoint_every, run_id=run_id,
         task_store_dir=task_store_dir, experiment_id=experiment_id,
         tags=tags, notes=notes, resume_expected_status=resume_expected_status,
+        persist_external_inputs=True,
     )
 
 
@@ -156,6 +181,7 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
         task_store_dir=task_store_dir, experiment_id=experiment_id,
         tags=tags, notes=notes, resume_expected_status=resume_expected_status,
         runner_kwargs={"multi_strategy_config": multi_strategy_config},
+        persist_external_inputs=True,
         task_config={"backtest": config, "multi_strategy": {
             "allocation_mode": multi_strategy_config.allocation_mode,
             "conflict_policy": multi_strategy_config.conflict_policy,
@@ -164,3 +190,38 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
                            for spec in multi_strategy_config.strategies],
         }},
     )
+
+def export_backtest_external_inputs(run_id: str, destination: str | Path, *,
+                                    task_store_dir: str | Path | None = None) -> dict:
+    """Export a completed managed run's verified external inputs as a portable bundle."""
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id 必须是非空字符串")
+    if task_store_dir is None:
+        task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR") or None
+    if task_store_dir is None:
+        raise BacktestError("未配置回测任务注册目录，无法导出外部输入")
+    from .portable_inputs import export_external_inputs
+
+    registry = BacktestRunRegistry(task_store_dir)
+    return export_external_inputs(registry, run_id.strip(), destination)
+
+
+def import_backtest_external_inputs(bundle_path: str | Path, artifact_root: str | Path) -> dict:
+    """Import and verify a portable input bundle into the destination artifact store."""
+    from .portable_inputs import import_external_inputs
+
+    return import_external_inputs(bundle_path, artifact_root)
+
+
+def prepare_backtest_config_from_portable_inputs(
+    config: BacktestConfig, bundle_path: str | Path, artifact_root: str | Path,
+) -> BacktestConfig:
+    """Import portable artifacts and return a config bound to their verified paths."""
+    from .portable_inputs import (
+        apply_external_inputs_to_config,
+        import_external_inputs,
+    )
+
+    imported_paths = import_external_inputs(bundle_path, artifact_root)
+    return apply_external_inputs_to_config(config, imported_paths)
+

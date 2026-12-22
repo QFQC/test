@@ -220,3 +220,176 @@ def test_shared_api_key_cannot_train_predict_shadow_or_optimize_private_stock_po
         train.status_code, prediction.status_code,
         shadow_prediction.status_code, optimization.status_code,
     ] == [401, 401, 401, 401]
+
+def test_paired_comparison_metrics_are_owner_scoped_and_return_attribution(monkeypatch):
+    from datetime import date
+    calls = []
+
+    class OwnedResult:
+        def scalar_one_or_none(self):
+            return 31
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, statement, params):
+            calls.append((str(statement), params))
+            return OwnedResult()
+
+    expected = {
+        "comparison_run_id": 31,
+        "status": "running",
+        "through_trade_date": "2026-12-18",
+        "candidate_metrics": {"net_return": 0.08, "max_drawdown": 0.04},
+        "incumbent_metrics": {"net_return": 0.05, "max_drawdown": 0.03},
+        "relative_gate": {"passed": True, "observation_days": 20},
+    }
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
+        lambda session, **kwargs: expected,
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-31"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
+            params={"through_trade_date": "2026-12-18"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    assert response.json() == expected
+    assert calls[0][1] == {"run": 31, "owner": "owner-31"}
+    assert "owner_id=:owner" in calls[0][0]
+
+
+def test_paired_comparison_metrics_hide_other_users_runs(monkeypatch):
+    calls = []
+
+    class MissingResult:
+        def scalar_one_or_none(self):
+            return None
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, statement, params):
+            calls.append((str(statement), params))
+            return MissingResult()
+
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("must not load foreign run")),
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
+            params={"through_trade_date": "2026-12-18"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 404
+    assert calls[0][1] == {"run": 31, "owner": "owner-a"}
+
+
+def test_paired_comparison_metrics_requires_valid_date_and_positive_run_id():
+    client = TestClient(web.app)
+    missing_date = client.get("/api/v1/models/stock-pool/paired-comparisons/0/metrics")
+    malformed_date = client.get(
+        "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
+        params={"through_trade_date": "not-a-date"},
+    )
+    assert missing_date.status_code == 422
+    assert malformed_date.status_code == 422
+
+def test_list_paired_comparison_runs_is_scoped_to_signed_in_owner(monkeypatch):
+    from datetime import date
+
+    rows = [{
+        "id": 31,
+        "candidate_version_id": 12,
+        "incumbent_version_id": 11,
+        "common_start_date": date(2026, 12, 1),
+        "status": "running",
+        "created_at": "2026-12-01T09:00:00",
+        "updated_at": "2026-12-22T09:00:00",
+    }]
+    calls = []
+
+    class Result:
+        def mappings(self):
+            return self
+        def all(self):
+            return rows
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, statement, params):
+            calls.append((str(statement), params))
+            return Result()
+
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-list"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/paired-comparisons",
+            params={"pool_id": "a" * 16, "horizon": 5, "limit": 10},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["id"] == 31
+    assert calls[0][1] == {
+        "owner": "owner-list", "pool": "a" * 16,
+        "horizon": 5, "limit": 10,
+    }
+    assert "owner_id=:owner" in calls[0][0]
+
+def test_paired_comparison_metrics_returns_conflict_when_evidence_is_incomplete(monkeypatch):
+    from ashare.ml.model_lifecycle import ModelLifecycleError
+
+    class OwnedResult:
+        def scalar_one_or_none(self):
+            return 31
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, _statement, _params):
+            return OwnedResult()
+
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
+
+    def incomplete_evidence(*_args, **_kwargs):
+        raise ModelLifecycleError("paired comparison 存在缺失交易日")
+
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
+        incomplete_evidence,
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-31"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
+            params={"through_trade_date": "2026-12-18"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 409
+    assert "缺失交易日" in response.json()["detail"]
+

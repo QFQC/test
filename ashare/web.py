@@ -7,8 +7,10 @@ probes remain unauthenticated.
 """
 from __future__ import annotations
 
+import csv
 import hmac
 import json
+from itertools import islice
 import math
 from contextlib import asynccontextmanager
 import os
@@ -141,9 +143,12 @@ class BacktestExecutionRequest(BaseModel):
     end_date: date
     strategy_name: str = Field(min_length=1, max_length=80)
     strategy_params: dict[str, Any] = Field(default_factory=dict)
+    strategy_definition_id: str | None = Field(default=None, max_length=36)
+    strategy_version_number: int | None = Field(default=None, ge=1)
     codes: list[str] = Field(min_length=1, max_length=100)
     initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
     source: str = Field(default="baostock", min_length=1, max_length=30)
+    benchmark_code: str | None = Field(default=None, max_length=10)
     signal_adjust_type: Literal["qfq", "hfq", "none"] = "qfq"
     execution_adjust_type: Literal["qfq", "hfq", "none"] = "none"
     commission_rate: float = Field(default=0.0003, ge=0, le=0.1)
@@ -170,6 +175,9 @@ class BacktestExecutionRequest(BaseModel):
         normalized = [code.strip() for code in self.codes]
         if any(not code for code in normalized) or len(normalized) != len(set(normalized)):
             raise ValueError("codes 必须是非空且不重复的证券代码")
+        benchmark = self.benchmark_code.strip().lower() if self.benchmark_code else None
+        if benchmark is not None and not (len(benchmark) == 8 and benchmark.startswith(("sh", "sz", "bj")) and benchmark[2:].isdigit()):
+            raise ValueError("benchmark_code 必须使用 sh/sz/bj 前缀和 6 位数字")
         return BacktestConfig(
             start_date=self.start_date,
             end_date=self.end_date,
@@ -178,6 +186,7 @@ class BacktestExecutionRequest(BaseModel):
             codes=normalized,
             initial_cash=self.initial_cash,
             source=self.source,
+            benchmark_code=benchmark,
             signal_adjust_type=self.signal_adjust_type,
             execution_adjust_type=self.execution_adjust_type,
             commission_rate=self.commission_rate,
@@ -368,6 +377,18 @@ def _allocate_backtest_artifacts(task_store_dir: str):
         raise ValueError("回测报告目标已存在，拒绝覆盖")
     output_dir.mkdir(mode=0o700)
     return run_id, checkpoint_path, output_dir
+
+
+def _build_backtest_run_registry(root: Path):
+    """Build the registry reader for an already configured task-store root."""
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    return registry
 
 
 def _managed_report_directory(root: Path, run_id: str, stored_output_dir=None):
@@ -664,6 +685,11 @@ class WatchlistStockRequest(BaseModel):
     model_config = {"extra": "forbid"}
     code: str = Field(min_length=1, max_length=20)
 
+class WatchlistBulkStockRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    operation: Literal["add", "remove"]
+    codes: list[str] = Field(min_length=1, max_length=100)
+
 
 def _current_user(stock1_session: str | None = Cookie(default=None)):
     from ashare.auth.service import get_session_user
@@ -757,6 +783,50 @@ def create_user_watchlist(payload: WatchlistCreateRequest, user: dict = Depends(
         session.close()
 
 
+@app.put("/api/v1/watchlists/{watchlist_id}", tags=["watchlists"])
+def rename_user_watchlist(watchlist_id: int, payload: WatchlistCreateRequest, user: dict = Depends(_current_user)):
+    from sqlalchemy.exc import IntegrityError
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="自选列表名称不能为空")
+    session = SessionLocal()
+    try:
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        session.execute(text("UPDATE user_watchlists SET name=:name WHERE id=:id AND user_id=:user_id"), {"name": name, "id": watchlist_id, "user_id": user["id"]})
+        session.commit()
+        return {"id": watchlist_id, "name": name, "status": "renamed"}
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="自选股列表名称已存在") from exc
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+@app.delete("/api/v1/watchlists/{watchlist_id}", tags=["watchlists"])
+def delete_user_watchlist(watchlist_id: int, user: dict = Depends(_current_user)):
+    session = SessionLocal()
+    try:
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        session.execute(text("DELETE FROM user_watchlist_stocks WHERE watchlist_id=:id"), {"id": watchlist_id})
+        session.execute(text("DELETE FROM user_watchlists WHERE id=:id AND user_id=:user_id"), {"id": watchlist_id, "user_id": user["id"]})
+        session.commit()
+        return {"id": watchlist_id, "status": "deleted"}
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 @app.get("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
 def list_user_watchlist_stocks(watchlist_id: int, user: dict = Depends(_current_user)):
     session = SessionLocal()
@@ -786,9 +856,8 @@ def add_user_watchlist_stock(watchlist_id: int, payload: WatchlistStockRequest, 
         raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
     session = SessionLocal()
     try:
-        owned = session.execute(text("""
-            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
-        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
         if owned is None:
             raise HTTPException(status_code=404, detail="自选股列表不存在")
         exists = session.execute(text("SELECT code FROM stocks WHERE code=:code"), {"code": code}).scalar_one_or_none()
@@ -815,9 +884,8 @@ def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depen
         raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
     session = SessionLocal()
     try:
-        owned = session.execute(text("""
-            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
-        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
         if owned is None:
             raise HTTPException(status_code=404, detail="自选股列表不存在")
         result = session.execute(text("""
@@ -830,6 +898,48 @@ def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depen
     finally:
         session.close()
 
+@app.post("/api/v1/watchlists/{watchlist_id}/stocks/batch", tags=["watchlists"])
+def update_user_watchlist_stocks_batch(watchlist_id: int, payload: WatchlistBulkStockRequest, user: dict = Depends(_current_user)):
+    """Atomically add or remove up to 100 owner-scoped watchlist stocks."""
+    normalized_codes = []
+    try:
+        for raw_code in payload.codes:
+            code = _normalize_browser_stock_code(raw_code)
+            if code not in normalized_codes:
+                normalized_codes.append(code)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    if not normalized_codes:
+        raise HTTPException(status_code=422, detail="至少需要一个有效股票代码")
+    session = SessionLocal()
+    try:
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        changed, unchanged = [], []
+        if payload.operation == "add":
+            missing = [code for code in normalized_codes if session.execute(text("SELECT code FROM stocks WHERE code=:code"), {"code": code}).scalar_one_or_none() is None]
+            if missing:
+                raise HTTPException(status_code=404, detail="股票代码不存在：" + ", ".join(missing))
+            for code in normalized_codes:
+                exists = session.execute(text("SELECT stock_code FROM user_watchlist_stocks WHERE watchlist_id=:watchlist_id AND stock_code=:code"), {"watchlist_id": watchlist_id, "code": code}).scalar_one_or_none()
+                if exists is not None:
+                    unchanged.append(code)
+                    continue
+                session.execute(text("INSERT INTO user_watchlist_stocks(watchlist_id,stock_code) VALUES (:watchlist_id,:code)"), {"watchlist_id": watchlist_id, "code": code})
+                changed.append(code)
+        else:
+            for code in normalized_codes:
+                result = session.execute(text("DELETE FROM user_watchlist_stocks WHERE watchlist_id=:watchlist_id AND stock_code=:code"), {"watchlist_id": watchlist_id, "code": code})
+                (changed if result.rowcount else unchanged).append(code)
+        session.commit()
+        return {"watchlist_id": watchlist_id, "operation": payload.operation, "requested": len(normalized_codes), "changed": changed, "unchanged": unchanged, "changed_count": len(changed), "unchanged_count": len(unchanged)}
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 @app.post("/api/v1/auth/change-password", tags=["account"])
@@ -923,7 +1033,7 @@ def register_page():
 @app.get("/research", response_class=HTMLResponse, include_in_schema=False)
 def research_dashboard(user: dict = Depends(_current_user)):
     return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock1 研究工作台</title><style>body{font:15px system-ui;background:#f4f6fa;color:#172033;margin:0}.top{background:#14233b;color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center}.wrap{max-width:1100px;margin:24px auto;padding:0 16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.card{background:white;border:1px solid #e4e8ef;border-radius:12px;padding:18px;margin-bottom:16px}input,select,textarea,button{font:inherit;padding:10px;border:1px solid #cbd3df;border-radius:8px;margin:5px 0}input,select,textarea{width:100%;box-sizing:border-box}button{background:#175cd3;color:white;border:0;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8fafc;padding:12px;border-radius:8px;max-height:360px;overflow:auto}.muted{color:#667085;font-size:13px}.result{overflow-x:auto;background:#f8fafc;padding:10px;border-radius:8px;max-height:420px;overflow-y:auto}a{color:#175cd3}</style><header class="top"><strong>Stock1 · A股研究工作台</strong><nav><a style="color:white" href="/paper">模拟交易</a>　<button id="logout">退出登录</button></nav></header><main class="wrap"><p class="muted">技术指标与模型概率为历史数据研究估计，不构成收益保证或投资建议。</p><div class="grid"><section class="card"><h2>个股技术指标</h2><input id="code" placeholder="股票代码，例如 600000"><button id="indicator">分析指标</button><button id="indicatorGuide" type="button">查看指标说明</button><div id="indicatorResult" class="result">输入股票代码后分析 MA、EMA、MACD、KDJ、RSI、BOLL、ATR 等指标</div></section><section class="card"><h2>财务基本面</h2><p class="muted">按公告日期进行时点匹配，展示 ROE、营收/利润增长、毛利率、负债率和现金流等数据。</p><input id="fundamentalCode" placeholder="股票代码，例如 600000"><button id="fundamentals">查询已采集财报</button><pre id="fundamentalResult">可使用免费 Baostock 数据源采集该股票财务指标</pre></section><section class="card"><h2>历史训练模型</h2><label>开始日期</label><input id="start" type="date" value="2020-01-01"><label>结束日期</label><input id="end" type="date"><label>预测周期</label><select id="horizon"><option value="1">1 个交易日</option><option value="3">3 个交易日</option><option value="5" selected>5 个交易日</option><option value="10">10 个交易日</option><option value="20">20 个交易日</option></select><button id="train">训练模型</button><pre id="modelResult">使用历史行情训练上涨概率模型</pre></section></div><section class="card"><h2>自选股票池模型训练与推荐</h2><p class="muted">输入一批 A 股代码（逗号、空格或换行分隔，最多 100 只）。模型使用历史行情与公告日前已公开的免费财务数据训练；训练完成后仅在该股票池内推荐。</p><label>股票代码列表</label><textarea id="poolCodes" rows="4" placeholder="600000, 000001, 300750"></textarea><button id="poolFromWatchlist" type="button">从当前自选列表载入股票</button><div class="grid"><div><label>历史开始日期</label><input id="poolStart" type="date" value="2020-01-01"></div><div><label>历史结束日期</label><input id="poolEnd" type="date"></div><div><label>预测周期</label><select id="poolHorizon"><option value="5" selected>5 个交易日</option><option value="10">10 个交易日</option><option value="20">20 个交易日</option></select></div><div><label>最低上涨概率</label><input id="poolMinProbability" type="number" min="0" max="1" step="0.05" value="0.55"></div></div><button id="poolTrain">训练股票池模型</button><button id="poolRecommend" type="button" disabled>生成股票池推荐</button><div class="grid"><div><label>样本外优化开始日期</label><input id="poolOptimizeStart" type="date" value="2023-01-01"></div><div><label>样本外优化结束日期</label><input id="poolOptimizeEnd" type="date"></div><div><label>优化目标</label><select id="poolObjective"><option value="sharpe_ratio" selected>风险调整后收益（Sharpe）</option><option value="win_rate">模拟交易胜率（至少 30 笔平仓）</option><option value="profit_loss_ratio">盈亏比</option><option value="total_return">总收益率</option></select></div></div><button id="poolOptimize" type="button" disabled>执行 Walk-forward 模拟优化</button><div class="grid"><div><label>候选灰度专用模拟账户</label><select id="poolRolloutAccount"><option value="">加载本人模拟账户…</option></select></div></div><button id="poolBindRollout" type="button" disabled>绑定候选灰度模拟账户</button><button id="poolShadowRecommend" type="button" disabled>查看候选模型推荐</button><label>已有股票池模型 ID（可选）</label><input id="poolLifecyclePoolId" maxlength="16" placeholder="输入本人已有的 16 位股票池模型 ID"><button id="poolLifecycleRefresh" type="button">刷新冠军/候选状态与审计</button><pre id="poolLifecycleResult">训练股票池后可查询当前冠军、候选、灰度状态及最近操作审计。</pre><pre id="poolRolloutResult">完成样本外优化并进入灰度后，可绑定无历史交易的专用模拟账户；候选模型只在模拟账户中运行。</pre><pre id="poolModelResult">等待提交股票池</pre><div id="poolRecommendationResult" class="result">训练完成后可查看池内推荐</div><pre id="poolOptimizationResult">样本外优化结果将在这里显示；通过门槛的候选模型进入模拟灰度，需通过净值验证后才晋级。</pre></section><section class="card"><h2>账户安全</h2><input id="currentPassword" type="password" autocomplete="current-password" placeholder="当前密码"><input id="newPassword" type="password" minlength="10" autocomplete="new-password" placeholder="新密码（至少 10 位）"><button id="changePassword">修改密码</button><pre id="passwordResult">修改密码后其他登录会话将失效</pre></section><section class="card"><h2>我的自选股</h2><input id="watchlistName" placeholder="新自选列表名称"><button id="createWatchlist">创建列表</button><select id="watchlists" aria-label="选择自选列表"></select><input id="watchlistCode" placeholder="股票代码，例如 600000"><button id="addWatchlistStock">加入自选</button><pre id="watchlistResult">尚未加载自选股</pre></section><section class="card"><h2>市场选股筛选器</h2><div class="grid"><select id="screenMarket"><option value="">全部交易所</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><input id="screenIndustry" placeholder="行业名称"><input id="minPrice" type="number" min="0" step="0.01" placeholder="最低股价"><input id="maxPrice" type="number" min="0" step="0.01" placeholder="最高股价"><input id="minPct" type="number" step="0.01" placeholder="最低涨跌幅 %"><input id="maxPct" type="number" step="0.01" placeholder="最高涨跌幅 %"><input id="minTurn" type="number" min="0" step="0.01" placeholder="最低换手率 %"><input id="maxTurn" type="number" min="0" step="0.01" placeholder="最高换手率 %"><input id="minPe" type="number" min="0" step="0.01" placeholder="最低市盈率"><input id="maxPe" type="number" min="0" step="0.01" placeholder="最高市盈率"><input id="minPb" type="number" min="0" step="0.01" placeholder="最低市净率"><input id="maxPb" type="number" min="0" step="0.01" placeholder="最高市净率"><input id="minRoe" type="number" step="0.01" placeholder="最低 ROE %"><input id="minRevenueGrowth" type="number" step="0.01" placeholder="最低营收同比 %"><input id="minProfitGrowth" type="number" step="0.01" placeholder="最低净利润同比 %"><input id="maxDebtRatio" type="number" min="0" step="0.01" placeholder="最高资产负债率 %"></div><button id="screen">筛选股票</button><div id="screenResult" class="result">根据最新交易日数据筛选股票</div></section><section class="card"><h2>上涨概率选股筛选</h2><label>最低上涨概率（0–1）</label><input id="minProbability" type="number" min="0" max="1" step="0.05" value="0"><label>风险等级</label><select id="riskLevel"><option value="">全部</option><option value="相对较低">相对较低</option><option value="中">中</option><option value="高">高</option></select><label>市场</label><select id="predictionMarket"><option value="">全部</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select><label>行业（可选）</label><input id="predictionIndustry" placeholder="行业名称关键字"><button id="predictions">刷新预测</button><div id="predictionResult" class="result">尚未加载预测结果</div></section></main><script>const $=id=>document.getElementById(id);function renderTable(id,columns,rows){const host=$(id);host.replaceChildren();if(!rows||!rows.length){host.textContent='暂无数据';return}const table=document.createElement('table');table.style.width='100%';table.style.borderCollapse='collapse';const head=document.createElement('tr');columns.forEach(([key,label])=>{const th=document.createElement('th');th.textContent=label;th.style.textAlign='left';th.style.padding='8px';head.append(th)});const thead=document.createElement('thead');thead.append(head);table.append(thead);const body=document.createElement('tbody');rows.forEach(row=>{const tr=document.createElement('tr');columns.forEach(([key])=>{const td=document.createElement('td');td.textContent=Array.isArray(row[key])?row[key].map(x=>typeof x==='object'?((x.feature||'')+'：'+(x.direction||'')+' '+(x.contribution??'')):String(x)).join('；'):String(row[key]??'—');td.style.padding='8px';td.style.borderTop='1px solid #edf0f4';tr.append(td)});body.append(tr)});table.append(body);host.append(table)}function renderText(id,value){$(id).textContent=value}
-async function api(path,options={}){const r=await fetch(path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json();if(r.status===401){location.href='/login';throw Error('请先登录')}if(!r.ok)throw Error(d.detail||'请求失败');return d} $('indicator').onclick=async()=>{try{const d=await api('/api/v1/stocks/'+encodeURIComponent($('code').value.trim())+'/indicators');renderTable('indicatorResult',[['name','指标'],['value','最新值']],Object.entries(d.indicators||{}).map(([name,value])=>({name,value})));}catch(e){renderText('indicatorResult',e.message)}};$('fundamentals').onclick=async()=>{try{const code=$('fundamentalCode').value.trim()||$('code').value.trim();const d=await api('/api/v1/stocks/'+encodeURIComponent(code)+'/fundamentals');if(!d.available){renderText('fundamentalResult','暂无已采集的财报数据。请先按用户指南运行免费 Baostock 财务指标采集命令；也可选用 Tushare 数据源。');return}const labels={roe:'ROE %',debt_to_assets:'资产负债率 %',revenue_growth:'营业收入同比 %',profit_growth:'归母净利润同比 %',gross_margin:'毛利率 %',current_ratio:'流动比率',quick_ratio:'速动比率',operating_cashflow_to_revenue:'经营现金流/营收',eps:'每股收益',bps:'每股净资产',total_revenue:'营业总收入',net_profit_parent:'归母净利润',total_assets:'总资产',total_liabilities:'总负债'};renderText('fundamentalResult','报告期：'+d.items.report_period+'\\n公告日期：'+d.items.ann_date+'\\n数据来源：'+d.source+'\\n'+Object.entries(labels).map(([key,label])=>label+'：'+(d.items[key]??'—')).join('\\n')+'\\n'+d.note)}catch(e){renderText('fundamentalResult',e.message)}};$('indicatorGuide').onclick=async()=>{try{const d=await api('/api/v1/indicators');renderTable('indicatorResult',[['label','指标'],['name','代码'],['default_periods','常用周期'],['meaning','说明']],d.guide||[])}catch(e){renderText('indicatorResult',e.message)}};$('train').onclick=async()=>{const button=$('train');button.disabled=true;button.textContent='训练中…';try{const d=await api('/api/v1/models/train',{method:'POST',body:JSON.stringify({start_date:$('start').value,end_date:$('end').value,horizon:Number($('horizon').value),source:'baostock',adjust_type:'qfq'})});renderText('modelResult','模型：'+d.model_version+'\\n预测目标：'+d.target+'\\n训练区间：'+d.train_period.join(' 至 ')+'\\n校准区间：'+(d.calibration_period||['未启用','未启用']).join(' 至 ')+'\\n验证样本：'+d.validation_metrics.samples+'\\n验证 AUC：'+d.validation_metrics.roc_auc+'\\n测试样本：'+d.test_metrics.samples+'\\n测试 AUC：'+d.test_metrics.roc_auc+'\\n说明：'+d.probability_note)}catch(e){renderText('modelResult',e.message)}finally{button.disabled=false;button.textContent='训练模型'}};$('screen').onclick=async()=>{try{const q=new URLSearchParams({limit:'100'});[['market','screenMarket'],['industry','screenIndustry'],['min_price','minPrice'],['max_price','maxPrice'],['min_pct_chg','minPct'],['max_pct_chg','maxPct'],['min_turnover','minTurn'],['max_turnover','maxTurn'],['min_pe','minPe'],['max_pe','maxPe'],['min_pb','minPb'],['max_pb','maxPb'],['min_roe','minRoe'],['min_revenue_growth','minRevenueGrowth'],['min_profit_growth','minProfitGrowth'],['max_debt_ratio','maxDebtRatio']].forEach(([key,id])=>{if($(id).value!=='')q.set(key,$(id).value)});const d=await api('/api/v1/screener?'+q.toString());renderTable('screenResult',[['code','代码'],['name','名称'],['close','收盘价'],['pct_chg','涨跌幅%'],['turnover','换手率%'],['pe_ttm','市盈率'],['pb_mrq','市净率'],['fundamental_report_period','财报期'],['fundamental_ann_date','公告日'],['roe','ROE%'],['revenue_growth','营收同比%'],['profit_growth','净利润同比%'],['debt_to_assets','负债率%']],d.items||[]);}catch(e){$('screenResult').textContent=e.message}};$('predictions').onclick=async()=>{try{const params=new URLSearchParams({limit:'50',horizon:$('horizon').value,min_probability:$('minProbability').value||'0'});if($('riskLevel').value)params.set('risk_level',$('riskLevel').value);if($('predictionMarket').value)params.set('market',$('predictionMarket').value);if($('predictionIndustry').value.trim())params.set('industry',$('predictionIndustry').value.trim());const d=await api('/api/v1/predictions?'+params.toString());renderTable('predictionResult',[['code','代码'],['name','名称'],['market','市场'],['industry','行业'],['trade_date','数据日期'],['horizon','预测周期'],['up_probability','上涨概率'],['risk_level','风险'],['drivers','主要影响因素']],d.items||[]);}catch(e){$('predictionResult').textContent=e.message}};let selectedPoolWatchlistId=null;$('poolCodes').oninput=()=>{selectedPoolWatchlistId=null};$('poolFromWatchlist').onclick=async()=>{try{const id=$('watchlists').value;if(!id)throw Error('请先创建或选择自选列表');const d=await api('/api/v1/watchlists/'+id+'/stocks');$('poolCodes').value=(d.items||[]).map(item=>item.code).join(String.fromCharCode(10));selectedPoolWatchlistId=Number(id);if(!d.items||!d.items.length)throw Error('当前自选列表暂无股票')}catch(e){renderText('poolModelResult',e.message)}};let trainedPoolId=null;$('poolEnd').value=new Date().toISOString().slice(0,10);$('poolOptimizeEnd').value=new Date().toISOString().slice(0,10);$('poolTrain').onclick=async()=>{const button=$('poolTrain');button.disabled=true;button.textContent='训练中…';trainedPoolId=null;$('poolRecommend').disabled=true;$('poolOptimize').disabled=true;$('poolBindRollout').disabled=true;$('poolShadowRecommend').disabled=true;try{const codes=$('poolCodes').value.split(/[\s,，;；]+/).map(x=>x.trim()).filter(Boolean);if(!codes.length)throw Error('请先输入股票代码');const d=await api('/api/v1/models/stock-pool/train',{method:'POST',body:JSON.stringify({codes,watchlist_id:selectedPoolWatchlistId,start_date:$('poolStart').value,end_date:$('poolEnd').value,horizon:Number($('poolHorizon').value),source:'baostock',adjust_type:'qfq'})});trainedPoolId=d.stock_pool_id;$('poolLifecyclePoolId').value=trainedPoolId;$('poolRecommend').disabled=false;$('poolOptimize').disabled=false;refreshPoolLifecycle();renderText('poolModelResult','股票池模型训练完成\\n模型标识：'+trainedPoolId+'\\n股票数量：'+d.stock_pool.length+'\\n训练样本：'+d.sample_counts.train+'\\n验证样本：'+d.sample_counts.validation_evaluation+'\\n测试样本：'+d.sample_counts.test+'\\n测试分类准确率（非交易胜率）：'+d.test_metrics.accuracy+'\\n测试 AUC：'+d.test_metrics.roc_auc+'\\n测试 Brier：'+d.test_metrics.brier_score+'\\n说明：'+d.probability_note);$('poolRecommend').click()}catch(e){renderText('poolModelResult',e.message)}finally{button.disabled=false;button.textContent='训练股票池模型'}};$('poolRecommend').onclick=async()=>{if(!trainedPoolId)return;try{const q=new URLSearchParams({pool_id:trainedPoolId,horizon:$('poolHorizon').value,limit:'20',min_probability:$('poolMinProbability').value||'0'});const d=await api('/api/v1/predictions/stock-pool?'+q.toString());renderTable('poolRecommendationResult',[['code','代码'],['name','名称'],['industry','行业'],['trade_date','数据日期'],['up_probability','上涨概率估计'],['risk_level','风险等级'],['drivers','主要影响因素']],d.items||[])}catch(e){renderText('poolRecommendationResult',e.message)}};$('poolOptimize').onclick=async()=>{if(!trainedPoolId)return;const button=$('poolOptimize');button.disabled=true;button.textContent='正在进行样本外模拟优化…';try{const d=await api('/api/v1/models/stock-pool/optimize',{method:'POST',body:JSON.stringify({pool_id:trainedPoolId,horizon:Number($('poolHorizon').value),start_date:$('poolOptimizeStart').value,end_date:$('poolOptimizeEnd').value,objective:$('poolObjective').value,parameter_space:{min_probability:[0.55,0.6],top_n:[5,10]},max_combinations:4,min_closed_trades:30,train_window_days:504,test_window_days:180,step_days:180})});$('poolBindRollout').disabled=d.promotion_status!=='shadow';$('poolShadowRecommend').disabled=d.promotion_status!=='shadow';renderText('poolOptimizationResult',['优化批次：'+d.batch.batch_id,'目标：'+d.objective,'候选状态：'+(d.promotion_status||'not_eligible'),d.candidate_version_id?'候选版本：'+d.candidate_version_id:'',d.promotion_block_reason?'未进入灰度原因：'+d.promotion_block_reason:'',d.evaluation?'样本外证据：'+JSON.stringify(d.evaluation):'',JSON.stringify(d.result,null,2)].join(String.fromCharCode(10)));refreshPoolLifecycle()}catch(e){renderText('poolOptimizationResult',e.message)}finally{button.disabled=false;button.textContent='执行 Walk-forward 模拟优化'}};async function refreshRolloutAccounts(){try{const d=await api('/api/v1/paper/accounts?limit=100');const select=$('poolRolloutAccount');select.replaceChildren();(d.items||[]).forEach(account=>{const option=document.createElement('option');option.value=account.account_id;option.textContent=account.name+' · '+account.status+' · '+account.account_id;select.append(option)});if(!select.options.length){const option=document.createElement('option');option.value='';option.textContent='暂无本人模拟账户，请先创建模拟账户';select.append(option)}}catch(e){$('poolRolloutResult').textContent='无法加载模拟账户：'+e.message}}
+async function api(path,options={}){const r=await fetch(path,{credentials:'same-origin',...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json();if(r.status===401){location.href='/login';throw Error('请先登录')}if(!r.ok)throw Error(d.detail||'请求失败');return d} const stockCodeFromUrl=new URLSearchParams(location.search).get('code');if(stockCodeFromUrl){$('code').value=stockCodeFromUrl;$('fundamentalCode').value=stockCodeFromUrl;}$('indicator').onclick=async()=>{try{const d=await api('/api/v1/stocks/'+encodeURIComponent($('code').value.trim())+'/indicators');renderTable('indicatorResult',[['name','指标'],['value','最新值']],Object.entries(d.indicators||{}).map(([name,value])=>({name,value})));}catch(e){renderText('indicatorResult',e.message)}};$('fundamentals').onclick=async()=>{try{const code=$('fundamentalCode').value.trim()||$('code').value.trim();const d=await api('/api/v1/stocks/'+encodeURIComponent(code)+'/fundamentals');if(!d.available){renderText('fundamentalResult','暂无已采集的财报数据。请先按用户指南运行免费 Baostock 财务指标采集命令；也可选用 Tushare 数据源。');return}const labels={roe:'ROE %',debt_to_assets:'资产负债率 %',revenue_growth:'营业收入同比 %',profit_growth:'归母净利润同比 %',gross_margin:'毛利率 %',current_ratio:'流动比率',quick_ratio:'速动比率',operating_cashflow_to_revenue:'经营现金流/营收',eps:'每股收益',bps:'每股净资产',total_revenue:'营业总收入',net_profit_parent:'归母净利润',total_assets:'总资产',total_liabilities:'总负债'};renderText('fundamentalResult','报告期：'+d.items.report_period+'\\n公告日期：'+d.items.ann_date+'\\n数据来源：'+d.source+'\\n'+Object.entries(labels).map(([key,label])=>label+'：'+(d.items[key]??'—')).join('\\n')+'\\n'+d.note)}catch(e){renderText('fundamentalResult',e.message)}};$('indicatorGuide').onclick=async()=>{try{const d=await api('/api/v1/indicators');renderTable('indicatorResult',[['label','指标'],['name','代码'],['default_periods','常用周期'],['meaning','说明']],d.guide||[])}catch(e){renderText('indicatorResult',e.message)}};$('train').onclick=async()=>{const button=$('train');button.disabled=true;button.textContent='训练中…';try{const d=await api('/api/v1/models/train',{method:'POST',body:JSON.stringify({start_date:$('start').value,end_date:$('end').value,horizon:Number($('horizon').value),source:'baostock',adjust_type:'qfq'})});renderText('modelResult','模型：'+d.model_version+'\\n预测目标：'+d.target+'\\n训练区间：'+d.train_period.join(' 至 ')+'\\n校准区间：'+(d.calibration_period||['未启用','未启用']).join(' 至 ')+'\\n验证样本：'+d.validation_metrics.samples+'\\n验证 AUC：'+d.validation_metrics.roc_auc+'\\n测试样本：'+d.test_metrics.samples+'\\n测试 AUC：'+d.test_metrics.roc_auc+'\\n说明：'+d.probability_note)}catch(e){renderText('modelResult',e.message)}finally{button.disabled=false;button.textContent='训练模型'}};$('screen').onclick=async()=>{try{const q=new URLSearchParams({limit:'100'});[['market','screenMarket'],['industry','screenIndustry'],['min_price','minPrice'],['max_price','maxPrice'],['min_pct_chg','minPct'],['max_pct_chg','maxPct'],['min_turnover','minTurn'],['max_turnover','maxTurn'],['min_pe','minPe'],['max_pe','maxPe'],['min_pb','minPb'],['max_pb','maxPb'],['min_roe','minRoe'],['min_revenue_growth','minRevenueGrowth'],['min_profit_growth','minProfitGrowth'],['max_debt_ratio','maxDebtRatio']].forEach(([key,id])=>{if($(id).value!=='')q.set(key,$(id).value)});const d=await api('/api/v1/screener?'+q.toString());renderTable('screenResult',[['code','代码'],['name','名称'],['close','收盘价'],['pct_chg','涨跌幅%'],['turnover','换手率%'],['pe_ttm','市盈率'],['pb_mrq','市净率'],['fundamental_report_period','财报期'],['fundamental_ann_date','公告日'],['roe','ROE%'],['revenue_growth','营收同比%'],['profit_growth','净利润同比%'],['debt_to_assets','负债率%']],d.items||[]);}catch(e){$('screenResult').textContent=e.message}};$('predictions').onclick=async()=>{try{const params=new URLSearchParams({limit:'50',horizon:$('horizon').value,min_probability:$('minProbability').value||'0'});if($('riskLevel').value)params.set('risk_level',$('riskLevel').value);if($('predictionMarket').value)params.set('market',$('predictionMarket').value);if($('predictionIndustry').value.trim())params.set('industry',$('predictionIndustry').value.trim());const d=await api('/api/v1/predictions?'+params.toString());renderTable('predictionResult',[['code','代码'],['name','名称'],['market','市场'],['industry','行业'],['trade_date','数据日期'],['horizon','预测周期'],['up_probability','上涨概率'],['risk_level','风险'],['drivers','主要影响因素']],d.items||[]);}catch(e){$('predictionResult').textContent=e.message}};let selectedPoolWatchlistId=null;$('poolCodes').oninput=()=>{selectedPoolWatchlistId=null};$('poolFromWatchlist').onclick=async()=>{try{const id=$('watchlists').value;if(!id)throw Error('请先创建或选择自选列表');const d=await api('/api/v1/watchlists/'+id+'/stocks');$('poolCodes').value=(d.items||[]).map(item=>item.code).join(String.fromCharCode(10));selectedPoolWatchlistId=Number(id);if(!d.items||!d.items.length)throw Error('当前自选列表暂无股票')}catch(e){renderText('poolModelResult',e.message)}};let trainedPoolId=null;$('poolEnd').value=new Date().toISOString().slice(0,10);$('poolOptimizeEnd').value=new Date().toISOString().slice(0,10);$('poolTrain').onclick=async()=>{const button=$('poolTrain');button.disabled=true;button.textContent='训练中…';trainedPoolId=null;$('poolRecommend').disabled=true;$('poolOptimize').disabled=true;$('poolBindRollout').disabled=true;$('poolShadowRecommend').disabled=true;try{const codes=$('poolCodes').value.split(/[\s,，;；]+/).map(x=>x.trim()).filter(Boolean);if(!codes.length)throw Error('请先输入股票代码');const d=await api('/api/v1/models/stock-pool/train',{method:'POST',body:JSON.stringify({codes,watchlist_id:selectedPoolWatchlistId,start_date:$('poolStart').value,end_date:$('poolEnd').value,horizon:Number($('poolHorizon').value),source:'baostock',adjust_type:'qfq'})});trainedPoolId=d.stock_pool_id;$('poolLifecyclePoolId').value=trainedPoolId;$('poolRecommend').disabled=false;$('poolOptimize').disabled=false;refreshPoolLifecycle();renderText('poolModelResult','股票池模型训练完成\\n模型标识：'+trainedPoolId+'\\n股票数量：'+d.stock_pool.length+'\\n训练样本：'+d.sample_counts.train+'\\n验证样本：'+d.sample_counts.validation_evaluation+'\\n测试样本：'+d.sample_counts.test+'\\n测试分类准确率（非交易胜率）：'+d.test_metrics.accuracy+'\\n测试 AUC：'+d.test_metrics.roc_auc+'\\n测试 Brier：'+d.test_metrics.brier_score+'\\n说明：'+d.probability_note);$('poolRecommend').click()}catch(e){renderText('poolModelResult',e.message)}finally{button.disabled=false;button.textContent='训练股票池模型'}};$('poolRecommend').onclick=async()=>{if(!trainedPoolId)return;try{const q=new URLSearchParams({pool_id:trainedPoolId,horizon:$('poolHorizon').value,limit:'20',min_probability:$('poolMinProbability').value||'0'});const d=await api('/api/v1/predictions/stock-pool?'+q.toString());renderTable('poolRecommendationResult',[['code','代码'],['name','名称'],['industry','行业'],['trade_date','数据日期'],['up_probability','上涨概率估计'],['risk_level','风险等级'],['drivers','主要影响因素']],d.items||[])}catch(e){renderText('poolRecommendationResult',e.message)}};$('poolOptimize').onclick=async()=>{if(!trainedPoolId)return;const button=$('poolOptimize');button.disabled=true;button.textContent='正在进行样本外模拟优化…';try{const d=await api('/api/v1/models/stock-pool/optimize',{method:'POST',body:JSON.stringify({pool_id:trainedPoolId,horizon:Number($('poolHorizon').value),start_date:$('poolOptimizeStart').value,end_date:$('poolOptimizeEnd').value,objective:$('poolObjective').value,parameter_space:{min_probability:[0.55,0.6],top_n:[5,10]},max_combinations:4,min_closed_trades:30,train_window_days:504,test_window_days:180,step_days:180})});$('poolBindRollout').disabled=d.promotion_status!=='shadow';$('poolShadowRecommend').disabled=d.promotion_status!=='shadow';renderText('poolOptimizationResult',['优化批次：'+d.batch.batch_id,'目标：'+d.objective,'候选状态：'+(d.promotion_status||'not_eligible'),d.candidate_version_id?'候选版本：'+d.candidate_version_id:'',d.promotion_block_reason?'未进入灰度原因：'+d.promotion_block_reason:'',d.evaluation?'样本外证据：'+JSON.stringify(d.evaluation):'',JSON.stringify(d.result,null,2)].join(String.fromCharCode(10)));refreshPoolLifecycle()}catch(e){renderText('poolOptimizationResult',e.message)}finally{button.disabled=false;button.textContent='执行 Walk-forward 模拟优化'}};async function refreshRolloutAccounts(){try{const d=await api('/api/v1/paper/accounts?limit=100');const select=$('poolRolloutAccount');select.replaceChildren();(d.items||[]).forEach(account=>{const option=document.createElement('option');option.value=account.account_id;option.textContent=account.name+' · '+account.status+' · '+account.account_id;select.append(option)});if(!select.options.length){const option=document.createElement('option');option.value='';option.textContent='暂无本人模拟账户，请先创建模拟账户';select.append(option)}}catch(e){$('poolRolloutResult').textContent='无法加载模拟账户：'+e.message}}
 async function refreshPoolLifecycle(){const poolId=$('poolLifecyclePoolId').value.trim()||trainedPoolId;if(!poolId){$('poolLifecycleResult').textContent='请输入本人已有的股票池模型 ID，或先训练股票池模型';return}try{const q=new URLSearchParams({pool_id:poolId,horizon:$('poolHorizon').value,limit:'20'});const d=await api('/api/v1/models/stock-pool/lifecycle?'+q.toString());const state=d.lifecycle||{};const audit=(d.audit||[]).map(item=>[item.created_at,item.action,'from='+item.from_version_id,'to='+item.to_version_id,item.reason].filter(Boolean).join(' · '));renderText('poolLifecycleResult',['生命周期状态：'+(state.rollout_state||'inactive'),'当前冠军版本：'+(state.champion_version_id??'无'),'前一冠军版本：'+(state.previous_version_id??'无'),'灰度候选版本：'+(state.candidate_version_id??'无'),'灰度开始时间：'+(state.rollout_started_at||'—'),'生命周期版本号：'+(state.version??0),'灰度专用账户：',...((d.rollout_accounts||[]).map(item=>item.candidate_version_id+' · '+item.account_id+' · '+item.market_source+'/'+item.adjust_type).length?(d.rollout_accounts||[]).map(item=>item.candidate_version_id+' · '+item.account_id+' · '+item.market_source+'/'+item.adjust_type):['暂无绑定账户']),'模型版本记录：',...(d.versions||[]).map(item=>item.id+' · '+item.model_version+' · '+item.state+' · 已平仓 '+item.closed_trades+' 笔'),'最近操作审计：',...(audit.length?audit:['暂无审计记录'])].join(String.fromCharCode(10)))}catch(e){$('poolLifecycleResult').textContent=e.message}}
 $('poolLifecycleRefresh').onclick=refreshPoolLifecycle;
 $('poolBindRollout').onclick=async()=>{try{if(!trainedPoolId)throw Error('请先训练并完成股票池候选优化');const accountId=$('poolRolloutAccount').value;if(!accountId)throw Error('请选择专用模拟账户');const d=await api('/api/v1/models/stock-pool/rollout-account',{method:'POST',body:JSON.stringify({pool_id:trainedPoolId,horizon:Number($('poolHorizon').value),account_id:accountId})});$('poolRolloutResult').textContent='候选灰度账户绑定成功：'+d.account_id+'\\n请确认 scheduler 已启用 STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED，并具备完整涨跌停数据。';refreshPoolLifecycle()}catch(e){$('poolRolloutResult').textContent=e.message}};
@@ -985,6 +1095,59 @@ app.include_router(build_paper_dashboard_router())
 from ashare.ml.api import build_router as build_stock_analysis_router
 
 app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key, _current_user))
+
+from ashare.data.stock_universe_api import build_router as build_stock_universe_router
+
+app.include_router(build_stock_universe_router(require_user_or_api_key))
+
+from ashare.v130_terminal import build_router as build_v130_terminal_router
+
+app.include_router(build_v130_terminal_router(_current_user))
+
+from ashare.data.stock_risk_information_api import build_router as build_stock_risk_information_router
+
+app.include_router(build_stock_risk_information_router(_current_user))
+
+from ashare.data.market_indices_api import build_router as build_market_indices_router
+
+app.include_router(build_market_indices_router(_current_user))
+
+from ashare.data.market_breadth_api import build_router as build_market_breadth_router
+app.include_router(build_market_breadth_router(_current_user))
+
+from ashare.data.watchlist_summary_api import build_router as build_watchlist_summary_router
+app.include_router(build_watchlist_summary_router(_current_user))
+
+from ashare.data.workspace_task_alert_summary_api import build_router as build_workspace_task_alert_summary_router
+app.include_router(build_workspace_task_alert_summary_router(_current_user))
+
+from ashare.data.stock_money_flow_api import build_router as build_stock_money_flow_router
+
+app.include_router(build_stock_money_flow_router(require_user_or_api_key))
+
+from ashare.data.stock_screener_api import build_router as build_stock_screener_router
+
+app.include_router(build_stock_screener_router(require_user_or_api_key))
+
+from ashare.data.data_center_api import build_router as build_data_center_router
+
+app.include_router(build_data_center_router(require_user_or_api_key))
+
+from ashare.data.price_alert_rules_api import build_router as build_price_alert_rules_router
+
+app.include_router(build_price_alert_rules_router(require_user_or_api_key))
+
+from ashare.data.stock_research_notes_api import build_router as build_stock_research_notes_router
+
+app.include_router(build_stock_research_notes_router(require_user_or_api_key))
+
+from ashare.strategies.strategy_version_api import build_router as build_strategy_version_router
+
+app.include_router(build_strategy_version_router(require_user_or_api_key))
+
+from ashare.strategies.strategy_rule_builder_ui import build_router as build_strategy_rule_builder_ui_router
+
+app.include_router(build_strategy_rule_builder_ui_router(_current_user))
 
 
 def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
@@ -1460,10 +1623,15 @@ def daily_bars(
             source=source,
             adjust_type=adjust_type,
             as_dataframe=False,
+            exclude_failed_quality=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"code": code, "count": len(rows), "items": rows}
+    return {
+        "code": code, "count": len(rows), "items": rows,
+        "quality_policy": "explicit_passed_only",
+        "source": source, "adjust_type": adjust_type,
+    }
 
 
 @app.post(
@@ -2269,6 +2437,79 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
     }
 
 
+@app.get("/api/v1/paper/accounts/{account_id}/nav", dependencies=[Depends(require_user_or_api_key)], tags=["paper-trading"])
+def paper_account_nav_history_api(
+    account_id: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    limit: int = Query(default=252, ge=1, le=252),
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    """Rebuild daily paper NAV from ledger, fills and quality-approved market bars."""
+    _ensure_paper_account_access(account_id, user)
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date 不能晚于 end_date")
+    if (end_date - start_date).days > 550:
+        raise HTTPException(status_code=422, detail="单次净值查询日期范围不能超过 550 个自然日")
+
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+    from ashare.ml.model_lifecycle import ModelLifecycleError
+
+    with SessionLocal() as session:
+        account_created_at = session.execute(text("""
+            SELECT created_at FROM paper_accounts WHERE id=:account_id
+        """), {"account_id": account_id}).scalar_one_or_none()
+        if account_created_at is None:
+            raise HTTPException(status_code=404, detail="Paper account not found.")
+        effective_start_date = max(start_date, account_created_at.date())
+        trade_dates = session.execute(text("""
+            SELECT trade_date
+            FROM trade_calendar
+            WHERE market='cn' AND is_open=1
+              AND trade_date>=:start_date AND trade_date<=:end_date
+            ORDER BY trade_date DESC
+            LIMIT :fetch_limit
+        """), {
+            "start_date": effective_start_date,
+            "end_date": end_date,
+            "fetch_limit": limit + 1,
+        }).scalars().all()
+        truncated = len(trade_dates) > limit
+        selected_dates = list(reversed(trade_dates[:limit]))
+        items = []
+        for trade_day in selected_dates:
+            try:
+                snapshot = reconstruct_daily_nav(
+                    session,
+                    account_id=account_id,
+                    trade_date=trade_day,
+                    source="baostock",
+                    adjust_type="none",
+                    limit_source="baostock_rule_v1",
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{trade_day.isoformat()} 净值无法可信重建，已停止返回部分曲线：{exc}",
+                ) from exc
+            items.append({
+                **snapshot,
+                "trade_date": trade_day.isoformat(),
+                "cash": str(snapshot["cash"]),
+                "market_value": str(snapshot["market_value"]),
+                "nav": str(snapshot["nav"]),
+            })
+
+    return {
+        "account_id": account_id,
+        "source": "baostock",
+        "adjust_type": "none",
+        "reconstruction": "paper_ledger_and_fills_with_quality_approved_daily_bars",
+        "truncated": truncated,
+        "items": items,
+    }
+
+
 @app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_user_or_api_key)])
 def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest, user: dict | None = Depends(require_user_or_api_key)):
     _ensure_paper_account_access(account_id, user)
@@ -2426,6 +2667,40 @@ def execute_paper_orders_api(payload: PaperExecutionRequest, user: dict | None =
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _bind_saved_strategy_version(config, request, user: dict | None) -> None:
+    """Bind an immutable owner-scoped strategy snapshot into the run config."""
+    definition_id = request.strategy_definition_id
+    version_number = request.strategy_version_number
+    if definition_id is None and version_number is None:
+        return
+    if not definition_id or version_number is None:
+        raise HTTPException(
+            status_code=422,
+            detail="strategy_definition_id 与 strategy_version_number 必须同时提供。",
+        )
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(status_code=401, detail="保存策略版本需要登录账户。")
+    from ashare.strategies.strategy_version_service import (
+        StrategyVersionError, get_version,
+    )
+    try:
+        snapshot = get_version(str(user["id"]), definition_id, version_number)
+    except StrategyVersionError as exc:
+        raise HTTPException(status_code=404, detail="保存的策略版本不存在或无权访问。") from exc
+    if snapshot["strategy_key"] != config.strategy_name.strip().lower():
+        raise HTTPException(status_code=422, detail="保存策略版本与回测策略类型不一致。")
+    supplied = dict(config.strategy_params or {})
+    if supplied and supplied != snapshot["params"]:
+        raise HTTPException(status_code=422, detail="回测参数与所选不可变策略版本不一致。")
+    config.strategy_params = dict(snapshot["params"])
+    config.strategy_version_ref = {
+        "strategy_definition_id": snapshot["id"],
+        "strategy_version_number": int(snapshot["version_number"]),
+        "strategy_key": snapshot["strategy_key"],
+        "config_sha256": snapshot["config_sha256"],
+    }
+
+
 @app.post("/api/v1/backtests/runs", dependencies=[Depends(require_user_or_api_key)])
 def execute_backtest_api(
     payload: BacktestExecutionRequest,
@@ -2447,6 +2722,7 @@ def execute_backtest_api(
         )
     try:
         config = payload.to_backtest_config()
+        _bind_saved_strategy_version(config, payload, user)
         if config.strategy_name.strip() == "ml_stock_pool":
             # Never trust owner_id supplied in request parameters; bind the
             # strategy to the authenticated principal after model ownership passes.
@@ -2846,12 +3122,67 @@ def get_backtest_run_detail(run_id: str, user: dict | None = Depends(require_use
             if key not in {"output_dir", "checkpoint_path", "task_store_dir", "data_path"}
         }),
         "metrics": _json_safe(metrics),
+        # Includes strategy/engine source fingerprints and the immutable,
+        # component-level data manifest produced by the completed run.
+        "versions": _json_safe(row.get("versions", {})),
         "error": row.get("error"),
         "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
         "artifacts": (
             _available_backtest_artifacts(root, run_id, row.get("output_dir"))
             if row.get("status") == "completed" else []
         ),
+    }
+
+
+@app.get("/api/v1/backtests/runs/{run_id}/trade-preview", dependencies=[Depends(require_user_or_api_key)])
+def preview_backtest_trades(
+    run_id: str,
+    artifact_name: Literal["trades.csv", "trade_attribution_by_industry.csv"] = "trades.csv",
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    """Read a bounded page from a completed, owner-authorized real backtest artifact."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        raise HTTPException(status_code=404, detail="Backtest task storage is not configured.")
+    root = Path(configured_dir).expanduser().resolve()
+    registry = _build_backtest_run_registry(root)
+    try:
+        record = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_stock_pool_models_in_run_record(record, user)
+    if record.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="Trade details are available only for completed runs.")
+    directory = _managed_report_directory(root, run_id, record.get("output_dir"))
+    if directory is None or directory.is_symlink():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    target = directory / artifact_name
+    if target.is_symlink() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    try:
+        target.resolve(strict=True).relative_to(root)
+        with target.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames or len(reader.fieldnames) > 200:
+                raise ValueError("CSV header is missing or too large")
+            headers = list(reader.fieldnames)
+            selected = list(islice(reader, offset, offset + limit + 1))
+    except (OSError, UnicodeError, csv.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Backtest trade artifact is unreadable.") from exc
+    has_more = len(selected) > limit
+    rows = selected[:limit]
+    return {
+        "run_id": run_id,
+        "artifact": artifact_name,
+        "offset": offset,
+        "limit": limit,
+        "headers": headers,
+        "items": [{key: row.get(key, "") for key in headers} for row in rows],
+        "has_more": has_more,
     }
 
 
@@ -2921,6 +3252,7 @@ def execute_backtest_optimization_api(
         raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
     try:
         config, parameter_space, options = payload.to_execution()
+        _bind_saved_strategy_version(config, payload.backtest, user)
         if config.strategy_name.strip() == "ml_stock_pool":
             config.strategy_params = {
                 **dict(config.strategy_params or {}),

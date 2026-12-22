@@ -176,6 +176,7 @@ def summarize_result(result) -> dict:
         "warnings_count": len(result.warnings),
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
         "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
+        "data_manifest": (result.metadata or {}).get("data_manifest"),
         "run_id": (result.metadata or {}).get("run_id"),
     }
 
@@ -306,7 +307,71 @@ class BacktestRunRegistry:
             _atomic_json(path, record)
 
     def get_run(self, run_id: str) -> dict:
-        return _read_json(self._run_path(run_id))
+        record = _read_json(self._run_path(run_id))
+        versions = record.get("versions")
+        data_version = versions.get("data") if isinstance(versions, dict) else None
+        if isinstance(data_version, dict) and "manifest" in data_version:
+            manifest = data_version.get("manifest")
+            expected_digest = data_version.get("manifest_sha256")
+            if not isinstance(manifest, Mapping):
+                raise BacktestError("回测数据清单格式无效，拒绝读取可复现记录")
+            # Records created before manifest hashing remain readable, but a
+            # present digest is authoritative and must never be silently ignored.
+            if expected_digest is not None:
+                actual_digest = fingerprint_payload(manifest)
+                if not isinstance(expected_digest, str) or actual_digest != expected_digest:
+                    raise BacktestError("回测数据清单 SHA-256 校验失败，记录可能已被篡改")
+                result = record.get("result")
+                recorded_data_fingerprint = (
+                    result.get("data_fingerprint") if isinstance(result, dict) else None
+                )
+                if (
+                    isinstance(recorded_data_fingerprint, str)
+                    and recorded_data_fingerprint
+                    and recorded_data_fingerprint != actual_digest
+                ):
+                    raise BacktestError("回测数据清单与结果数据指纹不一致，拒绝读取")
+        return record
+
+    def read_external_input_artifact(self, run_id: str, field_name: str) -> tuple[bytes, dict]:
+        """Load one retained CSV only after validating its manifest and content hash."""
+        allowed_fields = {
+            "factor_data_path", "security_status_path", "corporate_actions_path",
+            "delisting_settlements_path", "security_reorganizations_path",
+            "historical_price_limits_path", "historical_limit_rules_path",
+            "industry_data_path", "historical_fee_schedule_path",
+        }
+        if field_name not in allowed_fields:
+            raise BacktestError("不支持的回测外部输入字段")
+        record = self.get_run(run_id)
+        result = record.get("result")
+        data_manifest = result.get("data_manifest") if isinstance(result, dict) else None
+        external = data_manifest.get("external_csv_inputs") if isinstance(data_manifest, dict) else None
+        item = external.get(field_name) if isinstance(external, dict) else None
+        if not isinstance(item, dict):
+            raise BacktestError("该回测任务没有保存此项外部输入工件")
+        digest = item.get("sha256")
+        size = item.get("size_bytes")
+        artifact_ref = item.get("artifact_ref")
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or isinstance(size, bool) or not isinstance(size, int) or size < 0
+                or artifact_ref != f"external_inputs/{digest}.csv"):
+            raise BacktestError("回测外部输入工件引用无效，拒绝读取")
+        artifact_root = (self.root / "artifacts").resolve()
+        target = artifact_root / artifact_ref
+        if target.is_symlink() or not target.resolve().is_relative_to(artifact_root):
+            raise BacktestError("回测外部输入工件路径越界")
+        # Only regular files are valid artifacts. In particular, do not open a
+        # FIFO/device supplied in place of the content-addressed CSV.
+        try:
+            if not target.is_file() or target.stat().st_size != size:
+                raise BacktestError("回测外部输入工件类型或大小与清单不一致")
+            raw = target.read_bytes()
+        except OSError as exc:
+            raise BacktestError("回测外部输入工件缺失或不可读取") from exc
+        if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+            raise BacktestError("回测外部输入工件 SHA-256 校验失败")
+        return raw, {"field_name": field_name, "sha256": digest, "size_bytes": size}
 
     @_registry_locked("run", "run_id")
     def update_run(self, run_id: str, *, status: str | None = None,
@@ -329,6 +394,23 @@ class BacktestRunRegistry:
             record.setdefault("versions", {})["data"] = build_version_manifest(
                 record.get("config", {}), input_fingerprint=input_fingerprint
             )["data"]
+            data_manifest = (result or {}).get("data_manifest")
+            if isinstance(data_manifest, Mapping):
+                manifest_sha256 = fingerprint_payload(data_manifest)
+                recorded_data_fingerprint = (result or {}).get("data_fingerprint")
+                if (
+                    isinstance(recorded_data_fingerprint, str)
+                    and recorded_data_fingerprint
+                    and recorded_data_fingerprint != manifest_sha256
+                ):
+                    raise BacktestError("回测数据清单与数据指纹不一致，拒绝登记可复现版本")
+                record["versions"]["data"]["manifest"] = dict(data_manifest)
+                record["versions"]["data"]["manifest_sha256"] = manifest_sha256
+            else:
+                record["versions"]["data"]["manifest_status"] = "unavailable"
+                record["versions"]["data"]["manifest_warning"] = (
+                    "回测结果未提供逐项输入数据清单，不能完整审计数据来源"
+                )
         if error is not None:
             record["error"] = str(error)[:4000]
         if output_dir is not None:
@@ -344,7 +426,9 @@ class BacktestRunRegistry:
         required_tags = set(tags or [])
         records = []
         for path in self.runs_dir.glob("*.json"):
-            record = _read_json(path)
+            # Reuse the same integrity gate as direct run-detail reads; list
+            # responses also expose persisted data manifests to callers.
+            record = self.get_run(path.stem)
             if experiment_id and record.get("experiment_id") != experiment_id:
                 continue
             if status and record.get("status") != status:

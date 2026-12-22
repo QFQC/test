@@ -436,6 +436,16 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
     })
     from unittest.mock import Mock
     session = Mock()
+    session.execute.return_value.mappings.return_value.one_or_none.return_value = {
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+        "candidate_version_id": None,
+        "rollout_state": "active",
+    }
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda *_args, **_kwargs: {"artifact_version": "v101"},
+    )
 
     result = model_lifecycle.rollback_champion(
         session, owner_id="owner-1", pool_id="a" * 16,
@@ -447,7 +457,10 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
         "state": "active", "champion_version_id": 101,
         "idempotent_replay": True,
     }
-    session.execute.assert_not_called()
+    session.execute.assert_called_once()
+    statement = str(session.execute.call_args.args[0])
+    assert "SELECT champion_version_id,previous_version_id,candidate_version_id,rollout_state" in statement
+    assert "UPDATE" not in statement.upper()
 
 
 def test_prior_action_current_read_uses_locking_read():
@@ -962,3 +975,115 @@ def test_missing_candidate_rollback_does_not_reject_a_newer_candidate(monkeypatc
     assert result == {
         "state": "shadow", "stale": True, "champion_version_id": 22,
     }
+
+
+def test_rollback_postconditions_require_restored_champion_artifact(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "champion_version_id": 41,
+                "previous_version_id": None,
+                "candidate_version_id": None,
+                "rollout_state": "rolled_back",
+            }
+
+    class Session:
+        def execute(self, *_args, **_kwargs):
+            return Result()
+
+    loaded = []
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda session, **kwargs: loaded.append(kwargs) or {"artifact_version": "v41"},
+    )
+    model_lifecycle._assert_rollback_postconditions(
+        Session(), owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+        expected_state="rolled_back", expected_champion_version_id=41,
+    )
+    assert loaded == [{
+        "owner_id": "owner-1", "pool_id": "a" * 16, "horizon_days": 5,
+    }]
+
+
+def test_rollback_postconditions_fail_closed_when_restored_artifact_unavailable(monkeypatch):
+    from ashare.ml import model_lifecycle
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "champion_version_id": 41,
+                "previous_version_id": None,
+                "candidate_version_id": None,
+                "rollout_state": "rolled_back",
+            }
+
+    class Session:
+        def execute(self, *_args, **_kwargs):
+            return Result()
+
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda *_args, **_kwargs: None,
+    )
+    with pytest.raises(ModelLifecycleError, match="无法加载"):
+        model_lifecycle._assert_rollback_postconditions(
+            Session(), owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+            expected_state="rolled_back", expected_champion_version_id=41,
+        )
+
+
+def test_rollback_postconditions_reject_candidate_left_in_shadow():
+    from ashare.ml import model_lifecycle
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "champion_version_id": 41,
+                "previous_version_id": None,
+                "candidate_version_id": 42,
+                "rollout_state": "rolled_back",
+            }
+
+    class Session:
+        def execute(self, *_args, **_kwargs):
+            return Result()
+
+    with pytest.raises(ModelLifecycleError, match="状态校验失败"):
+        model_lifecycle._assert_rollback_postconditions(
+            Session(), owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+            expected_state="rolled_back", expected_champion_version_id=41,
+        )
+
+
+def test_rollback_postconditions_reject_previous_champion_pointer_drift():
+    from ashare.ml import model_lifecycle
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "champion_version_id": 41,
+                "previous_version_id": 99,
+                "candidate_version_id": None,
+                "rollout_state": "active",
+            }
+
+    class Session:
+        def execute(self, *_args, **_kwargs):
+            return Result()
+
+    with pytest.raises(ModelLifecycleError, match="状态校验失败"):
+        model_lifecycle._assert_rollback_postconditions(
+            Session(), owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+            expected_state="active", expected_champion_version_id=41,
+            expected_previous_version_id=42,
+        )

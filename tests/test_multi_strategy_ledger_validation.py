@@ -1235,3 +1235,54 @@ def test_restore_accepts_legacy_ledger_checkpoint_without_settled_dividend_event
 
     assert restored.settled_dividend_events == {}
     assert restored.export_state()["cash_by_strategy"] == legacy["cash_by_strategy"]
+
+
+def test_positions_for_strategy_returns_only_owned_sleeve_positions():
+    ledger = StrategySleeveLedger(2000, {"alpha": 1, "beta": 1})
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.register_buy_fill(
+        "sh600001", 100, 1000, {"beta": 1}, date(2025, 1, 2)
+    )
+    assert ledger.positions_for_strategy("alpha") == [{
+        "code": "sh600000", "quantity": 100, "sellable_quantity": 0,
+    }]
+    assert ledger.positions_for_strategy("beta") == [{
+        "code": "sh600001", "quantity": 100, "sellable_quantity": 0,
+    }]
+
+
+def test_positions_for_strategy_rejects_unknown_sleeve():
+    ledger = StrategySleeveLedger(1000, {"alpha": 1})
+    with pytest.raises(BacktestError):
+        ledger.positions_for_strategy("unknown")
+
+
+def test_strategy_equity_summary_rejects_non_finite_snapshot_values():
+    from ashare.backtest.multi_strategy import build_strategy_equity_summary
+
+    with pytest.raises(BacktestError, match="无效或溢出"):
+        build_strategy_equity_summary([
+            {"strategy_name": "alpha", "trade_date": "2025-01-02",
+             "equity": float("inf"), "cash": 100.0,
+             "market_value": 0.0, "dividend_receivables": 0.0},
+        ], {"alpha": 1000.0})
+
+
+def test_strategy_equity_summary_rejects_invalid_initial_capital():
+    from ashare.backtest.multi_strategy import build_strategy_equity_summary
+
+    with pytest.raises(BacktestError, match="初始资金无效"):
+        build_strategy_equity_summary([], {"alpha": float("nan")})
+
+
+def test_strategy_equity_summary_rejects_missing_strategy_identity():
+    from ashare.backtest.multi_strategy import build_strategy_equity_summary
+
+    with pytest.raises(BacktestError, match="strategy_name"):
+        build_strategy_equity_summary([
+            {"strategy_name": "", "trade_date": "2025-01-02",
+             "equity": 1000.0, "cash": 1000.0,
+             "market_value": 0.0, "dividend_receivables": 0.0},
+        ], {})

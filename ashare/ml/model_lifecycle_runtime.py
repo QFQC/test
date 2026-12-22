@@ -8,6 +8,12 @@ from ashare.ml.artifact_store import load_model_artifact
 from ashare.ml.model_lifecycle import ModelLifecycleError
 
 
+def _validate_horizon_days(horizon_days: int) -> None:
+    if (isinstance(horizon_days, bool) or not isinstance(horizon_days, int)
+            or not 1 <= horizon_days <= 60):
+        raise ModelLifecycleError("模型版本预测周期格式无效")
+
+
 def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
                            pool_id: str, horizon_days: int, expected_state: str) -> dict:
     version = session.execute(text("""SELECT owner_id,pool_id,horizon_days,
@@ -17,11 +23,16 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
     }).mappings().one_or_none()
     if version is None:
         raise ModelLifecycleError("模型版本记录不存在")
+    stored_horizon = version["horizon_days"]
+    _validate_horizon_days(horizon_days)
+    _validate_horizon_days(stored_horizon)
     if (str(version["owner_id"]) != str(owner_id) or version["pool_id"] != pool_id
-            or int(version["horizon_days"]) != horizon_days
+            or stored_horizon != horizon_days
             or version["state"] != expected_state):
         raise ModelLifecycleError("模型账户、股票池或状态校验失败")
     model = load_model_artifact(version["artifact_path"], version["artifact_sha256"])
+    if not isinstance(model, dict):
+        raise ModelLifecycleError("模型工件内容格式无效")
     if (str(model.get("owner_id")) != str(owner_id)
             or model.get("stock_pool_id") != pool_id
             or model.get("artifact_version") != version["model_version"]
@@ -34,6 +45,21 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
         raise ModelLifecycleError("模型工件股票池内容无效") from exc
     if calculated_pool_id != pool_id:
         raise ModelLifecycleError("模型工件股票池内容与账户绑定不一致")
+    deployment_params = model.get("deployment_params")
+    if deployment_params is not None:
+        if not isinstance(deployment_params, dict):
+            raise ModelLifecycleError("模型工件部署参数格式无效")
+        probability = deployment_params.get("min_probability")
+        top_n = deployment_params.get("top_n")
+        if (
+            isinstance(probability, bool)
+            or not isinstance(probability, (int, float))
+            or not 0.0 <= probability <= 1.0
+            or isinstance(top_n, bool)
+            or not isinstance(top_n, int)
+            or not 1 <= top_n <= 1000
+        ):
+            raise ModelLifecycleError("模型工件部署参数超出允许范围")
     return model
 
 
@@ -41,6 +67,7 @@ def load_champion_model(
     session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
 ) -> dict | None:
     """Return the verified champion; None means no lifecycle row exists yet."""
+    _validate_horizon_days(horizon_days)
     lifecycle = session.execute(text("""SELECT champion_version_id,rollout_state
         FROM ml_stock_pool_model_lifecycle
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon"""), {
@@ -61,6 +88,7 @@ def load_shadow_candidate_model(
     session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
 ) -> dict:
     """Return only the candidate currently undergoing a shadow rollout."""
+    _validate_horizon_days(horizon_days)
     lifecycle = session.execute(text("""SELECT candidate_version_id,rollout_state
         FROM ml_stock_pool_model_lifecycle
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon"""), {
