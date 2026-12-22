@@ -216,25 +216,37 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
         target_root.mkdir(parents=True, exist_ok=True)
         if target_root.is_symlink() or not target_root.is_dir():
             raise BacktestError("回测外部输入目标目录无效")
-    for field_name, digest, raw, target in pending:
-        fd, temporary = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=str(target_root))
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            # Never replace a concurrently-created immutable content address.
+    installed = []
+    try:
+        for field_name, digest, raw, target in pending:
+            fd, temporary = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=str(target_root))
             try:
-                os.link(temporary, target)
-            except FileExistsError:
-                existing = target.read_bytes()
-                if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
-                    raise BacktestError("并发导入的同名内容寻址工件校验失败")
-        finally:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                # Never replace a concurrently-created immutable content address.
+                try:
+                    os.link(temporary, target)
+                    installed.append(target)
+                except FileExistsError:
+                    existing = target.read_bytes()
+                    if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
+                        raise BacktestError("并发导入的同名内容寻址工件校验失败")
+            finally:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+    except Exception:
+        # Roll back only links created by this import; never remove a concurrent
+        # or pre-existing content-addressed object.
+        for target in reversed(installed):
             try:
-                os.unlink(temporary)
+                target.unlink()
             except OSError:
                 pass
+        raise
     return paths
 
 
