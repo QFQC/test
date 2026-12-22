@@ -101,3 +101,15 @@ def test_content_addressed_verification_rejects_non_regular_file(tmp_path):
 
     assert _matches_content_addressed_file(directory, 0, "a" * 64) is False
 
+def test_portable_bundle_import_rejects_symlink_without_following_it(tmp_path):
+    from ashare.backtest.portable_inputs import import_external_inputs
+
+    target = tmp_path / "actual.zip"
+    target.write_bytes(b"not-a-zip")
+    link = tmp_path / "bundle.zip"
+    link.symlink_to(target)
+
+    with pytest.raises(BacktestError, match="损坏或不可读取|安全打开"):
+        import_external_inputs(link, tmp_path / "artifacts")
+    assert not (tmp_path / "artifacts" / "external_inputs").exists()
+
