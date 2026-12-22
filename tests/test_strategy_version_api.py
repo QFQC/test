@@ -91,3 +91,9 @@ def test_strategy_version_read_rejects_duplicate_json_keys():
         service._decode_and_verify_version(
             '{"lookback":30,"lookback":31}', "0" * 64,
         )
+
+
+def test_strategy_version_read_rejects_oversized_persisted_snapshot_before_decode():
+    oversized = '{"payload":"' + ("x" * 32768) + '"}'
+    with pytest.raises(service.StrategyVersionError, match="超过 32 KB"):
+        service._decode_and_verify_version(oversized, "0" * 64)
