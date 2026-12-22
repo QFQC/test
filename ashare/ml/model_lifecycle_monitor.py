@@ -174,8 +174,13 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
                                      candidate_version_id: int | None,
                                      created_before=None) -> dict:
     """Release all unexecuted candidate orders after promotion or rollback."""
-    if not account_id or candidate_version_id is None:
+    if candidate_version_id is None:
         return {"cancelled": 0, "failed": 0}
+    if not isinstance(account_id, str) or not account_id.strip():
+        # A known candidate without its bound account cannot be proven clean.
+        # Report a cleanup failure so promotion/rollback observability remains
+        # fail-closed instead of silently treating missing identity as success.
+        return {"cancelled": 0, "failed": 1}
     from ashare.paper_trading.service import cancel_order
 
     with SessionLocal() as session:
