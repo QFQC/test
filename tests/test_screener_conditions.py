@@ -93,3 +93,13 @@ def test_nested_condition_tree_rejects_integer_too_large_for_finite_float_conver
 
     assert error.value.status_code == 422
     assert "有限数值" in error.value.detail
+
+
+def test_nested_condition_tree_rejects_invalid_unicode_before_size_encoding():
+    tree = {"field": "industry", "operator": "contains", "value": "\ud800"}
+
+    with pytest.raises(HTTPException) as error:
+        normalize_condition_tree(tree)
+
+    assert error.value.status_code == 422
+    assert "Unicode" in error.value.detail
