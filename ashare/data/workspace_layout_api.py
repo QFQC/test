@@ -172,6 +172,9 @@ def build_router(user_dependency) -> APIRouter:
             assignments.append("layout_json=:layout")
             values["layout"] = json.dumps(changes["layout"], ensure_ascii=False, allow_nan=False)
         with SessionLocal() as session:
+            # Serialize updates with delete/default/reset operations so the
+            # post-update read cannot race a concurrent owner-scoped delete.
+            _lock_owner(session, owner)
             try:
                 result = session.execute(text(
                     "UPDATE stock_workspace_layouts SET " + ",".join(assignments)
