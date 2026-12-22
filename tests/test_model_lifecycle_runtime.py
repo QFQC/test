@@ -242,3 +242,17 @@ def test_champion_version_rejects_malformed_persisted_horizon():
         load_champion_model(
             session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
         )
+
+
+@pytest.mark.parametrize("horizon_days", [True, 0, 61, 5.0, "5"])
+@pytest.mark.parametrize("loader", [load_champion_model, load_shadow_candidate_model])
+def test_lifecycle_loader_rejects_invalid_horizon_before_database_access(horizon_days, loader):
+    session = Mock()
+
+    with pytest.raises(ModelLifecycleError, match="预测周期格式无效"):
+        loader(
+            session, owner_id="account-1",
+            pool_id="0123456789abcdef", horizon_days=horizon_days,
+        )
+
+    session.execute.assert_not_called()
