@@ -1078,6 +1078,27 @@ def test_model_lifecycle_monitor_job_alerts_on_promotion(monkeypatch):
     alert.assert_called_once()
     assert alert.call_args.args[0] == "model_rollout_auto_promoted"
 
+def test_model_lifecycle_monitor_alerts_when_stale_order_cancellation_fails(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monitor = Mock(return_value={
+        "monitored": 1, "rolled_back": 1, "promoted": 0,
+        "cancelled_orders": 0, "cancellation_failures": 2,
+    })
+    monkeypatch.setattr("ashare.ml.model_lifecycle_monitor.monitor_model_rollouts", monitor)
+    alert = Mock(return_value=True)
+    monkeypatch.setattr(scheduler, "_send_alert", alert)
+
+    result = scheduler.run_model_lifecycle_monitor_job()
+
+    assert result["cancellation_failures"] == 2
+    events = [call.args[0] for call in alert.call_args_list]
+    assert "model_rollout_auto_rollback" in events
+    assert "model_rollout_order_cancellation_failed" in events
+    assert alert.call_count == 2
+
+
 def test_rollout_execution_job_alerts_on_candidate_local_failures(monkeypatch):
     import ashare.scheduler as scheduler_module
 
