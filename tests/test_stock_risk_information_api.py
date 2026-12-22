@@ -253,7 +253,7 @@ def test_risk_information_rejects_blank_provider_source_even_when_quality_passed
     result = _endpoint()("sh600000", user={"id": "owner-a"})
     by_code = {item["code"]: item for item in result["risks"]}
 
-    assert result["quality_status"] == "passed"
+    assert result["quality_status"] == "invalid"
     assert by_code["market_data_quality"]["status"] == "unverified"
     assert "st" not in by_code
     assert "suspension" not in by_code
