@@ -90,3 +90,15 @@ def test_chart_drawing_endpoint_editing_and_backtest_dashboard_summary():
     assert '拖动可调整位置' in source
     assert '/api/v1/backtests/runs?limit=6' in source
     assert '回测注册表：' in source
+
+
+def test_chart_annotations_store_and_resolve_date_price_anchors():
+    from pathlib import Path
+
+    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    assert "function chartPointAnchor(point,rows)" in source
+    assert "function chartAnchorPoint(anchor,rows)" in source
+    assert "anchors:{start:chartPointAnchor(drawingStart,rows),end:chartPointAnchor(p,rows)}" in source
+    assert "chartDrawingGeometry(d,rows)" in source
+    assert "chartDrawingGeometry(d,chartDrawingRows)" in source
+    assert "item.anchors[editingDrawing.xKey===\"x1\"?\"start\":\"end\"]" in source
