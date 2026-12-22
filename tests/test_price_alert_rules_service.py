@@ -168,6 +168,9 @@ def test_price_alert_uses_only_point_in_time_bar_and_latest_quality_record(monke
     )
     assert "b.trade_date<=:as_of_date" in sql
     assert "x.trade_date<=:as_of_date" in sql
+    assert "q.checked_at<=:as_of_timestamp" in sql
+    assert "q2.checked_at<=:as_of_timestamp" in sql
     assert "q2.checked_at>q.checked_at" in sql
     assert "q2.id>q.id" in sql
     assert params["as_of_date"] == datetime(2026, 12, 22, 10, 0).date()
+    assert params["as_of_timestamp"] == datetime(2026, 12, 22, 10, 0)
