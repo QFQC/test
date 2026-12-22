@@ -150,6 +150,39 @@ def _lifecycle(session: Session, owner_id: str, pool_id: str, horizon_days: int)
       WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon FOR UPDATE"""),
       {"owner":str(owner_id),"pool":pool_id,"horizon":horizon_days}).mappings().one_or_none()
 
+def _assert_rollback_postconditions(
+    session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
+    expected_state: str, expected_champion_version_id: int | None,
+    expected_previous_version_id: int | None = None,
+) -> None:
+    """Verify rollback pointers and that the restored artifact is loadable."""
+    row = session.execute(text("""
+        SELECT champion_version_id,previous_version_id,candidate_version_id,rollout_state
+        FROM ml_stock_pool_model_lifecycle
+        WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+    """), {"owner": str(owner_id), "pool": pool_id,
+           "horizon": horizon_days}).mappings().one_or_none()
+    if (row is None or row["rollout_state"] != expected_state
+            or row["candidate_version_id"] is not None
+            or (int(row["previous_version_id"]) if row["previous_version_id"] is not None else None)
+            != expected_previous_version_id
+            or (int(row["champion_version_id"]) if row["champion_version_id"] is not None else None)
+            != expected_champion_version_id):
+        raise ModelLifecycleError("回滚后生命周期状态校验失败")
+    if expected_champion_version_id is not None:
+        # Resolve through the same immutable-artifact gate used by inference.
+        # This catches missing, tampered, wrong-owner, or wrong-pool restore targets.
+        from ashare.ml.model_lifecycle_runtime import load_champion_model
+        restored = load_champion_model(
+            session, owner_id=str(owner_id), pool_id=pool_id,
+            horizon_days=horizon_days,
+        )
+        if not isinstance(restored, dict):
+            raise ModelLifecycleError("回滚后冠军模型无法加载")
+    elif row["champion_version_id"] is not None:
+        raise ModelLifecycleError("安全停用状态仍绑定冠军模型")
+
+
 def _version(session: Session, version_id: int, owner_id: str, pool_id: str, horizon_days: int):
     row=session.execute(text("""SELECT * FROM ml_stock_pool_model_versions WHERE id=:id
       AND owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon FOR UPDATE"""),
@@ -474,6 +507,16 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             if (current is None or current["rollout_state"] != expected_state
                     or current["champion_version_id"] != restored):
                 raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        _assert_rollback_postconditions(
+            session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
+            expected_state=current["rollout_state"],
+            expected_champion_version_id=restored,
+            expected_previous_version_id=(
+                snapshot.get("previous_version_preserved")
+                if isinstance(snapshot, Mapping) and "incumbent_preserved" in snapshot
+                else None
+            ),
+        )
         return {"state":current["rollout_state"], "champion_version_id":restored,
                 "idempotent_replay":True}
     state=_lifecycle(session,owner_id,pool_id,horizon_days)
@@ -503,6 +546,16 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             if (state is None or state["rollout_state"] != expected_state
                     or state["champion_version_id"] != restored):
                 raise ModelLifecycleError("该回滚已被后续生命周期操作取代，拒绝返回过期状态")
+        _assert_rollback_postconditions(
+            session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
+            expected_state=state["rollout_state"],
+            expected_champion_version_id=restored,
+            expected_previous_version_id=(
+                snapshot.get("previous_version_preserved")
+                if isinstance(snapshot, Mapping) and "incumbent_preserved" in snapshot
+                else None
+            ),
+        )
         return {"state": state["rollout_state"], "champion_version_id": restored,
                 "idempotent_replay": True}
     if state is None: raise ModelLifecycleError("股票池生命周期不存在")
@@ -564,6 +617,11 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         }, ensure_ascii=False, allow_nan=False)
         _audit(session, owner_id, pool_id, horizon_days, "rollback",
                candidate_id, old, reason, snapshot, idempotency_key)
+        _assert_rollback_postconditions(
+            session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
+            expected_state=preserved_state, expected_champion_version_id=old,
+            expected_previous_version_id=new,
+        )
         return {"state": preserved_state, "champion_version_id": old}
 
     if old is not None:
@@ -583,7 +641,12 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
        "owner":str(owner_id),"pool":pool_id,"horizon":horizon_days})
     _audit(session,owner_id,pool_id,horizon_days,"rollback",old,new,reason,
       json.dumps({"safe_disabled":new is None}),idempotency_key)
-    return {"state":"rolled_back" if new is not None else "safe_disabled","champion_version_id":new}
+    restored_state = "rolled_back" if new is not None else "safe_disabled"
+    _assert_rollback_postconditions(
+        session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
+        expected_state=restored_state, expected_champion_version_id=new,
+    )
+    return {"state":restored_state,"champion_version_id":new}
 
 
 def complete_champion_observation(

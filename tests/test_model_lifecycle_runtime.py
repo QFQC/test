@@ -187,3 +187,95 @@ def test_champion_artifact_stock_pool_contents_must_match_lifecycle_scope(monkey
             session, owner_id="account-1",
             pool_id="0123456789abcdef", horizon_days=5,
         )
+
+
+@pytest.mark.parametrize("deployment_params", [
+    [],
+    {"min_probability": -0.01, "top_n": 10},
+    {"min_probability": 1.01, "top_n": 10},
+    {"min_probability": float("nan"), "top_n": 10},
+    {"min_probability": 0.5, "top_n": 0},
+    {"min_probability": 0.5, "top_n": 1001},
+    {"min_probability": True, "top_n": 10},
+    {"min_probability": 0.5, "top_n": True},
+])
+def test_champion_artifact_rejects_invalid_deployment_parameters(monkeypatch, deployment_params):
+    import ashare.ml.model_lifecycle_runtime as runtime
+    from ashare.ml.stock_pool_pipeline import stock_pool_id
+
+    pool_id = stock_pool_id(["sh600000"], "account-1")
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 9, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": pool_id,
+            "horizon_days": 5, "model_version": "model-v1",
+            "artifact_path": "/models/champion.json", "artifact_sha256": "b" * 64,
+            "state": "champion",
+        }),
+    ]
+    monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value={
+        "owner_id": "account-1", "stock_pool_id": pool_id,
+        "stock_pool": ["sh600000"], "horizon": 5,
+        "artifact_version": "model-v1",
+        "deployment_params": deployment_params,
+    }))
+
+    with pytest.raises(ModelLifecycleError, match="部署参数"):
+        load_champion_model(
+            session, owner_id="account-1", pool_id=pool_id, horizon_days=5,
+        )
+
+
+def test_champion_version_rejects_malformed_persisted_horizon():
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 7, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": "5", "model_version": "v1",
+            "artifact_path": "/tmp/model.json", "artifact_sha256": "a" * 64,
+            "state": "champion",
+        }),
+    ]
+    with pytest.raises(ModelLifecycleError, match="预测周期格式无效"):
+        load_champion_model(
+            session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
+        )
+
+
+@pytest.mark.parametrize("horizon_days", [True, 0, 61, 5.0, "5"])
+@pytest.mark.parametrize("loader", [load_champion_model, load_shadow_candidate_model])
+def test_lifecycle_loader_rejects_invalid_horizon_before_database_access(horizon_days, loader):
+    session = Mock()
+
+    with pytest.raises(ModelLifecycleError, match="预测周期格式无效"):
+        loader(
+            session, owner_id="account-1",
+            pool_id="0123456789abcdef", horizon_days=horizon_days,
+        )
+
+    session.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("artifact", [None, [], "not-an-object", 7])
+def test_lifecycle_loader_rejects_non_object_model_artifact(monkeypatch, artifact):
+    import ashare.ml.model_lifecycle_runtime as runtime
+
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 9, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": 5, "model_version": "model-v1",
+            "artifact_path": "/models/champion.json", "artifact_sha256": "b" * 64,
+            "state": "champion",
+        }),
+    ]
+    monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value=artifact))
+
+    with pytest.raises(ModelLifecycleError, match="工件内容格式无效"):
+        load_champion_model(
+            session, owner_id="account-1",
+            pool_id="0123456789abcdef", horizon_days=5,
+        )
