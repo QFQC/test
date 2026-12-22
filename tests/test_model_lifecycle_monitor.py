@@ -1442,3 +1442,12 @@ def test_rollout_account_binding_rejects_non_finite_or_invalid_cash_snapshots(
             horizon_days=5, account_id="paper-invalid-cash",
         )
 
+
+
+def test_rollout_execution_rejects_monitor_counters_outside_database_integer_range():
+    healthy, reason = assess_rollout_execution(
+        account_status="active", order_count=2**63, rejected_count=0,
+        fill_count=0, invalid_fee_count=0,
+    )
+    assert not healthy
+    assert "数据无效" in reason
