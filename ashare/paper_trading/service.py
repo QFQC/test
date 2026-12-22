@@ -1876,7 +1876,12 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     )
                 )
             )
-            if tagged_model_order and not attribution_complete:
+            attribution_present = any(value is not None for value in (
+                order.model_version_id,
+                order.model_comparison_run_id,
+                order.model_comparison_role,
+            ))
+            if (tagged_model_order or attribution_present) and not attribution_complete:
                 discrepancies.append({
                     "code": "order_model_attribution_incomplete",
                     "order_id": order.id,
