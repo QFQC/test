@@ -257,3 +257,33 @@ def test_training_task_failure_cannot_persist_success_result_snapshot():
         assert "成功结果快照" in str(exc)
     else:
         raise AssertionError("failed task must not carry a success snapshot")
+
+
+def test_training_task_list_hides_result_when_terminal_lifecycle_snapshot_is_inconsistent(monkeypatch):
+    calls = []
+    rows = [{
+        "id": 31, "status": "succeeded", "source": "baostock",
+        "adjust_type": "qfq", "start_date": date(2025, 1, 1),
+        "end_date": date(2025, 12, 31), "horizon": 5,
+        "stock_pool_id": "c" * 16,
+        "request_json": '{"codes":["sh600000"]}',
+        "result_json": '{"model_version":"v3","artifact_sha256":"' + "d" * 64 + '"}',
+        "error_code": None, "created_at": datetime(2026, 12, 22, 9),
+        "started_at": datetime(2026, 12, 22, 9),
+        # A succeeded task without finished_at is an inconsistent terminal record.
+        "finished_at": None, "heartbeat_at": datetime(2026, 12, 22, 9, 1),
+    }]
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    try:
+        response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks")
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["status"] == "succeeded"
+    assert item["task_integrity"] == "invalid"
+    assert item["result_integrity"] == "invalid"
+    assert item["result"] is None
+
