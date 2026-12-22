@@ -87,3 +87,26 @@ def test_breadth_does_not_infer_price_limits_without_unique_record(breadth_store
     result = _endpoint()(user={"id": "reader"})
     assert result["counts"]["limit_up"] == 1
     assert result["counts"]["limit_down"] == 1
+
+
+
+def test_breadth_exposes_activity_only_for_quality_approved_cohort(breadth_store):
+    result = _endpoint()(user={"id": "reader"})
+    assert result["activity"]["status"] == "available"
+    assert result["activity"]["amount_total"] == "3000.0"
+    assert result["activity"]["volume_total"] == "300.0"
+    assert result["activity"]["source"] == "baostock"
+    assert result["coverage"]["activity_approved"] == 3
+
+
+def test_breadth_activity_fails_closed_for_invalid_amount(breadth_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update(
+        {DailyBar.amount: -1}
+    )
+    session.commit()
+    session.close()
+    result = _endpoint()(user={"id": "reader"})
+    assert result["activity"]["status"] == "unavailable"
+    assert result["activity"]["amount_total"] is None
+    assert result["activity"]["volume_total"] is None
