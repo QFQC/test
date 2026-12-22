@@ -308,3 +308,8 @@
 - 新增登录态按需 API，用户显式请求时读取已持久化 CNINFO 公告关联的官方 PDF，在内存中提取有页码/字符位置/哈希的结构化公司行为候选并返回版本化规范化值。
 - 仅允许 CNINFO 官方静态 PDF 主机，限制解析页数；PDF、全文和候选均不持久化，质量仍为 unverified_source_text，来源覆盖仍 unattested。该 API 不触发调度或自动采集。
 - 未执行测试、真实 PDF 联调、迁移或 CI。
+
+### 按需 PDF 解析的 PIT 文档快照边界（2026-12-23）
+- 公司行为候选读取 API 增加 `document_retrieved_at`、`historical_document_snapshot_available=false` 和 `pit_fact_eligibility=not_attested`。
+- 明确当前访问的 PDF 可能已被来源更新；即使公告事件本身具有历史首次可用/采集时间，也不能把当前 PDF 内容回溯视为当时文档版本或直接用于历史训练/回测。
+- 该接口仍仅内存解析，不持久化 PDF/文本/候选，不改变公告记录质量状态；未执行测试或真实 PDF 联调。
