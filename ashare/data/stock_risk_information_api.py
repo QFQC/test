@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+import hashlib
+import json
 import unicodedata
 import uuid
 
@@ -382,6 +384,42 @@ def build_router(current_user_dependency):
         except (ValueError, RuntimeError, OSError) as exc:
             raise HTTPException(status_code=502, detail="官方公告 PDF 暂时无法解析；未保存文件或提取文本") from exc
         structured = extracted.get("structured_facts") or {}
+        # Candidate fingerprints bind the in-memory evidence coordinates to this exact
+        # retrieved document without persisting any PDF bytes, text, quote, or candidate.
+        pit_eligibility_reasons = [
+            "historical_document_snapshot_missing",
+            "candidate_not_independently_verified",
+            "source_coverage_unattested",
+        ]
+        for candidate in structured.get("fact_candidates", []):
+            fingerprint_payload = {
+                "event_id": event_id,
+                "source_event_id": source_event_id,
+                "document_sha256": extracted.get("document_sha256"),
+                "normalization_schema": structured.get("normalization_schema"),
+                "field_name": candidate.get("field_name"),
+                "raw_value": candidate.get("raw_value"),
+                "normalized_value": candidate.get("normalized_value"),
+                "unit": candidate.get("unit"),
+                "basis": candidate.get("basis"),
+                "page_number": candidate.get("page_number"),
+                "character_start": candidate.get("character_start"),
+                "character_end": candidate.get("character_end"),
+                "page_text_sha256": candidate.get("page_text_sha256"),
+                "evidence_quote_sha256": candidate.get("evidence_quote_sha256"),
+            }
+            canonical_fingerprint = json.dumps(
+                fingerprint_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            candidate["candidate_fingerprint_sha256"] = hashlib.sha256(
+                canonical_fingerprint.encode("utf-8")
+            ).hexdigest()
+            candidate["review_status"] = "requires_human_review"
+            candidate["pit_fact_eligibility"] = "not_eligible"
+            candidate["pit_eligibility_reasons"] = pit_eligibility_reasons
+        structured["pit_fact_eligibility"] = "not_eligible"
+        structured["pit_eligibility_reasons"] = pit_eligibility_reasons
+        structured["historical_document_snapshot_available"] = False
         document_parse_completed_at = now_shanghai_naive()
         document_retrieved_at = datetime.fromisoformat(extracted["document_fetched_at"])
         observation_id = str(uuid.uuid4())
@@ -447,7 +485,8 @@ def build_router(current_user_dependency):
             "previous_document_sha256": previous_document_sha256,
             "document_changed_since_previous_observation": document_changed_since_previous_observation,
             "historical_document_snapshot_available": False,
-            "pit_fact_eligibility": "not_attested",
+            "pit_fact_eligibility": "not_eligible",
+            "pit_eligibility_reasons": pit_eligibility_reasons,
             "source_url": source_url,
             "document_url": document_url,
             "document_sha256": extracted.get("document_sha256"),
