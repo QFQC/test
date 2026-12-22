@@ -175,3 +175,18 @@ def test_provider_rejects_malformed_completion_envelopes(payload):
             environ=CONFIG,
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
+
+@pytest.mark.parametrize("payload", [
+    b'{"choices":null}',
+    b'{"choices":{}}',
+    b'{"choices":[null]}',
+    b'{"choices":[{"message":null}]}',
+    b'{"choices":[{"message":{"content":"   "}}]}',
+])
+def test_provider_rejects_invalid_choice_shapes_and_empty_content(payload):
+    with pytest.raises(AIResearchProviderError):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
