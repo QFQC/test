@@ -49,8 +49,26 @@ def _validate_config(strategy_key: str, params: Any) -> tuple[dict, str, str]:
 
 def _decode_and_verify_version(params_json: Any, expected_digest: str) -> dict:
     """Decode an immutable snapshot and reject any content/hash mismatch."""
+    def reject_duplicate_keys(pairs):
+        decoded = {}
+        for key, value in pairs:
+            if key in decoded:
+                raise StrategyVersionError("策略版本参数快照包含重复 JSON 键，拒绝使用")
+            decoded[key] = value
+        return decoded
+
+    if isinstance(params_json, str):
+        try:
+            encoded_size = len(params_json.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise StrategyVersionError("策略版本参数快照包含无效 Unicode，拒绝使用") from exc
+        if encoded_size > 32768:
+            raise StrategyVersionError("策略版本参数快照超过 32 KB 限制，拒绝使用")
     try:
-        params = json.loads(params_json) if isinstance(params_json, str) else params_json
+        params = (
+            json.loads(params_json, object_pairs_hook=reject_duplicate_keys)
+            if isinstance(params_json, str) else params_json
+        )
     except (TypeError, ValueError) as exc:
         raise StrategyVersionError("策略版本参数快照损坏，拒绝使用") from exc
     if not isinstance(params, dict):
@@ -60,9 +78,10 @@ def _decode_and_verify_version(params_json: Any, expected_digest: str) -> dict:
             params, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         )
-    except (TypeError, ValueError) as exc:
+        canonical_bytes = canonical.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
         raise StrategyVersionError("策略版本参数快照不可规范化，拒绝使用") from exc
-    actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    actual_digest = hashlib.sha256(canonical_bytes).hexdigest()
     if not isinstance(expected_digest, str) or actual_digest != expected_digest:
         raise StrategyVersionError("策略版本 SHA-256 校验失败，拒绝使用")
     return params
@@ -220,7 +239,23 @@ def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
     clean_name = name.strip() if isinstance(name, str) else ""
     if not clean_name or len(clean_name) > 100:
         raise StrategyVersionError("策略名称长度必须为 1 至 100 个字符")
+    try:
+        clean_name.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise StrategyVersionError("策略名称包含无效 Unicode 字符") from exc
+    if any(ord(char) < 32 or ord(char) == 127 for char in clean_name):
+        raise StrategyVersionError("策略名称不能包含控制字符")
     with SessionLocal() as session:
+        # Serialize all name mutations for one owner. The same owner-row lock is
+        # used by create_strategy, preventing concurrent create/rename operations
+        # from both passing the case-insensitive duplicate-name check.
+        lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owner_exists = session.execute(
+            text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+            {"owner": str(owner_id)},
+        ).scalar_one_or_none()
+        if owner_exists is None:
+            raise StrategyVersionError("用户账户不存在或已失效")
         duplicate = session.execute(text("""
             SELECT id FROM stock_strategy_definitions
             WHERE owner_id=:owner AND LOWER(name)=LOWER(:name) AND id<>:id
@@ -240,6 +275,15 @@ def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
 
 def archive_strategy(owner_id: str, strategy_id: str) -> dict:
     with SessionLocal() as session:
+        # Serialize archive with create/rename for the same owner. This keeps
+        # name reuse and visibility transitions ordered on MySQL.
+        lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owner_exists = session.execute(
+            text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+            {"owner": str(owner_id)},
+        ).scalar_one_or_none()
+        if owner_exists is None:
+            raise StrategyVersionError("用户账户不存在或已失效")
         changed = session.execute(text("""
             UPDATE stock_strategy_definitions SET is_archived=1,updated_at=:now
             WHERE id=:id AND owner_id=:owner AND is_archived=0
