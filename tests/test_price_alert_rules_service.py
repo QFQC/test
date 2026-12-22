@@ -144,3 +144,20 @@ def test_price_alert_does_not_emit_event_if_rule_was_deactivated_concurrently(mo
     assert "AND is_active=1" in update_sql
     assert params["owner"] == "user-1"
 
+def test_price_alert_update_is_bound_to_the_evaluated_rule_snapshot(monkeypatch):
+    session = _Session(close=Decimal("11"))
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    service.evaluate_price_alert_rules(owner_id="user-1")
+
+    update_sql, params = next(
+        (sql, params) for sql, params in session.statements
+        if "UPDATE stock_price_alert_rules" in sql
+    )
+    assert "AND code=:code AND direction=:direction" in update_sql
+    assert "AND target_price=:target AND source=:source" in update_sql
+    assert params["code"] == "sh600000"
+    assert params["direction"] == "above"
+    assert params["target"] == Decimal("10")
+    assert params["source"] == "baostock"
+
