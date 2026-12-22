@@ -1,0 +1,130 @@
+from datetime import date, datetime
+
+from fastapi.testclient import TestClient
+
+import ashare.web as web
+from ashare.ml import api as ml_api
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+class _Session:
+    def __init__(self, calls, rows=None, lastrowid=17, rowcount=1):
+        self.calls = calls
+        self.rows = rows or []
+        self.lastrowid = lastrowid
+        self.rowcount = rowcount
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    class _Transaction:
+        def __init__(self, owner):
+            self.owner = owner
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+
+    def begin(self):
+        return self._Transaction(self)
+
+    def execute(self, statement, params):
+        self.calls.append((str(statement), params))
+        if "SELECT id,status,source" in str(statement):
+            return _Rows(self.rows)
+        result = type("Result", (), {})()
+        result.lastrowid = self.lastrowid
+        result.rowcount = self.rowcount
+        return result
+
+
+def test_training_task_list_is_owner_scoped_and_returns_real_persisted_status(monkeypatch):
+    calls = []
+    rows = [{
+        "id": 17, "status": "succeeded", "source": "baostock",
+        "adjust_type": "qfq", "start_date": date(2025, 1, 1),
+        "end_date": date(2025, 12, 31), "horizon": 5,
+        "stock_pool_id": "a" * 16, "request_json": '{"codes":["sh600000","sz000001"]}',
+        "result_json": '{"model_version":"v1","sample_counts":{"train":1200}}',
+        "error_code": None, "created_at": datetime(2026, 12, 22, 9),
+        "started_at": datetime(2026, 12, 22, 9),
+        "finished_at": datetime(2026, 12, 22, 9, 1),
+    }]
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    try:
+        response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks?limit=5")
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 1
+    assert payload["items"][0]["status"] == "succeeded"
+    assert payload["items"][0]["stock_count"] == 2
+    assert payload["items"][0]["result"]["model_version"] == "v1"
+    assert calls[0][1] == {"owner": "owner-a", "limit": 5}
+    assert "WHERE owner_id=:owner" in calls[0][0]
+
+
+def test_training_task_list_requires_authenticated_owner(monkeypatch):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: (_ for _ in ()).throw(AssertionError("unauthenticated request must not query tasks")),
+    )
+    response = TestClient(web.app).get(
+        "/api/v1/models/stock-pool/training-tasks",
+        headers={"X-API-Key": "test-api-key"},
+    )
+    assert response.status_code == 401
+
+
+def test_training_task_creation_persists_owner_scope_and_request_snapshot(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, lastrowid=23))
+    payload = ml_api.StockPoolModelTrainRequest(
+        codes=["sh600000", "sz000001"], start_date="2025-01-01",
+        end_date="2025-12-31", horizon=10, source="baostock",
+        adjust_type="qfq", minimum_samples=500,
+    )
+    task_id = ml_api._create_stock_pool_training_task(
+        owner_id="owner-23", payload=payload, codes=payload.codes,
+    )
+    assert task_id == 23
+    sql, params = calls[0]
+    assert "INSERT INTO stock_pool_training_tasks" in sql
+    assert params["owner"] == "owner-23"
+    assert params["horizon"] == 10
+    assert params["pool"] == ml_api.stock_pool_id(payload.codes, "owner-23")
+    assert '"minimum_samples":500' in params["request"]
+
+
+def test_training_task_completion_is_terminal_and_stores_only_result_evidence(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rowcount=1))
+    ml_api._finish_stock_pool_training_task(
+        task_id=23, status="succeeded",
+        result={
+            "model_version": "v1", "stock_pool_id": "a" * 16,
+            "artifact_sha256": "b" * 64, "model_file": "private-path.json",
+            "sample_counts": {"train": 1200},
+        },
+    )
+    sql, params = calls[0]
+    assert "WHERE id=:id AND status='running'" in sql
+    assert params["status"] == "succeeded"
+    assert '"artifact_sha256"' in params["result"]
+    assert "model_file" not in params["result"]
