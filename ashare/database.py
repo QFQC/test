@@ -849,6 +849,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
                 "stock_screener_runs", "stock_screener_run_results",
+                "stock_workspace_layouts",
             })
         missing = sorted(required_tables - table_names)
         if missing:
