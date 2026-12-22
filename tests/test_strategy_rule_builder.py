@@ -140,3 +140,19 @@ def test_rule_composer_rejects_owned_positions_outside_current_strategy_pool():
     context.metadata["positions"] = [{"code": "sh600009", "quantity": 100}]
     with pytest.raises(ValueError, match="持仓超出本次股票池"):
         build_rule_strategy_result(context, _rules())
+
+
+@pytest.mark.parametrize("field", ["close", "roe"])
+def test_rule_composer_treats_infinite_numeric_evidence_as_missing(field):
+    context = _context()
+    if field == "close":
+        context.market_data.loc[
+            context.market_data["code"] == "sh600001", "close"
+        ] = float("inf")
+    else:
+        context.factor_data.loc[
+            context.factor_data["code"] == "sh600001", "roe"
+        ] = float("inf")
+
+    result = build_rule_strategy_result(context, _rules())
+    assert "sh600001" not in result.selected_codes
