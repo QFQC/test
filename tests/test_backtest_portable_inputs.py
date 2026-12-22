@@ -224,3 +224,31 @@ def test_portable_import_rejects_oversized_manifest_before_json_parse(tmp_path):
     with pytest.raises(BacktestError, match="清单超过大小限制"):
         import_external_inputs(bundle, tmp_path / "target")
     assert not (tmp_path / "target").exists()
+
+
+def test_portable_import_rejects_symlink_members_before_install(tmp_path):
+    bundle = tmp_path / "symlink-member.zip"
+    digest = hashlib.sha256(b"target").hexdigest()
+    member = f"inputs/factor_data_path/{digest}.csv"
+    manifest = {
+        "schema_version": 1,
+        "source_run_id": "portable-run-001",
+        "inputs": [{
+            "field_name": "factor_data_path",
+            "member": member,
+            "sha256": digest,
+            "size_bytes": len(b"target"),
+        }],
+    }
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        info = zipfile.ZipInfo(member)
+        info.create_system = 3
+        info.external_attr = (0o120777 << 16)
+        archive.writestr(info, b"target")
+
+    target_root = tmp_path / "target" / "artifacts"
+    with pytest.raises(BacktestError, match="符号链接"):
+        import_external_inputs(bundle, target_root)
+
+    assert not target_root.exists()
