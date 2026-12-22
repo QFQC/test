@@ -501,7 +501,8 @@ def fetch_cninfo_stock_announcements(
     org_id = _resolve_org_id(opener, stock_code)
     column = "sse" if normalized.startswith("sh") else "bse" if normalized.startswith("bj") else "szse"
     rows: list[dict] = []
-    total_pages = 0
+    total_pages: int | None = None
+    pages_scanned = 0
 
     for page in range(1, max_pages + 1):
         params = {
@@ -526,7 +527,25 @@ def fetch_cninfo_stock_announcements(
         announcements = result.get("announcements")
         if not isinstance(announcements, list):
             raise ValueError("CNINFO 公告响应缺少 announcements 列表")
-        total_pages = int(result.get("totalpages") or 0)
+        raw_total_pages = result.get("totalpages")
+        if raw_total_pages is None:
+            reported_total_pages = None
+        else:
+            if isinstance(raw_total_pages, bool):
+                raise ValueError("CNINFO totalpages 分页元数据无效")
+            try:
+                reported_total_pages = int(raw_total_pages)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("CNINFO totalpages 分页元数据无效") from exc
+            if reported_total_pages < 0:
+                raise ValueError("CNINFO totalpages 不能为负数")
+        if pages_scanned == 0:
+            total_pages = reported_total_pages
+        elif reported_total_pages != total_pages:
+            raise ValueError("CNINFO 分页期间 totalpages 发生变化；拒绝将不稳定扫描标记为完整")
+        pages_scanned = page
+        if total_pages == 0 and announcements:
+            raise ValueError("CNINFO totalpages 为 0 但仍返回公告记录")
         for item in announcements:
             if not isinstance(item, dict):
                 raise ValueError("CNINFO 公告记录格式异常")
@@ -576,12 +595,12 @@ def fetch_cninfo_stock_announcements(
                     "provider": "CNINFO public web disclosure query",
                 },
             })
-        if not announcements or (total_pages and page >= total_pages):
+        if not announcements or (total_pages is not None and page >= total_pages):
             break
         if page < max_pages:
             time.sleep(MIN_REQUEST_INTERVAL_SECONDS)
 
-    complete_pages = bool(total_pages and total_pages <= max_pages)
+    complete_pages = bool(\n        total_pages is not None\n        and total_pages <= max_pages\n        and pages_scanned >= total_pages\n    )
     rows = _deduplicate_provider_rows(rows)
     if persist and rows:
         _preserve_first_seen_availability(rows)
