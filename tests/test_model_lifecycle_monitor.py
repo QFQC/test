@@ -1490,3 +1490,34 @@ def test_rollout_execution_rejects_invalid_values_for_every_monitor_counter(
 
     assert healthy is False
     assert reason == "模拟交易监控数据无效"
+
+
+
+@pytest.mark.parametrize(
+    "order_count,rejected_count,expected",
+    [
+        (9, 3, True),       # Below the minimum sample size: no rate gate.
+        (10, 2, True),      # 20% rejection rate.
+        (10, 3, False),     # Just above 25%.
+        (20, 5, True),      # Exactly 25% is permitted.
+        (20, 6, False),     # 30% is rejected.
+        (100, 25, True),    # Boundary remains inclusive at scale.
+        (100, 26, False),
+    ],
+)
+def test_rollout_execution_rejection_rate_gate_has_explicit_boundaries(
+    order_count, rejected_count, expected,
+):
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=order_count,
+        rejected_count=rejected_count,
+        fill_count=order_count - rejected_count,
+        invalid_fee_count=0,
+    )
+
+    assert healthy is expected
+    if expected:
+        assert reason == "模拟执行完整性检查通过"
+    else:
+        assert "拒绝率" in reason
