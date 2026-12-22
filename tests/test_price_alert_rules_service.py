@@ -174,3 +174,23 @@ def test_price_alert_uses_only_point_in_time_bar_and_latest_quality_record(monke
     assert "q2.id>q.id" in sql
     assert params["as_of_date"] == datetime(2026, 12, 22, 10, 0).date()
     assert params["as_of_timestamp"] == datetime(2026, 12, 22, 10, 0)
+
+
+def test_price_alert_evaluation_fails_closed_on_non_finite_target_price(monkeypatch):
+    session = _Session(close=Decimal("11"))
+    original_execute = session.execute
+
+    def execute(statement, params=None):
+        result = original_execute(statement, params)
+        if "SELECT id,owner_id,code,direction,target_price,source" in str(statement):
+            result._rows[0]["target_price"] = Decimal("Infinity")
+        return result
+
+    session.execute = execute
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["unavailable_rule_ids"] == [7]
+    assert result["triggered"] == []
+    assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
