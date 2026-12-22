@@ -439,3 +439,51 @@ def test_paired_execution_rejects_malformed_structured_identity(
             paired_comparison_role=role,
             paired_model_version_id=expected_version,
         )
+
+
+@pytest.mark.parametrize(
+    ("version_id", "run_id"),
+    [
+        (2**63, None),
+        (1, 2**63),
+    ],
+)
+def test_order_idempotency_rejects_model_identity_outside_database_range(
+    version_id, run_id,
+):
+    order = SimpleNamespace(
+        model_version_id=version_id,
+        model_comparison_run_id=run_id,
+        model_comparison_role="candidate",
+    )
+
+    assert not _order_attribution_matches(
+        order,
+        model_version_id=version_id,
+        comparison_run_id=run_id,
+        comparison_role="candidate",
+    )
+
+
+@pytest.mark.parametrize(
+    ("run_id", "version_id"),
+    [
+        (2**63, 42),
+        (9, 2**63),
+    ],
+)
+def test_paired_execution_rejects_ids_outside_database_range(run_id, version_id):
+    order = SimpleNamespace(
+        model_version_id=version_id,
+        model_comparison_run_id=run_id,
+        model_comparison_role="candidate",
+        reason=f"stock-pool-pair:{run_id}:candidate:{version_id};scheduled",
+    )
+
+    with pytest.raises(ValueError, match="结构化归因缺失"):
+        _assert_candidate_order_attribution(
+            order, None,
+            paired_comparison_run_id=run_id,
+            paired_comparison_role="candidate",
+            paired_model_version_id=version_id,
+        )
