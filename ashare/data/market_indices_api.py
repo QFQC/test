@@ -87,7 +87,8 @@ def build_router(current_user_dependency):
                     .first()
                 )
                 quality_ok = (
-                    bar.quality_status == "passed"
+                    isinstance(bar.source, str) and bool(bar.source.strip())
+                    and bar.quality_status == "passed"
                     and latest_quality is not None
                     and latest_quality.quality_status == "passed"
                 )
