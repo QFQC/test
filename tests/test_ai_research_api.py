@@ -193,3 +193,98 @@ def test_ai_research_note_save_requires_authenticated_owner():
     with pytest.raises(HTTPException) as rejected:
         endpoint(payload, user=None)
     assert rejected.value.status_code == 401
+
+
+def test_ai_context_uses_quality_passed_raw_bars_and_pit_financial_snapshots(reset_global_test_database):
+    from datetime import date, datetime, timedelta
+    from ashare.database import (
+        DataQuality, DailyBar, FinancialStatementSnapshot, SessionLocal, Stock,
+    )
+
+    today = date.today()
+    cutoff = today - timedelta(days=1)
+    with SessionLocal() as session, session.begin():
+        session.add(Stock(
+            code="sh600000", name="浦发银行", market="sh", industry="银行",
+            listing_status="listed", source="security_master",
+            updated_at=datetime.combine(cutoff, datetime.min.time()),
+        ))
+        session.add_all([
+            DailyBar(
+                code="sh600000", trade_date=cutoff,
+                open=10, high=11, low=9, close=10.5, volume=1000, amount=10500,
+                source="trusted_vendor", adjust_type="none",
+                quality_status="passed", collected_at=datetime.combine(cutoff, datetime.min.time()),
+            ),
+            # Adjusted bars are intentionally excluded from execution-price evidence.
+            DailyBar(
+                code="sh600000", trade_date=cutoff,
+                open=20, high=21, low=19, close=20.5, volume=1000, amount=20500,
+                source="trusted_vendor", adjust_type="qfq",
+                quality_status="passed", collected_at=datetime.combine(cutoff, datetime.min.time()),
+            ),
+        ])
+        session.add(DataQuality(
+            code="sh600000", trade_date=cutoff, source="trusted_vendor",
+            adjust_type="none", quality_status="passed",
+        ))
+        session.add_all([
+            FinancialStatementSnapshot(
+                code="sh600000", report_period=cutoff - timedelta(days=90),
+                ann_date=cutoff, source="trusted_financial",
+                roe=8.5, debt_to_assets=0.62,
+            ),
+            FinancialStatementSnapshot(
+                code="sh600000", report_period=today,
+                ann_date=today, source="trusted_financial",
+                roe=99.0, debt_to_assets=0.1,
+            ),
+        ])
+
+    endpoint = _endpoints()[("/api/v1/research/assistant/context/{code}", "GET")]
+    result = endpoint("sh600000", as_of=cutoff, user={"id": "owner-a"})
+    refs = [item["ref_id"] for item in result["evidence"]]
+    assert result["status"] == "available"
+    assert any(ref.startswith("bar:sh600000:") for ref in refs)
+    assert any(ref.startswith("financial:sh600000:") for ref in refs)
+    assert all(cutoff.isoformat() in ref for ref in refs if ref.startswith(("bar:", "financial:")))
+    assert not any("qfq" in ref for ref in refs)
+    assert "announcement_summary" in result["unsupported_task_types"]
+
+
+def test_ai_context_fails_closed_without_explicit_quality_pass(reset_global_test_database):
+    from datetime import date, datetime, timedelta
+    from ashare.database import DailyBar, SessionLocal, Stock
+
+    today = date.today()
+    cutoff = today - timedelta(days=1)
+    with SessionLocal() as session, session.begin():
+        session.add(Stock(
+            code="sh600000", name="浦发银行", market="sh", industry="银行",
+            listing_status="listed", source="security_master",
+            updated_at=datetime.combine(cutoff, datetime.min.time()),
+        ))
+        session.add(DailyBar(
+            code="sh600000", trade_date=cutoff,
+            open=10, high=11, low=9, close=10.5, volume=1000, amount=10500,
+            source="trusted_vendor", adjust_type="none",
+            quality_status="passed",
+        ))
+
+    endpoint = _endpoints()[("/api/v1/research/assistant/context/{code}", "GET")]
+    result = endpoint("sh600000", as_of=cutoff, user={"id": "owner-a"})
+    assert result["status"] == "limited"
+    assert not any(item["ref_id"].startswith("bar:") for item in result["evidence"])
+    assert any("质量通过" in item for item in result["data_gaps"])
+
+
+def test_ai_context_rejects_future_cutoff_and_requires_owner():
+    from datetime import date, timedelta
+
+    endpoint = _endpoints()[("/api/v1/research/assistant/context/{code}", "GET")]
+    with pytest.raises(HTTPException) as future:
+        endpoint("sh600000", as_of=date.today() + timedelta(days=1), user={"id": "owner-a"})
+    assert future.value.status_code == 422
+    with pytest.raises(HTTPException) as anonymous:
+        endpoint("sh600000", user=None)
+    assert anonymous.value.status_code == 401
