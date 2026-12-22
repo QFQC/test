@@ -478,6 +478,40 @@ class StockPublicEventDocumentObservation(Base):
     )
 
 
+class StockPublicEventCandidateEvidence(Base):
+    """Metadata-only registry proving a candidate fingerprint was emitted for an observation."""
+    __tablename__ = "stock_public_event_candidate_evidence"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False
+    )
+    observation_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_event_document_observations.id", ondelete="RESTRICT"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_fingerprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    character_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    character_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    page_text_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    evidence_quote_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    normalization_schema: Mapped[str] = mapped_column(String(64), nullable=False)
+    normalization_status: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("page_number IS NULL OR page_number > 0", name="ck_public_event_candidate_evidence_page"),
+        CheckConstraint("character_start IS NULL OR character_start >= 0", name="ck_public_event_candidate_evidence_start"),
+        CheckConstraint("character_end IS NULL OR character_end >= 0", name="ck_public_event_candidate_evidence_end"),
+        Index("idx_public_event_candidate_evidence_observation", "observation_id", "field_name"),
+    )
+
+
 class StockPublicEventCandidateReview(Base):
     """Append-only operator attestation keyed to a metadata-only document observation."""
     __tablename__ = "stock_public_event_candidate_reviews"
@@ -995,6 +1029,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0037_v1_3_0_public_event_scan_manifests",
     "0038_v1_3_0_public_event_document_observations",
     "0039_v1_3_0_public_event_candidate_reviews",
+    "0040_v1_3_0_public_event_candidate_evidence",
 })
 
 
@@ -1032,6 +1067,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_public_event_scans",
                 "stock_public_event_document_observations",
                 "stock_public_event_candidate_reviews",
+                "stock_public_event_candidate_evidence",
                 "stock_screener_runs", "stock_screener_run_results", "stock_public_events",
             })
         missing = sorted(required_tables - table_names)

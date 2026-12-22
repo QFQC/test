@@ -15,7 +15,7 @@ import uuid
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from ashare.database import (
     DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent,
-    StockPublicEventDocumentObservation, StockPublicEventCandidateReview, now_shanghai_naive,
+    StockPublicEventDocumentObservation, StockPublicEventCandidateEvidence, StockPublicEventCandidateReview, now_shanghai_naive,
 )
 from ashare.data.stock_service import normalize_stock_code
 from ashare.data.cninfo_public_events_provider import extract_cninfo_pdf_text
@@ -457,6 +457,28 @@ def build_router(current_user_dependency):
                 extractor=extracted["extractor"],
                 extractor_evidence_schema=extracted["extractor_evidence_schema"],
             ))
+            candidate_evidence_rows = []
+            for candidate in structured.get("fact_candidates", []):
+                candidate_evidence_rows.append(StockPublicEventCandidateEvidence(
+                    id=str(uuid.uuid4()),
+                    event_id=event_id,
+                    observation_id=observation_id,
+                    code=normalized,
+                    source="cninfo_public",
+                    source_event_id=source_event_id,
+                    document_sha256=extracted["document_sha256"],
+                    candidate_fingerprint_sha256=candidate["candidate_fingerprint_sha256"],
+                    field_name=candidate["field_name"],
+                    page_number=candidate.get("page_number"),
+                    character_start=candidate.get("character_start"),
+                    character_end=candidate.get("character_end"),
+                    page_text_sha256=candidate.get("page_text_sha256"),
+                    evidence_quote_sha256=candidate.get("evidence_quote_sha256"),
+                    normalization_schema=structured.get("normalization_schema"),
+                    normalization_status=candidate.get("normalization_status"),
+                    recorded_at=document_parse_completed_at,
+                ))
+            observation_session.add_all(candidate_evidence_rows)
             observation_session.commit()
             observation_persisted = True
         except Exception:
@@ -569,6 +591,17 @@ def build_router(current_user_dependency):
             ).one_or_none()
             if observation is None:
                 raise HTTPException(status_code=409, detail="文档观察不存在或 SHA-256 不匹配")
+            candidate_evidence = session.query(StockPublicEventCandidateEvidence).filter(
+                StockPublicEventCandidateEvidence.event_id == event_id,
+                StockPublicEventCandidateEvidence.observation_id == observation_id,
+                StockPublicEventCandidateEvidence.code == normalized,
+                StockPublicEventCandidateEvidence.source == "cninfo_public",
+                StockPublicEventCandidateEvidence.document_sha256 == document_sha256,
+                StockPublicEventCandidateEvidence.candidate_fingerprint_sha256 == candidate_fingerprint_sha256,
+                StockPublicEventCandidateEvidence.field_name == field_name,
+            ).one_or_none()
+            if candidate_evidence is None:
+                raise HTTPException(status_code=409, detail="候选指纹未在该文档观察中登记，不能提交核验意见")
             session.add(StockPublicEventCandidateReview(
                 id=review_id,
                 event_id=event_id,
