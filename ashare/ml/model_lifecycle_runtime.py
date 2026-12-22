@@ -8,6 +8,12 @@ from ashare.ml.artifact_store import load_model_artifact
 from ashare.ml.model_lifecycle import ModelLifecycleError
 
 
+def _validate_horizon_days(horizon_days: int) -> None:
+    if (isinstance(horizon_days, bool) or not isinstance(horizon_days, int)
+            or not 1 <= horizon_days <= 60):
+        raise ModelLifecycleError("模型版本预测周期格式无效")
+
+
 def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
                            pool_id: str, horizon_days: int, expected_state: str) -> dict:
     version = session.execute(text("""SELECT owner_id,pool_id,horizon_days,
@@ -18,8 +24,8 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
     if version is None:
         raise ModelLifecycleError("模型版本记录不存在")
     stored_horizon = version["horizon_days"]
-    if (type(stored_horizon) is not int or type(horizon_days) is not int):
-        raise ModelLifecycleError("模型版本预测周期格式无效")
+    _validate_horizon_days(horizon_days)
+    _validate_horizon_days(stored_horizon)
     if (str(version["owner_id"]) != str(owner_id) or version["pool_id"] != pool_id
             or stored_horizon != horizon_days
             or version["state"] != expected_state):
@@ -59,6 +65,7 @@ def load_champion_model(
     session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
 ) -> dict | None:
     """Return the verified champion; None means no lifecycle row exists yet."""
+    _validate_horizon_days(horizon_days)
     lifecycle = session.execute(text("""SELECT champion_version_id,rollout_state
         FROM ml_stock_pool_model_lifecycle
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon"""), {
@@ -79,6 +86,7 @@ def load_shadow_candidate_model(
     session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
 ) -> dict:
     """Return only the candidate currently undergoing a shadow rollout."""
+    _validate_horizon_days(horizon_days)
     lifecycle = session.execute(text("""SELECT candidate_version_id,rollout_state
         FROM ml_stock_pool_model_lifecycle
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon"""), {
