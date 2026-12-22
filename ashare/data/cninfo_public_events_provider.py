@@ -7,6 +7,7 @@ API; callers must respect its published terms, rate limits and access controls.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import date, datetime
 from io import BytesIO
 import json
@@ -149,6 +150,10 @@ def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
                     "character_start": start,
                     "character_end": end,
                     "evidence_quote": source_text[max(0, start - 48):min(len(source_text), end + 48)],
+                    "page_text_sha256": page.get("text_sha256") or hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
+                    "evidence_quote_sha256": hashlib.sha256(
+                        source_text[max(0, start - 48):min(len(source_text), end + 48)].encode("utf-8")
+                    ).hexdigest(),
                     "verification_status": "unverified_source_text",
                     "semantic_interpretation": None,
                 })
@@ -216,7 +221,11 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
             page_text = reader.pages[index].extract_text() or ""
             page_text = page_text[:remaining]
             chunks.append(page_text)
-            page_records.append({"page_number": index + 1, "text": page_text})
+            page_records.append({
+                "page_number": index + 1,
+                "text": page_text,
+                "text_sha256": hashlib.sha256(page_text.encode("utf-8")).hexdigest(),
+            })
             remaining -= len(page_text)
             if remaining <= 0:
                 break
@@ -237,6 +246,10 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     )
     return {
         "document_url": document_url,
+        "document_sha256": hashlib.sha256(raw).hexdigest(),
+        "extracted_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "extractor": "pypdf",
+        "extractor_evidence_schema": "cninfo-text-evidence-v1",
         "page_count": total_pages,
         "pages_extracted": len(page_records),
         "text_characters": len(text),
