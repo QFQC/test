@@ -76,6 +76,7 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
         min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
         min_pb=None, max_pb=None, min_roe=None, min_revenue_growth=None,
         min_profit_growth=None, max_debt_ratio=None, logic="and", exclude_st=True, limit=100,
+        user={"id": "user", "role": "user"},
     )
     assert [item["code"] for item in result["items"]] == ["sh600000"]
     assert result["condition_logic"] == "and"
@@ -85,7 +86,7 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
         min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
         min_pb=None, min_roe=None, min_revenue_growth=None,
         min_profit_growth=None, max_debt_ratio=None, logic="or",
-        exclude_st=True, limit=100,
+        exclude_st=True, limit=100, user={"id": "user", "role": "user"},
     )
     assert [item["code"] for item in or_result["items"]] == ["sh600000"]
     assert or_result["condition_logic"] == "or"
