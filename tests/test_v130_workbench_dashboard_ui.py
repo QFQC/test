@@ -104,7 +104,7 @@ def test_chart_annotations_store_and_resolve_date_price_anchors():
     assert "item.anchors[editingDrawing.xKey===\"x1\"?\"start\":\"end\"]" in source
 
 def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
-    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    source = TERMINAL_HTML
     assert 'id="multiChartWorkspace"' in source
     assert 'id="multiChartCount"' in source
     assert 'id="multiChartSync"' in source
