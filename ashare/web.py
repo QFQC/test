@@ -141,6 +141,8 @@ class BacktestExecutionRequest(BaseModel):
     end_date: date
     strategy_name: str = Field(min_length=1, max_length=80)
     strategy_params: dict[str, Any] = Field(default_factory=dict)
+    strategy_definition_id: str | None = Field(default=None, max_length=36)
+    strategy_version_number: int | None = Field(default=None, ge=1)
     codes: list[str] = Field(min_length=1, max_length=100)
     initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
     source: str = Field(default="baostock", min_length=1, max_length=30)
@@ -2527,6 +2529,40 @@ def execute_paper_orders_api(payload: PaperExecutionRequest, user: dict | None =
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _bind_saved_strategy_version(config, request, user: dict | None) -> None:
+    """Bind an immutable owner-scoped strategy snapshot into the run config."""
+    definition_id = request.strategy_definition_id
+    version_number = request.strategy_version_number
+    if definition_id is None and version_number is None:
+        return
+    if not definition_id or version_number is None:
+        raise HTTPException(
+            status_code=422,
+            detail="strategy_definition_id 与 strategy_version_number 必须同时提供。",
+        )
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(status_code=401, detail="保存策略版本需要登录账户。")
+    from ashare.strategies.strategy_version_service import (
+        StrategyVersionError, get_version,
+    )
+    try:
+        snapshot = get_version(str(user["id"]), definition_id, version_number)
+    except StrategyVersionError as exc:
+        raise HTTPException(status_code=404, detail="保存的策略版本不存在或无权访问。") from exc
+    if snapshot["strategy_key"] != config.strategy_name.strip().lower():
+        raise HTTPException(status_code=422, detail="保存策略版本与回测策略类型不一致。")
+    supplied = dict(config.strategy_params or {})
+    if supplied and supplied != snapshot["params"]:
+        raise HTTPException(status_code=422, detail="回测参数与所选不可变策略版本不一致。")
+    config.strategy_params = dict(snapshot["params"])
+    config.strategy_version_ref = {
+        "strategy_definition_id": snapshot["id"],
+        "strategy_version_number": int(snapshot["version_number"]),
+        "strategy_key": snapshot["strategy_key"],
+        "config_sha256": snapshot["config_sha256"],
+    }
+
+
 @app.post("/api/v1/backtests/runs", dependencies=[Depends(require_user_or_api_key)])
 def execute_backtest_api(
     payload: BacktestExecutionRequest,
@@ -2548,6 +2584,7 @@ def execute_backtest_api(
         )
     try:
         config = payload.to_backtest_config()
+        _bind_saved_strategy_version(config, payload, user)
         if config.strategy_name.strip() == "ml_stock_pool":
             # Never trust owner_id supplied in request parameters; bind the
             # strategy to the authenticated principal after model ownership passes.
@@ -3022,6 +3059,7 @@ def execute_backtest_optimization_api(
         raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
     try:
         config, parameter_space, options = payload.to_execution()
+        _bind_saved_strategy_version(config, payload.backtest, user)
         if config.strategy_name.strip() == "ml_stock_pool":
             config.strategy_params = {
                 **dict(config.strategy_params or {}),
