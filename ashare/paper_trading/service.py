@@ -220,7 +220,8 @@ def _validate_paired_execution_arguments(run_id, role, model_version_id, *, roll
         raise ValueError("paired comparison 执行必须使用专用账户")
     if not all(supplied) or rollout_candidate_version_id is not None:
         raise ValueError("paired comparison 执行必须提供完整 run/role/model 身份且不能混用普通候选授权")
-    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+    if isinstance(run_id, bool) or not isinstance(run_id, int)
+                or run_id <= 0 or run_id > 2**63 - 1:
         raise ValueError("paired_comparison_run_id 无效")
     if role not in {"candidate", "incumbent"}:
         raise ValueError("paired_comparison_role 无效")
@@ -378,7 +379,8 @@ def _order_attribution_matches(
                 return False
             continue
         if (isinstance(version_id, bool) or not isinstance(version_id, int)
-                or version_id <= 0 or role not in {"candidate", "incumbent"}):
+                or version_id <= 0 or version_id > 2**63 - 1
+                or role not in {"candidate", "incumbent"}):
             return False
         if run_id is not None and (
             isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0
@@ -396,7 +398,10 @@ def _assert_candidate_order_attribution(
     paired_model_version_id: int | None = None,
 ) -> None:
     def valid_id(value) -> bool:
-        return isinstance(value, int) and not isinstance(value, bool) and value > 0
+        return (
+            isinstance(value, int) and not isinstance(value, bool)
+            and 0 < value <= 2**63 - 1
+        )
 
     if paired_comparison_run_id is not None:
         if (
