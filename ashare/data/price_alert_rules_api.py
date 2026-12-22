@@ -63,6 +63,10 @@ def build_router(user_dependency) -> APIRouter:
             raise HTTPException(status_code=422, detail="source 不能为空")
         if any(unicodedata.category(char) == "Cc" for char in source):
             raise HTTPException(status_code=422, detail="source 不能包含控制字符")
+        try:
+            source.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise HTTPException(status_code=422, detail="source 包含无效 Unicode 字符") from exc
         with SessionLocal() as session:
             lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
             owner_exists = session.execute(
