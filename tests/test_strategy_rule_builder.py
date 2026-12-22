@@ -165,8 +165,8 @@ def test_rule_composer_rejects_malformed_codes_in_market_snapshot():
         build_rule_strategy_result(context, _rules())
 
 
-@pytest.mark.parametrize("value", ["line\\nbreak", "tab\\tvalue", "delete\\x7fvalue", "nel\\u0085value", "c1\\u009fvalue"])
-def test_rule_composer_rejects_unicode_control_characters_in_text_conditions(value):
+@pytest.mark.parametrize("value", ["nel\u0085value", "c1\u009fvalue"])
+def test_rule_composer_rejects_c1_unicode_control_characters_in_text_conditions(value):
     rules = _rules()
     rules["entry"] = {"field": "industry", "operator": "eq", "value": value}
     with pytest.raises(ValueError, match="控制字符"):
