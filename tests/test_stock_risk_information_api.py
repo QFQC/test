@@ -137,3 +137,18 @@ def test_risk_information_excludes_future_dated_market_bars(risk_store):
     assert result["as_of"] == "2026-12-21"
     assert by_code["st"]["status"] == "present"
     assert by_code["suspension"]["status"] == "present"
+
+def test_risk_information_uses_one_point_in_time_cutoff_per_request(risk_store, monkeypatch):
+    from datetime import datetime
+
+    calls = []
+    def clock():
+        calls.append(len(calls))
+        return datetime(2026, 12, 22, 23, 59) if len(calls) == 1 else datetime(2026, 12, 23, 0, 1)
+
+    monkeypatch.setattr(api, "now_shanghai_naive", clock)
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+
+    assert result["as_of"] == "2026-12-21"
+    assert len(calls) == 1
+
