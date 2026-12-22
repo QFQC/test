@@ -114,3 +114,14 @@ def test_nested_condition_tree_rejects_control_characters_in_text_values(value):
 
     assert error.value.status_code == 422
     assert "控制字符" in error.value.detail
+
+
+@pytest.mark.parametrize("value", ["nel\u0085value", "c1\u009fvalue"])
+def test_nested_condition_tree_rejects_c1_unicode_control_characters(value):
+    tree = {"field": "industry", "operator": "contains", "value": value}
+
+    with pytest.raises(HTTPException) as error:
+        normalize_condition_tree(tree)
+
+    assert error.value.status_code == 422
+    assert "控制字符" in error.value.detail
