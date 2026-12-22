@@ -195,3 +195,27 @@ def test_risk_information_binary_flags_reject_noncanonical_values(value):
 @pytest.mark.parametrize("value", [0, 1])
 def test_risk_information_binary_flags_accept_exact_integer_values(value):
     assert api._binary_flag(value) == value
+
+
+
+@pytest.mark.parametrize("field,value", [
+    ("volume", -1),
+    ("amount", -1),
+    ("volume", float("inf")),
+    ("amount", float("nan")),
+])
+def test_risk_information_fails_closed_for_invalid_market_activity(risk_store, field, value):
+    session = api.SessionLocal()
+    column = getattr(DailyBar, field)
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        column: value,
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+
+    assert by_code["market_data_quality"]["status"] == "unverified"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
