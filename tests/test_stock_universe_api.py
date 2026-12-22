@@ -126,3 +126,14 @@ def test_data_center_router_requires_authenticated_dependency():
         "/api/v1/research/data-center/quality",
     }
     assert all("GET" in item.methods for item in router.routes)
+
+
+def test_data_center_endpoints_require_authentication(monkeypatch):
+    monkeypatch.delenv("STOCK1_API_KEY", raising=False)
+    client = TestClient(web.app)
+    for path in (
+        "/api/v1/research/data-center/sources",
+        "/api/v1/research/data-center/tasks",
+        "/api/v1/research/data-center/quality",
+    ):
+        assert client.get(path).status_code == 401
