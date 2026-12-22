@@ -1,0 +1,27 @@
+from ashare.v130_terminal import TERMINAL_HTML
+
+
+def test_screener_has_structured_condition_tree_controls():
+    assert 'id="screenVisualBuilder"' in TERMINAL_HTML
+    assert 'id="screenAddCondition"' in TERMINAL_HTML
+    assert 'id="screenAddGroup"' in TERMINAL_HTML
+    assert 'id="screenVisualApply"' in TERMINAL_HTML
+    assert "screenNumericFields" in TERMINAL_HTML
+    assert "screenApiNode" in TERMINAL_HTML
+    assert "screenConditionCount" in TERMINAL_HTML
+
+
+def test_screener_visual_tree_uses_server_supported_fields_and_operators():
+    for field in (
+        "close", "pct_chg", "turn", "pe_ttm", "pb_mrq",
+        "roe", "revenue_growth", "profit_growth", "debt_to_assets",
+        "market", "industry",
+    ):
+        assert f'"{field}"' in TERMINAL_HTML
+    for operator in ("eq", "ne", "gt", "gte", "lt", "lte", "contains"):
+        assert f'"{operator}"' in TERMINAL_HTML
+
+
+def test_saved_screener_condition_tree_restores_visual_editor():
+    assert "loadScreenVisualTree(c.condition_groups||null)" in TERMINAL_HTML
+    assert 'criteria.condition_groups=JSON.parse(nested)' in TERMINAL_HTML
