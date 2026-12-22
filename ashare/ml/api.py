@@ -94,6 +94,16 @@ def _heartbeat_stock_pool_training_task(*, task_id: int) -> bool:
             return updated.rowcount == 1
 
 
+def _stock_pool_training_task_is_stale(*, status: str, heartbeat_at, now=None) -> bool:
+    """Flag old liveness evidence without mutating the task's persisted state."""
+    if status != "running":
+        return False
+    if heartbeat_at is None:
+        return True
+    current = now or now_shanghai_naive()
+    return (current - heartbeat_at).total_seconds() > 90
+
+
 def _run_stock_pool_training_heartbeat(*, task_id: int, stop_event: threading.Event,
                                        interval_seconds: int = 15) -> None:
     """Emit real worker liveness while the request is executing; never invent progress."""
@@ -631,10 +641,6 @@ def build_router(
             request = json.loads(row["request_json"])
             result = json.loads(row["result_json"]) if row["result_json"] else None
             heartbeat_at = row["heartbeat_at"]
-            heartbeat_age = (
-                max(0.0, (now_shanghai_naive() - heartbeat_at).total_seconds())
-                if heartbeat_at else None
-            )
             items.append({
                 "id": row["id"], "status": row["status"], "source": row["source"],
                 "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
@@ -645,8 +651,8 @@ def build_router(
                 "started_at": row["started_at"].isoformat() if row["started_at"] else None,
                 "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
                 "heartbeat_at": heartbeat_at.isoformat() if heartbeat_at else None,
-                "is_stale": row["status"] == "running" and (
-                    heartbeat_age is None or heartbeat_age > 90
+                "is_stale": _stock_pool_training_task_is_stale(
+                    status=row["status"], heartbeat_at=heartbeat_at
                 ),
             })
         return {"items": items, "count": len(items), "limit": limit}
