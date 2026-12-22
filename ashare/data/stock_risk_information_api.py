@@ -98,7 +98,9 @@ def build_router(current_user_dependency):
                     .first()
                 )
             quality_passed = bool(
-                quality_row is not None and quality_row.quality_status == "passed"
+                isinstance(bar.source, str) and bool(bar.source.strip())
+                and quality_row is not None
+                and quality_row.quality_status == "passed"
             )
             if quality_row is None:
                 quality_status = "ambiguous" if len(latest_bars) > 1 else "missing"
