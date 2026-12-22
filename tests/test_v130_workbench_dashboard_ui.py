@@ -74,7 +74,7 @@ def test_chart_drawing_tools_are_scoped_to_chart_query_and_saved_in_workspace_la
 def test_chart_drawing_endpoint_editing_is_available():
     from pathlib import Path
 
-    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    source = TERMINAL_HTML
     assert "selectedChartDrawingIndex" in source
     assert "正在编辑第 " in source
     assert "拖动可调整位置" in source
