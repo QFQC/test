@@ -65,6 +65,11 @@ def test_workspace_layout_crud_default_reset_and_owner_isolation(layout_store):
     with pytest.raises(HTTPException) as hidden:
         get_layout(first["id"], user={"id": "owner-b"})
     assert hidden.value.status_code == 404
+    delete_layout = endpoints[("/api/v1/workspace/layouts/{layout_id}", "DELETE")]
+    assert delete_layout(first["id"], user=owner)["deleted"] is True
+    with pytest.raises(HTTPException) as deleted:
+        get_layout(first["id"], user=owner)
+    assert deleted.value.status_code == 404
 
 
 def test_workspace_layout_validates_size_depth_and_duplicate_name(layout_store):
@@ -75,6 +80,13 @@ def test_workspace_layout_validates_size_depth_and_duplicate_name(layout_store):
     nested = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": 1}}}}}}}}}
     with pytest.raises(ValidationError):
         WorkspaceLayoutCreate(name="bad", layout=nested)
+    from ashare.data.workspace_layout_api import WorkspaceLayoutUpdate
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutUpdate(layout=None, expected_version=1)
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutUpdate(name=None, expected_version=1)
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="x" * 81, layout={})
     create = _endpoints()[("/api/v1/workspace/layouts", "POST")]
     payload = WorkspaceLayoutCreate(name="same", layout={})
     create(payload, user={"id": "owner-a"})
