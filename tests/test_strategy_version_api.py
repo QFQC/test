@@ -57,3 +57,30 @@ def test_strategy_api_rejects_unknown_payload_fields():
     with pytest.raises(ValidationError):
         StrategyCreate(name="My strategy", strategy_key="short_momentum_breakout",
                        params={}, unexpected=True)
+
+
+def test_strategy_version_read_verifies_canonical_snapshot_hash():
+    import hashlib
+    import json
+
+    params = {"lookback": 30, "volume_period": 5}
+    canonical = json.dumps(params, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    assert service._decode_and_verify_version(canonical, digest) == params
+
+
+@pytest.mark.parametrize("raw,digest", [
+    ('{"lookback":31}', "0" * 64),
+    ("not-json", "0" * 64),
+    ("[]", "0" * 64),
+    ('{"lookback":NaN}', "0" * 64),
+])
+def test_strategy_version_read_rejects_corrupt_or_tampered_snapshot(raw, digest):
+    with pytest.raises(service.StrategyVersionError, match="快照|SHA-256"):
+        service._decode_and_verify_version(raw, digest)
+
+
+def test_strategy_version_read_rejects_non_string_digest():
+    with pytest.raises(service.StrategyVersionError, match="SHA-256"):
+        service._decode_and_verify_version('{"lookback":30}', None)
