@@ -342,3 +342,25 @@ def test_training_status_count_map_accepts_only_known_nonnegative_integer_counts
         {"status": "succeeded", "n": 4},
     ]) == {"failed": 2, "running": 1, "succeeded": 4}
 
+
+
+@pytest.mark.parametrize(
+    "heartbeat_offset,expected_stale",
+    [
+        (-90, False),
+        (-90.000001, True),
+        (30, False),
+        (30.000001, True),
+    ],
+)
+def test_training_heartbeat_staleness_threshold_is_exact(
+    heartbeat_offset, expected_stale,
+):
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 22, 9, 0, 0)
+    heartbeat = now + timedelta(seconds=heartbeat_offset)
+
+    assert api._training_task_is_stale(
+        status="running", heartbeat_at=heartbeat, now=now,
+    ) is expected_stale
