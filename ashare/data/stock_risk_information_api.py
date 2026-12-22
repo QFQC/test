@@ -84,6 +84,8 @@ def build_router(current_user_dependency):
                     DailyBar.code == normalized,
                     DailyBar.adjust_type == "none",
                     DailyBar.trade_date <= as_of_date,
+                    DailyBar.collected_at.is_not(None),
+                    DailyBar.collected_at <= request_as_of,
                 )
                 .order_by(DailyBar.trade_date.desc())
                 .first()
@@ -97,6 +99,8 @@ def build_router(current_user_dependency):
                         DailyBar.adjust_type == "none",
                         DailyBar.trade_date == latest_bar_date[0],
                         DailyBar.trade_date <= as_of_date,
+                        DailyBar.collected_at.is_not(None),
+                        DailyBar.collected_at <= request_as_of,
                     )
                     .order_by(DailyBar.id.asc())
                     .all()
