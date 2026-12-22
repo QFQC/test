@@ -531,12 +531,12 @@ def fetch_cninfo_stock_announcements(
         if raw_total_pages is None:
             reported_total_pages = None
         else:
-            if isinstance(raw_total_pages, bool):
-                raise ValueError("CNINFO totalpages 分页元数据无效")
-            try:
-                reported_total_pages = int(raw_total_pages)
-            except (TypeError, ValueError) as exc:
-                raise ValueError("CNINFO totalpages 分页元数据无效") from exc
+            if type(raw_total_pages) is int:
+                reported_total_pages = raw_total_pages
+            elif isinstance(raw_total_pages, str) and re.fullmatch(r"[0-9]+", raw_total_pages.strip()):
+                reported_total_pages = int(raw_total_pages.strip())
+            else:
+                raise ValueError("CNINFO totalpages 必须是非负整数或数字字符串")
             if reported_total_pages < 0:
                 raise ValueError("CNINFO totalpages 不能为负数")
         if pages_scanned == 0:
