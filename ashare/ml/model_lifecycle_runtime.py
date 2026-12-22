@@ -34,6 +34,21 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
         raise ModelLifecycleError("模型工件股票池内容无效") from exc
     if calculated_pool_id != pool_id:
         raise ModelLifecycleError("模型工件股票池内容与账户绑定不一致")
+    deployment_params = model.get("deployment_params")
+    if deployment_params is not None:
+        if not isinstance(deployment_params, dict):
+            raise ModelLifecycleError("模型工件部署参数格式无效")
+        probability = deployment_params.get("min_probability")
+        top_n = deployment_params.get("top_n")
+        if (
+            isinstance(probability, bool)
+            or not isinstance(probability, (int, float))
+            or not 0.0 <= float(probability) <= 1.0
+            or isinstance(top_n, bool)
+            or not isinstance(top_n, int)
+            or not 1 <= top_n <= 1000
+        ):
+            raise ModelLifecycleError("模型工件部署参数超出允许范围")
     return model
 
 
