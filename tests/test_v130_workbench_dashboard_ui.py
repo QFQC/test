@@ -112,6 +112,10 @@ def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
     assert 'data-adjust' in source
     assert 'function readMultiChartSlots()' in source
     assert 'function loadMultiChartSlot(card)' in source
+    assert 'function bindMultiChartLinking(card,rows)' in source
+    assert 'function applyMultiChartZoom(scale,center)' in source
+    assert 'id="multiChartResetZoom"' in source
+    assert 'publishDate(rows[index].trade_date)' in source
     assert 'quality_policy!=="explicit_passed_only"' in source
     assert 'multi_chart:{count:' in source
     assert 'renderMultiChartSlots(Array.isArray(multi.slots)?multi.slots:[])' in source
