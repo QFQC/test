@@ -63,8 +63,12 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                 UPDATE stock_price_alert_rules
                 SET last_evaluated_date=:trade_date,updated_at=:now
                 WHERE id=:id AND owner_id=:owner AND is_active=1
+                  AND code=:code AND direction=:direction
+                  AND target_price=:target AND source=:source
             """), {"trade_date": bar["trade_date"], "now": now,
-                   "id": rule["id"], "owner": rule["owner_id"]})
+                   "id": rule["id"], "owner": rule["owner_id"],
+                   "code": rule["code"], "direction": direction,
+                   "target": rule["target_price"], "source": rule["source"]})
             # A rule may be disabled or removed after the initial SELECT.
             # Never emit an event from that stale in-memory snapshot.
             if updated.rowcount != 1 or not hit:
