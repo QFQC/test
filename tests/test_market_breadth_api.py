@@ -277,3 +277,24 @@ def test_breadth_activity_fails_closed_when_decimal_aggregate_overflows(breadth_
     assert result["activity"]["status"] == "unavailable"
     assert result["activity"]["amount_total"] is None
     assert result["activity"]["volume_total"] is None
+
+
+def test_breadth_marks_return_arithmetic_overflow_unverified(breadth_store):
+    from decimal import Overflow, localcontext
+
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.pct_chg: None,
+        DailyBar.close: 10,
+        DailyBar.preclose: 1e-20,
+    })
+    session.commit()
+    session.close()
+
+    with localcontext() as context:
+        context.Emax = 8
+        context.traps[Overflow] = True
+        result = _endpoint()(user={"id": "reader"})
+
+    assert result["counts"]["unverified"] == 1
+    assert result["counts"]["advancing"] == 1
