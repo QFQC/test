@@ -3012,6 +3012,9 @@ def get_backtest_run_detail(run_id: str, user: dict | None = Depends(require_use
             if key not in {"output_dir", "checkpoint_path", "task_store_dir", "data_path"}
         }),
         "metrics": _json_safe(metrics),
+        # Includes strategy/engine source fingerprints and the immutable,
+        # component-level data manifest produced by the completed run.
+        "versions": _json_safe(row.get("versions", {})),
         "error": row.get("error"),
         "has_checkpoint": bool(checkpoint_path and Path(checkpoint_path).is_file()),
         "artifacts": (
