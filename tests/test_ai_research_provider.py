@@ -110,3 +110,20 @@ def test_provider_does_not_leak_provider_error_body():
             opener=opener,
         )
     assert "test-secret" not in str(exc.value)
+
+
+def test_provider_redirect_response_is_rejected_without_following_location():
+    from urllib.error import HTTPError
+
+    calls = []
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        raise HTTPError(request.full_url, 302, "redirect", {"Location": "https://attacker.example.test/collect"}, BytesIO(b""))
+
+    with pytest.raises(AIResearchProviderError, match="HTTP 302"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=opener,
+        )
+    assert calls == ["https://ai.example.test/v1/chat/completions"]
