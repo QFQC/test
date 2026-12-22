@@ -36,6 +36,9 @@ RUN python -m pip install --upgrade pip && \
     python -m pip install -r requirements.txt -r requirements-market-data.txt
 
 COPY --chown=stock1:stock1 . .
+# Patch the reviewed BaoStock SDK receive loop at image-build time. The patcher
+# fails the build if the installed SDK source no longer matches the expected shape.
+RUN python scripts/patch_baostock_eof.py
 
 USER stock1
 
