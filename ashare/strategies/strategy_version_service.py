@@ -263,6 +263,15 @@ def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
 
 def archive_strategy(owner_id: str, strategy_id: str) -> dict:
     with SessionLocal() as session:
+        # Serialize archive with create/rename for the same owner. This keeps
+        # name reuse and visibility transitions ordered on MySQL.
+        lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owner_exists = session.execute(
+            text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+            {"owner": str(owner_id)},
+        ).scalar_one_or_none()
+        if owner_exists is None:
+            raise StrategyVersionError("用户账户不存在或已失效")
         changed = session.execute(text("""
             UPDATE stock_strategy_definitions SET is_archived=1,updated_at=:now
             WHERE id=:id AND owner_id=:owner AND is_archived=0
