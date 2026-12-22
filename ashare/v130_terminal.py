@@ -395,6 +395,7 @@ $("multiChartSync").addEventListener("click",()=>{if(!$("chartStart").value||!$(
 $("multiChartLoad").addEventListener("click",loadAllMultiChartSlots);
 $("multiChartResetZoom").addEventListener("click",()=>applyMultiChartZoom(1,.5));
 async function loadCandlestickChart(){
+ window.chartAlertHover=null;$("chartAlertCreate").disabled=true;$("chartAlertMessage").textContent="请在新加载的不复权 K 线上悬停选择收盘价。";
  const code=$("chartCode").value.trim(),start_date=$("chartStart").value,end_date=$("chartEnd").value,adjust_type=$("chartAdjust").value;
  if(!code||!start_date||!end_date||start_date>end_date){$("chartSummary").textContent="请填写股票代码和有效日期范围。";return}
  if((new Date(end_date)-new Date(start_date))/86400000>370){$("chartSummary").textContent="单次最多查询 370 个自然日，请缩短日期范围。";return}
