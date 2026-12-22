@@ -210,6 +210,16 @@ def test_dashboard_refresh_keeps_watchlist_refresh_independent_of_panel_rejectio
 
 
 
+
+def test_watchlist_summary_ignores_stale_responses_after_selection_changes():
+    source = TERMINAL_HTML
+    loader = source[source.index("let dashboardWatchlistSummaryRequestVersion"):
+                    source.index("async function loadDashboardTasksAlerts")]
+    assert "const requestVersion=++dashboardWatchlistSummaryRequestVersion" in loader
+    assert "if(requestVersion!==dashboardWatchlistSummaryRequestVersion||id!==$(\\"dashWatchlist\\").value)return" in loader
+    assert "if(requestVersion===dashboardWatchlistSummaryRequestVersion&&id===$(\\"dashWatchlist\\").value)" in loader
+    assert loader.index("await dashboardApi(") < loader.index("if(requestVersion!==dashboardWatchlistSummaryRequestVersion")
+
 def test_dashboard_refresh_ignores_stale_completion_before_watchlist_reload():
     source = TERMINAL_HTML
     loader = source[source.index("let workspaceDashboardRefreshVersion"):source.index('$("dashIndustrySort").addEventListener')]
