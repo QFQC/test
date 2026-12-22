@@ -102,6 +102,7 @@ def build_router(user_dependency) -> APIRouter:
     @router.get("/public-events")
     def public_event_coverage(
         code: str | None = Query(default=None, max_length=10),
+        offset: int = Query(default=0, ge=0, le=1000000),
         limit: int = Query(default=100, ge=1, le=500),
     ):
         """Read persisted public-event provenance without implying coverage completeness."""
@@ -129,7 +130,7 @@ def build_router(user_dependency) -> APIRouter:
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
                 query = query.filter(StockPublicEvent.code == normalized)
-            rows = query.group_by(
+            grouped_query = query.group_by(
                 StockPublicEvent.source,
                 StockPublicEvent.event_type,
                 StockPublicEvent.quality_status,
@@ -137,9 +138,18 @@ def build_router(user_dependency) -> APIRouter:
                 StockPublicEvent.source.asc(),
                 StockPublicEvent.event_type.asc(),
                 StockPublicEvent.quality_status.asc(),
-            ).limit(limit).all()
+            )
+            total_groups = grouped_query.order_by(None).count()
+            rows = grouped_query.offset(offset).limit(limit).all()
+            next_offset = offset + len(rows) if offset + len(rows) < total_groups else None
             return {
                 "coverage_status": "unattested",
+                "pagination": {
+                    "offset": offset,
+                    "limit": limit,
+                    "total_groups": total_groups,
+                    "next_offset": next_offset,
+                },
                 "coverage_complete": False,
                 "coverage_evidence": {
                     "status": "missing",
