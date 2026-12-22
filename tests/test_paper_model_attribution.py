@@ -15,6 +15,7 @@ from ashare.paper_trading.service import (
     _assert_candidate_order_attribution,
     _order_attribution_matches,
     create_account,
+    apply_cash_movement,
     list_fills,
     reconcile_paper_account,
 )
@@ -487,3 +488,17 @@ def test_paired_execution_rejects_ids_outside_database_range(run_id, version_id)
             paired_comparison_role="candidate",
             paired_model_version_id=version_id,
         )
+
+
+@pytest.mark.parametrize("transaction_id", ["bad\ud800id", "line\nbreak", "tab\tvalue", "delete\x7fvalue"])
+def test_cash_movement_rejects_invalid_transaction_identifiers_before_database(
+    transaction_id, monkeypatch,
+):
+    from ashare.paper_trading import service
+
+    monkeypatch.setattr(
+        service, "SessionLocal",
+        lambda: pytest.fail("invalid transaction identifier must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="transaction_id"):
+        service.apply_cash_movement("account-a", transaction_id, "deposit", "1.00")
