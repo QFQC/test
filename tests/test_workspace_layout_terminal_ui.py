@@ -29,3 +29,7 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert 'value="workspace" checked disabled' in source
     assert "restoreDefaultWorkspaceLayout()" in source
     assert "if(showSettings){loadSettingsAccount();loadWorkspaceLayouts()}" in source
+    assert 'id="workspaceOpsRefresh"' in source
+    assert '"/api/v1/research/data-center/tasks?limit=100"' in source
+    assert '"/api/v1/research/alerts/price-rules/events?limit=100"' in source
+    assert 'String(item.status).toLowerCase()==="completed"' in source
