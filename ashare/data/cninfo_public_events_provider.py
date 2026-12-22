@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from datetime import date, datetime
 from io import BytesIO
 import json
@@ -207,6 +209,7 @@ def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
                     ).hexdigest(),
                     "verification_status": "unverified_source_text",
                     "semantic_interpretation": None,
+                    **_normalize_corporate_action_fact(field_name, raw_value),
                 })
     return candidates
 
@@ -225,6 +228,35 @@ STRUCTURED_FACT_PATTERNS = (
     ("rights_issue_price_per_share", re.compile(r"配股价格(?:为|：|:)?\s*(?P<value>\d+(?:\.\d+)?)\s*元\s*/\s*股")),
 )
 
+
+def _normalize_corporate_action_fact(field_name: str, raw_value: str) -> dict:
+    """Normalize recognized values without asserting that they are true."""
+    date_fields = {"record_date", "ex_dividend_date", "payment_date", "implementation_date", "new_shares_listing_date"}
+    units = {
+        "cash_dividend_per_10_shares": ("CNY", "per_10_shares"),
+        "cash_dividend_per_share": ("CNY", "per_share"),
+        "bonus_shares_per_10_shares": ("share", "per_10_shares"),
+        "capitalization_shares_per_10_shares": ("share", "per_10_shares"),
+        "rights_shares_per_10_shares": ("share", "per_10_shares"),
+        "rights_issue_price_per_share": ("CNY_per_share", "per_share"),
+    }
+    if field_name in date_fields:
+        candidate = raw_value.strip().replace("年", "-").replace("月", "-").replace("日", "").replace("/", "-").replace(".", "-")
+        try:
+            normalized = date.fromisoformat(candidate).isoformat()
+        except ValueError:
+            return {"normalized_value": None, "unit": "date", "basis": None, "normalization_status": "invalid_date_candidate"}
+        return {"normalized_value": normalized, "unit": "date", "basis": None, "normalization_status": "normalized_unverified"}
+    unit, basis = units.get(field_name, (None, None))
+    if unit is None:
+        return {"normalized_value": None, "unit": None, "basis": None, "normalization_status": "unsupported_field"}
+    try:
+        value = Decimal(raw_value.replace(",", "").replace("，", "").strip())
+    except (InvalidOperation, AttributeError):
+        return {"normalized_value": None, "unit": unit, "basis": basis, "normalization_status": "invalid_numeric_candidate"}
+    if not value.is_finite() or value < 0:
+        return {"normalized_value": None, "unit": unit, "basis": basis, "normalization_status": "invalid_numeric_candidate"}
+    return {"normalized_value": format(value, "f"), "unit": unit, "basis": basis, "normalization_status": "normalized_unverified"}
 
 def extract_cninfo_structured_facts(
     *,
@@ -331,6 +363,8 @@ def extract_cninfo_structured_facts(
         "field_conflicts": conflicts,
         "requires_human_review": bool(facts or conflicts or classification_candidates),
         "verification_status": "unverified_source_text",
+        "normalization_schema": "cninfo-corporate-action-facts-v1",
+        "normalized_fact_count": sum(1 for item in facts if item.get("normalization_status") == "normalized_unverified"),
         "persistence": "memory_only",
         "note": "字段仅为公告文本中的模式匹配候选，保留页码/字符偏移/原文片段与 SHA-256；不解析为已确认事实，不写数据库或本地文件。多个不同值仅标记冲突，不能自动选择新值或覆盖旧值。",
     }
