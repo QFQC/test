@@ -1118,6 +1118,9 @@ app.include_router(build_market_breadth_router(_current_user))
 from ashare.data.watchlist_summary_api import build_router as build_watchlist_summary_router
 app.include_router(build_watchlist_summary_router(_current_user))
 
+from ashare.data.workspace_task_alert_summary_api import build_router as build_workspace_task_alert_summary_router
+app.include_router(build_workspace_task_alert_summary_router(_current_user))
+
 from ashare.data.stock_money_flow_api import build_router as build_stock_money_flow_router
 
 app.include_router(build_stock_money_flow_router(require_user_or_api_key))
