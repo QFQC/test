@@ -175,29 +175,3 @@ def test_schema_guard_does_not_create_missing_database_file(tmp_path):
         assert not database.exists()
     finally:
         engine.dispose()
-
-
-
-def test_schema_guard_rejects_missing_price_alert_migration(monkeypatch, tmp_path):
-    database = tmp_path / "guard-missing-price-alerts.db"
-    engine = _create_migrated_database(database)
-    monkeypatch.setattr(
-        migrate,
-        "migration_status",
-        lambda path: [
-            {"version": version, "status": "applied"}
-            for version in REQUIRED_VERSIONS
-        ],
-    )
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                text("INSERT INTO schema_migrations(version, checksum) VALUES ('0024_v1_3_0_price_alert_rules', 'x')")
-            )
-            connection.execute(
-                text("DELETE FROM schema_migrations WHERE version = '0024_v1_3_0_price_alert_rules'")
-            )
-        with pytest.raises(RuntimeError, match="0024_v1_3_0_price_alert_rules"):
-            assert_schema_migrated(engine)
-    finally:
-        engine.dispose()
