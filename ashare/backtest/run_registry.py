@@ -176,6 +176,7 @@ def summarize_result(result) -> dict:
         "warnings_count": len(result.warnings),
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
         "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
+        "data_manifest": (result.metadata or {}).get("data_manifest"),
         "run_id": (result.metadata or {}).get("run_id"),
     }
 
@@ -329,6 +330,15 @@ class BacktestRunRegistry:
             record.setdefault("versions", {})["data"] = build_version_manifest(
                 record.get("config", {}), input_fingerprint=input_fingerprint
             )["data"]
+            data_manifest = (result or {}).get("data_manifest")
+            if isinstance(data_manifest, Mapping):
+                record["versions"]["data"]["manifest"] = dict(data_manifest)
+                record["versions"]["data"]["manifest_sha256"] = fingerprint_payload(data_manifest)
+            else:
+                record["versions"]["data"]["manifest_status"] = "unavailable"
+                record["versions"]["data"]["manifest_warning"] = (
+                    "回测结果未提供逐项输入数据清单，不能完整审计数据来源"
+                )
         if error is not None:
             record["error"] = str(error)[:4000]
         if output_dir is not None:
