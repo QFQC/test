@@ -136,3 +136,18 @@ def test_nested_condition_tree_rejects_bidirectional_text_controls(value):
 
     assert error.value.status_code == 422
     assert "双向文本控制符" in error.value.detail
+
+def test_contains_operator_escapes_like_wildcards_as_literal_text():
+    tree = {
+        "field": "industry",
+        "operator": "contains",
+        "value": r"bank%_\\name",
+    }
+    canonical = normalize_condition_tree(tree)
+    expression = build_condition_expression(
+        json.loads(canonical),
+        {"industry": column("industry")},
+    )
+
+    assert expression.right.value == r"%bank\\%\\_\\\\name%"
+    assert expression.modifiers["escape"] == "\\"
