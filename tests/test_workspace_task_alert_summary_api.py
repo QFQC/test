@@ -318,3 +318,27 @@ def test_summary_marks_alerts_unavailable_for_invalid_event_prices(
     assert result["alerts"]["unread_count"] is None
     assert result["alerts"]["recent"] == []
     assert result["alerts"]["reason"] == "alert_event_data_invalid"
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"status": "unknown", "n": 1}],
+        [{"status": "running", "n": -1}],
+        [{"status": "running", "n": True}],
+        [{"status": "running", "n": 1.5}],
+        [{"status": "running", "n": 1}, {"status": "running", "n": 2}],
+        [{"status": None, "n": 1}],
+    ],
+)
+def test_training_status_count_map_rejects_invalid_grouped_counts(rows):
+    with pytest.raises(ValueError, match="invalid stock-pool training status count"):
+        api._validated_training_status_counts(rows)
+
+
+def test_training_status_count_map_accepts_only_known_nonnegative_integer_counts():
+    assert api._validated_training_status_counts([
+        {"status": "failed", "n": 2},
+        {"status": "running", "n": 1},
+        {"status": "succeeded", "n": 4},
+    ]) == {"failed": 2, "running": 1, "succeeded": 4}
+
