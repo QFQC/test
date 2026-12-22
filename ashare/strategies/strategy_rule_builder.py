@@ -50,7 +50,7 @@ def _normalize_tree(tree: Any) -> dict:
             if depth > MAX_GROUP_DEPTH:
                 raise ValueError("策略规则分组最多嵌套 4 层")
             logic, children = node["logic"], node["conditions"]
-            if logic not in {"and", "or"}:
+            if not isinstance(logic, str) or logic not in {"and", "or"}:
                 raise ValueError("策略规则分组逻辑仅支持 and/or")
             if not isinstance(children, list) or not 1 <= len(children) <= MAX_GROUP_CHILDREN:
                 raise ValueError("策略规则组必须包含 1 至 20 个子节点")
@@ -89,7 +89,8 @@ def normalize_strategy_rules(value: Any) -> dict:
     if not isinstance(value, dict) or set(value) != {"stock_pool", "entry", "exit", "position", "risk"}:
         raise ValueError("策略规则必须包含且只能包含 stock_pool/entry/exit/position/risk")
     pool = value["stock_pool"]
-    if not isinstance(pool, dict) or pool.get("source") not in {"context", "explicit"}:
+    if (not isinstance(pool, dict) or not isinstance(pool.get("source"), str)
+            or pool.get("source") not in {"context", "explicit"}):
         raise ValueError("股票池来源仅支持 context/explicit")
     if pool["source"] == "context":
         if set(pool) != {"source"}:
