@@ -807,6 +807,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0021_v1_2_1_paired_order_batch",
     "0022_v1_2_1_paired_market_input_fingerprint",
     "0023_v1_3_0_stock_money_flows",
+    "0024_v1_3_0_price_alert_rules",
 })
 
 
@@ -838,6 +839,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "ml_stock_pool_paired_comparison_runs",
                 "ml_stock_pool_paired_comparison_accounts",
                 "ml_stock_pool_paired_comparison_nav",
+                "stock_price_alert_rules", "stock_price_alert_events",
             })
         missing = sorted(required_tables - table_names)
         if missing:
