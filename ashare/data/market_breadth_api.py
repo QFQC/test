@@ -131,9 +131,15 @@ def build_router(current_user_dependency):
                     if not amount.is_finite() or not volume.is_finite() or amount < 0 or volume < 0:
                         activity_complete = False
                     else:
-                        activity_approved += 1
-                        total_amount += amount
-                        total_volume += volume
+                        try:
+                            next_amount = total_amount + amount
+                            next_volume = total_volume + volume
+                        except ArithmeticError:
+                            activity_complete = False
+                        else:
+                            activity_approved += 1
+                            total_amount = next_amount
+                            total_volume = next_volume
                 if pct > 0:
                     counts["advancing"] += 1
                 elif pct < 0:
