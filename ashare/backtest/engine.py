@@ -1708,6 +1708,11 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             _save_engine_checkpoint(i + 1)
             continue
 
+        current_positions = [
+            {"code": code, "quantity": position.quantity}
+            for code, position in portfolio.positions.items()
+            if position.quantity > 0
+        ]
         if multi_strategy_config is None:
             factor_history = None
             if factor_data is not None:
@@ -1715,7 +1720,10 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             context = StrategyContext(
                 signal_date=day, execute_date=next_day, market_data=history,
                 factor_data=factor_history, stock_pool=config.stock_pool or codes,
-                metadata={"backtest": True, "factor_data_loaded": factor_data is not None},
+                metadata={
+                    "backtest": True, "factor_data_loaded": factor_data is not None,
+                    "positions": current_positions,
+                },
             )
             result = run_strategy(
                 config.strategy_name, context, params=config.strategy_params,
@@ -1737,12 +1745,16 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 if not pool:
                     signals_by_strategy[spec.name] = []
                     continue
+                if sleeve_ledger is None:
+                    raise BacktestError("多策略规则执行缺少策略虚拟持仓账本")
+                strategy_positions = sleeve_ledger.positions_for_strategy(spec.name)
                 context = StrategyContext(
                     signal_date=day, execute_date=next_day, market_data=history,
                     factor_data=factor_history, stock_pool=pool,
                     metadata={
                         "backtest": True, "factor_data_loaded": strategy_factor_data is not None,
                         "multi_strategy": True, "strategy_name": spec.name,
+                        "positions": strategy_positions,
                     },
                 )
                 result = run_strategy(
