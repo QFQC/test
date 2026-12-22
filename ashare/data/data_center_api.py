@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import json
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
@@ -227,6 +228,7 @@ def build_router(user_dependency) -> APIRouter:
                     "failure_type": row.failure_type,
                     "query_scope_sha256": row.query_scope_sha256,
                     "page_response_sha256": row.page_response_sha256,
+                    "query_parameters": json.loads(row.query_parameters_json),
                 } for row in rows],
             }
         finally:

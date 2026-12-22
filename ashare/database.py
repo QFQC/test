@@ -467,6 +467,7 @@ class StockPublicEventScan(Base):
     failure_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     query_scope_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     page_response_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    query_parameters_json: Mapped[str] = mapped_column(Text, nullable=False)
 
     __table_args__ = (
         CheckConstraint("requested_start_date <= requested_end_date", name="ck_public_event_scan_period"),

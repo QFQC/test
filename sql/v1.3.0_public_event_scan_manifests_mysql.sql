@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS stock_public_event_scans (
     failure_type VARCHAR(100) NULL,
     query_scope_sha256 CHAR(64) NOT NULL,
     page_response_sha256 CHAR(64) NOT NULL,
+    query_parameters_json TEXT NOT NULL,
     PRIMARY KEY (id),
     KEY idx_public_event_scans_code_started (code, started_at),
     KEY idx_public_event_scans_source_period (source, requested_start_date, requested_end_date),

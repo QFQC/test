@@ -33,6 +33,7 @@ STATIC_BASE = "https://static.cninfo.com.cn/"
 SOURCE = "cninfo_public"
 MAX_PAGE_SIZE = 30
 MAX_PAGES = 20
+QUERY_DEFINITION_VERSION = "cninfo-public-announcement-v1"
 MIN_REQUEST_INTERVAL_SECONDS = 0.6
 USER_AGENT = "StockResearch/1.0 (public disclosure retrieval)"
 
@@ -504,6 +505,7 @@ def _persist_scan_manifest(
     saved_count: int,
     page_scan_complete: bool,
     page_response_digests: list[str],
+    query_parameters: dict | None = None,
     scan_status: str | None = None,
     failure_stage: str | None = None,
     failure_type: str | None = None,
@@ -516,7 +518,11 @@ def _persist_scan_manifest(
         "end_date": end_date.isoformat(),
         "page_size": page_size,
         "max_pages": max_pages,
+        "query_parameters": query_parameters or {},
     }
+    query_parameters_json = json.dumps(
+        query_parameters or {}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
     scope_sha256 = hashlib.sha256(
         json.dumps(scope, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -546,6 +552,7 @@ def _persist_scan_manifest(
             failure_type=failure_type,
             query_scope_sha256=scope_sha256,
             page_response_sha256=response_sha256,
+            query_parameters_json=query_parameters_json,
         ))
         if owns_session:
             db.commit()
@@ -583,6 +590,15 @@ def fetch_cninfo_stock_announcements(
 
     scan_started_at = now_shanghai_naive()
     page_response_digests: list[str] = []
+    query_parameters = {
+        "query_definition_version": QUERY_DEFINITION_VERSION,
+        "endpoint": ANNOUNCEMENT_QUERY,
+        "requested_code": normalized,
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "page_size": page_size,
+        "max_pages": max_pages,
+    }
     stage = "bootstrap"
     rows: list[dict] = []
     total_pages: int | None = None
@@ -595,6 +611,17 @@ def fetch_cninfo_stock_announcements(
         stage = "security_resolution"
         org_id = _resolve_org_id(opener, stock_code)
         column = "sse" if normalized.startswith("sh") else "bse" if normalized.startswith("bj") else "szse"
+        query_parameters.update({
+            "column": column,
+            "tabName": "fulltext",
+            "plate": "",
+            "stock": f"{stock_code},{org_id}",
+            "searchkey": "",
+            "secid": "",
+            "category": "",
+            "trade": "",
+            "isHLtitle": "true",
+        })
 
         for page in range(1, max_pages + 1):
             params = {
@@ -720,6 +747,7 @@ def fetch_cninfo_stock_announcements(
             page_size=page_size, max_pages=max_pages, fetched_count=len(rows),
             saved_count=saved, page_scan_complete=complete_pages,
             page_response_digests=page_response_digests,
+            query_parameters=query_parameters,
             session=session,
         ) if persist else None
         if persist:
@@ -739,6 +767,7 @@ def fetch_cninfo_stock_announcements(
                     fetched_count=len(rows) if "rows" in locals() else 0,
                     saved_count=0, page_scan_complete=False,
                     page_response_digests=page_response_digests,
+                    query_parameters=query_parameters,
                     scan_status="failed", failure_stage=stage,
                     failure_type=type(scan_error).__name__,
                 )
