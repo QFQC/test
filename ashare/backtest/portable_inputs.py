@@ -259,10 +259,24 @@ def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
     allowed = _ALLOWED_FIELDS.intersection({item.name for item in fields(config)})
     if set(imported_paths) - allowed:
         raise BacktestError("导入的回测外部输入字段与配置不匹配")
-    for field_name, path in imported_paths.items():
-        if not isinstance(path, str) or not path.strip() or not Path(path).is_file():
+    verified_paths = {}
+    for field_name, raw_path in imported_paths.items():
+        if not isinstance(raw_path, str) or not raw_path.strip():
             raise BacktestError("导入的回测外部输入文件不存在")
+        path = Path(raw_path).expanduser()
+        if path.is_symlink() or not path.is_file():
+            raise BacktestError("导入的回测外部输入文件必须是普通文件")
+        digest = path.stem
+        if not _DIGEST_RE.fullmatch(digest):
+            raise BacktestError("导入的回测外部输入文件名缺少内容摘要")
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise BacktestError("导入的回测外部输入文件无法读取") from exc
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise BacktestError("导入的回测外部输入文件摘要校验失败")
+        verified_paths[field_name] = str(path)
     try:
-        return replace(config, **dict(imported_paths))
+        return replace(config, **verified_paths)
     except (TypeError, ValueError) as exc:
         raise BacktestError("导入的回测外部输入无法应用到当前配置") from exc
