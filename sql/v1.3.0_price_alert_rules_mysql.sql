@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS stock_price_alert_events (
     UNIQUE KEY uq_price_alert_event_once (rule_id,trade_date),
     KEY idx_price_alert_events_owner_created (owner_id,created_at),
     CONSTRAINT fk_price_alert_event_rule FOREIGN KEY (rule_id)
-        REFERENCES stock_price_alert_rules(id) ON DELETE CASCADE
+        REFERENCES stock_price_alert_rules(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT IGNORE INTO schema_migrations(version, checksum)
