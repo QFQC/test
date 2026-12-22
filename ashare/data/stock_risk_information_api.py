@@ -179,6 +179,8 @@ def build_router(current_user_dependency):
                     StockPublicEvent.code == normalized,
                     StockPublicEvent.available_at <= request_as_of,
                     StockPublicEvent.published_at <= request_as_of,
+                    StockPublicEvent.collected_at.is_not(None),
+                    StockPublicEvent.collected_at <= request_as_of,
                 )
                 .order_by(StockPublicEvent.published_at.desc(), StockPublicEvent.id.asc())
                 .limit(20)
@@ -201,6 +203,7 @@ def build_router(current_user_dependency):
                     "summary": item.summary,
                     "published_at": item.published_at.isoformat(),
                     "available_at": item.available_at.isoformat(),
+                    "collected_at": item.collected_at.isoformat() if item.collected_at else None,
                     "effective_at": item.effective_at.isoformat() if item.effective_at else None,
                     "source": item.source,
                     "source_url": item.source_url,
@@ -271,6 +274,8 @@ def build_router(current_user_dependency):
                 StockPublicEvent.code == normalized,
                 StockPublicEvent.published_at <= request_as_of,
                 StockPublicEvent.available_at <= request_as_of,
+                StockPublicEvent.collected_at.is_not(None),
+                StockPublicEvent.collected_at <= request_as_of,
             )
             if event_type:
                 if event_type not in {
@@ -306,6 +311,7 @@ def build_router(current_user_dependency):
                     "summary": item.summary,
                     "published_at": item.published_at.isoformat(),
                     "available_at": item.available_at.isoformat(),
+                    "collected_at": item.collected_at.isoformat() if item.collected_at else None,
                     "effective_at": item.effective_at.isoformat() if item.effective_at else None,
                     "source": item.source,
                     "source_event_id": item.source_event_id,
