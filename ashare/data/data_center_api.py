@@ -1,6 +1,8 @@
 """Authenticated data-center read APIs for V1.3.0 terminal."""
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 
@@ -67,23 +69,19 @@ def build_router(user_dependency) -> APIRouter:
 
     @router.get("/coverage")
     def market_coverage(
-        start_date=None,
-        end_date=None,
+        start_date: date | None = None,
+        end_date: date | None = None,
         source: str = Query(default="baostock", min_length=1, max_length=30),
         adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
         sample_limit: int = Query(default=100, ge=1, le=500),
         market: str = Query(default="cn", pattern="^(cn|hk)$"),
     ):
-        from datetime import date as date_type
         from ashare.database import now_shanghai_naive
         from ashare.data.market_coverage_service import summarize_market_coverage
 
         today = now_shanghai_naive().date()
         resolved_end = end_date or today
-        resolved_start = start_date or (resolved_end - __import__("datetime").timedelta(days=29))
-        if not isinstance(resolved_start, date_type) or not isinstance(resolved_end, date_type):
-            from fastapi import HTTPException
-            raise HTTPException(status_code=422, detail="日期格式无效")
+        resolved_start = start_date or (resolved_end - timedelta(days=29))
         if resolved_start > resolved_end or resolved_end > today or (resolved_end - resolved_start).days > 365:
             from fastapi import HTTPException
             raise HTTPException(status_code=422, detail="日期范围无效：最多 366 天且不能包含未来日期")
