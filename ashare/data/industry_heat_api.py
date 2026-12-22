@@ -3,10 +3,24 @@ from __future__ import annotations
 
 from decimal import Decimal
 from math import isfinite
+import unicodedata
 
 from fastapi import APIRouter, Depends
 
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
+
+
+def _clean_industry_label(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or any(unicodedata.category(char) == "Cc" for char in value):
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
 
 
 def build_router(current_user_dependency):
@@ -74,8 +88,8 @@ def build_router(current_user_dependency):
                     unverified += 1
                     continue
                 stock = stock_by_code[code]
-                industry = (stock.industry or "").strip()
-                classification = (stock.industry_classification or "").strip()
+                industry = _clean_industry_label(stock.industry)
+                classification = _clean_industry_label(stock.industry_classification)
                 sector = industry or classification
                 if not sector:
                     unverified += 1
