@@ -31,7 +31,10 @@ def build_router(current_user_dependency):
                                "suspended": 0, "unverified": 0,
                                "limit_up": None, "limit_down": None},
                     "coverage": {"listed_universe": 0, "bars_on_date": 0,
-                                 "quality_approved": 0},
+                                 "quality_approved": 0, "activity_approved": 0},
+                    "activity": {"status": "unavailable", "amount_total": None,
+                                 "volume_total": None, "source": None,
+                                 "unit": "provider_native", "security_count": None},
                     "note": "缺少不复权日线，市场广度不可用；涨跌停统计需要同日、明确来源的价格限制记录。",
                 }
 
