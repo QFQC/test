@@ -5,10 +5,11 @@ used. Unsupported risk categories are reported explicitly rather than inferred.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 import unicodedata
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent, now_shanghai_naive
 from ashare.data.stock_service import normalize_stock_code
 
@@ -204,6 +205,93 @@ def build_router(current_user_dependency):
                 "risks": risks,
                 "complete": all(item["severity"] not in {"unknown"} for item in risks),
                 "disclaimer": "仅展示系统已持久化且可追溯的信息；unsupported/unknown 不代表不存在风险。",
+            }
+        finally:
+            session.close()
+
+
+    @router.get("/api/v1/stocks/{code}/public-events", tags=["research"])
+    def get_stock_public_events(
+        code: str,
+        event_type: str | None = Query(default=None, max_length=32),
+        quality_status: str | None = Query(default=None, pattern="^(unverified|passed|failed)$"),
+        as_of: datetime | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=100),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """Return persisted source events visible at the requested PIT timestamp.
+
+        The endpoint intentionally reports coverage as unattested: persisted
+        rows, including quality-passed rows, do not prove provider completeness.
+        """
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+
+        request_as_of = as_of or now_shanghai_naive()
+        if request_as_of.tzinfo is not None:
+            raise HTTPException(status_code=422, detail="as_of 必须使用无时区的上海本地时间")
+        if request_as_of > now_shanghai_naive():
+            raise HTTPException(status_code=422, detail="as_of 不得晚于当前时间")
+
+        session = SessionLocal()
+        try:
+            stock = session.query(Stock).filter(Stock.code == normalized).one_or_none()
+            if stock is None:
+                raise HTTPException(status_code=404, detail="股票不存在")
+
+            query = session.query(StockPublicEvent).filter(
+                StockPublicEvent.code == normalized,
+                StockPublicEvent.published_at <= request_as_of,
+                StockPublicEvent.available_at <= request_as_of,
+            )
+            if event_type:
+                if event_type not in {
+                    "announcement", "dividend", "bonus_issue", "rights_issue",
+                    "split", "consolidation", "suspension", "resumption",
+                    "delisting", "regulatory", "risk_notice", "other",
+                }:
+                    raise HTTPException(status_code=422, detail="事件类型无效")
+                query = query.filter(StockPublicEvent.event_type == event_type)
+            if quality_status:
+                query = query.filter(StockPublicEvent.quality_status == quality_status)
+
+            total = query.count()
+            rows = query.order_by(
+                StockPublicEvent.published_at.desc(),
+                StockPublicEvent.id.asc(),
+            ).limit(limit).all()
+            return {
+                "code": stock.code,
+                "name": stock.name,
+                "as_of": request_as_of.isoformat(),
+                "coverage_status": "unattested",
+                "coverage_complete": False,
+                "total_records": total,
+                "returned_records": len(rows),
+                "limit": limit,
+                "items": [{
+                    "id": item.id,
+                    "event_type": item.event_type,
+                    "title": item.title,
+                    "summary": item.summary,
+                    "published_at": item.published_at.isoformat(),
+                    "available_at": item.available_at.isoformat(),
+                    "effective_at": item.effective_at.isoformat() if item.effective_at else None,
+                    "source": item.source,
+                    "source_event_id": item.source_event_id,
+                    "source_url": item.source_url,
+                    "quality_status": item.quality_status,
+                    "content_sha256": item.content_sha256,
+                    "collected_at": item.collected_at.isoformat(),
+                } for item in rows],
+                "disclaimer": (
+                    "仅返回截至 as_of 已发布且已可用的持久化记录；记录存在或质量状态为 passed "
+                    "均不代表来源覆盖完整，也不能据此认定未列出的事件不存在。"
+                ),
             }
         finally:
             session.close()
