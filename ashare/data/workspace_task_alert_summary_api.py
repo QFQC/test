@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 import os
 from pathlib import Path
 
@@ -41,6 +42,20 @@ def _backtest_task_summary(task_store_dir: str, limit: int) -> dict:
         def payload(record):
             result = record.get("result")
             result = result if isinstance(result, dict) else {}
+            trade_count = result.get("trade_count")
+            if trade_count is not None and (
+                isinstance(trade_count, bool) or not isinstance(trade_count, int)
+                or trade_count < 0
+            ):
+                raise ValueError("invalid backtest trade count")
+            for metric_name in ("total_return", "max_drawdown"):
+                metric = result.get(metric_name)
+                if metric is not None:
+                    try:
+                        if isinstance(metric, bool) or not isfinite(float(metric)):
+                            raise ValueError("invalid backtest metric")
+                    except (TypeError, ValueError, OverflowError):
+                        raise ValueError("invalid backtest metric")
             return {
                 "task_id": record["run_id"],
                 "task_type": "backtest",
