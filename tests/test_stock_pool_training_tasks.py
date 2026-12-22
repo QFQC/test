@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from ashare.database import Base, MYSQL_REQUIRED_MIGRATION_VERSIONS, PROJECT_ROOT, now_shanghai_naive
@@ -426,3 +426,17 @@ def test_training_task_success_rejects_oversized_snapshot_before_database_write(
                 "validation_metrics": {"detail": "x" * (256 * 1024)},
             },
         )
+
+
+def test_training_task_stale_flag_rejects_mixed_aware_and_naive_heartbeat_timestamps():
+    naive_now = datetime(2026, 12, 22, 10, 0)
+    aware_heartbeat = datetime(2026, 12, 22, 9, 59, tzinfo=timezone.utc)
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=aware_heartbeat, now=naive_now,
+    ) is True
+
+    aware_now = datetime(2026, 12, 22, 10, 0, tzinfo=timezone.utc)
+    naive_heartbeat = datetime(2026, 12, 22, 9, 59)
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=naive_heartbeat, now=aware_now,
+    ) is True
