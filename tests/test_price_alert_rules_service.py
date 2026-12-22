@@ -64,6 +64,7 @@ def test_price_alert_evaluation_fails_closed_on_invalid_market_price(monkeypatch
     result = service.evaluate_price_alert_rules(owner_id="user-1")
 
     assert result["evaluated_rules"] == 1
+    assert session.statements[0][1]["owner"] == "user-1"
     assert result["unavailable_rule_ids"] == [7]
     assert result["triggered"] == []
     assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
