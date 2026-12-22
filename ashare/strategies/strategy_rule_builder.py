@@ -185,6 +185,8 @@ def _condition_mask(frame: pd.DataFrame, tree: dict) -> pd.Series:
     try:
         if field in NUMERIC_FIELDS:
             actual = pd.to_numeric(series, errors="coerce")
+            # Infinity is numeric in pandas but is not valid market evidence.
+            actual = actual.replace([float("inf"), float("-inf")], float("nan"))
         elif field in BOOLEAN_FIELDS:
             actual = series.map(_coerce_bool)
         else:
