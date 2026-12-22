@@ -178,6 +178,7 @@ def upsert_public_events(rows: list[dict], *, session=None) -> int:
             existing = db.scalar(select(StockPublicEvent).where(
                 StockPublicEvent.source == item["source"],
                 StockPublicEvent.source_event_id == item["source_event_id"],
+                StockPublicEvent.code == item["code"],
             ))
             if existing is not None:
                 if existing.content_sha256 != item["content_sha256"]:
