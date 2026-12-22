@@ -28,12 +28,26 @@ def build_router(current_user_dependency):
             if stock is None:
                 raise HTTPException(status_code=404, detail="股票不存在")
 
-            bar = (
-                session.query(DailyBar)
+            latest_bar_date = (
+                session.query(DailyBar.trade_date)
                 .filter(DailyBar.code == normalized, DailyBar.adjust_type == "none")
-                .order_by(DailyBar.trade_date.desc(), DailyBar.id.desc())
+                .order_by(DailyBar.trade_date.desc())
                 .first()
             )
+            latest_bars = []
+            if latest_bar_date is not None:
+                latest_bars = (
+                    session.query(DailyBar)
+                    .filter(
+                        DailyBar.code == normalized,
+                        DailyBar.adjust_type == "none",
+                        DailyBar.trade_date == latest_bar_date[0],
+                    )
+                    .order_by(DailyBar.id.asc())
+                    .all()
+                )
+            # Multiple same-day provider rows are ambiguous; never select one by ID.
+            bar = latest_bars[0] if len(latest_bars) == 1 else None
             quality_row = None
             if bar is not None:
                 quality_row = (
@@ -51,7 +65,8 @@ def build_router(current_user_dependency):
                 quality_row is not None and quality_row.quality_status == "passed"
             )
             quality_status = (
-                quality_row.quality_status if quality_row is not None else "missing"
+                quality_row.quality_status if quality_row is not None else
+                "ambiguous" if len(latest_bars) > 1 else "missing"
             )
 
             risks = []
@@ -68,7 +83,8 @@ def build_router(current_user_dependency):
 
             if bar is None or not quality_passed or bar.quality_status != "passed":
                 risks.append({"code": "market_data_quality", "severity": "high",
-                              "status": "unverified", "source": "daily_bars/data_quality"})
+                              "status": "ambiguous" if len(latest_bars) > 1 else "unverified",
+                              "source": "daily_bars/data_quality"})
             else:
                 if bar.is_st == 1:
                     risks.append({"code": "st", "severity": "high", "status": "present",
@@ -95,7 +111,7 @@ def build_router(current_user_dependency):
             return {
                 "code": stock.code,
                 "name": stock.name,
-                "as_of": bar.trade_date.isoformat() if bar is not None else None,
+                "as_of": latest_bar_date[0].isoformat() if latest_bar_date is not None else None,
                 "data_source": bar.source if bar is not None else None,
                 "quality_status": quality_status,
                 "risks": risks,
