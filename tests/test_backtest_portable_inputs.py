@@ -183,3 +183,16 @@ def test_portable_import_rejects_duplicate_json_manifest_keys(tmp_path):
             archive.writestr(name, payload)
     with pytest.raises(BacktestError, match="重复字段"):
         import_external_inputs(malformed, tmp_path / "target")
+
+def test_portable_import_does_not_create_target_store_for_invalid_archive(tmp_path):
+    invalid = tmp_path / "invalid.zip"
+    with zipfile.ZipFile(invalid, "w") as archive:
+        archive.writestr("../escape.csv", b"not allowed")
+
+    target_root = tmp_path / "target-registry" / "artifacts"
+    with pytest.raises(BacktestError, match="缺少清单|非法路径"):
+        import_external_inputs(invalid, target_root)
+
+    assert not target_root.exists()
+    assert not (target_root / "external_inputs").exists()
+
