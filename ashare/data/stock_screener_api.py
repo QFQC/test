@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, text
 
 from ashare.database import DataQuality, DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, now_shanghai_naive
+from ashare.data.screener_conditions import build_condition_expression, normalize_condition_tree
 
 
 class SavedScanCopyPayload(BaseModel):
@@ -38,7 +39,7 @@ def _normalize_scan_criteria(criteria):
         "min_pct_chg", "max_pct_chg", "min_turnover", "max_turnover",
         "min_pe", "max_pe", "min_pb", "max_pb", "min_roe",
         "min_revenue_growth", "min_profit_growth", "max_debt_ratio",
-        "logic", "exclude_st", "limit",
+        "logic", "exclude_st", "limit", "condition_groups",
     }
     unknown = sorted(set(criteria) - allowed)
     if unknown:
@@ -89,8 +90,13 @@ def _normalize_scan_criteria(criteria):
     ):
         if lower in criteria and upper in criteria and criteria[lower] > criteria[upper]:
             raise HTTPException(status_code=422, detail=f"{label}下限不能大于上限")
+    normalized_criteria = dict(criteria)
+    if "condition_groups" in criteria:
+        normalized_criteria["condition_groups"] = json.loads(
+            normalize_condition_tree(criteria["condition_groups"])
+        )
     try:
-        encoded = json.dumps(criteria, ensure_ascii=False, sort_keys=True,
+        encoded = json.dumps(normalized_criteria, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="选股条件必须是有限且可序列化的 JSON") from exc
@@ -318,6 +324,7 @@ def build_router(user_dependency) -> APIRouter:
         min_profit_growth: float | None = Query(default=None, ge=-10000, le=100000),
         max_debt_ratio: float | None = Query(default=None, gt=0, le=1000),
         logic: str = Query(default="and", pattern="^(and|or)$"),
+        condition_groups: str | None = Query(default=None, max_length=16384),
         exclude_st: bool = True,
         limit: int = Query(default=100, ge=1, le=200),
         user=Depends(user_dependency),
@@ -333,6 +340,14 @@ def build_router(user_dependency) -> APIRouter:
         for lower, upper, label in ranges:
             if lower is not None and upper is not None and lower > upper:
                 raise HTTPException(status_code=422, detail=f"{label}下限不能大于上限")
+
+        parsed_condition_groups = None
+        if condition_groups is not None:
+            try:
+                parsed_condition_groups = json.loads(condition_groups)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="condition_groups 必须是合法 JSON") from exc
+            parsed_condition_groups = json.loads(normalize_condition_tree(parsed_condition_groups))
 
         session = SessionLocal()
         try:
@@ -438,6 +453,19 @@ def build_router(user_dependency) -> APIRouter:
                 conditions.append(financial.c.profit_growth >= min_profit_growth)
             if max_debt_ratio is not None:
                 conditions.append(financial.c.debt_to_assets <= max_debt_ratio)
+            if parsed_condition_groups is not None:
+                condition_columns = {
+                    "close": DailyBar.close, "pct_chg": DailyBar.pct_chg,
+                    "turn": DailyBar.turn, "pe_ttm": DailyBar.pe_ttm,
+                    "pb_mrq": DailyBar.pb_mrq, "market": Stock.market,
+                    "industry": Stock.industry, "roe": financial.c.roe,
+                    "revenue_growth": financial.c.revenue_growth,
+                    "profit_growth": financial.c.profit_growth,
+                    "debt_to_assets": financial.c.debt_to_assets,
+                }
+                conditions.append(build_condition_expression(
+                    parsed_condition_groups, condition_columns,
+                ))
             if conditions:
                 query = query.filter(
                     or_(*conditions) if logic == "or" else and_(*conditions)
@@ -484,6 +512,8 @@ def build_router(user_dependency) -> APIRouter:
                 "min_profit_growth": min_profit_growth, "max_debt_ratio": max_debt_ratio,
                 "logic": logic, "exclude_st": exclude_st, "limit": limit,
             }
+            if parsed_condition_groups is not None:
+                criteria["condition_groups"] = parsed_condition_groups
             criteria_json = json.dumps(criteria, ensure_ascii=False, sort_keys=True,
                                        separators=(",", ":"), allow_nan=False)
             run_id = str(uuid.uuid4())
@@ -520,7 +550,8 @@ def build_router(user_dependency) -> APIRouter:
                 "source": source, "adjust_type": adjust_type,
                 "quality_policy": quality_policy,
                 "financial_pit_policy": financial_pit_policy,
-                "condition_logic": logic, "items": items,
+                "condition_logic": logic, "condition_groups": parsed_condition_groups,
+                "items": items,
             }
         finally:
             session.close()
