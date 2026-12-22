@@ -99,5 +99,9 @@ def test_research_note_requires_existing_stock_and_valid_code(notes_store):
             user={"id": "owner-a"},
         )
     assert missing.value.status_code == 404
-    with pytest.raises(ValidationError):
-        ResearchNoteCreate(code="not-a-code", title="invalid", body="Invalid code.")
+    with pytest.raises(HTTPException) as invalid:
+        create(
+            ResearchNoteCreate(code="not-a-code", title="invalid", body="Invalid code."),
+            user={"id": "owner-a"},
+        )
+    assert invalid.value.status_code == 422
