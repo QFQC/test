@@ -5,9 +5,28 @@ used. Unsupported risk categories are reported explicitly rather than inferred.
 """
 from __future__ import annotations
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, HTTPException
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
 from ashare.data.stock_service import normalize_stock_code
+
+
+def _valid_ohlc(bar) -> bool:
+    try:
+        open_price = Decimal(str(bar.open))
+        high_price = Decimal(str(bar.high))
+        low_price = Decimal(str(bar.low))
+        close_price = Decimal(str(bar.close))
+    except Exception:
+        return False
+    values = (open_price, high_price, low_price, close_price)
+    return (
+        all(value.is_finite() and value > 0 for value in values)
+        and high_price >= max(open_price, close_price)
+        and low_price <= min(open_price, close_price)
+        and high_price >= low_price
+    )
 
 
 def build_router(current_user_dependency):
@@ -89,7 +108,8 @@ def build_router(current_user_dependency):
                 risks.append({"code": "listing_status", "severity": "unknown",
                               "status": "unknown", "source": "stocks.listing_status"})
 
-            if bar is None or not quality_passed or bar.quality_status != "passed":
+            if (bar is None or not quality_passed or bar.quality_status != "passed"
+                    or not _valid_ohlc(bar)):
                 risks.append({"code": "market_data_quality", "severity": "high",
                               "status": "ambiguous" if len(latest_bars) > 1 else "unverified",
                               "source": "daily_bars/data_quality"})
