@@ -80,3 +80,78 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
     assert result["items"][0]["roe"] == 10
     assert result["items"][0]["fundamental_ann_date"] == "2026-08-20"
     engine.dispose()
+
+
+
+def test_saved_screener_crud_is_owner_scoped_and_validates_criteria(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from sqlalchemy import text
+
+    import ashare.data.stock_screener_api as screener_api
+    from ashare.data.stock_screener_api import SavedScanPayload
+
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine)
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE app_users (id VARCHAR(64) PRIMARY KEY)
+        """))
+        connection.execute(text("""
+            CREATE TABLE stock_saved_scans (
+                id CHAR(36) PRIMARY KEY,
+                owner_id VARCHAR(64) NOT NULL,
+                name VARCHAR(100) NOT NULL,
+                criteria_json JSON NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                UNIQUE(owner_id, name)
+            )
+        """))
+        connection.execute(text("INSERT INTO app_users(id) VALUES ('alice'), ('bob')"))
+
+    monkeypatch.setattr(screener_api, "SessionLocal", factory)
+    router = build_router(lambda: {"id": "alice", "role": "user"})
+    routes = {(route.path, tuple(sorted(route.methods or []))): route.endpoint
+              for route in router.routes if getattr(route, "methods", None)}
+    create = routes[("/api/v1/research/screener/saved", ("POST",))]
+    list_items = routes[("/api/v1/research/screener/saved", ("GET",))]
+    update = routes[("/api/v1/research/screener/saved/{scan_id}", ("PATCH",))]
+    delete = routes[("/api/v1/research/screener/saved/{scan_id}", ("DELETE",))]
+
+    created = create(
+        SavedScanPayload(name="低估值银行", criteria={"market": "sh", "min_pe": 5, "max_pe": 12,
+                                                     "logic": "or", "exclude_st": True}),
+        user={"id": "alice", "role": "user"},
+    )
+    scan_id = created["id"]
+    assert created["criteria"]["logic"] == "or"
+
+    assert len(list_items(user={"id": "alice", "role": "user"})["items"]) == 1
+    assert list_items(user={"id": "bob", "role": "user"})["items"] == []
+
+    with pytest.raises(HTTPException) as owner_update:
+        update(scan_id, SavedScanPayload(name="越权修改", criteria={}),
+               user={"id": "bob", "role": "user"})
+    assert owner_update.value.status_code == 404
+
+    with pytest.raises(HTTPException) as owner_delete:
+        delete(scan_id, user={"id": "bob", "role": "user"})
+    assert owner_delete.value.status_code == 404
+
+    with pytest.raises(HTTPException) as invalid:
+        create(SavedScanPayload(name="非法条件", criteria={"logic": "xor"}),
+               user={"id": "alice", "role": "user"})
+    assert invalid.value.status_code == 422
+
+    changed = update(
+        scan_id,
+        SavedScanPayload(name="低估值银行精选", criteria={"market": "sh", "min_pe": 4}),
+        user={"id": "alice", "role": "user"},
+    )
+    assert changed["name"] == "低估值银行精选"
+    assert changed["criteria"] == {"market": "sh", "min_pe": 4}
+
+    assert delete(scan_id, user={"id": "alice", "role": "user"})["deleted"] is True
+    assert list_items(user={"id": "alice", "role": "user"})["items"] == []
+    engine.dispose()
