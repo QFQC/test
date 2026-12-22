@@ -190,31 +190,51 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
     except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
         raise BacktestError("回测外部输入归档损坏或不可读取") from exc
 
-    target_root.mkdir(parents=True, exist_ok=True)
+    # Preflight every destination before installing any new object. A corrupt
+    # pre-existing object must not leave earlier members partially imported.
+    if target_root.is_symlink():
+        raise BacktestError("回测外部输入目标目录不得是符号链接")
+    if target_root.exists() and not target_root.is_dir():
+        raise BacktestError("回测外部输入目标路径必须是目录")
     paths = {}
+    pending = []
     for field_name, (digest, raw) in verified.items():
         target = target_root / f"{digest}.csv"
         if target.is_symlink() or not target.resolve().is_relative_to(target_root):
             raise BacktestError("回测外部输入目标路径越界")
         if target.exists():
+            if not target.is_file():
+                raise BacktestError("回测外部输入目标工件必须是普通文件")
             existing = target.read_bytes()
             if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
                 raise BacktestError("目标环境已存在损坏的同名内容寻址工件")
         else:
-            fd, temporary = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=str(target_root))
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(raw)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temporary, target)
-            except Exception:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
-                raise
+            pending.append((field_name, digest, raw, target))
         paths[field_name] = str(target)
+
+    if pending:
+        target_root.mkdir(parents=True, exist_ok=True)
+        if target_root.is_symlink() or not target_root.is_dir():
+            raise BacktestError("回测外部输入目标目录无效")
+    for field_name, digest, raw, target in pending:
+        fd, temporary = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=str(target_root))
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Never replace a concurrently-created immutable content address.
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                existing = target.read_bytes()
+                if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
+                    raise BacktestError("并发导入的同名内容寻址工件校验失败")
+        finally:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
     return paths
 
 
