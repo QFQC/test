@@ -126,7 +126,7 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         result = json.loads(raw.decode("utf-8"))
         choices = result["choices"]
         content = choices[0]["message"]["content"]
-    except (UnicodeDecodeError, ValueError, TypeError, KeyError, IndexError):
+    except (UnicodeDecodeError, ValueError, TypeError, KeyError, IndexError, RecursionError):
         raise AIResearchProviderError("AI 提供方返回了无效响应") from None
     if not isinstance(content, str) or not content.strip():
         raise AIResearchProviderError("AI 提供方未返回有效研究内容")
