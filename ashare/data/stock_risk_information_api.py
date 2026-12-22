@@ -6,6 +6,7 @@ used. Unsupported risk categories are reported explicitly rather than inferred.
 from __future__ import annotations
 
 from decimal import Decimal
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
@@ -15,6 +16,16 @@ from ashare.data.stock_service import normalize_stock_code
 def _binary_flag(value):
     """Return a persisted 0/1 flag only for exact integer values."""
     return value if type(value) is int and value in (0, 1) else None
+
+
+def _valid_provider_source(value) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not any(
+        unicodedata.category(char) == "Cc"
+        or unicodedata.bidirectional(char) in {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+        for char in value
+    )
 
 
 def _valid_ohlc(bar) -> bool:
@@ -98,7 +109,7 @@ def build_router(current_user_dependency):
                     .first()
                 )
             quality_passed = bool(
-                isinstance(bar.source, str) and bool(bar.source.strip())
+                _valid_provider_source(bar.source)
                 and quality_row is not None
                 and quality_row.quality_status == "passed"
             )
