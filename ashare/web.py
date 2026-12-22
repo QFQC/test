@@ -2319,7 +2319,7 @@ def paper_account_nav_history_api(
             FROM trade_calendar
             WHERE market='cn' AND is_open=1
               AND trade_date>=:start_date AND trade_date<=:end_date
-            ORDER BY trade_date
+            ORDER BY trade_date DESC
             LIMIT :fetch_limit
         """), {
             "start_date": effective_start_date,
@@ -2327,7 +2327,7 @@ def paper_account_nav_history_api(
             "fetch_limit": limit + 1,
         }).scalars().all()
         truncated = len(trade_dates) > limit
-        selected_dates = trade_dates[:limit]
+        selected_dates = list(reversed(trade_dates[:limit]))
         items = []
         for trade_day in selected_dates:
             try:
