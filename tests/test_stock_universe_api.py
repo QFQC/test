@@ -37,6 +37,11 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert response.text.count('data-page="') == 13
     assert "/api/v1/research/universe?" in response.text
     assert "/api/v1/stocks/" in response.text and "/money-flow?" in response.text
+    assert "candlestickChart" in response.text
+    assert "chartAdjust" in response.text
+    assert "quality_policy" in response.text
+    assert "/api/v1/market/daily-bars?" in response.text
+    assert "MA5" in response.text and "MA20" in response.text
     assert "/api/v1/watchlists" in response.text
     assert "/api/v1/research/screener?" in response.text
     assert "PIT 门禁筛选" in response.text
