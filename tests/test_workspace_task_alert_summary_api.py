@@ -54,7 +54,7 @@ def _endpoint():
 
 
 def test_summary_returns_persisted_task_states_and_owner_alerts(task_alert_store):
-    result = _endpoint()(user={"id": "u1"}, limit=8)
+    result = _endpoint()(user={"id": "u1", "role": "admin"}, limit=8)
     assert result["tasks"]["status_counts"]["failed"] == 1
     assert len(result["tasks"]["failed"]) == 1
     assert len(result["tasks"]["recent_completed"]) == 1
@@ -73,3 +73,15 @@ def test_summary_degrades_explicitly_when_alert_table_is_absent(monkeypatch):
     assert result["alerts"]["status"] == "unavailable"
     assert result["alerts"]["unread_count"] is None
     engine.dispose()
+
+
+
+def test_summary_hides_global_collection_tasks_from_non_admin_users(task_alert_store):
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
+
+    assert result["tasks"]["status"] == "unavailable"
+    assert result["tasks"]["reason"] == "admin_role_required"
+    assert result["tasks"]["status_counts"] == {}
+    assert result["tasks"]["failed"] == []
+    assert result["alerts"]["status"] == "available"
+    assert result["alerts"]["unread_count"] == 1
