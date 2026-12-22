@@ -89,7 +89,8 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         if not isinstance(item, dict) or set(item) - {"role", "content"}:
             raise AIResearchProviderError("研究上下文消息格式无效")
         role, content = item.get("role"), item.get("content")
-        if role not in {"system", "user", "assistant"} or not isinstance(content, str):
+        if (not isinstance(role, str) or role not in {"system", "user", "assistant"}
+                or not isinstance(content, str)):
             raise AIResearchProviderError("研究上下文消息格式无效")
         content = content.strip()
         if not content or len(content) > 12000:
