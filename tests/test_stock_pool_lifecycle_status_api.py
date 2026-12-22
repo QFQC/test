@@ -357,3 +357,39 @@ def test_list_paired_comparison_runs_is_scoped_to_signed_in_owner(monkeypatch):
     }
     assert "owner_id=:owner" in calls[0][0]
 
+def test_paired_comparison_metrics_returns_conflict_when_evidence_is_incomplete(monkeypatch):
+    from ashare.ml.model_lifecycle import ModelLifecycleError
+
+    class OwnedResult:
+        def scalar_one_or_none(self):
+            return 31
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, _statement, _params):
+            return OwnedResult()
+
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
+
+    def incomplete_evidence(*_args, **_kwargs):
+        raise ModelLifecycleError("paired comparison 存在缺失交易日")
+
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
+        incomplete_evidence,
+    )
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-31"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
+            params={"through_trade_date": "2026-12-18"},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 409
+    assert "缺失交易日" in response.json()["detail"]
+
