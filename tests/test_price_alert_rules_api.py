@@ -161,3 +161,33 @@ def test_mark_price_alert_read_returns_not_found_for_foreign_or_missing_event(mo
         assert exc.status_code == 404
     else:
         raise AssertionError("missing or foreign-owned event must return 404")
+
+
+@pytest.mark.parametrize("source", ["baostock\ninjected", "baostock\tvalue", "baostock\u0085value", "baostock\u009fvalue"])
+def test_create_price_rule_rejects_unicode_control_characters_in_source_before_database(
+    monkeypatch, source,
+):
+    from fastapi import HTTPException
+    from ashare.data import price_alert_rules_api as api
+
+    monkeypatch.setattr(
+        api, "SessionLocal",
+        lambda: pytest.fail("invalid source must be rejected before database access"),
+    )
+    router = build_router(lambda: {"id": "owner-a"})
+    endpoint = next(
+        route.endpoint for route in router.routes
+        if route.path == "/api/v1/research/alerts/price-rules"
+        and "POST" in (route.methods or set())
+    )
+
+    with pytest.raises(HTTPException) as error:
+        endpoint(
+            PriceRuleCreate(
+                code="sh600000", direction="above",
+                target_price=Decimal("10"), source=source,
+            ),
+            user={"id": "owner-a"},
+        )
+    assert error.value.status_code == 422
+    assert "控制字符" in error.value.detail
