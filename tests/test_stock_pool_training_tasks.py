@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from ashare.database import Base, MYSQL_REQUIRED_MIGRATION_VERSIONS, PROJECT_ROOT, now_shanghai_naive
@@ -145,6 +145,22 @@ def test_training_task_heartbeat_updates_only_running_rows(monkeypatch):
     assert "WHERE id=:id AND status='running'" in sql
     assert params["id"] == 23
     assert isinstance(params["heartbeat"], datetime)
+
+
+def test_training_task_stale_flag_uses_heartbeat_age_without_mutating_status():
+    now = datetime(2026, 12, 22, 10, 0)
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=now - timedelta(seconds=91), now=now,
+    ) is True
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=now - timedelta(seconds=30), now=now,
+    ) is False
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="succeeded", heartbeat_at=now - timedelta(days=1), now=now,
+    ) is False
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=None, now=now,
+    ) is True
 
 
 def test_training_task_mysql_migration_matches_bootstrap_and_registry():
