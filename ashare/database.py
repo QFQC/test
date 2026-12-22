@@ -555,6 +555,7 @@ class StockPoolTrainingTask(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
 
     __table_args__ = (
         CheckConstraint("status IN ('running','succeeded','failed')", name="ck_stock_pool_training_task_status"),
