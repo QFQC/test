@@ -344,3 +344,25 @@ def test_breadth_rejects_unsupported_trading_status_values(breadth_store, invali
     assert result["counts"]["suspended"] == 0
     assert result["coverage"]["quality_approved"] == 2
     assert result["activity"]["status"] == "unavailable"
+
+
+def test_breadth_uses_highest_id_when_quality_checks_share_timestamp(breadth_store):
+    session = api.SessionLocal()
+    checked_at = datetime(2026, 12, 22, 0, 0)
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="passed", checked_at=checked_at,
+    ))
+    session.flush()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed", checked_at=checked_at,
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    assert result["counts"]["unverified"] == 1
+    assert result["counts"]["advancing"] == 0
+    assert result["activity"]["status"] == "unavailable"
