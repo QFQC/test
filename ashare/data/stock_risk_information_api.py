@@ -100,10 +100,12 @@ def build_router(current_user_dependency):
             quality_passed = bool(
                 quality_row is not None and quality_row.quality_status == "passed"
             )
-            quality_status = (
-                quality_row.quality_status if quality_row is not None else
-                "ambiguous" if len(latest_bars) > 1 else "missing"
-            )
+            if quality_row is None:
+                quality_status = "ambiguous" if len(latest_bars) > 1 else "missing"
+            elif quality_row.quality_status in {"passed", "failed"}:
+                quality_status = quality_row.quality_status
+            else:
+                quality_status = "invalid"
 
             risks = []
             status = str(stock.listing_status or "unknown").strip().lower()
