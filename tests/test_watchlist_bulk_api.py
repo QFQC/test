@@ -118,3 +118,54 @@ def test_watchlist_bulk_operation_rejects_other_users_list(monkeypatch):
 
 
 import pytest
+
+
+def _list_endpoint(path):
+    return next(route.endpoint for route in web.app.routes if route.path == path)
+
+
+def test_watchlist_rename_is_owner_scoped(monkeypatch):
+    engine, factory = _store(monkeypatch)
+    try:
+        endpoint = _list_endpoint("/api/v1/watchlists/{watchlist_id}")
+        payload = web.WatchlistCreateRequest(name="  新名称  ")
+        result = endpoint(watchlist_id=1, payload=payload, user={"id": "u1"})
+        assert result["name"] == "新名称"
+        session = factory()
+        name = session.execute(text(
+            "SELECT name FROM user_watchlists WHERE id=1"
+        )).scalar_one()
+        session.close()
+        assert name == "新名称"
+        with pytest.raises(HTTPException) as exc:
+            endpoint(watchlist_id=2, payload=payload, user={"id": "u1"})
+        assert exc.value.status_code == 404
+    finally:
+        engine.dispose()
+
+
+def test_watchlist_delete_removes_only_owned_list_and_members(monkeypatch):
+    engine, factory = _store(monkeypatch)
+    try:
+        endpoint = _list_endpoint("/api/v1/watchlists/{watchlist_id}")
+        result = endpoint(watchlist_id=1, user={"id": "u1"})
+        assert result["status"] == "deleted"
+        session = factory()
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=1"
+        )).scalar_one_or_none()
+        other = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=2"
+        )).scalar_one_or_none()
+        members = session.execute(text(
+            "SELECT stock_code FROM user_watchlist_stocks WHERE watchlist_id=1"
+        )).scalars().all()
+        session.close()
+        assert owned is None
+        assert other == 2
+        assert members == []
+        with pytest.raises(HTTPException) as exc:
+            endpoint(watchlist_id=2, user={"id": "u1"})
+        assert exc.value.status_code == 404
+    finally:
+        engine.dispose()
