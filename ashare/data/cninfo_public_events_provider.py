@@ -11,6 +11,7 @@ from datetime import date, datetime
 from io import BytesIO
 import json
 import os
+import re
 import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor
@@ -117,6 +118,43 @@ MAX_PDF_PAGES = 30
 MAX_EXTRACTED_CHARS = 120000
 
 
+def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
+    """Find literal date/amount/percentage strings with page-local evidence.
+
+    These are unclassified source-text candidates, not verified financial facts.
+    Values are deliberately returned verbatim and never persisted.
+    """
+    patterns = (
+        ("date", re.compile(r"20\\d{2}年\\d{1,2}月\\d{1,2}日|20\\d{2}[-/.年]\\d{1,2}[-/.月]\\d{1,2}日?")),
+        ("amount_or_share_count", re.compile(r"(?<![\\d])\\d[\\d,，]*(?:\\.\\d+)?\\s*(?:亿元|万元|元|亿股|万股|股)")),
+        ("percentage", re.compile(r"(?<![\\d])\\d+(?:\\.\\d+)?\\s*[%％]")),
+    )
+    candidates = []
+    seen = set()
+    for page in pages:
+        page_number = page.get("page_number")
+        source_text = page.get("text") or ""
+        for candidate_type, pattern in patterns:
+            for match in pattern.finditer(source_text):
+                start, end = match.span()
+                raw_value = match.group(0)
+                identity = (page_number, candidate_type, start, end, raw_value)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                candidates.append({
+                    "candidate_type": candidate_type,
+                    "raw_value": raw_value,
+                    "page_number": page_number,
+                    "character_start": start,
+                    "character_end": end,
+                    "evidence_quote": source_text[max(0, start - 48):min(len(source_text), end + 48)],
+                    "verification_status": "unverified_source_text",
+                    "semantic_interpretation": None,
+                })
+    return candidates
+
+
 def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES) -> dict:
     """Extract bounded text from an official CNINFO PDF entirely in memory.
 
@@ -129,6 +167,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
         or parsed.hostname != "static.cninfo.com.cn"
         or parsed.username
         or parsed.password
+        or parsed.port not in (None, 443)
         or not parsed.path.lower().endswith(".pdf")
     ):
         raise ValueError("只允许解析 static.cninfo.com.cn 官方 HTTPS PDF")
@@ -141,7 +180,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     )
     with opener.open(request, timeout=30) as response:
         final_url = urlsplit(response.geturl())
-        if final_url.scheme != "https" or final_url.hostname != "static.cninfo.com.cn":
+        if (final_url.scheme != "https" or final_url.hostname != "static.cninfo.com.cn"\n                or final_url.username or final_url.password or final_url.port not in (None, 443)):
             raise ValueError("CNINFO PDF 重定向到了非官方域名；拒绝读取")
         content_type = (response.headers.get("Content-Type") or "").lower()
         if "pdf" not in content_type and not document_url.lower().endswith(".pdf"):
@@ -171,11 +210,13 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
         total_pages = len(reader.pages)
         selected_pages = min(total_pages, max_pages)
         chunks = []
+        page_records = []
         remaining = MAX_EXTRACTED_CHARS
         for index in range(selected_pages):
             page_text = reader.pages[index].extract_text() or ""
             page_text = page_text[:remaining]
             chunks.append(page_text)
+            page_records.append({"page_number": index + 1, "text": page_text})
             remaining -= len(page_text)
             if remaining <= 0:
                 break
@@ -187,8 +228,10 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     return {
         "document_url": document_url,
         "page_count": total_pages,
-        "pages_extracted": selected_pages,
+        "pages_extracted": len(page_records),
         "text_characters": len(text),
+        "pages": page_records,
+        "evidence_candidates": extract_cninfo_evidence_candidates(page_records),
         "text_truncated": total_pages > selected_pages or len(text) >= MAX_EXTRACTED_CHARS,
         "ocr_performed": False,
         "persistence": "memory_only",
