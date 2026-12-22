@@ -61,7 +61,10 @@ def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]
 def _finish_stock_pool_training_task(*, task_id: int, status: str,
                                      result: dict | None = None,
                                      error_code: str | None = None) -> None:
-    if status not in {"succeeded", "failed"}:
+    if (isinstance(task_id, bool) or not isinstance(task_id, int)
+            or not 1 <= task_id <= 2**63 - 1):
+        raise ValueError("训练任务 ID 超出数据库整数范围")
+    if not isinstance(status, str) or status not in {"succeeded", "failed"}:
         raise ValueError("训练任务终态无效")
     if status == "succeeded" and not isinstance(result, dict):
         raise ValueError("训练成功必须持久化结果快照")
@@ -127,6 +130,9 @@ def _record_stock_pool_training_failure(task_id: int, error_code: str) -> None:
 
 def _heartbeat_stock_pool_training_task(*, task_id: int) -> bool:
     """Refresh liveness evidence for a running synchronous training request."""
+    if (isinstance(task_id, bool) or not isinstance(task_id, int)
+            or not 1 <= task_id <= 2**63 - 1):
+        raise ValueError("训练任务 ID 超出数据库整数范围")
     now = now_shanghai_naive()
     with SessionLocal() as session:
         with session.begin():
