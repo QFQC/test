@@ -72,29 +72,37 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
             """), {"rule": rule["id"], "owner": rule["owner_id"],
                    "code": rule["code"], "trade_date": bar["trade_date"],
                    "observed": str(close), "target": str(target), "now": now})
-            if result.rowcount != 1:
-                continue
-            event_id = result.lastrowid
+            is_new_event = result.rowcount == 1
+            event_id = result.lastrowid if is_new_event else None
             if event_id is None:
+                # A pre-existing event may predate delivery receipts. Resolve it
+                # by the complete owner-scoped idempotency key, then independently
+                # ensure its in-app receipt exists.
                 event_id = session.execute(text("""
                     SELECT id FROM stock_price_alert_events
-                    WHERE rule_id=:rule AND trade_date=:trade_date
-                """), {"rule": rule["id"], "trade_date": bar["trade_date"]}).scalar_one()
-            # The inbox event itself is the in-app notification. Persist its receipt
-            # in the same transaction; no external channel is claimed or attempted.
+                    WHERE rule_id=:rule AND owner_id=:owner
+                      AND code=:code AND trade_date=:trade_date
+                """), {"rule": rule["id"], "owner": rule["owner_id"],
+                       "code": rule["code"], "trade_date": bar["trade_date"]}).scalar_one_or_none()
+            if event_id is None:
+                unavailable.append(rule["id"])
+                continue
+            # Event creation and delivery receipt are separate idempotent steps.
+            # This repairs legacy events that existed before receipts were added.
             session.execute(text("""
                 INSERT IGNORE INTO stock_price_alert_deliveries
                     (event_id,owner_id,channel,status,attempt_count,delivered_at,created_at,updated_at)
                 VALUES (:event,:owner,'in_app','delivered',1,:now,:now,:now)
             """), {"event": event_id, "owner": rule["owner_id"], "now": now})
-            triggered.append({
-                "event_id": event_id, "rule_id": rule["id"],
-                "owner_id": rule["owner_id"], "code": rule["code"],
-                "trade_date": bar["trade_date"].isoformat(),
-                "observed_price": str(close), "target_price": str(target),
-                "direction": rule["direction"], "delivery_channel": "in_app",
-                "delivery_status": "delivered",
-            })
+            if is_new_event:
+                triggered.append({
+                    "event_id": event_id, "rule_id": rule["id"],
+                    "owner_id": rule["owner_id"], "code": rule["code"],
+                    "trade_date": bar["trade_date"].isoformat(),
+                    "observed_price": str(close), "target_price": str(target),
+                    "direction": rule["direction"], "delivery_channel": "in_app",
+                    "delivery_status": "delivered",
+                })
         session.commit()
     return {
         "triggered": triggered,
