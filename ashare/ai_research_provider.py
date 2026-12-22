@@ -90,6 +90,10 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         content = content.strip()
         if not content or len(content) > 12000:
             raise AIResearchProviderError("研究上下文消息长度无效")
+        try:
+            content.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise AIResearchProviderError("研究上下文包含无效 Unicode 字符") from exc
         total_chars += len(content)
         normalized.append({"role": role, "content": content})
     if total_chars > 40000:
@@ -135,6 +139,11 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         raise AIResearchProviderError("AI 提供方返回了无效响应") from None
     if not isinstance(content, str) or not content.strip():
         raise AIResearchProviderError("AI 提供方未返回有效研究内容")
+    content = content.strip()
+    try:
+        content.encode("utf-8")
+    except UnicodeEncodeError:
+        raise AIResearchProviderError("AI 提供方返回了无效响应") from None
     usage = result.get("usage") if isinstance(result, dict) else None
     safe_usage = {}
     if isinstance(usage, dict):
@@ -143,4 +152,4 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
             if (isinstance(value, int) and not isinstance(value, bool)
                     and 0 <= value <= 2**63 - 1):
                 safe_usage[key] = value
-    return {"content": content.strip(), "model": config["model"], "usage": safe_usage}
+    return {"content": content, "model": config["model"], "usage": safe_usage}
