@@ -1744,19 +1744,40 @@ def build_strategy_equity_summary(daily_equity: Iterable[Mapping[str, Any]],
     """Summarize per-strategy virtual equity curves and returns."""
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for row in daily_equity:
-        grouped.setdefault(str(row["strategy_name"]), []).append(row)
+        name = row.get("strategy_name")
+        if not isinstance(name, str) or not name.strip():
+            raise BacktestError("策略权益记录缺少有效 strategy_name")
+        grouped.setdefault(name.strip(), []).append(row)
     result = []
     for name, rows in sorted(grouped.items()):
-        rows = sorted(rows, key=lambda item: item["trade_date"])
-        initial = float(initial_cash_by_strategy.get(name, 0.0))
-        final = float(rows[-1]["equity"]) if rows else initial
+        try:
+            initial = float(initial_cash_by_strategy.get(name, 0.0))
+        except (TypeError, ValueError, OverflowError):
+            raise BacktestError(f"策略初始资金无效：{name}") from None
+        if not isfinite(initial) or initial < 0:
+            raise BacktestError(f"策略初始资金无效或溢出：{name}")
+        normalized_rows = []
+        for row in rows:
+            try:
+                values = {
+                    key: float(row.get(key, 0.0))
+                    for key in ("equity", "cash", "market_value", "dividend_receivables")
+                }
+            except (TypeError, ValueError, OverflowError):
+                raise BacktestError(f"策略权益快照数值无效：{name}") from None
+            if any(not isfinite(value) or value < -1e-8 for value in values.values()):
+                raise BacktestError(f"策略权益快照数值无效或溢出：{name}")
+            normalized_rows.append((row, values))
+        normalized_rows.sort(key=lambda item: item[0]["trade_date"])
+        final = normalized_rows[-1][1]["equity"] if normalized_rows else initial
         peak = initial
         max_drawdown = 0.0
-        for row in rows:
-            equity = float(row["equity"])
+        for _row, values in normalized_rows:
+            equity = values["equity"]
             peak = max(peak, equity)
             if peak > 0:
                 max_drawdown = max(max_drawdown, (peak - equity) / peak)
+        rows = [item[0] for item in normalized_rows]
         result.append({
             "strategy_name": name,
             "initial_capital": initial,
