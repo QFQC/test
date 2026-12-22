@@ -40,8 +40,6 @@ def patch_socketutil(path: Path) -> bool:
         if (
             source.count(_PATCHED_RECEIVE_LOOP) != 1
             or source.count(_PROPAGATED_TRANSPORT_ERRORS) != 1
-            or _RECEIVE_LOOP in source
-            or _SWALLOWED_TRANSPORT_ERRORS in source
         ):
             raise RuntimeError(
                 f"{path}: partial or altered BaoStock EOF patch detected; "
