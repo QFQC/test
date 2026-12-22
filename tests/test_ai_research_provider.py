@@ -328,7 +328,7 @@ def test_provider_rejects_non_string_message_role_before_network_call(role):
             opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
         )
 
-@pytest.mark.parametrize("control", ["\\u202e", "\\u2066", "\\u2069"])
+@pytest.mark.parametrize("control", ["\u202e", "\u2066", "\u2069"])
 def test_provider_rejects_bidirectional_controls_in_request_context(control):
     with pytest.raises(AIResearchProviderError, match="文本控制字符"):
         generate_chat_completion(
@@ -338,7 +338,7 @@ def test_provider_rejects_bidirectional_controls_in_request_context(control):
         )
 
 
-@pytest.mark.parametrize("control", ["\\u202e", "\\u2066", "\\u2069"])
+@pytest.mark.parametrize("control", ["\u202e", "\u2066", "\u2069"])
 def test_provider_rejects_bidirectional_controls_in_completion(control):
     payload = json.dumps({
         "choices": [{"message": {"content": f"研究{control}伪造"}}],
