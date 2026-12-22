@@ -1,0 +1,80 @@
+from datetime import date, datetime
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, DataQuality, DailyBar
+from ashare.data import market_indices_api as api
+
+
+@pytest.fixture
+def index_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[DailyBar.__table__, DataQuality.__table__])
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    session = factory()
+    session.add(DailyBar(
+        code="sh000001", trade_date=date(2026, 12, 21),
+        open=3900, high=3920, low=3890, close=3910, volume=1000,
+        amount=1000000, preclose=3890, pct_chg=None, source="baostock",
+        adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22),
+    ))
+    session.commit()
+    session.close()
+    yield engine
+    engine.dispose()
+
+
+def _endpoint():
+    router = api.build_router(lambda: {"id": "reader"})
+    return next(route.endpoint for route in router.routes
+                if route.path == "/api/v1/market/indices")
+
+
+def test_market_indices_returns_only_quality_approved_persisted_bars(index_store):
+    result = _endpoint()(user={"id": "reader"})
+    by_code = {item["code"]: item for item in result["items"]}
+    assert by_code["sh000001"]["status"] == "available"
+    assert by_code["sh000001"]["close"] == 3910
+    assert by_code["sh000001"]["pct_change"] == pytest.approx((3910 / 3890 - 1) * 100)
+    assert by_code["sz399001"]["status"] == "unavailable"
+    assert result["available_count"] == 1
+    assert result["unavailable_count"] == 2
+
+
+def test_market_indices_fails_closed_if_any_matching_quality_record_failed(index_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 1),
+    ))
+    session.commit()
+    session.close()
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "unverified"
+    assert "close" not in item
+
+
+def test_market_indices_does_not_use_adjusted_bars(index_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sz399001", trade_date=date(2026, 12, 21),
+        open=100, high=101, low=99, close=100, volume=10,
+        amount=1000, source="baostock", adjust_type="qfq",
+        quality_status="passed",
+    ))
+    session.commit()
+    session.close()
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sz399001")
+    assert item["status"] == "unavailable"
+    assert item["reason"] == "missing_daily_bar"
