@@ -332,8 +332,16 @@ class BacktestRunRegistry:
             )["data"]
             data_manifest = (result or {}).get("data_manifest")
             if isinstance(data_manifest, Mapping):
+                manifest_sha256 = fingerprint_payload(data_manifest)
+                recorded_data_fingerprint = (result or {}).get("data_fingerprint")
+                if (
+                    isinstance(recorded_data_fingerprint, str)
+                    and recorded_data_fingerprint
+                    and recorded_data_fingerprint != manifest_sha256
+                ):
+                    raise BacktestError("回测数据清单与数据指纹不一致，拒绝登记可复现版本")
                 record["versions"]["data"]["manifest"] = dict(data_manifest)
-                record["versions"]["data"]["manifest_sha256"] = fingerprint_payload(data_manifest)
+                record["versions"]["data"]["manifest_sha256"] = manifest_sha256
             else:
                 record["versions"]["data"]["manifest_status"] = "unavailable"
                 record["versions"]["data"]["manifest_warning"] = (
