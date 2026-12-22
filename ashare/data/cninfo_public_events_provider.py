@@ -86,12 +86,17 @@ def _resolve_org_id(opener, code: str) -> str:
 
 def _published_at(value) -> datetime:
     try:
-        milliseconds = int(value)
+        if type(value) is int:
+            milliseconds = value
+        elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+            milliseconds = int(value.strip())
+        else:
+            raise ValueError
         if milliseconds <= 0:
             raise ValueError
         return datetime.fromtimestamp(milliseconds / 1000, tz=ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
     except (TypeError, ValueError, OverflowError, OSError) as exc:
-        raise ValueError("CNINFO 公告发布时间无效") from exc
+        raise ValueError("CNINFO 公告发布时间必须是有效的正整数毫秒时间戳") from exc
 
 
 def _event_type(title: str) -> str:
