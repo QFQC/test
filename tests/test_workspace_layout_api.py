@@ -108,3 +108,28 @@ def test_workspace_layout_rejects_missing_account(layout_store):
     with pytest.raises(HTTPException) as missing:
         create(WorkspaceLayoutCreate(name="layout", layout={}), user={"id": "unknown"})
     assert missing.value.status_code == 401
+
+
+
+def test_workspace_layout_delete_serializes_with_owner_default_operations(layout_store, monkeypatch):
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+    owner = {"id": "owner-a", "role": "user"}
+    endpoints = _endpoints()
+    created = endpoints[("/api/v1/workspace/layouts", "POST")](
+        WorkspaceLayoutCreate(name="default-to-delete", layout={}, make_default=True),
+        user=owner,
+    )
+    calls = []
+    original = api._lock_owner
+
+    def recording_lock(session, owner_id):
+        calls.append(owner_id)
+        return original(session, owner_id)
+
+    monkeypatch.setattr(api, "_lock_owner", recording_lock)
+    deleted = endpoints[("/api/v1/workspace/layouts/{layout_id}", "DELETE")](
+        created["id"], user=owner,
+    )
+
+    assert deleted == {"deleted": True, "id": created["id"]}
+    assert calls == ["owner-a"]
