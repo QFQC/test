@@ -734,12 +734,10 @@ def build_router(
         for row in rows:
             request_integrity = "valid"
             try:
-                request = json.loads(row["request_json"])
-                if not isinstance(request, dict):
-                    raise ValueError("request snapshot is not an object")
+                request = _load_stock_pool_task_snapshot(row["request_json"])
             except (TypeError, ValueError):
                 # Keep the persisted task visible, but never derive a stock count
-                # from a malformed or unexpected request snapshot.
+                # from a malformed, ambiguous, or non-finite request snapshot.
                 request = {}
                 request_integrity = "invalid"
             codes = request.get("codes")
@@ -748,9 +746,10 @@ def build_router(
                 codes = []
             result_integrity = "valid"
             try:
-                result = json.loads(row["result_json"]) if row["result_json"] else None
-                if result is not None and not isinstance(result, dict):
-                    raise ValueError("result snapshot is not an object")
+                result = (
+                    _load_stock_pool_task_snapshot(row["result_json"])
+                    if row["result_json"] else None
+                )
             except (TypeError, ValueError):
                 result = None
                 result_integrity = "invalid"
