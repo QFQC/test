@@ -21,9 +21,10 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, *, close, insert_rowcount=1):
+    def __init__(self, *, close, insert_rowcount=1, direction="above"):
         self.close = close
         self.insert_rowcount = insert_rowcount
+        self.direction = direction
         self.statements = []
 
     def __enter__(self):
@@ -40,7 +41,7 @@ class _Session:
                 "id": 7,
                 "owner_id": "user-1",
                 "code": "sh600000",
-                "direction": "above",
+                "direction": self.direction,
                 "target_price": Decimal("10"),
                 "source": "baostock",
             }])
@@ -80,3 +81,16 @@ def test_price_alert_evaluation_does_not_report_duplicate_event_as_new(monkeypat
     assert result["triggered"] == []
     assert result["unavailable_rule_ids"] == []
     assert any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
+
+
+
+def test_price_alert_evaluation_fails_closed_on_invalid_persisted_direction(monkeypatch):
+    session = _Session(close=Decimal("11"), direction="sideways")
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["evaluated_rules"] == 1
+    assert result["unavailable_rule_ids"] == [7]
+    assert result["triggered"] == []
+    assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
