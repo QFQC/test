@@ -103,3 +103,14 @@ def test_nested_condition_tree_rejects_invalid_unicode_before_size_encoding():
 
     assert error.value.status_code == 422
     assert "Unicode" in error.value.detail
+
+
+@pytest.mark.parametrize("value", ["line\nbreak", "tab\tvalue", "delete\x7fvalue"])
+def test_nested_condition_tree_rejects_control_characters_in_text_values(value):
+    tree = {"field": "industry", "operator": "contains", "value": value}
+
+    with pytest.raises(HTTPException) as error:
+        normalize_condition_tree(tree)
+
+    assert error.value.status_code == 422
+    assert "控制字符" in error.value.detail
