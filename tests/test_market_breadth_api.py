@@ -240,3 +240,22 @@ def test_breadth_ignores_future_dated_bars_when_selecting_snapshot_date(breadth_
     result = _endpoint()(user={"id": "reader"})
     assert result["trade_date"] == "2026-12-21"
     assert result["coverage"]["bars_on_date"] == 3
+
+
+
+def test_breadth_excludes_security_with_multiple_same_day_provider_bars(breadth_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 21), open=10, high=12,
+        low=9, close=11, volume=100, amount=1000, preclose=10,
+        pct_chg=10, source="other-provider", adjust_type="none",
+        quality_status="passed", tradestatus=1,
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    assert result["coverage"]["ambiguous_bars"] == 1
+    assert result["coverage"]["quality_approved"] == 2
+    assert result["counts"]["unverified"] == 1
+    assert result["counts"]["limit_up"] is None
