@@ -145,65 +145,81 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
     target_root = artifact_root / "external_inputs"
 
     # Validate the complete archive before creating or modifying the target store.
+    descriptor = -1
     try:
-        with zipfile.ZipFile(bundle_path, "r") as archive:
-            infos = archive.infolist()
-            names = [item.filename for item in infos]
-            if len(infos) > MAX_INPUTS + 1:
-                raise BacktestError("回测外部输入归档成员数量超过限制")
-            if len(names) != len(set(names)) or "manifest.json" not in names:
-                raise BacktestError("回测外部输入归档目录重复或缺少清单")
-            if any(not _safe_member(name) for name in names):
-                raise BacktestError("回测外部输入归档包含非法路径")
-            if any((item.external_attr >> 16) & 0o170000 == 0o120000 for item in infos):
-                raise BacktestError("回测外部输入归档不允许符号链接")
-            if sum(item.file_size for item in infos) > MAX_BUNDLE_BYTES:
-                raise BacktestError("回测外部输入归档解压大小超过限制")
-            manifest_info = archive.getinfo("manifest.json")
-            if manifest_info.file_size > MAX_MANIFEST_BYTES:
-                raise BacktestError("回测外部输入归档清单超过大小限制")
-            manifest_raw = archive.read("manifest.json")
-            manifest = json.loads(manifest_raw.decode("utf-8"), object_pairs_hook=_strict_json_object)
-            if (
-                not isinstance(manifest, dict)
-                or type(manifest.get("schema_version")) is not int
-                or manifest.get("schema_version") != SCHEMA_VERSION
-                or not isinstance(manifest.get("source_run_id"), str)
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", manifest["source_run_id"])
-            ):
-                raise BacktestError("回测外部输入归档版本或来源任务标识无效")
-            entries = manifest.get("inputs")
-            if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_INPUTS:
-                raise BacktestError("回测外部输入归档清单数量无效")
-            expected_members = {"manifest.json"}
-            verified = {}
-            for item in entries:
-                if not isinstance(item, dict) or set(item) != {"field_name", "member", "sha256", "size_bytes"}:
-                    raise BacktestError("回测外部输入归档清单格式无效")
-                field_name, member = item["field_name"], item["member"]
-                digest, size = item["sha256"], item["size_bytes"]
-                if not isinstance(field_name, str) or field_name not in _ALLOWED_FIELDS or field_name in verified:
-                    raise BacktestError("回测外部输入归档字段重复或不受支持")
-                if not isinstance(member, str):
-                    raise BacktestError("回测外部输入归档成员名称无效")
-                if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
-                    raise BacktestError("回测外部输入归档摘要格式无效")
-                if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_INPUT_BYTES:
-                    raise BacktestError("回测外部输入归档大小无效")
-                expected_member = f"inputs/{field_name}/{digest}.csv"
-                if member != expected_member or member not in names:
-                    raise BacktestError("回测外部输入归档成员引用无效")
-                expected_members.add(member)
-                raw = archive.read(member)
-                if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
-                    raise BacktestError("回测外部输入归档内容校验失败")
-                verified[field_name] = (digest, raw)
-            if set(names) != expected_members:
-                raise BacktestError("回测外部输入归档包含未声明文件")
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise BacktestError("当前平台不支持安全打开回测外部输入归档")
+        descriptor = os.open(
+            bundle_input, os.O_RDONLY | os.O_NOFOLLOW
+        )
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise BacktestError("回测外部输入归档必须是普通文件")
+        if metadata.st_size > MAX_BUNDLE_BYTES:
+            raise BacktestError("回测外部输入归档超过大小限制")
+        with os.fdopen(descriptor, "rb") as bundle_stream:
+            descriptor = -1
+            with zipfile.ZipFile(bundle_stream, "r") as archive:
+                infos = archive.infolist()
+                names = [item.filename for item in infos]
+                if len(infos) > MAX_INPUTS + 1:
+                    raise BacktestError("回测外部输入归档成员数量超过限制")
+                if len(names) != len(set(names)) or "manifest.json" not in names:
+                    raise BacktestError("回测外部输入归档目录重复或缺少清单")
+                if any(not _safe_member(name) for name in names):
+                    raise BacktestError("回测外部输入归档包含非法路径")
+                if any((item.external_attr >> 16) & 0o170000 == 0o120000 for item in infos):
+                    raise BacktestError("回测外部输入归档不允许符号链接")
+                if sum(item.file_size for item in infos) > MAX_BUNDLE_BYTES:
+                    raise BacktestError("回测外部输入归档解压大小超过限制")
+                manifest_info = archive.getinfo("manifest.json")
+                if manifest_info.file_size > MAX_MANIFEST_BYTES:
+                    raise BacktestError("回测外部输入归档清单超过大小限制")
+                manifest_raw = archive.read("manifest.json")
+                manifest = json.loads(manifest_raw.decode("utf-8"), object_pairs_hook=_strict_json_object)
+                if (
+                    not isinstance(manifest, dict)
+                    or type(manifest.get("schema_version")) is not int
+                    or manifest.get("schema_version") != SCHEMA_VERSION
+                    or not isinstance(manifest.get("source_run_id"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", manifest["source_run_id"])
+                ):
+                    raise BacktestError("回测外部输入归档版本或来源任务标识无效")
+                entries = manifest.get("inputs")
+                if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_INPUTS:
+                    raise BacktestError("回测外部输入归档清单数量无效")
+                expected_members = {"manifest.json"}
+                verified = {}
+                for item in entries:
+                    if not isinstance(item, dict) or set(item) != {"field_name", "member", "sha256", "size_bytes"}:
+                        raise BacktestError("回测外部输入归档清单格式无效")
+                    field_name, member = item["field_name"], item["member"]
+                    digest, size = item["sha256"], item["size_bytes"]
+                    if not isinstance(field_name, str) or field_name not in _ALLOWED_FIELDS or field_name in verified:
+                        raise BacktestError("回测外部输入归档字段重复或不受支持")
+                    if not isinstance(member, str):
+                        raise BacktestError("回测外部输入归档成员名称无效")
+                    if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
+                        raise BacktestError("回测外部输入归档摘要格式无效")
+                    if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_INPUT_BYTES:
+                        raise BacktestError("回测外部输入归档大小无效")
+                    expected_member = f"inputs/{field_name}/{digest}.csv"
+                    if member != expected_member or member not in names:
+                        raise BacktestError("回测外部输入归档成员引用无效")
+                    expected_members.add(member)
+                    raw = archive.read(member)
+                    if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+                        raise BacktestError("回测外部输入归档内容校验失败")
+                    verified[field_name] = (digest, raw)
+                if set(names) != expected_members:
+                    raise BacktestError("回测外部输入归档包含未声明文件")
     except BacktestError:
         raise
     except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError, EOFError, zlib.error, NotImplementedError) as exc:
         raise BacktestError("回测外部输入归档损坏或不可读取") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
     # Preflight every destination before installing any new object. A corrupt
     # pre-existing object must not leave earlier members partially imported.
