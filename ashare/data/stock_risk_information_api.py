@@ -8,9 +8,13 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 import unicodedata
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent, now_shanghai_naive
+from ashare.database import (
+    DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent,
+    StockPublicEventDocumentObservation, now_shanghai_naive,
+)
 from ashare.data.stock_service import normalize_stock_code
 from ashare.data.cninfo_public_events_provider import extract_cninfo_pdf_text
 
@@ -379,6 +383,51 @@ def build_router(current_user_dependency):
             raise HTTPException(status_code=502, detail="官方公告 PDF 暂时无法解析；未保存文件或提取文本") from exc
         structured = extracted.get("structured_facts") or {}
         document_parse_completed_at = now_shanghai_naive()
+        document_retrieved_at = datetime.fromisoformat(extracted["document_fetched_at"])
+        observation_id = str(uuid.uuid4())
+        previous_observation = None
+        observation_persisted = False
+        observation_session = SessionLocal()
+        try:
+            previous_observation = observation_session.query(
+                StockPublicEventDocumentObservation
+            ).filter(
+                StockPublicEventDocumentObservation.event_id == event_id,
+            ).order_by(
+                StockPublicEventDocumentObservation.document_retrieved_at.desc(),
+                StockPublicEventDocumentObservation.id.desc(),
+            ).first()
+            observation_session.add(StockPublicEventDocumentObservation(
+                id=observation_id,
+                event_id=event_id,
+                code=normalized,
+                source="cninfo_public",
+                source_event_id=source_event_id,
+                document_url=document_url,
+                document_sha256=extracted["document_sha256"],
+                document_retrieved_at=document_retrieved_at,
+                parse_completed_at=document_parse_completed_at,
+                page_count=extracted["page_count"],
+                pages_extracted=extracted["pages_extracted"],
+                max_pages=max_pages,
+                text_characters=extracted["text_characters"],
+                text_extraction_status=extracted["text_extraction_status"],
+                extractor=extracted["extractor"],
+                extractor_evidence_schema=extracted["extractor_evidence_schema"],
+            ))
+            observation_session.commit()
+            observation_persisted = True
+        except Exception:
+            observation_session.rollback()
+        finally:
+            observation_session.close()
+        previous_document_sha256 = (
+            previous_observation.document_sha256 if previous_observation is not None else None
+        )
+        document_changed_since_previous_observation = (
+            None if previous_document_sha256 is None
+            else previous_document_sha256 != extracted["document_sha256"]
+        )
         return {
             "code": normalized,
             "event_id": event_id,
@@ -392,6 +441,10 @@ def build_router(current_user_dependency):
             "document_fetched_at": extracted.get("document_fetched_at"),
             "document_retrieved_at": extracted.get("document_fetched_at"),
             "document_parse_completed_at": document_parse_completed_at.isoformat(),
+            "document_observation_id": observation_id if observation_persisted else None,
+            "document_observation_persisted": observation_persisted,
+            "previous_document_sha256": previous_document_sha256,
+            "document_changed_since_previous_observation": document_changed_since_previous_observation,
             "historical_document_snapshot_available": False,
             "pit_fact_eligibility": "not_attested",
             "source_url": source_url,
@@ -402,10 +455,13 @@ def build_router(current_user_dependency):
             "pages_extracted": extracted.get("pages_extracted"),
             "structured_facts": structured,
             "verification_status": "unverified_source_text",
-            "persistence": "memory_only",
+            "persistence": (
+                "metadata_only" if observation_persisted else "memory_only_observation_write_failed"
+            ),
+            "persisted_content": "metadata_and_sha256_only_no_pdf_or_text",
             "coverage_status": "unattested",
             "coverage_complete": False,
-            "disclaimer": "本接口仅在用户显式请求时读取当前可访问的官方 PDF 并在内存中提取候选；PDF 可能已被来源更新，当前读取内容不是历史时点文档快照，不可直接作为历史回测/训练 PIT 事实；不保存 PDF/文本，不构成事实核验或来源覆盖证明。",
+            "disclaimer": "本接口仅在用户显式请求时读取当前可访问的官方 PDF 并在内存中提取候选；仅持久化 URL、SHA-256、时间和解析元数据，不保存 PDF/全文/候选。哈希历史只能检测后续获取内容是否变化，不能重建旧文档或证明历史事实；当前读取内容不是历史时点文档快照，不可直接作为历史回测/训练 PIT 事实，也不构成事实核验或来源覆盖证明。",
         }
 
     return router

@@ -446,3 +446,10 @@
 - `/public-event-scans` 增加 source、page_scan_status、period_start、period_end 筛选；日期条件按请求区间重叠匹配，允许只指定一侧边界，双边界倒置时返回 422。
 - 响应回显实际筛选条件，原有 code 规范化、稳定排序及 offset/limit 分页保留。
 - 所有筛选结果仍仅表示系统已记录的扫描观测；coverage_status 固定为 unattested，不提供来源完整性结论。未执行测试或 CI。
+
+
+### M06 CNINFO PDF 元数据观察历史（2026-12-23）
+- 用户显式请求公司行为 PDF 提取后，新增 metadata-only 文档观察记录：公告关联 ID、证券/来源身份、官方文档 URL、PDF SHA-256、获取完成/解析完成时间、页数、提取字符数、解析器与证据 schema 版本。
+- API 返回本次 observation ID、是否持久化、上一次文档哈希及哈希是否变化；首次观察时变化状态为 null。写入失败时明确返回未持久化，不把内存候选伪装成已留档。
+- 不持久化 PDF 字节、全文、页文本、证据引用或结构化事实候选。历史哈希只能检测后续重新获取的内容变化，不能重建历史 PDF，也不证明 PIT 事实；`historical_document_snapshot_available=false` 与 `pit_fact_eligibility=not_attested` 保持不变。
+- 新增 MySQL migration `0038_v1_3_0_public_event_document_observations` 和必需表/版本注册；迁移未应用，未执行测试或 CI。

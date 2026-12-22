@@ -445,6 +445,39 @@ class StockPublicEvent(Base):
     )
 
 
+class StockPublicEventDocumentObservation(Base):
+    """Metadata-only observation of an explicitly retrieved source PDF; no bytes or text."""
+    __tablename__ = "stock_public_event_document_observations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    document_url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    document_retrieved_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    parse_completed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    pages_extracted: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_pages: Mapped[int] = mapped_column(Integer, nullable=False)
+    text_characters: Mapped[int] = mapped_column(Integer, nullable=False)
+    text_extraction_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    extractor: Mapped[str] = mapped_column(String(32), nullable=False)
+    extractor_evidence_schema: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        CheckConstraint("page_count >= 0 AND pages_extracted >= 0 AND max_pages > 0", name="ck_public_event_document_pages"),
+        CheckConstraint("text_characters >= 0", name="ck_public_event_document_characters"),
+        CheckConstraint("text_extraction_status IN ('text_extracted','truncated','no_embedded_text')", name="ck_public_event_document_status"),
+        Index("idx_public_event_documents_event_retrieved", "event_id", "document_retrieved_at"),
+        Index("idx_public_event_documents_code_source_id", "code", "source", "source_event_id"),
+    )
+
+
 class StockPublicEventScan(Base):
     """Durable, non-attesting manifest of an explicitly requested source scan."""
     __tablename__ = "stock_public_event_scans"
@@ -930,6 +963,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0035_v1_3_0_research_note_lock_version",
     "0036_v1_3_0_public_event_security_identity",
     "0037_v1_3_0_public_event_scan_manifests",
+    "0038_v1_3_0_public_event_document_observations",
 })
 
 
@@ -965,6 +999,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
                 "stock_public_event_scans",
+                "stock_public_event_document_observations",
                 "stock_screener_runs", "stock_screener_run_results", "stock_public_events",
             })
         missing = sorted(required_tables - table_names)
