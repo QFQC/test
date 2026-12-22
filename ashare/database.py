@@ -893,6 +893,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0032_v1_3_0_workspace_layouts",
     "0033_v1_3_0_stock_pool_training_tasks",
     "0034_v1_3_0_stock_public_events",
+    "0035_v1_3_0_research_note_lock_version",
 })
 
 
