@@ -18,6 +18,8 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert "expected_version:item.version" in source
     assert "applyWorkspaceLayout(item.layout)" in source
     assert "restoreDefaultWorkspaceLayout()" in source
+    assert 'const showAssistant=button.dataset.page==="assistant"' in source
+    assert '$("assistant").hidden=!showAssistant' in source
     assert "visible_pages" in source
     assert "工作台和系统设置必须保留为可见页面" in source
     assert 'id="workspaceLayoutPages"' in source
