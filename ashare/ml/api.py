@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import threading
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -41,15 +41,15 @@ def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]
             inserted = session.execute(text("""
                 INSERT INTO stock_pool_training_tasks
                   (owner_id,status,source,adjust_type,start_date,end_date,horizon,
-                   stock_pool_id,request_json,created_at,started_at)
+                   stock_pool_id,request_json,created_at,started_at,heartbeat_at)
                 VALUES (:owner,'running',:source,:adjust,:start,:end,:horizon,
-                        :pool,:request,:created,:started)
+                        :pool,:request,:created,:started,:heartbeat)
             """), {
                 "owner": str(owner_id), "source": payload.source, "adjust": payload.adjust_type,
                 "start": payload.start_date, "end": payload.end_date, "horizon": payload.horizon,
                 "pool": stock_pool_id(codes, owner_id),
                 "request": json.dumps(request, ensure_ascii=False, separators=(",", ":")),
-                "created": now, "started": now,
+                "created": now, "started": now, "heartbeat": now,
             })
             task_id = inserted.lastrowid
             if task_id is None:
@@ -81,6 +81,30 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
             if updated.rowcount != 1:
                 raise RuntimeError("训练任务状态已变化或任务不存在")
 
+def _heartbeat_stock_pool_training_task(*, task_id: int) -> bool:
+    """Refresh liveness evidence for a running synchronous training request."""
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            updated = session.execute(text("""
+                UPDATE stock_pool_training_tasks
+                SET heartbeat_at=:heartbeat
+                WHERE id=:id AND status='running'
+            """), {"heartbeat": now, "id": task_id})
+            return updated.rowcount == 1
+
+
+def _run_stock_pool_training_heartbeat(*, task_id: int, stop_event: threading.Event,
+                                       interval_seconds: int = 15) -> None:
+    """Emit real worker liveness while the request is executing; never invent progress."""
+    while not stop_event.wait(interval_seconds):
+        try:
+            if not _heartbeat_stock_pool_training_task(task_id=task_id):
+                return
+        except Exception:
+            # A transient database failure appears as an aging heartbeat to readers.
+            # Do not interrupt training or turn a DB outage into a false task result.
+            continue
 
 _MODEL_TRAIN_LOCK = threading.Lock()
 _MODEL_OPTIMIZE_LOCK = threading.Lock()
@@ -515,8 +539,17 @@ def build_router(
         if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
         task_id = None
+        heartbeat_stop = threading.Event()
+        heartbeat_thread = None
         try:
             task_id = _create_stock_pool_training_task(owner_id=str(user["id"]), payload=payload, codes=codes)
+            heartbeat_thread = threading.Thread(
+                target=_run_stock_pool_training_heartbeat,
+                kwargs={"task_id": task_id, "stop_event": heartbeat_stop},
+                name=f"stock-pool-training-heartbeat-{task_id}",
+                daemon=True,
+            )
+            heartbeat_thread.start()
             bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type, codes)
             if bars.empty:
                 raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
@@ -574,6 +607,9 @@ def build_router(
                                                   error_code=type(exc).__name__[:80])
             raise
         finally:
+            heartbeat_stop.set()
+            if heartbeat_thread is not None:
+                heartbeat_thread.join(timeout=2)
             _MODEL_TRAIN_LOCK.release()
 
     @router.get("/models/stock-pool/training-tasks")
@@ -586,7 +622,7 @@ def build_router(
         with SessionLocal() as session:
             rows = session.execute(text("""
                 SELECT id,status,source,adjust_type,start_date,end_date,horizon,
-                       stock_pool_id,request_json,result_json,error_code,created_at,started_at,finished_at
+                       stock_pool_id,request_json,result_json,error_code,created_at,started_at,finished_at,heartbeat_at
                 FROM stock_pool_training_tasks WHERE owner_id=:owner
                 ORDER BY created_at DESC,id DESC LIMIT :limit
             """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
@@ -594,6 +630,11 @@ def build_router(
         for row in rows:
             request = json.loads(row["request_json"])
             result = json.loads(row["result_json"]) if row["result_json"] else None
+            heartbeat_at = row["heartbeat_at"]
+            heartbeat_age = (
+                max(0.0, (now_shanghai_naive() - heartbeat_at).total_seconds())
+                if heartbeat_at else None
+            )
             items.append({
                 "id": row["id"], "status": row["status"], "source": row["source"],
                 "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
@@ -603,6 +644,10 @@ def build_router(
                 "created_at": row["created_at"].isoformat() if row["created_at"] else None,
                 "started_at": row["started_at"].isoformat() if row["started_at"] else None,
                 "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
+                "heartbeat_at": heartbeat_at.isoformat() if heartbeat_at else None,
+                "is_stale": row["status"] == "running" and (
+                    heartbeat_age is None or heartbeat_age > 90
+                ),
             })
         return {"items": items, "count": len(items), "limit": limit}
 
