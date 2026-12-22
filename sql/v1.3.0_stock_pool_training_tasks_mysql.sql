@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS stock_pool_training_tasks (
     created_at DATETIME(6) NOT NULL,
     started_at DATETIME(6) NOT NULL,
     finished_at DATETIME(6) NULL,
+    heartbeat_at DATETIME(6) NOT NULL,
     PRIMARY KEY (id),
     KEY idx_stock_pool_training_owner_created (owner_id, created_at),
     KEY idx_stock_pool_training_status_created (status, created_at),
