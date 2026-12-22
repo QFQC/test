@@ -1,0 +1,56 @@
+import hashlib
+from types import SimpleNamespace
+
+import pytest
+
+from ashare.backtest.engine import (
+    _capture_external_csv_inputs,
+    _persist_external_input_artifact,
+)
+from ashare.backtest.models import BacktestError
+
+
+def test_capture_external_csv_persists_exact_content_addressed_bytes(tmp_path):
+    source = tmp_path / "factor.csv"
+    raw = b"code,date,factor\\nsh600000,2026-01-01,1.5\\n"
+    source.write_bytes(raw)
+    config = SimpleNamespace(factor_data_path=str(source))
+    snapshots, manifest = _capture_external_csv_inputs(
+        config, artifact_root=tmp_path / "artifacts",
+    )
+    digest = hashlib.sha256(raw).hexdigest()
+    assert snapshots["factor_data_path"] == raw
+    assert manifest["factor_data_path"] == {
+        "sha256": digest,
+        "size_bytes": len(raw),
+        "artifact_ref": f"external_inputs/{digest}.csv",
+    }
+    stored = tmp_path / "artifacts" / "external_inputs" / f"{digest}.csv"
+    assert stored.read_bytes() == raw
+
+
+def test_capture_external_csv_without_artifact_root_keeps_legacy_manifest_shape(tmp_path):
+    source = tmp_path / "status.csv"
+    raw = b"code,date,status\\nsh600000,2026-01-01,normal\\n"
+    source.write_bytes(raw)
+    snapshots, manifest = _capture_external_csv_inputs(
+        SimpleNamespace(security_status_path=str(source)),
+    )
+    assert snapshots["security_status_path"] == raw
+    assert set(manifest["security_status_path"]) == {"sha256", "size_bytes"}
+
+
+def test_content_addressed_artifact_refuses_existing_corrupt_object(tmp_path):
+    raw = b"immutable-input"
+    digest = hashlib.sha256(raw).hexdigest()
+    target = tmp_path / "external_inputs" / f"{digest}.csv"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"tampered")
+    with pytest.raises(BacktestError, match="不一致"):
+        _persist_external_input_artifact(tmp_path, raw, digest)
+
+
+def test_capture_external_csv_fails_closed_for_missing_input(tmp_path):
+    config = SimpleNamespace(factor_data_path=str(tmp_path / "missing.csv"))
+    with pytest.raises(BacktestError, match="找不到回测输入文件"):
+        _capture_external_csv_inputs(config, artifact_root=tmp_path / "artifacts")
