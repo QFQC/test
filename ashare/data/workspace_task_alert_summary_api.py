@@ -15,36 +15,37 @@ def build_router(current_user_dependency):
         limit = max(1, min(int(limit), 20))
         session = SessionLocal()
         try:
-            status_rows = (
-                session.query(CollectTask.status)
-                .all()
-            )
-            status_counts = {}
-            for (status,) in status_rows:
-                key = str(status or "unknown")
-                status_counts[key] = status_counts.get(key, 0) + 1
-
-            failed_tasks = (
-                session.query(CollectTask)
-                .filter(CollectTask.status.in_(("failed", "error")))
-                .order_by(CollectTask.id.desc())
-                .limit(limit)
-                .all()
-            )
-            recent_completed = (
-                session.query(CollectTask)
-                .filter(CollectTask.status == "completed")
-                .order_by(CollectTask.finished_at.desc(), CollectTask.id.desc())
-                .limit(limit)
-                .all()
-            )
-            active_tasks = (
-                session.query(CollectTask)
-                .filter(CollectTask.status.in_(("pending", "running", "resuming")))
-                .order_by(CollectTask.id.desc())
-                .limit(limit)
-                .all()
-            )
+            # collect_tasks is a global operational registry, not owner-scoped.
+            # Expose it only to active authenticated admins; ordinary users still
+            # receive their own alert summary below.
+            is_admin = user.get("role") == "admin"
+            if is_admin:
+                status_rows = session.query(CollectTask.status).all()
+                status_counts = {}
+                for (status,) in status_rows:
+                    key = str(status or "unknown")
+                    status_counts[key] = status_counts.get(key, 0) + 1
+                failed_tasks = (
+                    session.query(CollectTask)
+                    .filter(CollectTask.status.in_(("failed", "error")))
+                    .order_by(CollectTask.id.desc()).limit(limit).all()
+                )
+                recent_completed = (
+                    session.query(CollectTask)
+                    .filter(CollectTask.status == "completed")
+                    .order_by(CollectTask.finished_at.desc(), CollectTask.id.desc())
+                    .limit(limit).all()
+                )
+                active_tasks = (
+                    session.query(CollectTask)
+                    .filter(CollectTask.status.in_(("pending", "running", "resuming")))
+                    .order_by(CollectTask.id.desc()).limit(limit).all()
+                )
+            else:
+                status_counts = {}
+                failed_tasks = []
+                recent_completed = []
+                active_tasks = []
 
             alerts = {
                 "status": "unavailable",
@@ -96,8 +97,9 @@ def build_router(current_user_dependency):
 
             return {
                 "tasks": {
-                    "status": "available",
-                    "scope": "persisted collect_tasks only; training and backtest job registries are not represented by this source",
+                    "status": "available" if is_admin else "unavailable",
+                    "reason": None if is_admin else "admin_role_required",
+                    "scope": "global collect_tasks are visible to admins only; training and backtest job registries are not represented by this source",
                     "status_counts": status_counts,
                     "failed": [task_payload(task) for task in failed_tasks],
                     "active": [task_payload(task) for task in active_tasks],
