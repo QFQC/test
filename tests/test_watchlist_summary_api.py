@@ -232,3 +232,25 @@ def test_watchlist_summary_rejects_inconsistent_ohlc(watchlist_store, field, val
     item = next(row for row in result["items"] if row["code"] == "sh600000")
     assert item["status"] == "unverified"
     assert item["reason"] == "invalid_close"
+
+
+def test_watchlist_summary_ignores_future_quality_checks_for_same_bar(
+    watchlist_store, monkeypatch,
+):
+    monkeypatch.setattr(
+        api, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 22, 12, 0, 0),
+    )
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 23, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "available"
+    assert item["pct_change"] == 10
