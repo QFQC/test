@@ -187,3 +187,12 @@ def test_strategy_rename_rejects_invalid_unicode_and_control_characters_before_d
     )
     with pytest.raises(service.StrategyVersionError):
         service.rename_strategy("owner-a", "strategy-a", name)
+
+
+@pytest.mark.parametrize("raw", [
+    '{"value":"\\ud800"}',
+    '{"value":"' + chr(0xD800) + '"}',
+])
+def test_strategy_version_read_rejects_invalid_unicode_snapshot(raw):
+    with pytest.raises(service.StrategyVersionError, match="无效 Unicode|不可规范化"):
+        service._decode_and_verify_version(raw, "0" * 64)
