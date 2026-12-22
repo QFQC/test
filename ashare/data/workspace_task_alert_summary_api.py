@@ -90,6 +90,20 @@ def _backtest_task_summary(task_store_dir: str, limit: int) -> dict:
         return unavailable
 
 
+def _validated_training_status_counts(rows) -> dict:
+    """Validate persisted grouped counts before exposing dashboard aggregates."""
+    allowed_statuses = {"failed", "running", "succeeded"}
+    counts = {}
+    for row in rows:
+        status = row["status"]
+        count = row["n"]
+        if (not isinstance(status, str) or status not in allowed_statuses
+                or type(count) is not int or count < 0 or status in counts):
+            raise ValueError("invalid stock-pool training status count")
+        counts[status] = count
+    return counts
+
+
 def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None = None) -> bool:
     """Flag stale liveness evidence without mutating persisted task state."""
     if status != "running":
@@ -186,7 +200,13 @@ def build_router(current_user_dependency):
                     FROM stock_pool_training_tasks WHERE owner_id=:owner
                     GROUP BY status
                 """), {"owner": str(user["id"])}).mappings().all()
-                count_map = {str(row["status"]): int(row["n"]) for row in counts}
+                try:
+                    count_map = _validated_training_status_counts(counts)
+                    training_counts_invalid = False
+                except (KeyError, TypeError, ValueError):
+                    count_map = {}
+                    training_counts_invalid = True
+
                 def training_payload(row):
                     return {
                         "task_id": row["id"], "task_type": "stock_pool_training",
@@ -209,6 +229,12 @@ def build_router(current_user_dependency):
                     "active": [training_payload(row) for row in active_rows],
                     "recent_completed": [training_payload(row) for row in completed_rows],
                 }
+                if training_counts_invalid:
+                    training = {
+                        "status": "unavailable", "reason": "training_task_counts_invalid",
+                        "status_counts": {}, "failed": [], "active": [],
+                        "recent_completed": [],
+                    }
 
             alerts = {
                 "status": "unavailable",
