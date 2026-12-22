@@ -161,6 +161,11 @@ def _stock_pool_training_task_is_stale(*, status: str, heartbeat_at: datetime | 
     if heartbeat_at is None:
         return True
     current = now or now_shanghai_naive()
+    if not isinstance(heartbeat_at, datetime) or not isinstance(current, datetime):
+        return True
+    # Mixing aware and naive timestamps makes elapsed-time evidence ambiguous.
+    if (heartbeat_at.tzinfo is None) != (current.tzinfo is None):
+        return True
     age_seconds = (current - heartbeat_at).total_seconds()
     # A timestamp materially ahead of the API clock is invalid liveness evidence.
     return age_seconds > 90 or age_seconds < -30
