@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from pathlib import Path
 
-from ashare.database import Base, MYSQL_REQUIRED_MIGRATION_VERSIONS, PROJECT_ROOT
+from ashare.database import Base, MYSQL_REQUIRED_MIGRATION_VERSIONS, PROJECT_ROOT, now_shanghai_naive
 
 from fastapi.testclient import TestClient
 
@@ -64,7 +64,7 @@ def test_training_task_list_is_owner_scoped_and_returns_real_persisted_status(mo
         "result_json": '{"model_version":"v1","sample_counts":{"train":1200}}',
         "error_code": None, "created_at": datetime(2026, 12, 22, 9),
         "started_at": datetime(2026, 12, 22, 9),
-        "finished_at": datetime(2026, 12, 22, 9, 1),
+        "finished_at": datetime(2026, 12, 22, 9, 1), "heartbeat_at": now_shanghai_naive(),
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
@@ -79,6 +79,8 @@ def test_training_task_list_is_owner_scoped_and_returns_real_persisted_status(mo
     assert payload["items"][0]["status"] == "succeeded"
     assert payload["items"][0]["stock_count"] == 2
     assert payload["items"][0]["result"]["model_version"] == "v1"
+    assert payload["items"][0]["is_stale"] is False
+    assert payload["items"][0]["heartbeat_at"] is not None
     assert calls[0][1] == {"owner": "owner-a", "limit": 5}
     assert "WHERE owner_id=:owner" in calls[0][0]
 
@@ -112,6 +114,7 @@ def test_training_task_creation_persists_owner_scope_and_request_snapshot(monkey
     assert params["owner"] == "owner-23"
     assert params["horizon"] == 10
     assert params["pool"] == ml_api.stock_pool_id(payload.codes, "owner-23")
+    assert params["heartbeat"] == params["started"]
     assert '"minimum_samples":500' in params["request"]
 
 
@@ -133,6 +136,17 @@ def test_training_task_completion_is_terminal_and_stores_only_result_evidence(mo
     assert "model_file" not in params["result"]
 
 
+def test_training_task_heartbeat_updates_only_running_rows(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rowcount=1))
+    assert ml_api._heartbeat_stock_pool_training_task(task_id=23) is True
+    sql, params = calls[0]
+    assert "SET heartbeat_at=:heartbeat" in sql
+    assert "WHERE id=:id AND status='running'" in sql
+    assert params["id"] == 23
+    assert isinstance(params["heartbeat"], datetime)
+
+
 def test_training_task_mysql_migration_matches_bootstrap_and_registry():
     migration = (PROJECT_ROOT / "sql" / "v1.3.0_stock_pool_training_tasks_mysql.sql").read_text(encoding="utf-8")
     bootstrap = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
@@ -140,6 +154,6 @@ def test_training_task_mysql_migration_matches_bootstrap_and_registry():
     assert "0033_v1_3_0_stock_pool_training_tasks" in MYSQL_REQUIRED_MIGRATION_VERSIONS
     assert "CREATE TABLE IF NOT EXISTS stock_pool_training_tasks" in migration
     assert "CREATE TABLE IF NOT EXISTS stock_pool_training_tasks" in bootstrap
-    for column in ("owner_id", "request_json", "result_json", "error_code", "finished_at"):
+    for column in ("owner_id", "request_json", "result_json", "error_code", "finished_at", "heartbeat_at"):
         assert column in migration
         assert column in bootstrap
