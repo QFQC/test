@@ -100,3 +100,41 @@ def test_mark_all_price_alerts_read_is_owner_scoped(monkeypatch):
     assert "owner_id=:owner AND is_read=0" in session.sql
     assert session.committed
 
+
+
+
+def test_price_alert_router_exposes_owner_scoped_delivery_receipts():
+    router = build_router(lambda: {"id": "test-user"})
+    paths = {(route.path, tuple(sorted(route.methods or []))) for route in router.routes}
+    assert ("/api/v1/research/alerts/price-rules/deliveries", ("GET",)) in paths
+
+
+def test_delivery_receipt_list_is_owner_scoped_and_bounded(monkeypatch):
+    from ashare.data import price_alert_rules_api as api
+
+    class Result:
+        def mappings(self):
+            return self
+        def all(self):
+            return [{"id": 3, "owner_id": "owner-a", "channel": "in_app", "status": "delivered"}]
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params=None):
+            self.sql = str(statement)
+            self.params = params or {}
+            return Result()
+
+    session = Session()
+    monkeypatch.setattr(api, "SessionLocal", lambda: session)
+    router = build_router(lambda: {"id": "owner-a"})
+    endpoint = next(route.endpoint for route in router.routes if route.path.endswith("/deliveries"))
+
+    result = endpoint(limit=20, user={"id": "owner-a"})
+
+    assert result["items"][0]["channel"] == "in_app"
+    assert session.params == {"owner": "owner-a", "limit": 20}
+    assert "WHERE d.owner_id=:owner" in session.sql
