@@ -307,3 +307,29 @@ def test_watchlist_summary_rejects_invalid_market_activity(watchlist_store, fiel
     assert item["status"] == "unverified"
     assert item["reason"] == "invalid_market_activity"
     assert "close" not in item
+
+def test_watchlist_summary_marks_return_arithmetic_overflow_unverified(
+    watchlist_store,
+):
+    from decimal import Overflow, localcontext
+
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.pct_chg: None,
+        DailyBar.close: 10,
+        DailyBar.preclose: 1e-20,
+    })
+    session.commit()
+    session.close()
+
+    with localcontext() as context:
+        context.Emax = 8
+        context.traps[Overflow] = True
+        result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_pct_change"
+    assert "close" not in item
+    assert "pct_change" not in item
+
