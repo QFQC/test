@@ -63,9 +63,20 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
         min_price=None, max_price=None, min_pct_chg=None, max_pct_chg=None,
         min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
         min_pb=None, max_pb=None, min_roe=None, min_revenue_growth=None,
-        min_profit_growth=None, max_debt_ratio=None, exclude_st=True, limit=100,
+        min_profit_growth=None, max_debt_ratio=None, logic="and", exclude_st=True, limit=100,
     )
     assert [item["code"] for item in result["items"]] == ["sh600000"]
+    assert result["condition_logic"] == "and"
+    or_result = route.endpoint(
+        source="baostock", adjust_type="qfq", market=None, industry=None,
+        min_price=11, max_price=None, min_pct_chg=2, max_pct_chg=None,
+        min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
+        min_pb=None, min_roe=None, min_revenue_growth=None,
+        min_profit_growth=None, max_debt_ratio=None, logic="or",
+        exclude_st=True, limit=100,
+    )
+    assert [item["code"] for item in or_result["items"]] == ["sh600000"]
+    assert or_result["condition_logic"] == "or"
     assert result["items"][0]["roe"] == 10
     assert result["items"][0]["fundamental_ann_date"] == "2026-08-20"
     engine.dispose()
