@@ -120,3 +120,18 @@ def test_industry_heat_excludes_infinite_price_change(industry_store):
     assert bank["members"] == 1
     assert bank["average_pct_change"] == pytest.approx(-1.0)
     assert result["coverage"]["unverified_or_unclassified"] == 1
+
+
+
+def test_industry_heat_excludes_overflowed_industry_aggregate(industry_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(
+        DailyBar.code.in_(["sh600000", "sh600001"])
+    ).update({DailyBar.pct_chg: 1e308}, synchronize_session=False)
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    assert all(row["industry"] != "银行" for row in result["items"])
+    assert result["coverage"]["unverified_or_unclassified"] == 2
