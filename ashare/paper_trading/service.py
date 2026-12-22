@@ -1804,6 +1804,22 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_side": fill.side,
                     "order_side": linked_order.side,
                 })
+            elif (
+                fill.model_version_id != linked_order.model_version_id
+                or fill.model_comparison_run_id != linked_order.model_comparison_run_id
+                or fill.model_comparison_role != linked_order.model_comparison_role
+            ):
+                discrepancies.append({
+                    "code": "fill_model_attribution_mismatch",
+                    "fill_id": fill.id,
+                    "order_id": fill.order_id,
+                    "order_model_version_id": linked_order.model_version_id,
+                    "fill_model_version_id": fill.model_version_id,
+                    "order_comparison_run_id": linked_order.model_comparison_run_id,
+                    "fill_comparison_run_id": fill.model_comparison_run_id,
+                    "order_comparison_role": linked_order.model_comparison_role,
+                    "fill_comparison_role": fill.model_comparison_role,
+                })
             elif fill.trade_date <= linked_order.created_at.date():
                 discrepancies.append({
                     "code": "fill_violates_t_plus_one",
@@ -1836,6 +1852,38 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             "filled", "cancelled", "rejected", "expired",
         }
         for order in orders:
+            tagged_model_order = (
+                (order.reason or "").startswith("stock-pool-model:")
+                or (order.reason or "").startswith("stock-pool-pair:")
+            )
+            attribution_complete = (
+                order.model_version_id is not None
+                and order.model_version_id > 0
+                and order.model_comparison_role in {"candidate", "incumbent"}
+                and (
+                    (order.model_comparison_run_id is None
+                     and order.model_comparison_role == "candidate"
+                     and (order.reason or "").startswith(
+                         f"stock-pool-model:{order.model_version_id};"
+                     ))
+                    or (
+                        order.model_comparison_run_id is not None
+                        and order.model_comparison_run_id > 0
+                        and (order.reason or "").startswith(
+                            f"stock-pool-pair:{order.model_comparison_run_id}:"
+                            f"{order.model_comparison_role}:{order.model_version_id};"
+                        )
+                    )
+                )
+            )
+            if tagged_model_order and not attribution_complete:
+                discrepancies.append({
+                    "code": "order_model_attribution_incomplete",
+                    "order_id": order.id,
+                    "model_version_id": order.model_version_id,
+                    "model_comparison_run_id": order.model_comparison_run_id,
+                    "model_comparison_role": order.model_comparison_role,
+                })
             if order.status not in valid_order_statuses:
                 discrepancies.append({
                     "code": "order_status_invalid",
