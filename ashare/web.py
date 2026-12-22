@@ -1023,6 +1023,9 @@ from ashare.data.market_indices_api import build_router as build_market_indices_
 
 app.include_router(build_market_indices_router(_current_user))
 
+from ashare.data.market_breadth_api import build_router as build_market_breadth_router
+app.include_router(build_market_breadth_router(_current_user))
+
 from ashare.data.stock_money_flow_api import build_router as build_stock_money_flow_router
 
 app.include_router(build_stock_money_flow_router(require_user_or_api_key))
