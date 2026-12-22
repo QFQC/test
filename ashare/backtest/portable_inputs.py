@@ -281,6 +281,10 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
 
 def _matches_content_addressed_file(path: Path, expected_size: int, digest: str) -> bool:
     """Verify an immutable object through a no-follow descriptor and bounded read."""
+    if (isinstance(expected_size, bool) or not isinstance(expected_size, int)
+            or not 0 <= expected_size <= MAX_INPUT_BYTES
+            or not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest)):
+        return False
     descriptor = -1
     try:
         # Without O_NOFOLLOW, a descriptor-based open would still follow a
