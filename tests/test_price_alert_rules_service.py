@@ -109,3 +109,17 @@ def test_price_alert_evaluation_excludes_future_dated_market_bars(monkeypatch):
     assert "b.trade_date<=:as_of_date" in bar_sql
     assert "x.trade_date<=:as_of_date" in bar_sql
     assert params["as_of_date"] == date(2026, 12, 22)
+
+
+def test_price_alert_uses_latest_quality_record_for_market_evidence(monkeypatch):
+    session = _Session(close=Decimal("11"))
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    service.evaluate_price_alert_rules(owner_id="user-1")
+
+    bar_sql, _ = next(
+        (sql, params) for sql, params in session.statements
+        if "SELECT b.trade_date,b.close" in sql
+    )
+    assert "q.id=(SELECT q2.id FROM data_quality q2" in bar_sql
+    assert "ORDER BY q2.checked_at DESC,q2.id DESC LIMIT 1" in bar_sql
