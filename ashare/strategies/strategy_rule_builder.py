@@ -235,6 +235,8 @@ def _point_in_time_frame(context) -> pd.DataFrame:
     market["code"] = market["code"].astype(str)
     if market["code"].duplicated().any():
         raise ValueError("策略行情快照存在重复证券")
+    if not market["code"].map(lambda code: bool(_CODE_RE.fullmatch(code))).all():
+        raise ValueError("策略行情快照包含无效证券代码，拒绝执行")
     factors = context.get_factor_snapshot()
     if factors is not None and not factors.empty:
         if "code" not in factors.columns:
