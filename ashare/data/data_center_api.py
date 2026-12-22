@@ -271,6 +271,7 @@ def build_router(user_dependency) -> APIRouter:
                     "failure_type": row.failure_type,
                     "query_scope_sha256": row.query_scope_sha256,
                     "page_response_sha256": row.page_response_sha256,
+                    "page_response_digests": json.loads(row.page_response_digests_json or "[]"),
                     "query_parameters": json.loads(row.query_parameters_json),
                 } for row in rows],
             }
@@ -322,6 +323,34 @@ def build_router(user_dependency) -> APIRouter:
                 same_response = (
                     baseline.page_response_sha256 == candidate.page_response_sha256
                 )
+
+                baseline_page_digests = json.loads(
+                    baseline.page_response_digests_json or "[]"
+                )
+                candidate_page_digests = json.loads(
+                    candidate.page_response_digests_json or "[]"
+                )
+                if same_scope and isinstance(baseline_page_digests, list) and isinstance(candidate_page_digests, list):
+                    compared_page_count = min(
+                        len(baseline_page_digests), len(candidate_page_digests)
+                    )
+                    changed_page_numbers = [
+                        index + 1
+                        for index in range(compared_page_count)
+                        if baseline_page_digests[index] != candidate_page_digests[index]
+                    ]
+                    page_digest_comparison = (
+                        "page_digest_changed" if changed_page_numbers
+                        else "same_compared_page_digests"
+                    )
+                elif same_scope:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "page_digests_unavailable"
+                else:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "different_query_scope"
                 pagination_counts_comparable = bool(
                     same_scope
                     and baseline.reported_total_pages is not None
@@ -368,6 +397,11 @@ def build_router(user_dependency) -> APIRouter:
                     "saved_count": candidate.saved_count,
                     "same_query_scope": same_scope,
                     "same_page_response_digest": same_response,
+                    "page_digest_comparison": page_digest_comparison,
+                    "compared_page_count": compared_page_count,
+                    "changed_page_numbers": changed_page_numbers,
+                    "baseline_page_digest_count": len(baseline_page_digests),
+                    "candidate_page_digest_count": len(candidate_page_digests),
                     "observation_comparison": (
                         "same_scope_same_digest" if same_scope and same_response
                         else "same_scope_changed_digest" if same_scope

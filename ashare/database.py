@@ -564,6 +564,7 @@ class StockPublicEventScan(Base):
     failure_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     query_scope_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     page_response_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_response_digests_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     query_parameters_json: Mapped[str] = mapped_column(Text, nullable=False)
 
     __table_args__ = (
@@ -1030,6 +1031,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0038_v1_3_0_public_event_document_observations",
     "0039_v1_3_0_public_event_candidate_reviews",
     "0040_v1_3_0_public_event_candidate_evidence",
+    "0041_v1_3_0_public_event_page_response_digests",
 })
 
 

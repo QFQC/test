@@ -593,6 +593,7 @@ def _persist_scan_manifest(
             failure_type=failure_type,
             query_scope_sha256=scope_sha256,
             page_response_sha256=response_sha256,
+            page_response_digests_json=json.dumps(page_response_digests, separators=(",", ":")),
             query_parameters_json=query_parameters_json,
         ))
         if owns_session:
