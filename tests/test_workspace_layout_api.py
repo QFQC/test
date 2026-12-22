@@ -253,3 +253,27 @@ def test_workspace_layout_update_rejects_control_or_unencodable_names(name):
 
     with pytest.raises(ValidationError):
         WorkspaceLayoutUpdate(name=name, expected_version=1)
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {"label": "research\\u202eexe"},
+        {"nested\\u2066key\\u2069": {"label": "safe"}},
+        {"label": "visible\\u202ehidden"},
+    ],
+)
+def test_workspace_layout_rejects_bidirectional_text_controls(layout):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="safe-layout", layout=layout)
+
+
+@pytest.mark.parametrize("name", ["report\\u202ename", "layout\\u2066hidden\\u2069"])
+def test_workspace_layout_name_rejects_bidirectional_text_controls(name):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name=name, layout={})
