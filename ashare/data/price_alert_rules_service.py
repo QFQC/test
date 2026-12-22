@@ -27,9 +27,10 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                 SELECT b.trade_date,b.close
                 FROM daily_bars b
                 WHERE b.code=:code AND b.source=:source AND b.adjust_type='none'
+                  AND b.trade_date<=:as_of_date
                   AND b.trade_date=(SELECT MAX(x.trade_date) FROM daily_bars x
                     WHERE x.code=b.code AND x.source=b.source
-                      AND x.adjust_type=b.adjust_type)
+                      AND x.adjust_type=b.adjust_type AND x.trade_date<=:as_of_date)
                   AND EXISTS (SELECT 1 FROM data_quality q
                     WHERE q.code=b.code AND q.trade_date=b.trade_date
                       AND q.source=b.source AND q.adjust_type=b.adjust_type
@@ -39,7 +40,7 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                       AND q.source=b.source AND q.adjust_type=b.adjust_type
                       AND q.quality_status<>'passed')
                 LIMIT 1
-            """), {"code": rule["code"], "source": rule["source"]}).mappings().one_or_none()
+            """), {"code": rule["code"], "source": rule["source"], "as_of_date": now.date()}).mappings().one_or_none()
             if bar is None:
                 unavailable.append(rule["id"])
                 continue
