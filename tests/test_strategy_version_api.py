@@ -84,3 +84,10 @@ def test_strategy_version_read_rejects_corrupt_or_tampered_snapshot(raw, digest)
 def test_strategy_version_read_rejects_non_string_digest():
     with pytest.raises(service.StrategyVersionError, match="SHA-256"):
         service._decode_and_verify_version('{"lookback":30}', None)
+
+
+def test_strategy_version_read_rejects_duplicate_json_keys():
+    with pytest.raises(service.StrategyVersionError, match="重复 JSON 键"):
+        service._decode_and_verify_version(
+            '{"lookback":30,"lookback":31}', "0" * 64,
+        )
