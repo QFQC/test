@@ -163,3 +163,11 @@ def test_rule_composer_rejects_malformed_codes_in_market_snapshot():
     context.market_data.loc[context.market_data.index[0], "code"] = "not-a-security"
     with pytest.raises(ValueError, match="无效证券代码"):
         build_rule_strategy_result(context, _rules())
+
+
+@pytest.mark.parametrize("value", ["line\\nbreak", "tab\\tvalue", "delete\\x7fvalue", "nel\\u0085value", "c1\\u009fvalue"])
+def test_rule_composer_rejects_unicode_control_characters_in_text_conditions(value):
+    rules = _rules()
+    rules["entry"] = {"field": "industry", "operator": "eq", "value": value}
+    with pytest.raises(ValueError, match="控制字符"):
+        normalize_strategy_rules(rules)
