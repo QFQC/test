@@ -54,3 +54,28 @@ def test_capture_external_csv_fails_closed_for_missing_input(tmp_path):
     config = SimpleNamespace(factor_data_path=str(tmp_path / "missing.csv"))
     with pytest.raises(BacktestError, match="找不到回测输入文件"):
         _capture_external_csv_inputs(config, artifact_root=tmp_path / "artifacts")
+
+
+def test_multi_strategy_runner_forwards_artifact_store(monkeypatch):
+    from ashare.backtest import engine
+    from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+
+    config = SimpleNamespace()
+    multi = MultiStrategyConfig([
+        StrategySpec("first"), StrategySpec("second"),
+    ])
+    captured = {}
+
+    def fake_run_backtest(actual_config, **kwargs):
+        captured["config"] = actual_config
+        captured.update(kwargs)
+        return "result"
+
+    monkeypatch.setattr(engine, "run_backtest", fake_run_backtest)
+    artifact_dir = tmp_path = "task-store/artifacts"
+    result = engine.run_multi_strategy_backtest(
+        config, multi, external_input_artifact_dir=artifact_dir,
+    )
+    assert result == "result"
+    assert captured["external_input_artifact_dir"] == artifact_dir
+    assert captured["multi_strategy_config"] is multi
