@@ -259,3 +259,21 @@ def test_breadth_excludes_security_with_multiple_same_day_provider_bars(breadth_
     assert result["coverage"]["quality_approved"] == 2
     assert result["counts"]["unverified"] == 1
     assert result["counts"]["limit_up"] is None
+
+
+def test_breadth_activity_fails_closed_when_decimal_aggregate_overflows(breadth_store):
+    from decimal import Overflow, localcontext
+
+    session = api.SessionLocal()
+    session.query(DailyBar).update({DailyBar.amount: 1_000_000_000})
+    session.commit()
+    session.close()
+
+    with localcontext() as context:
+        context.Emax = 8
+        context.traps[Overflow] = True
+        result = _endpoint()(user={"id": "reader"})
+
+    assert result["activity"]["status"] == "unavailable"
+    assert result["activity"]["amount_total"] is None
+    assert result["activity"]["volume_total"] is None
