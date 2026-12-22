@@ -106,10 +106,10 @@ def test_industry_heat_excludes_security_with_multiple_provider_bars(industry_st
     assert result["coverage"]["unverified_or_unclassified"] == 1
 
 
-def test_industry_heat_excludes_non_finite_price_change(industry_store):
+def test_industry_heat_excludes_infinite_price_change(industry_store):
     session = api.SessionLocal()
     session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
-        DailyBar.pct_chg: float("nan"),
+        DailyBar.pct_chg: float("inf"),
     })
     session.commit()
     session.close()
