@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import zipfile
 import zlib
@@ -288,17 +289,32 @@ def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
         if not isinstance(raw_path, str) or not raw_path.strip():
             raise BacktestError("导入的回测外部输入文件不存在")
         path = Path(raw_path).expanduser()
-        if path.is_symlink() or not path.is_file():
-            raise BacktestError("导入的回测外部输入文件必须是普通文件")
         digest = path.stem
         if path.suffix != ".csv" or not _DIGEST_RE.fullmatch(digest):
             raise BacktestError("导入的回测外部输入文件名缺少内容摘要")
         try:
-            if path.stat().st_size > MAX_INPUT_BYTES:
-                raise BacktestError("导入的回测外部输入超过单文件大小限制")
-            raw = path.read_bytes()
+            # Open without following a final-component symlink, then validate
+            # the opened descriptor rather than trusting a prior path check.
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(path, flags)
+            try:
+                metadata = os.fstat(descriptor)
+                if not stat.S_ISREG(metadata.st_mode):
+                    raise BacktestError("导入的回测外部输入文件必须是普通文件")
+                if metadata.st_size > MAX_INPUT_BYTES:
+                    raise BacktestError("导入的回测外部输入超过单文件大小限制")
+                with os.fdopen(descriptor, "rb") as stream:
+                    descriptor = -1
+                    raw = stream.read(MAX_INPUT_BYTES + 1)
+                if len(raw) > MAX_INPUT_BYTES:
+                    raise BacktestError("导入的回测外部输入超过单文件大小限制")
+            finally:
+                if descriptor >= 0:
+                    os.close(descriptor)
+        except BacktestError:
+            raise
         except OSError as exc:
-            raise BacktestError("导入的回测外部输入文件无法读取") from exc
+            raise BacktestError("导入的回测外部输入文件无法读取或不是普通文件") from exc
         if hashlib.sha256(raw).hexdigest() != digest:
             raise BacktestError("导入的回测外部输入文件摘要校验失败")
         verified_paths[field_name] = str(path)
