@@ -24,14 +24,17 @@ _ROLLOUT_COUNTER_FIELDS = (
 )
 
 
-def _rollout_execution_counters(row) -> dict:
+def _strict_rollout_count(value, field: str) -> int:
     """Accept only canonical nonnegative SQL COUNT integers within BIGINT range."""
+    if type(value) is not int or value < 0 or value > 2**63 - 1:
+        raise ValueError(f"invalid persisted rollout execution counter: {field}")
+    return value
+
+
+def _rollout_execution_counters(row) -> dict:
     counters = {}
     for key in _ROLLOUT_COUNTER_FIELDS:
-        value = row[key]
-        if (type(value) is not int or value < 0 or value > 2**63 - 1):
-            raise ValueError("invalid persisted rollout execution counter")
-        counters[key] = value
+        counters[key] = _strict_rollout_count(row[key], key)
     return counters
 
 
@@ -1143,7 +1146,7 @@ def monitor_promoted_champions() -> dict:
                        "start_date": start_date,
                        "tag": f"stock-pool-model:{champion_id};%"}).mappings().one()
                 stats = {
-                    key: int(stats_row[key] or 0)
+                    key: _strict_rollout_count(stats_row[key], key)
                     for key in ("order_count", "rejected_count", "fill_count",
                                 "invalid_fee_count", "unattributed_order_count",
                                 "cash_movement_count", "stale_pre_promotion_fill_count",
@@ -1239,7 +1242,7 @@ def monitor_promoted_champions() -> dict:
                       AND candidate_version_id=:champion AND trade_date>=:start_date
                 """), {"owner": owner_id, "pool": pool_id, "horizon": horizon_days,
                        "champion": champion_id, "start_date": start_date}).scalar_one()
-                if int(nav_count or 0) < 20:
+                if _strict_rollout_count(nav_count, "nav_count") < 20:
                     session.commit()
                     continue
                 metrics = load_rollout_nav_metrics(
