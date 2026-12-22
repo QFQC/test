@@ -100,6 +100,10 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/research/notes" in response.text
     assert "researchNoteSave" in response.text
     assert "研究笔记与证据" in response.text
+    assert "researchNoteCancel" in response.text
+    assert "editingResearchNoteId" in response.text
+    assert "method:\"PATCH\"" in response.text
+    assert "textContent=\"编辑\"" in response.text
     assert '/nav?' in response.text
     assert "个人价格阈值规则" in response.text
     assert "priceAlertCreate" in response.text
