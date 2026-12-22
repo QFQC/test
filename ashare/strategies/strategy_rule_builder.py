@@ -289,6 +289,9 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
     if not isinstance(context.metadata, dict):
         raise ValueError("StrategyContext.metadata 必须是对象")
     positions = _current_position_codes(context.metadata.get("positions"))
+    outside_pool = positions - codes
+    if outside_pool:
+        raise ValueError("当前策略持仓超出本次股票池，需先处理持仓归属后再执行")
     current_rows = frame[frame["code"].isin(positions)]
     sell_codes = set(current_rows.loc[exit_mask.reindex(current_rows.index, fill_value=False), "code"])
     buy_rows = frame[entry_mask & risk_mask & ~frame["code"].isin(positions)].copy()
