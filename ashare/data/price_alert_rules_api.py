@@ -122,12 +122,46 @@ def build_router(user_dependency) -> APIRouter:
         with SessionLocal() as session:
             rows = session.execute(text("""
                 SELECT e.id,e.rule_id,e.code,e.trade_date,e.observed_price,e.target_price,
-                       e.created_at,r.direction
+                       e.is_read,e.read_at,e.created_at,r.direction
                 FROM stock_price_alert_events e
                 JOIN stock_price_alert_rules r ON r.id=e.rule_id
                 WHERE e.owner_id=:owner
                 ORDER BY e.created_at DESC,e.id DESC LIMIT :limit
             """), {"owner": owner_id, "limit": limit}).mappings().all()
-        return {"items": [dict(row) for row in rows]}
+            unread_count = session.execute(text("""
+                SELECT COUNT(*) FROM stock_price_alert_events
+                WHERE owner_id=:owner AND is_read=0
+            """), {"owner": owner_id}).scalar_one()
+        return {"items": [dict(row) for row in rows], "unread_count": int(unread_count)}
+
+    @router.patch("/events/{event_id}/read")
+    def mark_event_read(event_id: int, user: dict | None = Depends(user_dependency)):
+        owner_id = _owner(user)
+        with SessionLocal() as session:
+            exists = session.execute(text("""
+                SELECT id FROM stock_price_alert_events
+                WHERE id=:id AND owner_id=:owner
+            """), {"id": event_id, "owner": owner_id}).scalar_one_or_none()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="预警记录不存在")
+            session.execute(text("""
+                UPDATE stock_price_alert_events
+                SET is_read=1,read_at=COALESCE(read_at,:now)
+                WHERE id=:id AND owner_id=:owner
+            """), {"id": event_id, "owner": owner_id, "now": now_shanghai_naive()})
+            session.commit()
+        return {"event_id": event_id, "is_read": True}
+
+    @router.post("/events/read-all")
+    def mark_all_events_read(user: dict | None = Depends(user_dependency)):
+        owner_id = _owner(user)
+        with SessionLocal() as session:
+            result = session.execute(text("""
+                UPDATE stock_price_alert_events
+                SET is_read=1,read_at=COALESCE(read_at,:now)
+                WHERE owner_id=:owner AND is_read=0
+            """), {"owner": owner_id, "now": now_shanghai_naive()})
+            session.commit()
+        return {"updated": int(result.rowcount or 0), "is_read": True}
 
     return router
