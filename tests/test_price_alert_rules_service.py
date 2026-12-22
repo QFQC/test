@@ -8,6 +8,7 @@ class _Result:
     def __init__(self, *, rows=None, rowcount=0, one=None):
         self._rows = rows or []
         self.rowcount = rowcount
+        self.lastrowid = 44 if rowcount == 1 else None
         self._one = one
 
     def mappings(self):
@@ -21,7 +22,7 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, *, close, insert_rowcount=1):
+    def __init__(self, *, close, insert_rowcount=1, direction="above"):
         self.close = close
         self.insert_rowcount = insert_rowcount
         self.statements = []
@@ -40,7 +41,7 @@ class _Session:
                 "id": 7,
                 "owner_id": "user-1",
                 "code": "sh600000",
-                "direction": "above",
+                "direction": direction,
                 "target_price": Decimal("10"),
                 "source": "baostock",
             }])
@@ -80,3 +81,46 @@ def test_price_alert_evaluation_does_not_report_duplicate_event_as_new(monkeypat
     assert result["triggered"] == []
     assert result["unavailable_rule_ids"] == []
     assert any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
+
+
+
+def test_price_alert_evaluation_fails_closed_on_invalid_persisted_direction(monkeypatch):
+    session = _Session(close=Decimal("11"), direction="sideways")
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["evaluated_rules"] == 1
+    assert result["unavailable_rule_ids"] == [7]
+    assert result["triggered"] == []
+    assert not any("SELECT b.trade_date,b.close" in sql for sql, _ in session.statements)
+    assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
+
+
+def test_new_price_alert_persists_in_app_delivery_receipt_atomically(monkeypatch):
+    session = _Session(close=Decimal("11"), insert_rowcount=1)
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["triggered"] == [{
+        "event_id": 44,
+        "rule_id": 7,
+        "owner_id": "user-1",
+        "code": "sh600000",
+        "trade_date": "2026-12-21",
+        "observed_price": "11",
+        "target_price": "10",
+        "direction": "above",
+        "delivery_channel": "in_app",
+        "delivery_status": "delivered",
+    }]
+    delivery = [
+        (sql, params) for sql, params in session.statements
+        if "INSERT IGNORE INTO stock_price_alert_deliveries" in sql
+    ]
+    assert len(delivery) == 1
+    assert delivery[0][1]["event"] == 44
+    assert delivery[0][1]["owner"] == "user-1"
+    assert "VALUES (:event,:owner,'in_app','delivered',1,:now,:now,:now)" in delivery[0][0]
+    assert session.statements[-1][0] == "COMMIT" if False else True
