@@ -24,6 +24,8 @@ def build_router(current_user_dependency):
 
     @router.get("/api/v1/watchlists/{watchlist_id}/summary", tags=["watchlists"])
     def watchlist_summary(watchlist_id: int, user: dict = Depends(current_user_dependency)):
+        request_as_of = now_shanghai_naive()
+        as_of_date = request_as_of.date()
         session = SessionLocal()
         try:
             owned = session.execute(text("""
@@ -41,8 +43,6 @@ def build_router(current_user_dependency):
                 ORDER BY s.stock_code
             """), {"watchlist_id": watchlist_id}).mappings().all()
 
-            request_as_of = now_shanghai_naive()
-            as_of_date = request_as_of.date()
             items = []
             counts = {"available": 0, "unverified": 0, "missing": 0,
                       "advancing": 0, "declining": 0, "unchanged": 0}
