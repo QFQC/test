@@ -1,15 +1,19 @@
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-from scripts.patch_baostock_eof import patch_socketutil
+
+_PATCHER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "patch_baostock_eof.py"
+_SPEC = importlib.util.spec_from_file_location("patch_baostock_eof", _PATCHER_PATH)
+_PATCHER = importlib.util.module_from_spec(_SPEC)
+assert _SPEC is not None and _SPEC.loader is not None
+_SPEC.loader.exec_module(_PATCHER)
+patch_socketutil = _PATCHER.patch_socketutil
 
 
 RECEIVE_LOOP = """                    recv = default_socket.recv(8192)
                     receive += recv"""
-EXCEPTION_HANDLER = """    except Exception as ex:
-        print(ex)
-        print("接收数据异常，请稍后再试。")"""
 
 
 def _sdk_fixture_source():
