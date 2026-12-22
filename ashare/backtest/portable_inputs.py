@@ -129,8 +129,13 @@ def export_external_inputs(registry, run_id: str, destination: str | os.PathLike
 
 def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | os.PathLike) -> dict:
     """Verify a portable bundle and install artifacts; return config path mapping."""
-    bundle_path = Path(bundle_path).expanduser().resolve()
-    if not bundle_path.is_file() or bundle_path.stat().st_size > MAX_BUNDLE_BYTES:
+    bundle_input = Path(bundle_path).expanduser()
+    if bundle_input.is_symlink():
+        raise BacktestError("回测外部输入归档不得通过符号链接读取")
+    if not bundle_input.is_file():
+        raise BacktestError("回测外部输入归档必须是普通文件")
+    bundle_path = bundle_input.resolve()
+    if bundle_path.stat().st_size > MAX_BUNDLE_BYTES:
         raise BacktestError("回测外部输入归档缺失或超过大小限制")
     artifact_root = Path(artifact_root).expanduser().resolve()
     target_root = artifact_root / "external_inputs"
