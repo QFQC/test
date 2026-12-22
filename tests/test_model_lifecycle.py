@@ -1045,3 +1045,29 @@ def test_rollback_postconditions_reject_candidate_left_in_shadow():
             Session(), owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
             expected_state="rolled_back", expected_champion_version_id=41,
         )
+
+
+def test_rollback_postconditions_reject_previous_champion_pointer_drift():
+    from ashare.ml import model_lifecycle
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "champion_version_id": 41,
+                "previous_version_id": 99,
+                "candidate_version_id": None,
+                "rollout_state": "active",
+            }
+
+    class Session:
+        def execute(self, *_args, **_kwargs):
+            return Result()
+
+    with pytest.raises(ModelLifecycleError, match="状态校验失败"):
+        model_lifecycle._assert_rollback_postconditions(
+            Session(), owner_id="owner-1", pool_id="a" * 16, horizon_days=5,
+            expected_state="active", expected_champion_version_id=41,
+            expected_previous_version_id=42,
+        )
