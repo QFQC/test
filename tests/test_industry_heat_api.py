@@ -230,6 +230,9 @@ def test_industry_heat_fails_closed_when_derived_return_overflows(industry_store
 
     session = api.SessionLocal()
     session.query(DailyBar).filter_by(code="sh600000").update({
+        DailyBar.open: 1_000_000_000,
+        DailyBar.high: 1_000_000_000,
+        DailyBar.low: 1_000_000_000,
         DailyBar.close: 1_000_000_000,
         DailyBar.preclose: 0.000000001,
         DailyBar.pct_chg: None,
