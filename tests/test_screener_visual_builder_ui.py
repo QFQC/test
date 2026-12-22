@@ -72,3 +72,12 @@ def test_screener_visual_conditions_can_be_reordered_without_changing_their_valu
     assert 'group.conditions.splice(current+1,0,node)' in TERMINAL_HTML
     assert 'moveUp.disabled=index<=0' in TERMINAL_HTML
     assert 'moveDown.disabled=index<0||index>=group.conditions.length-1' in TERMINAL_HTML
+
+
+def test_screener_nested_condition_groups_can_be_reordered():
+    assert 'moveUp.textContent="分组上移"' in TERMINAL_HTML
+    assert 'moveDown.textContent="分组下移"' in TERMINAL_HTML
+    assert 'moveGroup(-1)' in TERMINAL_HTML
+    assert 'moveGroup(1)' in TERMINAL_HTML
+    assert 'moveUp.disabled=groupIndex<=0' in TERMINAL_HTML
+    assert 'moveDown.disabled=groupIndex<0||groupIndex>=siblings.length-1' in TERMINAL_HTML
