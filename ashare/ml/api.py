@@ -686,8 +686,28 @@ def build_router(
                 result = None
                 result_integrity = "invalid"
             heartbeat_at = row["heartbeat_at"]
+            task_status = row["status"]
+            task_integrity = "valid"
+            finished_at = row["finished_at"]
+            error_code = row["error_code"]
+            if task_status == "succeeded":
+                if result is None or error_code is not None or finished_at is None:
+                    task_integrity = "invalid"
+            elif task_status == "failed":
+                if result is not None or not isinstance(error_code, str) or not error_code.strip() or finished_at is None:
+                    task_integrity = "invalid"
+            elif task_status == "running":
+                if result is not None or error_code is not None or finished_at is not None:
+                    task_integrity = "invalid"
+            else:
+                task_integrity = "invalid"
+            if task_integrity == "invalid":
+                # Preserve the task row for diagnosis, but do not expose a
+                # success payload whose persisted lifecycle state is inconsistent.
+                result = None
+                result_integrity = "invalid"
             items.append({
-                "id": row["id"], "status": row["status"], "source": row["source"],
+                "id": row["id"], "status": task_status, "task_integrity": task_integrity, "source": row["source"],
                 "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
                 "end_date": row["end_date"].isoformat(), "horizon": row["horizon"],
                 "stock_pool_id": row["stock_pool_id"], "stock_count": len(codes),
