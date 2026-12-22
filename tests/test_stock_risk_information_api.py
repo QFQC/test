@@ -187,6 +187,21 @@ def test_risk_information_fails_closed_for_invalid_ohlc_even_when_quality_passed
     assert "suspension" not in by_code
 
 
+@pytest.mark.parametrize("invalid_status", ["passed\\u202e", "unknown", None])
+def test_risk_information_does_not_expose_unsupported_quality_status(risk_store, invalid_status):
+    session = api.SessionLocal()
+    session.query(DataQuality).update({DataQuality.quality_status: invalid_status})
+    session.commit()
+    session.close()
+
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert result["quality_status"] == "invalid"
+    assert by_code["market_data_quality"]["status"] == "unverified"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
+
+
 @pytest.mark.parametrize("value", [True, False, "1", "0", 1.0, None, 2, -1])
 def test_risk_information_binary_flags_reject_noncanonical_values(value):
     assert api._binary_flag(value) is None
