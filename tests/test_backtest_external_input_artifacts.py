@@ -72,7 +72,7 @@ def test_multi_strategy_runner_forwards_artifact_store(monkeypatch):
         return "result"
 
     monkeypatch.setattr(engine, "run_backtest", fake_run_backtest)
-    artifact_dir = tmp_path = "task-store/artifacts"
+    artifact_dir = "task-store/artifacts"
     result = engine.run_multi_strategy_backtest(
         config, multi, external_input_artifact_dir=artifact_dir,
     )
