@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
+import unicodedata
 import threading
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -27,6 +29,188 @@ from ashare.ml.artifact_store import store_model_artifact
 from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.model_lifecycle_runtime import load_champion_model
 
+
+def _load_stock_pool_task_snapshot(raw: str) -> dict:
+    """Decode persisted task JSON without accepting duplicate keys or non-finite numbers."""
+    def reject_duplicate_keys(pairs):
+        decoded = {}
+        for key, value in pairs:
+            if key in decoded:
+                raise ValueError("训练任务快照包含重复 JSON 键")
+            decoded[key] = value
+        return decoded
+
+    def reject_non_finite(value):
+        raise ValueError("训练任务快照包含非有限 JSON 数值")
+
+    try:
+        value = json.loads(
+            raw,
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_non_finite,
+        )
+    except (json.JSONDecodeError, RecursionError, TypeError, UnicodeError) as exc:
+        raise ValueError("训练任务快照 JSON 损坏或无法解码") from exc
+    if not isinstance(value, dict):
+        raise ValueError("训练任务快照必须为 JSON 对象")
+    return value
+
+
+def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]) -> int:
+    request = {
+        "codes": list(codes), "watchlist_id": payload.watchlist_id,
+        "start_date": payload.start_date.isoformat(), "end_date": payload.end_date.isoformat(),
+        "horizon": payload.horizon, "source": payload.source,
+        "adjust_type": payload.adjust_type, "minimum_samples": payload.minimum_samples,
+    }
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            inserted = session.execute(text("""
+                INSERT INTO stock_pool_training_tasks
+                  (owner_id,status,source,adjust_type,start_date,end_date,horizon,
+                   stock_pool_id,request_json,created_at,started_at,heartbeat_at)
+                VALUES (:owner,'running',:source,:adjust,:start,:end,:horizon,
+                        :pool,:request,:created,:started,:heartbeat)
+            """), {
+                "owner": str(owner_id), "source": payload.source, "adjust": payload.adjust_type,
+                "start": payload.start_date, "end": payload.end_date, "horizon": payload.horizon,
+                "pool": stock_pool_id(codes, owner_id),
+                "request": json.dumps(request, ensure_ascii=False, separators=(",", ":")),
+                "created": now, "started": now, "heartbeat": now,
+            })
+            task_id = inserted.lastrowid
+            if task_id is None:
+                raise RuntimeError("训练任务登记未返回主键")
+    return int(task_id)
+
+
+def _finish_stock_pool_training_task(*, task_id: int, status: str,
+                                     result: dict | None = None,
+                                     error_code: str | None = None) -> None:
+    if (isinstance(task_id, bool) or not isinstance(task_id, int)
+            or not 1 <= task_id <= 2**63 - 1):
+        raise ValueError("训练任务 ID 超出数据库整数范围")
+    if not isinstance(status, str) or status not in {"succeeded", "failed"}:
+        raise ValueError("训练任务终态无效")
+    if status == "succeeded" and not isinstance(result, dict):
+        raise ValueError("训练成功必须持久化结果快照")
+    if status == "succeeded":
+        model_version = result.get("model_version")
+        pool_id = result.get("stock_pool_id")
+        artifact_digest = result.get("artifact_sha256")
+        if (
+            not isinstance(model_version, str) or not model_version.strip()
+            or len(model_version) > 160
+            or any(unicodedata.category(char) == "Cc" for char in model_version)
+            or not isinstance(pool_id, str) or not re.fullmatch(r"[a-f0-9]{16}", pool_id)
+            or not isinstance(artifact_digest, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", artifact_digest)
+            or not isinstance(result.get("sample_counts"), dict)
+            or not result.get("sample_counts")
+            or any(
+                not isinstance(name, str) or not name.strip()
+                or isinstance(count, bool) or not isinstance(count, int)
+                or count <= 0 or count > 2**63 - 1
+                for name, count in result.get("sample_counts", {}).items()
+            )
+        ):
+            raise ValueError("训练成功结果缺少有效模型身份、样本统计或工件摘要")
+    if status == "failed" and result is not None:
+        raise ValueError("训练失败不得持久化成功结果快照")
+    if status == "failed" and (
+        not isinstance(error_code, str) or not error_code.strip()
+        or len(error_code) > 80
+    ):
+        raise ValueError("训练失败必须提供有效错误代码")
+    if status == "succeeded" and error_code is not None:
+        raise ValueError("训练成功不得携带失败错误代码")
+    result_json = None
+    if result is not None:
+        keys = ("model_version", "stock_pool_id", "horizon", "train_period",
+                "validation_period", "test_period", "sample_counts",
+                "validation_metrics", "test_metrics", "artifact_sha256",
+                "immutable_artifact_version")
+        try:
+            result_json = json.dumps(
+                {key: result[key] for key in keys if key in result},
+                ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+            )
+            encoded_result = result_json.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("训练结果快照包含无效 Unicode 字符") from exc
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("训练结果快照包含不可序列化或非有限数值") from exc
+        if len(encoded_result) > 256 * 1024:
+            raise ValueError("训练结果快照超过 256 KiB 大小限制")
+    with SessionLocal() as session:
+        with session.begin():
+            updated = session.execute(text("""
+                UPDATE stock_pool_training_tasks
+                SET status=:status,result_json=:result,error_code=:error,finished_at=:finished
+                WHERE id=:id AND status='running'
+            """), {"status": status, "result": result_json, "error": error_code,
+                  "finished": now_shanghai_naive(), "id": task_id})
+            if updated.rowcount != 1:
+                raise RuntimeError("训练任务状态已变化或任务不存在")
+
+def _record_stock_pool_training_failure(task_id: int, error_code: str) -> None:
+    """Best-effort failure audit that never masks the original training exception."""
+    try:
+        _finish_stock_pool_training_task(
+            task_id=task_id, status="failed", error_code=error_code,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "stock_pool_training_task_failure_record_failed",
+            extra={"training_task_id": task_id, "error_code": error_code},
+        )
+
+
+def _heartbeat_stock_pool_training_task(*, task_id: int) -> bool:
+    """Refresh liveness evidence for a running synchronous training request."""
+    if (isinstance(task_id, bool) or not isinstance(task_id, int)
+            or not 1 <= task_id <= 2**63 - 1):
+        raise ValueError("训练任务 ID 超出数据库整数范围")
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            updated = session.execute(text("""
+                UPDATE stock_pool_training_tasks
+                SET heartbeat_at=:heartbeat
+                WHERE id=:id AND status='running'
+            """), {"heartbeat": now, "id": task_id})
+            return updated.rowcount == 1
+
+
+def _stock_pool_training_task_is_stale(*, status: str, heartbeat_at: datetime | None, now: datetime | None = None) -> bool:
+    """Flag old liveness evidence without mutating the task's persisted state."""
+    if status != "running":
+        return False
+    if heartbeat_at is None:
+        return True
+    current = now or now_shanghai_naive()
+    if not isinstance(heartbeat_at, datetime) or not isinstance(current, datetime):
+        return True
+    # Mixing aware and naive timestamps makes elapsed-time evidence ambiguous.
+    if (heartbeat_at.tzinfo is None) != (current.tzinfo is None):
+        return True
+    age_seconds = (current - heartbeat_at).total_seconds()
+    # A timestamp materially ahead of the API clock is invalid liveness evidence.
+    return age_seconds > 90 or age_seconds < -30
+
+
+def _run_stock_pool_training_heartbeat(*, task_id: int, stop_event: threading.Event,
+                                       interval_seconds: int = 15) -> None:
+    """Emit real worker liveness while the request is executing; never invent progress."""
+    while not stop_event.wait(interval_seconds):
+        try:
+            if not _heartbeat_stock_pool_training_task(task_id=task_id):
+                return
+        except Exception:
+            # A transient database failure appears as an aging heartbeat to readers.
+            # Do not interrupt training or turn a DB outage into a false task result.
+            continue
 
 _MODEL_TRAIN_LOCK = threading.Lock()
 _MODEL_OPTIMIZE_LOCK = threading.Lock()
@@ -460,15 +644,25 @@ def build_router(
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        task_id = None
+        heartbeat_stop = threading.Event()
+        heartbeat_thread = None
         try:
+            task_id = _create_stock_pool_training_task(owner_id=str(user["id"]), payload=payload, codes=codes)
+            heartbeat_thread = threading.Thread(
+                target=_run_stock_pool_training_heartbeat,
+                kwargs={"task_id": task_id, "stop_event": heartbeat_stop},
+                name=f"stock-pool-training-heartbeat-{task_id}",
+                daemon=True,
+            )
+            heartbeat_thread.start()
             bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type, codes)
             if bars.empty:
                 raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
             try:
                 model = train_stock_pool_model(
                     bars, codes, horizon=payload.horizon,
-                    minimum_samples=payload.minimum_samples,
-                    owner_id=str(user["id"]),
+                    minimum_samples=payload.minimum_samples, owner_id=str(user["id"]),
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -483,9 +677,6 @@ def build_router(
             except ModelLifecycleError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             model["artifact_version"] = artifact_version
-            # Keep the pre-lifecycle file for installations that have not yet
-            # promoted a version. Once a lifecycle row exists, inference reads
-            # only the immutable, hash-verified champion artifact.
             artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
             path = _stock_pool_model_path(model["stock_pool_id"], payload.horizon)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -499,25 +690,107 @@ def build_router(
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-            return {
-                "model_version": model["model_version"],
-                "stock_pool": model["stock_pool"],
-                "stock_pool_id": model["stock_pool_id"],
-                "horizon": model["horizon"],
-                "trained_at": model["trained_at"],
-                "train_period": model["train_period"],
-                "validation_period": model["validation_period"],
-                "test_period": model["test_period"],
-                "sample_counts": model["sample_counts"],
-                "validation_metrics": model["validation_metrics"],
-                "test_metrics": model["test_metrics"],
-                "model_file": path.name,
-                "immutable_artifact_version": artifact_version,
-                "artifact_sha256": artifact_sha,
-                "probability_note": model["probability_note"],
+            response = {
+                "model_version": model["model_version"], "stock_pool": model["stock_pool"],
+                "stock_pool_id": model["stock_pool_id"], "horizon": model["horizon"],
+                "trained_at": model["trained_at"], "train_period": model["train_period"],
+                "validation_period": model["validation_period"], "test_period": model["test_period"],
+                "sample_counts": model["sample_counts"], "validation_metrics": model["validation_metrics"],
+                "test_metrics": model["test_metrics"], "model_file": path.name,
+                "immutable_artifact_version": artifact_version, "artifact_sha256": artifact_sha,
+                "probability_note": model["probability_note"], "training_task_id": task_id,
             }
+            _finish_stock_pool_training_task(task_id=task_id, status="succeeded", result=response)
+            return response
+        except HTTPException as exc:
+            if task_id is not None:
+                _record_stock_pool_training_failure(task_id, f"http_{exc.status_code}")
+            raise
+        except Exception as exc:
+            if task_id is not None:
+                _record_stock_pool_training_failure(task_id, type(exc).__name__[:80])
+            raise
         finally:
+            heartbeat_stop.set()
+            if heartbeat_thread is not None:
+                heartbeat_thread.join(timeout=2)
             _MODEL_TRAIN_LOCK.release()
+
+    @router.get("/models/stock-pool/training-tasks")
+    def list_stock_pool_training_tasks(
+        limit: int = Query(default=20, ge=1, le=100),
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="训练任务列表必须使用登录账户")
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT id,status,source,adjust_type,start_date,end_date,horizon,
+                       stock_pool_id,request_json,result_json,error_code,created_at,started_at,finished_at,heartbeat_at
+                FROM stock_pool_training_tasks WHERE owner_id=:owner
+                ORDER BY created_at DESC,id DESC LIMIT :limit
+            """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
+        items = []
+        for row in rows:
+            request_integrity = "valid"
+            try:
+                request = _load_stock_pool_task_snapshot(row["request_json"])
+            except (TypeError, ValueError):
+                # Keep the persisted task visible, but never derive a stock count
+                # from a malformed, ambiguous, or non-finite request snapshot.
+                request = {}
+                request_integrity = "invalid"
+            codes = request.get("codes")
+            if not isinstance(codes, list) or any(not isinstance(code, str) for code in codes):
+                request_integrity = "invalid"
+                codes = []
+            result_integrity = "valid"
+            try:
+                result = (
+                    _load_stock_pool_task_snapshot(row["result_json"])
+                    if row["result_json"] else None
+                )
+            except (TypeError, ValueError):
+                result = None
+                result_integrity = "invalid"
+            heartbeat_at = row["heartbeat_at"]
+            task_status = row["status"]
+            task_integrity = "valid"
+            finished_at = row["finished_at"]
+            error_code = row["error_code"]
+            if task_status == "succeeded":
+                if result is None or error_code is not None or finished_at is None:
+                    task_integrity = "invalid"
+            elif task_status == "failed":
+                if result is not None or not isinstance(error_code, str) or not error_code.strip() or finished_at is None:
+                    task_integrity = "invalid"
+            elif task_status == "running":
+                if result is not None or error_code is not None or finished_at is not None:
+                    task_integrity = "invalid"
+            else:
+                task_integrity = "invalid"
+            if task_integrity == "invalid":
+                # Preserve the task row for diagnosis, but do not expose a
+                # success payload whose persisted lifecycle state is inconsistent.
+                result = None
+                result_integrity = "invalid"
+            items.append({
+                "id": row["id"], "status": task_status, "task_integrity": task_integrity, "source": row["source"],
+                "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
+                "end_date": row["end_date"].isoformat(), "horizon": row["horizon"],
+                "stock_pool_id": row["stock_pool_id"], "stock_count": len(codes),
+                "request_integrity": request_integrity, "result_integrity": result_integrity,
+                "result": result, "error_code": row["error_code"],
+                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
+                "heartbeat_at": heartbeat_at.isoformat() if heartbeat_at else None,
+                "is_stale": _stock_pool_training_task_is_stale(
+                    status=row["status"], heartbeat_at=heartbeat_at
+                ),
+            })
+        return {"items": items, "count": len(items), "limit": limit}
+
 
     @router.get("/predictions/stock-pool")
     def stock_pool_predictions(
