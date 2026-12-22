@@ -1,3 +1,4 @@
+import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -116,8 +117,6 @@ def test_watchlist_bulk_operation_rejects_other_users_list(monkeypatch):
     finally:
         engine.dispose()
 
-
-import pytest
 
 
 def _list_endpoint(path, method):
