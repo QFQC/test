@@ -1019,6 +1019,10 @@ from ashare.data.stock_risk_information_api import build_router as build_stock_r
 
 app.include_router(build_stock_risk_information_router(_current_user))
 
+from ashare.data.market_indices_api import build_router as build_market_indices_router
+
+app.include_router(build_market_indices_router(_current_user))
+
 from ashare.data.stock_money_flow_api import build_router as build_stock_money_flow_router
 
 app.include_router(build_stock_money_flow_router(require_user_or_api_key))

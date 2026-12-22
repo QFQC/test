@@ -2,6 +2,12 @@
 
 ## 新增并行工作线（2026-12-22）
 
+- **市场指数概览（W-001）**：新增登录态 `GET /api/v1/market/indices`，固定覆盖上证指数、深证成指、创业板指。仅读取不复权日线，且要求行情质量状态通过、匹配的最新 DataQuality 检查通过；缺行情返回 unavailable，质量缺失/失败返回 unverified，不展示未验证价格。涨跌幅优先使用持久化 pct_chg，缺失时仅在前收盘价有效时按收盘价计算。响应提供成交量、成交额、交易日、来源及可用数量统计。新增定向测试覆盖质量门禁、缺失数据和复权口径隔离；测试未执行，终端研究工作台 UI 和浏览器 E2E 待接线。本需求仅部分实现。
+- 分支：`feature/v130-market-indices-overview`；新增 `ashare/data/market_indices_api.py`，在 `ashare/web.py` 注册登录态路由，新增 `tests/test_market_indices_api.py`。无新迁移；未触发 CI、未修改生产环境。
+
+
+## 新增并行工作线（2026-12-22）
+
 - **个股风险信息 API（R-005）**：新增 `GET /api/v1/stocks/{code}/risk-information`，要求登录态，按股票主数据、未复权日线及匹配的 DataQuality 记录返回可追溯风险项。只有行情与质量记录均明确通过时才展示 ST/停牌状态；缺失或失败质量时标记数据风险并停止推断。退市判断仅使用股票主数据明确状态；重大异常事件因当前没有可验证的公告/事件持久化来源，明确返回 `unsupported`，不把未知说成无风险。新增 API 测试覆盖有效证据、质量缺失失败关闭、未认证和未知股票。测试未执行，浏览器研究页接线和端到端验收未完成；该需求仅标记部分实现。
 - 分支：`feature/v130-stock-risk-information`；新增 `ashare/data/stock_risk_information_api.py`，在 `ashare/web.py` 注册登录态路由，新增 `tests/test_stock_risk_information_api.py`。未触发 CI、未执行 MySQL 迁移、未修改生产环境。
 
