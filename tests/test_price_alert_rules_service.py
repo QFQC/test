@@ -151,3 +151,23 @@ def test_price_alert_evaluation_locks_active_rules_before_market_checks(monkeypa
     rule_query = next(sql for sql, _ in session.statements
                       if "SELECT id,owner_id,code,direction,target_price,source" in sql)
     assert "FOR UPDATE" in rule_query
+
+
+def test_price_alert_uses_only_point_in_time_bar_and_latest_quality_record(monkeypatch):
+    from datetime import datetime
+
+    session = _Session(close=Decimal("11"))
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+    monkeypatch.setattr(service, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 10, 0))
+
+    service.evaluate_price_alert_rules(owner_id="user-1")
+
+    sql, params = next(
+        (sql, params) for sql, params in session.statements
+        if "SELECT b.trade_date,b.close" in sql
+    )
+    assert "b.trade_date<=:as_of_date" in sql
+    assert "x.trade_date<=:as_of_date" in sql
+    assert "q2.checked_at>q.checked_at" in sql
+    assert "q2.id>q.id" in sql
+    assert params["as_of_date"] == datetime(2026, 12, 22, 10, 0).date()
