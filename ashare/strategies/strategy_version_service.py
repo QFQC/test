@@ -234,6 +234,16 @@ def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
     if not clean_name or len(clean_name) > 100:
         raise StrategyVersionError("策略名称长度必须为 1 至 100 个字符")
     with SessionLocal() as session:
+        # Serialize all name mutations for one owner. The same owner-row lock is
+        # used by create_strategy, preventing concurrent create/rename operations
+        # from both passing the case-insensitive duplicate-name check.
+        lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owner_exists = session.execute(
+            text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+            {"owner": str(owner_id)},
+        ).scalar_one_or_none()
+        if owner_exists is None:
+            raise StrategyVersionError("用户账户不存在或已失效")
         duplicate = session.execute(text("""
             SELECT id FROM stock_strategy_definitions
             WHERE owner_id=:owner AND LOWER(name)=LOWER(:name) AND id<>:id
