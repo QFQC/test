@@ -365,12 +365,28 @@ def _order_attribution_matches(
     order, *, model_version_id: int | None,
     comparison_run_id: int | None, comparison_role: str | None,
 ) -> bool:
-    """Include immutable model identity in client-order idempotency checks."""
-    return (
-        order.model_version_id == model_version_id
-        and order.model_comparison_run_id == comparison_run_id
-        and order.model_comparison_role == comparison_role
+    """Compare a complete, well-typed immutable model identity for idempotency."""
+    expected = (model_version_id, comparison_run_id, comparison_role)
+    actual = (
+        order.model_version_id,
+        order.model_comparison_run_id,
+        order.model_comparison_role,
     )
+    for version_id, run_id, role in (expected, actual):
+        if version_id is None:
+            if run_id is not None or role is not None:
+                return False
+            continue
+        if (isinstance(version_id, bool) or not isinstance(version_id, int)
+                or version_id <= 0 or role not in {"candidate", "incumbent"}):
+            return False
+        if run_id is not None and (
+            isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0
+        ):
+            return False
+        if run_id is None and role != "candidate":
+            return False
+    return actual == expected
 
 
 def _assert_candidate_order_attribution(
