@@ -12,6 +12,11 @@ from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shan
 from ashare.data.stock_service import normalize_stock_code
 
 
+def _binary_flag(value):
+    """Return a persisted 0/1 flag only for exact integer values."""
+    return value if type(value) is int and value in (0, 1) else None
+
+
 def _valid_ohlc(bar) -> bool:
     try:
         open_price = Decimal(str(bar.open))
@@ -114,19 +119,21 @@ def build_router(current_user_dependency):
                               "status": "ambiguous" if len(latest_bars) > 1 else "unverified",
                               "source": "daily_bars/data_quality"})
             else:
-                if bar.is_st == 1:
+                st_flag = _binary_flag(bar.is_st)
+                trading_flag = _binary_flag(bar.tradestatus)
+                if st_flag == 1:
                     risks.append({"code": "st", "severity": "high", "status": "present",
                                   "source": "daily_bars.is_st", "trade_date": bar.trade_date.isoformat()})
-                elif bar.is_st == 0:
+                elif st_flag == 0:
                     risks.append({"code": "st", "severity": "info", "status": "not_flagged",
                                   "source": "daily_bars.is_st", "trade_date": bar.trade_date.isoformat()})
                 else:
                     risks.append({"code": "st", "severity": "unknown", "status": "unknown",
                                   "source": "daily_bars.is_st", "trade_date": bar.trade_date.isoformat()})
-                if bar.tradestatus == 0:
+                if trading_flag == 0:
                     risks.append({"code": "suspension", "severity": "high", "status": "present",
                                   "source": "daily_bars.tradestatus", "trade_date": bar.trade_date.isoformat()})
-                elif bar.tradestatus == 1:
+                elif trading_flag == 1:
                     risks.append({"code": "suspension", "severity": "info", "status": "not_flagged",
                                   "source": "daily_bars.tradestatus", "trade_date": bar.trade_date.isoformat()})
                 else:
