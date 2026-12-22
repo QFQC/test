@@ -139,7 +139,6 @@ def test_workspace_layout_update_serializes_with_owner_default_operations(layout
     from ashare.data.workspace_layout_api import WorkspaceLayoutCreate, WorkspaceLayoutUpdate
     owner = {"id": "owner-a", "role": "user"}
     endpoints = _endpoints()
-    created = endpoints[(" /api/v1/workspace/layouts", "POST")] if False else None
     created = endpoints[("/api/v1/workspace/layouts", "POST")](
         WorkspaceLayoutCreate(name="update-serialized", layout={}), user=owner,
     )
