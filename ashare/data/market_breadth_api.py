@@ -57,6 +57,10 @@ def build_router(current_user_dependency):
             counts = {"advancing": 0, "declining": 0, "unchanged": 0,
                       "suspended": 0, "unverified": 0}
             approved = 0
+            activity_approved = 0
+            total_amount = Decimal("0")
+            total_volume = Decimal("0")
+            activity_complete = True
             limit_up = 0
             limit_down = 0
             limit_verified = 0
@@ -85,6 +89,15 @@ def build_router(current_user_dependency):
                         continue
                     pct = (bar.close / bar.preclose - 1.0) * 100.0
                 approved += 1
+                # Aggregate only the same quality-approved, listed, active cohort.
+                amount = Decimal(str(bar.amount))
+                volume = Decimal(str(bar.volume))
+                if amount < 0 or volume < 0:
+                    activity_complete = False
+                else:
+                    activity_approved += 1
+                    total_amount += amount
+                    total_volume += volume
                 if pct > 0:
                     counts["advancing"] += 1
                 elif pct < 0:
@@ -122,6 +135,15 @@ def build_router(current_user_dependency):
                     "bars_on_date": len(latest_by_code),
                     "quality_approved": approved,
                     "price_limit_verified": limit_verified,
+                    "activity_approved": activity_approved,
+                },
+                "activity": {
+                    "status": "available" if approved and activity_complete and activity_approved == approved else "unavailable",
+                    "amount_total": str(total_amount) if approved and activity_complete and activity_approved == approved else None,
+                    "volume_total": str(total_volume) if approved and activity_complete and activity_approved == approved else None,
+                    "unit": "provider_native",
+                    "security_count": activity_approved if activity_complete else None,
+                    "note": "仅汇总通过行情质量与数据质量门禁的上市、正常交易证券；金额和成交量沿用各行情源原始单位。若存在负值或覆盖不完整则整体不可用。",
                 },
                 "source_policy": {
                     "bars": "daily_bars.adjust_type=none; matching DataQuality rows must all pass",
