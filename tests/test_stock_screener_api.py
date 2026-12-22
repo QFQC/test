@@ -118,6 +118,7 @@ def test_saved_screener_crud_is_owner_scoped_and_validates_criteria(monkeypatch)
     list_items = routes[("/api/v1/research/screener/saved", ("GET",))]
     update = routes[("/api/v1/research/screener/saved/{scan_id}", ("PATCH",))]
     delete = routes[("/api/v1/research/screener/saved/{scan_id}", ("DELETE",))]
+    copy = routes[("/api/v1/research/screener/saved/{scan_id}/copy", ("POST",))]
 
     created = create(
         SavedScanPayload(name="低估值银行", criteria={"market": "sh", "min_pe": 5, "max_pe": 12,
@@ -128,12 +129,23 @@ def test_saved_screener_crud_is_owner_scoped_and_validates_criteria(monkeypatch)
     assert created["criteria"]["logic"] == "or"
 
     assert len(list_items(user={"id": "alice", "role": "user"})["items"]) == 1
+
+    copied = copy(scan_id, screener_api.SavedScanCopyPayload(name="低估值银行副本"),
+                  user={"id": "alice", "role": "user"})
+    assert copied["id"] != scan_id
+    assert copied["criteria"] == created["criteria"]
+    assert len(list_items(user={"id": "alice", "role": "user"})["items"]) == 2
     assert list_items(user={"id": "bob", "role": "user"})["items"] == []
 
     with pytest.raises(HTTPException) as owner_update:
         update(scan_id, SavedScanPayload(name="越权修改", criteria={}),
                user={"id": "bob", "role": "user"})
     assert owner_update.value.status_code == 404
+
+    with pytest.raises(HTTPException) as owner_copy:
+        copy(scan_id, screener_api.SavedScanCopyPayload(name="越权副本"),
+             user={"id": "bob", "role": "user"})
+    assert owner_copy.value.status_code == 404
 
     with pytest.raises(HTTPException) as owner_delete:
         delete(scan_id, user={"id": "bob", "role": "user"})
