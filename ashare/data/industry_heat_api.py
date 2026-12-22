@@ -99,6 +99,7 @@ def build_router(current_user_dependency):
                     "industry": sector, "source_field": "industry" if industry else "industry_classification",
                     "advancing": 0, "declining": 0, "unchanged": 0,
                     "members": 0, "sum_pct_change": 0.0,
+                    "constituents": [],
                 })
                 if group.get("invalid"):
                     unverified += 1
@@ -112,6 +113,11 @@ def build_router(current_user_dependency):
                     continue
                 group["members"] += 1
                 group["sum_pct_change"] = next_sum
+                group["constituents"].append({
+                    "code": code,
+                    "name": stock.name,
+                    "pct_change": pct_value,
+                })
                 if pct_value > 0:
                     group["advancing"] += 1
                 elif pct_value < 0:
@@ -133,6 +139,10 @@ def build_router(current_user_dependency):
                     "unchanged": group["unchanged"],
                     "average_pct_change": group["sum_pct_change"] / members,
                     "advance_ratio": group["advancing"] / members,
+                    "constituents": sorted(
+                        group["constituents"], key=lambda item: item["code"]
+                    )[:100],
+                    "constituents_truncated": members > 100,
                 })
             items.sort(key=lambda row: (
                 row["average_pct_change"], row["advance_ratio"], row["members"]
