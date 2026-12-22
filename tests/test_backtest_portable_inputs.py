@@ -1,0 +1,137 @@
+import hashlib
+import json
+import zipfile
+from datetime import date
+
+import pytest
+
+from ashare.backtest.models import BacktestConfig, BacktestError
+from ashare.backtest.portable_inputs import (
+    apply_external_inputs_to_config,
+    export_external_inputs,
+    import_external_inputs,
+)
+from ashare.backtest.run_registry import BacktestRunRegistry
+
+
+def _registry_with_input(tmp_path, *, field_name="factor_data_path", raw=b"code,score\nsh600000,1.5\n"):
+    root = tmp_path / "source-registry"
+    registry = BacktestRunRegistry(root)
+    run_id = "portable-run-001"
+    registry.create_run(run_id=run_id, config={"strategy_name": "example"})
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact_dir = root / "artifacts" / "external_inputs"
+    artifact_dir.mkdir(parents=True)
+    (artifact_dir / f"{digest}.csv").write_bytes(raw)
+    registry.update_run(
+        run_id,
+        status="completed",
+        result={
+            "data_manifest": {
+                "external_csv_inputs": {
+                    field_name: {
+                        "artifact_ref": f"external_inputs/{digest}.csv",
+                        "sha256": digest,
+                        "size_bytes": len(raw),
+                    }
+                }
+            }
+        },
+    )
+    return registry, run_id, raw
+
+
+def test_portable_external_input_bundle_round_trips_across_registry_roots(tmp_path):
+    source, run_id, raw = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    exported = export_external_inputs(source, run_id, bundle)
+
+    imported = import_external_inputs(bundle, tmp_path / "target-registry" / "artifacts")
+    path = imported["factor_data_path"]
+
+    assert exported["input_count"] == 1
+    assert hashlib.sha256(bundle.read_bytes()).hexdigest() == exported["bundle_sha256"]
+    assert open(path, "rb").read() == raw
+
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    replay_config = apply_external_inputs_to_config(config, imported)
+    assert replay_config.factor_data_path == path
+    assert config.factor_data_path is None
+
+
+def test_portable_import_rejects_modified_payload(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    export_external_inputs(source, run_id, bundle)
+
+    tampered = tmp_path / "tampered.zip"
+    with zipfile.ZipFile(bundle, "r") as original:
+        manifest = json.loads(original.read("manifest.json"))
+        member = manifest["inputs"][0]["member"]
+        entries = {name: original.read(name) for name in original.namelist()}
+    entries[member] = b"tampered"
+    with zipfile.ZipFile(tampered, "w") as archive:
+        for name, payload in entries.items():
+            archive.writestr(name, payload)
+
+    with pytest.raises(BacktestError, match="校验失败"):
+        import_external_inputs(tampered, tmp_path / "target")
+
+
+def test_portable_import_rejects_undeclared_and_traversal_members(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    export_external_inputs(source, run_id, bundle)
+
+    with zipfile.ZipFile(bundle, "r") as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+    extra = tmp_path / "extra.zip"
+    with zipfile.ZipFile(extra, "w") as archive:
+        for name, payload in entries.items():
+            archive.writestr(name, payload)
+        archive.writestr("../escape.csv", b"bad")
+    with pytest.raises(BacktestError, match="非法路径"):
+        import_external_inputs(extra, tmp_path / "target")
+
+    traversal = tmp_path / "traversal.zip"
+    manifest = json.loads(entries["manifest.json"])
+    manifest["inputs"][0]["member"] = "../escape.csv"
+    with zipfile.ZipFile(traversal, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        for name, payload in entries.items():
+            if name != "manifest.json":
+                archive.writestr(name, payload)
+    with pytest.raises(BacktestError, match="引用无效|非法路径"):
+        import_external_inputs(traversal, tmp_path / "target-2")
+
+
+def test_portable_export_rejects_unlisted_or_unsupported_inputs(tmp_path):
+    source, run_id, raw = _registry_with_input(tmp_path)
+    record = source.get_run(run_id)
+    digest = hashlib.sha256(raw).hexdigest()
+    record["result"]["data_manifest"]["external_csv_inputs"]["unexpected_path"] = {
+        "artifact_ref": f"external_inputs/{digest}.csv",
+        "sha256": digest,
+        "size_bytes": len(raw),
+    }
+    from ashare.backtest.run_registry import _atomic_json
+    _atomic_json(source._run_path(run_id), record)
+
+    with pytest.raises(BacktestError, match="不支持字段"):
+        export_external_inputs(source, run_id, tmp_path / "bad.zip")
+
+
+def test_apply_external_inputs_rejects_missing_or_unknown_paths(tmp_path):
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    with pytest.raises(BacktestError):
+        apply_external_inputs_to_config(config, {"factor_data_path": str(tmp_path / "missing.csv")})
+    with pytest.raises(BacktestError):
+        apply_external_inputs_to_config(config, {"not_a_config_field": str(tmp_path / "x")})
