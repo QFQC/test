@@ -361,6 +361,18 @@ def _assert_rollout_manual_mutation_scope(
         if rollout_candidate_version_id != int(active_candidate):
             raise ValueError("该模拟账户已绑定其他灰度候选，禁止手动或跨候选操作")
 
+def _order_attribution_matches(
+    order, *, model_version_id: int | None,
+    comparison_run_id: int | None, comparison_role: str | None,
+) -> bool:
+    """Include immutable model identity in client-order idempotency checks."""
+    return (
+        order.model_version_id == model_version_id
+        and order.model_comparison_run_id == comparison_run_id
+        and order.model_comparison_role == comparison_role
+    )
+
+
 def _assert_candidate_order_attribution(
     order, rollout_candidate_version_id: int | None, *,
     paired_comparison_run_id: int | None = None,
@@ -419,6 +431,12 @@ def submit_limit_order(
         paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
         rollout_candidate_version_id=rollout_candidate_version_id, account_id=account_id,
     )
+    expected_model_version_id = paired_model_version_id if paired_context else rollout_candidate_version_id
+    expected_comparison_run_id = paired_comparison_run_id if paired_context else None
+    expected_comparison_role = (
+        paired_comparison_role if paired_context
+        else "candidate" if rollout_candidate_version_id is not None else None
+    )
     if paired_context:
         expected_tag = f"stock-pool-pair:{paired_comparison_run_id}:{paired_comparison_role}:{paired_model_version_id};"
         if not reason.strip().startswith(expected_tag):
@@ -455,6 +473,11 @@ def submit_limit_order(
                     and existing.order_type == "limit"
                     and existing.reason == reason.strip()
                     and existing.expires_on == expires_on
+                    and _order_attribution_matches(
+                        existing, model_version_id=expected_model_version_id,
+                        comparison_run_id=expected_comparison_run_id,
+                        comparison_role=expected_comparison_role,
+                    )
                 )
                 if not same:
                     raise ValueError("client_order_id 已用于不同订单参数")
@@ -489,6 +512,11 @@ def submit_limit_order(
                     and concurrent_existing.order_type == "limit"
                     and concurrent_existing.reason == reason.strip()
                     and concurrent_existing.expires_on == expires_on
+                    and _order_attribution_matches(
+                        concurrent_existing, model_version_id=expected_model_version_id,
+                        comparison_run_id=expected_comparison_run_id,
+                        comparison_role=expected_comparison_role,
+                    )
                 )
                 if not same:
                     raise ValueError("client_order_id 已用于不同订单参数")
