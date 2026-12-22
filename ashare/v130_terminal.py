@@ -671,7 +671,7 @@ async function loadResearchRiskInformation(){
     for(const event of risk.known_events){
      const item=document.createElement("div");item.className="muted";
      const heading=document.createElement("strong");heading.textContent=(event.title||"未命名公告")+" · "+(event.event_type||"unknown");item.appendChild(heading);
-     const timing=document.createElement("div");timing.textContent="发布时间："+(event.published_at||"未知")+" · 可用时间："+(event.available_at||"未知")+" · 质量："+(event.quality_status||"unknown");item.appendChild(timing);
+     const timing=document.createElement("div");timing.textContent="发布时间："+(event.published_at||"未知")+" · 可用时间："+(event.available_at||"未知")+" · 首次采集："+(event.collected_at||"未知")+" · 质量："+(event.quality_status||"unknown");item.appendChild(timing);
      if(event.summary){const summary=document.createElement("div");summary.textContent=event.summary;item.appendChild(summary)}
      if(typeof event.source_url==="string"&&event.source_url.startsWith("https://")){const link=document.createElement("a");link.href=event.source_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="打开公告详情";item.appendChild(link)}
      if(typeof event.document_url==="string"&&event.document_url.startsWith("https://static.cninfo.com.cn/")){const link=document.createElement("a");link.href=event.document_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="在线查看 PDF";link.style.marginLeft="10px";item.appendChild(link)}
