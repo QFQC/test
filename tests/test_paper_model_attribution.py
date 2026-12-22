@@ -233,3 +233,43 @@ def test_paper_order_idempotency_requires_exact_structured_model_attribution():
         order, model_version_id=42, comparison_run_id=None,
         comparison_role="candidate",
     )
+
+
+
+def test_reconcile_flags_ambiguous_legacy_model_order_without_structured_attribution(reset_global_test_database):
+    account_id = create_account("legacy-model-attribution", "10000")["account_id"]
+    order_id = str(uuid4())
+    with SessionLocal() as session, session.begin():
+        session.add(PaperOrder(
+            id=order_id,
+            account_id=account_id,
+            client_order_id="legacy-model-order-1",
+            code="sh600000",
+            side="buy",
+            order_type="limit",
+            quantity=100,
+            limit_price=Decimal("10"),
+            expires_on=None,
+            status="cancelled",
+            filled_quantity=0,
+            average_fill_price=Decimal("0"),
+            cumulative_fees=Decimal("0"),
+            reserved_amount=Decimal("0"),
+            reason="stock-pool-pair:9:candidate:42;legacy row",
+            model_version_id=None,
+            model_comparison_run_id=None,
+            model_comparison_role=None,
+            version=1,
+            created_at=datetime(2026, 12, 21, 10, 0),
+            updated_at=datetime(2026, 12, 21, 10, 1),
+        ))
+
+    report = reconcile_paper_account(account_id)
+    assert report is not None
+    incomplete = [
+        item for item in report["discrepancies"]
+        if item["code"] == "order_model_attribution_incomplete"
+    ]
+    assert len(incomplete) == 1
+    assert incomplete[0]["order_id"] == order_id
+    assert incomplete[0]["model_version_id"] is None
