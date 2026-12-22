@@ -285,3 +285,9 @@
 - `dev-1.3.0/docs/product/v1.3.0/README.md` 与 PR #605 均记录：13 页原型和信息架构已批准，PR #605 已合并 main，原型门禁通过。
 - 但当前 `main/docs/product/v1.3.0/README.md` 的阶段文字仍写“产品原型重新评审/原型确认前不启动生产功能开发”，与 PR #605 合并事实及 dev README 冲突，属于 main 侧文档未同步，不应据此把原型审批重新置为未通过。
 - 本轮不直接改写 main；待最终集成时统一修正文档并保留 PR #605 的审批依据。功能开发仍必须遵守 README 中其余未完成的验收、审查、CI 和发布门禁。
+
+
+### 行业热度 W-003 并行开发增量（2026-12-22）
+- 新分支 `feature/v130-industry-heat` 新增 `ashare/data/industry_heat_api.py` 与登录态 `GET /api/v1/market/industry-heat`，在 `ashare/web.py` 注册路由。
+- 行业分类优先使用 `Stock.industry`，为空时回退 `industry_classification`；仅使用最新持久化不复权行情且所有匹配 DataQuality 记录通过的明确上市证券。输出成员数、上涨/下跌/平盘数量、成员等权平均涨跌幅及上涨比例。
+- 概念板块数据未确认存在可靠持久化来源，因此明确不虚构概念热度；成员等权结果不冒充官方行业指数。新增 `tests/test_industry_heat_api.py`，测试尚未执行；UI/E2E 未完成。未触发 CI，未修改生产环境。
