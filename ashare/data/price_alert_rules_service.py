@@ -32,6 +32,10 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                 FROM daily_bars b
                 WHERE b.code=:code AND b.source=:source AND b.adjust_type='none'
                   AND b.trade_date<=:as_of_date
+                  AND (SELECT COUNT(*) FROM daily_bars duplicate_bar
+                    WHERE duplicate_bar.code=b.code AND duplicate_bar.source=b.source
+                      AND duplicate_bar.adjust_type=b.adjust_type
+                      AND duplicate_bar.trade_date=b.trade_date)=1
                   AND b.trade_date=(SELECT MAX(x.trade_date) FROM daily_bars x
                     WHERE x.code=b.code AND x.source=b.source
                       AND x.adjust_type=b.adjust_type AND x.trade_date<=:as_of_date)
