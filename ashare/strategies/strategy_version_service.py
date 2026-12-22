@@ -1,0 +1,221 @@
+"""Immutable, owner-scoped strategy definitions and parameter snapshots."""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import text
+
+from ashare.database import SessionLocal, now_shanghai_naive
+
+
+class StrategyVersionError(ValueError):
+    pass
+
+
+def _registry():
+    from ashare.strategies import strategy_registry
+    return strategy_registry
+
+
+def _validate_config(strategy_key: str, params: Any) -> tuple[dict, str, str]:
+    if not isinstance(strategy_key, str) or not strategy_key.strip():
+        raise StrategyVersionError("策略类型不能为空")
+    if not isinstance(params, dict):
+        raise StrategyVersionError("策略参数必须是 JSON 对象")
+    try:
+        encoded = json.dumps(params, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise StrategyVersionError("策略参数必须是有限且可序列化的 JSON") from exc
+    if len(encoded.encode("utf-8")) > 32768:
+        raise StrategyVersionError("策略参数超过 32 KB 限制")
+    try:
+        strategy = _registry().create(strategy_key, **params)
+    except Exception as exc:
+        raise StrategyVersionError(f"策略参数校验失败：{type(exc).__name__}") from exc
+    canonical = json.dumps(strategy.params, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return strategy.params, canonical, digest
+
+
+def list_templates() -> list[dict]:
+    return _registry().list_strategies()
+
+
+def list_user_strategies(owner_id: str) -> list[dict]:
+    with SessionLocal() as session:
+        rows = session.execute(text("""
+            SELECT d.id,d.name,d.strategy_key,d.is_archived,d.created_at,d.updated_at,
+                   v.version_number,v.params_json,v.change_note,v.config_sha256,v.created_at AS version_created_at
+            FROM stock_strategy_definitions d
+            LEFT JOIN stock_strategy_versions v
+              ON v.strategy_id=d.id AND v.version_number=(
+                SELECT MAX(v2.version_number) FROM stock_strategy_versions v2
+                WHERE v2.strategy_id=d.id
+              )
+            WHERE d.owner_id=:owner
+            ORDER BY d.is_archived,d.updated_at DESC,d.id
+        """), {"owner": str(owner_id)}).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def create_strategy(owner_id: str, *, name: str, strategy_key: str,
+                    params: dict, change_note: str = "初始版本") -> dict:
+    import uuid
+    clean_name = name.strip() if isinstance(name, str) else ""
+    if not clean_name or len(clean_name) > 100:
+        raise StrategyVersionError("策略名称长度必须为 1 至 100 个字符")
+    if not isinstance(change_note, str) or len(change_note) > 500:
+        raise StrategyVersionError("版本说明不能超过 500 个字符")
+    normalized, canonical, digest = _validate_config(strategy_key, params)
+    strategy_id = str(uuid.uuid4())
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        session.execute(text("""
+            SELECT id FROM app_users WHERE id=:owner FOR UPDATE
+        """), {"owner": str(owner_id)}).scalar_one_or_none()
+        if session.execute(text("SELECT id FROM app_users WHERE id=:owner"),
+                           {"owner": str(owner_id)}).scalar_one_or_none() is None:
+            raise StrategyVersionError("用户账户不存在或已失效")
+        exists = session.execute(text("""
+            SELECT id FROM stock_strategy_definitions
+            WHERE owner_id=:owner AND LOWER(name)=LOWER(:name)
+        """), {"owner": str(owner_id), "name": clean_name}).scalar_one_or_none()
+        if exists is not None:
+            raise StrategyVersionError("同一账户下策略名称已存在")
+        session.execute(text("""
+            INSERT INTO stock_strategy_definitions
+              (id,owner_id,name,strategy_key,is_archived,created_at,updated_at)
+            VALUES (:id,:owner,:name,:key,0,:now,:now)
+        """), {"id": strategy_id, "owner": str(owner_id), "name": clean_name,
+               "key": strategy_key.strip().lower(), "now": now})
+        session.execute(text("""
+            INSERT INTO stock_strategy_versions
+              (strategy_id,version_number,params_json,change_note,config_sha256,created_at)
+            VALUES (:id,1,:params,:note,:digest,:now)
+        """), {"id": strategy_id, "params": canonical, "note": change_note,
+               "digest": digest, "now": now})
+        session.commit()
+    return get_version(owner_id, strategy_id, 1)
+
+
+def get_version(owner_id: str, strategy_id: str, version_number: int | None = None) -> dict:
+    with SessionLocal() as session:
+        if version_number is None:
+            row = session.execute(text("""
+                SELECT d.id,d.name,d.strategy_key,d.is_archived,v.version_number,
+                       v.params_json,v.change_note,v.config_sha256,v.created_at
+                FROM stock_strategy_definitions d
+                JOIN stock_strategy_versions v ON v.strategy_id=d.id
+                WHERE d.id=:id AND d.owner_id=:owner
+                ORDER BY v.version_number DESC LIMIT 1
+            """), {"id": strategy_id, "owner": str(owner_id)}).mappings().first()
+        else:
+            row = session.execute(text("""
+                SELECT d.id,d.name,d.strategy_key,d.is_archived,v.version_number,
+                       v.params_json,v.change_note,v.config_sha256,v.created_at
+                FROM stock_strategy_definitions d
+                JOIN stock_strategy_versions v ON v.strategy_id=d.id
+                WHERE d.id=:id AND d.owner_id=:owner AND v.version_number=:version
+            """), {"id": strategy_id, "owner": str(owner_id),
+                   "version": version_number}).mappings().one_or_none()
+    if row is None:
+        raise StrategyVersionError("策略或版本不存在")
+    result = dict(row)
+    raw = result.pop("params_json")
+    result["params"] = json.loads(raw) if isinstance(raw, str) else raw
+    return result
+
+
+def create_version(owner_id: str, strategy_id: str, *, params: dict,
+                   change_note: str) -> dict:
+    if not isinstance(change_note, str) or not change_note.strip() or len(change_note) > 500:
+        raise StrategyVersionError("版本变更说明必须为 1 至 500 个字符")
+    current = get_version(owner_id, strategy_id)
+    normalized, canonical, digest = _validate_config(current["strategy_key"], params)
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        locked = session.execute(text("""
+            SELECT id FROM stock_strategy_definitions
+            WHERE id=:id AND owner_id=:owner AND is_archived=0 FOR UPDATE
+        """), {"id": strategy_id, "owner": str(owner_id)}).scalar_one_or_none()
+        if locked is None:
+            raise StrategyVersionError("策略不存在或已归档")
+        latest = int(session.execute(text("""
+            SELECT COALESCE(MAX(version_number),0) FROM stock_strategy_versions
+            WHERE strategy_id=:id
+        """), {"id": strategy_id}).scalar_one())
+        version_number = latest + 1
+        session.execute(text("""
+            INSERT INTO stock_strategy_versions
+              (strategy_id,version_number,params_json,change_note,config_sha256,created_at)
+            VALUES (:id,:version,:params,:note,:digest,:now)
+        """), {"id": strategy_id, "version": version_number, "params": canonical,
+               "note": change_note.strip(), "digest": digest, "now": now})
+        session.execute(text("""
+            UPDATE stock_strategy_definitions SET updated_at=:now
+            WHERE id=:id AND owner_id=:owner
+        """), {"now": now, "id": strategy_id, "owner": str(owner_id)})
+        session.commit()
+    return get_version(owner_id, strategy_id, version_number)
+
+
+def list_versions(owner_id: str, strategy_id: str) -> list[dict]:
+    with SessionLocal() as session:
+        rows = session.execute(text("""
+            SELECT v.version_number,v.params_json,v.change_note,v.config_sha256,v.created_at
+            FROM stock_strategy_versions v
+            JOIN stock_strategy_definitions d ON d.id=v.strategy_id
+            WHERE d.id=:id AND d.owner_id=:owner
+            ORDER BY v.version_number DESC
+        """), {"id": strategy_id, "owner": str(owner_id)}).mappings().all()
+    if not rows:
+        raise StrategyVersionError("策略或版本不存在")
+    return [{**dict(row), "params": json.loads(row["params_json"])
+             if isinstance(row["params_json"], str) else row["params_json"]}
+            for row in rows]
+
+
+def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
+    clean_name = name.strip() if isinstance(name, str) else ""
+    if not clean_name or len(clean_name) > 100:
+        raise StrategyVersionError("策略名称长度必须为 1 至 100 个字符")
+    with SessionLocal() as session:
+        duplicate = session.execute(text("""
+            SELECT id FROM stock_strategy_definitions
+            WHERE owner_id=:owner AND LOWER(name)=LOWER(:name) AND id<>:id
+        """), {"owner": str(owner_id), "name": clean_name, "id": strategy_id}).scalar_one_or_none()
+        if duplicate is not None:
+            raise StrategyVersionError("同一账户下策略名称已存在")
+        changed = session.execute(text("""
+            UPDATE stock_strategy_definitions SET name=:name,updated_at=:now
+            WHERE id=:id AND owner_id=:owner AND is_archived=0
+        """), {"name": clean_name, "now": now_shanghai_naive(),
+               "id": strategy_id, "owner": str(owner_id)})
+        if changed.rowcount != 1:
+            raise StrategyVersionError("策略不存在或已归档")
+        session.commit()
+    return get_version(owner_id, strategy_id)
+
+
+def archive_strategy(owner_id: str, strategy_id: str) -> dict:
+    with SessionLocal() as session:
+        changed = session.execute(text("""
+            UPDATE stock_strategy_definitions SET is_archived=1,updated_at=:now
+            WHERE id=:id AND owner_id=:owner AND is_archived=0
+        """), {"now": now_shanghai_naive(), "id": strategy_id,
+               "owner": str(owner_id)})
+        if changed.rowcount != 1:
+            raise StrategyVersionError("策略不存在或已归档")
+        session.commit()
+    return {"id": strategy_id, "is_archived": True}
+
+
+def copy_strategy(owner_id: str, strategy_id: str, *, name: str,
+                  version_number: int | None = None) -> dict:
+    source = get_version(owner_id, strategy_id, version_number)
+    return create_strategy(owner_id, name=name, strategy_key=source["strategy_key"],
+                           params=source["params"],
+                           change_note=f"复制自 {source['name']} v{source['version_number']}")
