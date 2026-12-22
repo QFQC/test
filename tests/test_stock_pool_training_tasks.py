@@ -382,3 +382,47 @@ def test_training_task_success_rejects_invalid_unicode_snapshot_before_database_
                 "validation_metrics": {"note": "\ud800"},
             },
         )
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        {"score": float("nan")},
+        {"score": float("inf")},
+        {"score": object()},
+    ],
+)
+def test_training_task_success_rejects_non_json_metrics_before_database_write(
+    metrics, monkeypatch,
+):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("invalid metrics must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="快照"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1,
+            status="succeeded",
+            result={
+                "model_version": "v1", "stock_pool_id": "a" * 16,
+                "artifact_sha256": "b" * 64, "sample_counts": {"train": 10},
+                "validation_metrics": metrics,
+            },
+        )
+
+
+def test_training_task_success_rejects_oversized_snapshot_before_database_write(monkeypatch):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("oversized snapshot must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="256 KiB"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1,
+            status="succeeded",
+            result={
+                "model_version": "v1", "stock_pool_id": "a" * 16,
+                "artifact_sha256": "b" * 64, "sample_counts": {"train": 10},
+                "validation_metrics": {"detail": "x" * (256 * 1024)},
+            },
+        )
