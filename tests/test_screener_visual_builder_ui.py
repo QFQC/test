@@ -35,3 +35,11 @@ def test_screener_visual_builder_fails_closed_on_empty_values():
 
 def test_screener_rebuilds_value_control_for_field_type_changes():
     assert 'node.field==="market"?"sh":screenNumericFields.includes(node.field)?10:"";renderScreenVisualBuilder()' in TERMINAL_HTML
+
+
+def test_screener_visual_tree_enforces_server_shape_limits_before_submission():
+    assert "function screenApiNode(node,depth=1,state={count:0})" in TERMINAL_HTML
+    assert "条件分组最多嵌套 4 层" in TERMINAL_HTML
+    assert "每个条件组必须包含 1 至 20 个子节点" in TERMINAL_HTML
+    assert "条件总数不能超过 40 条" in TERMINAL_HTML
+    assert 'if(!["and","or"].includes(node.logic))' in TERMINAL_HTML
