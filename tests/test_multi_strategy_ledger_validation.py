@@ -1257,3 +1257,32 @@ def test_positions_for_strategy_rejects_unknown_sleeve():
     ledger = StrategySleeveLedger(1000, {"alpha": 1})
     with pytest.raises(BacktestError):
         ledger.positions_for_strategy("unknown")
+
+
+def test_strategy_equity_summary_rejects_non_finite_snapshot_values():
+    from ashare.backtest.multi_strategy import build_strategy_equity_summary
+
+    with pytest.raises(BacktestError, match="无效或溢出"):
+        build_strategy_equity_summary([
+            {"strategy_name": "alpha", "trade_date": "2025-01-02",
+             "equity": float("inf"), "cash": 100.0,
+             "market_value": 0.0, "dividend_receivables": 0.0},
+        ], {"alpha": 1000.0})
+
+
+def test_strategy_equity_summary_rejects_invalid_initial_capital():
+    from ashare.backtest.multi_strategy import build_strategy_equity_summary
+
+    with pytest.raises(BacktestError, match="初始资金无效"):
+        build_strategy_equity_summary([], {"alpha": float("nan")})
+
+
+def test_strategy_equity_summary_rejects_missing_strategy_identity():
+    from ashare.backtest.multi_strategy import build_strategy_equity_summary
+
+    with pytest.raises(BacktestError, match="strategy_name"):
+        build_strategy_equity_summary([
+            {"strategy_name": "", "trade_date": "2025-01-02",
+             "equity": 1000.0, "cash": 1000.0,
+             "market_value": 0.0, "dividend_receivables": 0.0},
+        ], {})
