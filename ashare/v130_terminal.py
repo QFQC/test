@@ -52,7 +52,7 @@ button:disabled{opacity:.4;cursor:not-allowed}.notice{padding:12px;border:1px so
 <div class="dashboard-grid" aria-label="市场与账户摘要">
  <section class="card"><div class="section-head"><strong>市场指数</strong><span id="dashIndexAsOf" class="muted">尚未加载</span></div><div id="dashIndices" class="dashboard-list"><div class="empty">正在读取真实指数行情…</div></div></section>
  <section class="card"><div class="section-head"><strong>市场广度</strong><span id="dashBreadthDate" class="muted">尚未加载</span></div><div id="dashBreadth" class="dashboard-stats"><div class="empty">正在读取市场广度…</div></div><div id="dashBreadthNote" class="muted"></div></section>
- <section class="card"><div class="section-head"><strong>行业热度</strong><span id="dashIndustryDate" class="muted">尚未加载</span></div><div id="dashIndustries" class="dashboard-list"><div class="empty">正在读取行业统计…</div></div><div id="dashIndustryNote" class="muted"></div></section>
+ <section class="card"><div class="section-head"><strong>行业热度</strong><select id="dashIndustrySort" class="field" aria-label="行业热度排序"><option value="average">平均涨跌幅</option><option value="advance">上涨比例</option><option value="members">成分股数量</option></select><span id="dashIndustryDate" class="muted">尚未加载</span></div><div id="dashIndustries" class="dashboard-list"><div class="empty">正在读取行业统计…</div></div><div id="dashIndustryNote" class="muted"></div></section>
  <section class="card"><div class="section-head"><strong>自选摘要</strong><select id="dashWatchlist" class="field" aria-label="选择自选列表"><option value="">加载自选列表…</option></select></div><div id="dashWatchlistSummary" class="dashboard-stats"><div class="empty">选择自选列表查看真实行情摘要。</div></div><div id="dashWatchlistItems" class="dashboard-list"></div></section>
  <section class="card dashboard-wide"><div class="section-head"><strong>任务与预警</strong><button class="action" id="dashRefresh" type="button">刷新摘要</button></div><div class="dashboard-columns"><div><h3>失败 / 运行任务 / 回测</h3><div id="dashTasks" class="dashboard-list"><div class="empty">正在读取持久化任务状态…</div></div></div><div><h3>模型训练</h3><div id="dashTrainingTasks" class="dashboard-list"><div class="empty">正在读取本人模型训练任务…</div></div></div><div><h3>我的预警</h3><div id="dashAlerts" class="dashboard-list"><div class="empty">正在读取本人预警事件…</div></div></div></div><div id="dashTaskScope" class="muted"></div></section>
 </div>
@@ -143,9 +143,10 @@ async function loadDashboardBreadth(){
 }
 async function loadDashboardIndustries(){
  const target=$("dashIndustries");target.innerHTML=dashEmpty("正在读取…");
- try{const data=await dashboardApi("/api/v1/market/industry-heat?limit=6");$("dashIndustryDate").textContent=(data.trade_date||"无交易日")+" · "+(data.status||"unknown");
- target.innerHTML=(data.items||[]).map(item=>'<div class="dashboard-row"><span>'+esc(item.industry)+' <span class="muted">· '+esc(item.members)+' 只</span></span><span style="text-align:right"><strong>'+fmt(item.average_pct_change)+'%</strong><br><span class="muted">上涨 '+esc(item.advancing)+' / 下跌 '+esc(item.declining)+'</span></span></div>').join("")||dashEmpty("暂无可验证行业行情");
- $("dashIndustryNote").textContent="成员等权平均涨跌幅，不代表官方行业指数；概念板块未包含。";
+ try{const data=await dashboardApi("/api/v1/market/industry-heat?limit=30");$("dashIndustryDate").textContent=(data.trade_date||"无交易日")+" · "+(data.status||"unknown");
+ const sort=$("dashIndustrySort").value,items=(data.items||[]).slice().sort((a,b)=>sort==="advance"?b.advance_ratio-a.advance_ratio:sort==="members"?b.members-a.members:b.average_pct_change-a.average_pct_change).slice(0,6);
+ target.innerHTML=items.map(item=>'<div class="dashboard-row"><span><b>'+esc(item.industry)+'</b> <span class="muted">· '+esc(item.members)+' 只</span><br><span class="muted">成分股：'+(item.constituents||[]).slice(0,5).map(stock=>'<a href="/research?code='+encodeURIComponent(stock.code)+'">'+esc(stock.code)+' '+esc(stock.name||"")+'</a>').join("、")+(item.constituents_truncated?" 等":"")+'</span></span><span style="text-align:right"><strong>'+fmt(item.average_pct_change)+'%</strong><br><span class="muted">上涨 '+esc(item.advancing)+' / 下跌 '+esc(item.declining)+'</span></span></div>').join("")||dashEmpty("暂无可验证行业行情");
+ $("dashIndustryNote").textContent="成员等权平均涨跌幅，不代表官方行业指数；成分股链接进入研究页；概念板块未包含。";
  }catch(error){$("dashIndustryDate").textContent="不可用";target.innerHTML=dashEmpty(error.message);$("dashIndustryNote").textContent=""}
 }
 async function loadDashboardWatchlists(selected){
@@ -184,6 +185,7 @@ async function loadWorkspaceDashboard(){
  await Promise.all([loadDashboardIndices(),loadDashboardBreadth(),loadDashboardIndustries(),loadDashboardTasksAlerts()]);
  await loadDashboardWatchlists();
 }
+$("dashIndustrySort").addEventListener("change",loadDashboardIndustries);
 $("dashWatchlist").addEventListener("change",loadDashboardWatchlistSummary);
 $("dashRefresh").addEventListener("click",loadWorkspaceDashboard);
 function setDefaultChartDates(){
