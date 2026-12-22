@@ -281,3 +281,40 @@ def test_admin_backtest_summary_fails_closed_on_invalid_trade_count(tmp_path, tr
 
     assert result["status"] == "unavailable"
     assert result["status_counts"] == {}
+
+
+
+def test_summary_marks_alerts_unavailable_for_noncanonical_read_flag(task_alert_store):
+    with task_alert_store.begin() as conn:
+        conn.execute(text(
+            "UPDATE stock_price_alert_events SET is_read=2 WHERE id=1"
+        ))
+
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
+
+    assert result["alerts"]["status"] == "unavailable"
+    assert result["alerts"]["unread_count"] is None
+    assert result["alerts"]["recent"] == []
+    assert result["alerts"]["reason"] == "alert_event_data_invalid"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("observed_price", "NaN"),
+    ("target_price", "Infinity"),
+    ("observed_price", "-1"),
+    ("target_price", "0"),
+])
+def test_summary_marks_alerts_unavailable_for_invalid_event_prices(
+    task_alert_store, field, value
+):
+    with task_alert_store.begin() as conn:
+        conn.execute(text(
+            f"UPDATE stock_price_alert_events SET {field}=:value WHERE id=1"
+        ), {"value": value})
+
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
+
+    assert result["alerts"]["status"] == "unavailable"
+    assert result["alerts"]["unread_count"] is None
+    assert result["alerts"]["recent"] == []
+    assert result["alerts"]["reason"] == "alert_event_data_invalid"
