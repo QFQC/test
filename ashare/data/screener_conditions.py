@@ -84,8 +84,10 @@ def normalize_condition_tree(tree: Any) -> str:
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > 50:
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须为 1 至 50 个字符")
             value = value.strip()
-            if any(unicodedata.category(char) == "Cc" for char in value):
-                raise HTTPException(status_code=422, detail=f"{field} 条件值不能包含控制字符")
+            bidi_controls = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+            if (any(unicodedata.category(char) == "Cc" for char in value)
+                    or any(unicodedata.bidirectional(char) in bidi_controls for char in value)):
+                raise HTTPException(status_code=422, detail=f"{field} 条件值不能包含控制字符或双向文本控制符")
             if field == "market" and value not in {"sh", "sz", "bj"}:
                 raise HTTPException(status_code=422, detail="market 仅支持 sh/sz/bj")
         return {"field": field, "operator": operator, "value": value}
