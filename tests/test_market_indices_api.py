@@ -306,3 +306,20 @@ def test_market_indices_breaks_equal_timestamp_quality_ties_by_latest_id(index_s
     assert item["status"] == "unverified"
     assert item["reason"] == "quality_missing_or_failed"
     assert "close" not in item
+
+
+@pytest.mark.parametrize("invalid_source", ["bad\\x00source", "provider\\u202eevil"])
+def test_market_indices_rejects_controlled_or_bidi_provider_source(index_store, invalid_source):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh000001").one()
+    bar.source = invalid_source
+    quality = session.query(DataQuality).filter_by(code="sh000001").one()
+    quality.source = invalid_source
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "quality_missing_or_failed"
+    assert "close" not in item
