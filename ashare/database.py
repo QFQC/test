@@ -10,6 +10,7 @@ from sqlalchemy import (
     String,
     Float,
     Integer,
+    BigInteger,
     Date,
     DateTime,
     Text,
@@ -88,8 +89,8 @@ class PaperOrder(Base):
     reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     market_snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Immutable, queryable execution attribution; reason remains human-readable only.
-    model_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    model_comparison_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
@@ -132,8 +133,8 @@ class PaperFill(Base):
     net_cash_change: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     market_snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Copied from the immutable order at fill creation, never parsed from reason.
-    model_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    model_comparison_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
 
