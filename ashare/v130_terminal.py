@@ -28,6 +28,16 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#172438}
 .tag{display:inline-block;padding:3px 7px;border-radius:5px;background:#1a2c40;color:#9fc8f4;font-size:10px}
 .tag.warn{background:#302719;color:var(--amber)}.empty{padding:30px;text-align:center;color:var(--muted)}
 .pager{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:12px;color:var(--muted);font-size:12px}
+.dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.dashboard-grid>.card{min-width:0}.dashboard-wide{grid-column:1/-1}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dashboard-list{display:grid;gap:7px;margin-top:12px}.dashboard-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #1c293b;font-size:12px}
+.dashboard-row:last-child{border-bottom:0}.dashboard-row strong{font-variant-numeric:tabular-nums}
+.dashboard-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.dashboard-stat{padding:10px;background:#0c1522;border-radius:7px;min-width:0}.dashboard-stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}.dashboard-stat span{color:var(--muted);font-size:11px}
+.dashboard-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.dashboard-columns h3{font-size:13px;color:var(--muted);font-weight:500}
+@media(max-width:900px){.dashboard-grid{grid-template-columns:1fr}.dashboard-wide{grid-column:auto}.dashboard-columns{grid-template-columns:1fr}}
 button:disabled{opacity:.4;cursor:not-allowed}.notice{padding:12px;border:1px solid #28516a;background:#142b3a;border-radius:8px;color:#a9cde9}
 @media(max-width:760px){.layout{display:block}aside{border-right:0;border-bottom:1px solid var(--line);overflow:auto}nav{display:flex;min-width:max-content}nav button{width:auto}main{padding:14px}.meta{display:none}}
 </style></head><body>
@@ -38,6 +48,13 @@ button:disabled{opacity:.4;cursor:not-allowed}.notice{padding:12px;border:1px so
 <div class="group">PORTFOLIO & AI</div><button data-page="trading">模拟交易</button><button data-page="models">模型管理中心</button><button data-page="alerts">智能预警</button>
 <div class="group">SYSTEM</div><button data-page="data">数据中心</button><button data-page="settings">系统设置</button></nav></aside>
 <main><section id="workspace"><div class="eyebrow">MARKET OVERVIEW / 01</div><h1>研究工作台</h1><div class="muted">股票范围仅展示系统股票主数据；行情只展示存在明确质量通过记录的最新未复权日线。缺失行情不会用演示值填充。</div>
+<div class="dashboard-grid" aria-label="市场与账户摘要">
+ <section class="card"><div class="section-head"><strong>市场指数</strong><span id="dashIndexAsOf" class="muted">尚未加载</span></div><div id="dashIndices" class="dashboard-list"><div class="empty">正在读取真实指数行情…</div></div></section>
+ <section class="card"><div class="section-head"><strong>市场广度</strong><span id="dashBreadthDate" class="muted">尚未加载</span></div><div id="dashBreadth" class="dashboard-stats"><div class="empty">正在读取市场广度…</div></div><div id="dashBreadthNote" class="muted"></div></section>
+ <section class="card"><div class="section-head"><strong>行业热度</strong><span id="dashIndustryDate" class="muted">尚未加载</span></div><div id="dashIndustries" class="dashboard-list"><div class="empty">正在读取行业统计…</div></div><div id="dashIndustryNote" class="muted"></div></section>
+ <section class="card"><div class="section-head"><strong>自选摘要</strong><select id="dashWatchlist" class="field" aria-label="选择自选列表"><option value="">加载自选列表…</option></select></div><div id="dashWatchlistSummary" class="dashboard-stats"><div class="empty">选择自选列表查看真实行情摘要。</div></div><div id="dashWatchlistItems" class="dashboard-list"></div></section>
+ <section class="card dashboard-wide"><div class="section-head"><strong>任务与预警</strong><button class="action" id="dashRefresh" type="button">刷新摘要</button></div><div class="dashboard-columns"><div><h3>失败 / 运行任务</h3><div id="dashTasks" class="dashboard-list"><div class="empty">正在读取持久化任务状态…</div></div></div><div><h3>我的预警</h3><div id="dashAlerts" class="dashboard-list"><div class="empty">正在读取本人预警事件…</div></div></div></div><div id="dashTaskScope" class="muted"></div></section>
+</div>
 <div class="card"><strong>全市场股票总览</strong><div class="toolbar">
 <input id="q" class="field" placeholder="股票代码或简称"><select id="market" class="field"><option value="">全部市场</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select>
 <input id="industry" class="field" placeholder="行业包含"><select id="tradingStatus" class="field"><option value="">全部交易状态</option><option value="trading">交易中</option><option value="suspended">停牌</option><option value="unknown">未知/缺失</option></select>
@@ -65,11 +82,70 @@ async function load(){
   $("prev").disabled=page<=1;$("next").disabled=page>=data.pages;
  }catch(error){$("rows").innerHTML='<tr><td colspan="9" class="empty">加载失败：'+esc(error.message)+'</td></tr>';$("summary").textContent="股票总览暂时不可用，请稍后重试。"}
 }
-$("search").addEventListener("click",()=>{page=1;load()});$("reset").addEventListener("click",()=>{["q","market","industry","trading"].forEach(id=>$(id).value="");$("sort").value="code:asc";page=1;load()});
+$("search").addEventListener("click",()=>{page=1;load()});$("reset").addEventListener("click",()=>{["q","market","industry","tradingStatus"].forEach(id=>$(id).value="");$("sort").value="code:asc";page=1;load()});
 $("prev").addEventListener("click",()=>{if(page>1){page--;load()}});$("next").addEventListener("click",()=>{page++;load()});
 $("q").addEventListener("keydown",e=>{if(e.key==="Enter"){page=1;load()}});
 $("rows").addEventListener("click",e=>{const row=e.target.closest("tr[data-code]");if(row)location.href="/research?code="+encodeURIComponent(row.dataset.code)});
 $("nav").addEventListener("click",e=>{const button=e.target.closest("button[data-page]");if(!button)return;document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("active",x===button));const active=button.dataset.page==="workspace";const showCharts=button.dataset.page==="charts";const showScreener=button.dataset.page==="screener";const showWatchlist=button.dataset.page==="watchlist";const showResearch=button.dataset.page==="research";const showTrading=button.dataset.page==="trading";const showModels=button.dataset.page==="models";const showBacktests=button.dataset.page==="backtests";const showStrategies=button.dataset.page==="strategies";const showData=button.dataset.page==="data";const showSettings=button.dataset.page==="settings";const showAlerts=button.dataset.page==="alerts";$("workspace").hidden=!active;$("charts").hidden=!showCharts;$("screener").hidden=!showScreener;$("watchlist").hidden=!showWatchlist;$("research").hidden=!showResearch;$("trading").hidden=!showTrading;$("models").hidden=!showModels;$("backtests").hidden=!showBacktests;$("strategies").hidden=!showStrategies;$("data").hidden=!showData;$("settings").hidden=!showSettings;$("alerts").hidden=!showAlerts;$("placeholder").hidden=active||showCharts||showScreener||showWatchlist||showResearch||showTrading||showModels||showBacktests||showStrategies||showData||showSettings||showAlerts;if(!active&&!showCharts&&!showScreener&&!showWatchlist&&!showResearch&&!showTrading&&!showModels&&!showBacktests&&!showStrategies&&!showData&&!showSettings&&!showAlerts)$("placeholderTitle").textContent=button.textContent;if(showWatchlist)loadWatchlists();if(showTrading)loadPaperAccounts();if(showBacktests){loadBacktestHistory();loadSavedBacktestStrategies()}if(showStrategies)loadStrategyDefinitions();if(showData)loadDataCenter();if(showSettings)loadSettingsAccount();if(showAlerts)loadOperationalAlerts()});
+async function dashboardApi(path){
+ const response=await fetch(path,{credentials:"same-origin",headers:{"Accept":"application/json"}});
+ const data=await response.json().catch(()=>({}));
+ if(response.status===401){location.href="/login";throw Error("登录状态已失效")}
+ if(!response.ok)throw Error(data.detail||("接口暂不可用（HTTP "+response.status+"）"));
+ return data;
+}
+function dashStat(label,value){return '<div class="dashboard-stat"><b>'+esc(value??"—")+'</b><span>'+esc(label)+'</span></div>'}
+function dashEmpty(message){return '<div class="empty">'+esc(message)+'</div>'}
+async function loadDashboardIndices(){
+ const target=$("dashIndices");target.innerHTML=dashEmpty("正在读取…");
+ try{const data=await dashboardApi("/api/v1/market/indices");$("dashIndexAsOf").textContent="数据日期 "+(data.as_of||"未知")+" · "+(data.available_count??0)+"/"+(data.items||[]).length+" 可用";
+ target.innerHTML=(data.items||[]).map(item=>'<div class="dashboard-row"><span><b>'+esc(item.name)+'</b><br><span class="muted">'+esc(item.code)+' · '+esc(item.trade_date||item.reason||"无数据")+'</span></span><span style="text-align:right"><strong>'+esc(item.close==null?"—":fmt(item.close))+'</strong><br><span class="muted">'+(item.pct_change==null?"—":fmt(item.pct_change)+"%")+'</span></span></div>').join("")||dashEmpty("暂无指数记录");
+ }catch(error){$("dashIndexAsOf").textContent="不可用";target.innerHTML=dashEmpty(error.message)}
+}
+async function loadDashboardBreadth(){
+ const target=$("dashBreadth");target.innerHTML=dashEmpty("正在读取…");
+ try{const data=await dashboardApi("/api/v1/market/breadth"),c=data.counts||{};$("dashBreadthDate").textContent=(data.trade_date||"无交易日")+" · "+(data.status||"unknown");
+ target.innerHTML=[dashStat("上涨",c.advancing),dashStat("下跌",c.declining),dashStat("平盘",c.unchanged),dashStat("停牌",c.suspended),dashStat("未验证",c.unverified),dashStat("涨停 / 跌停",(c.limit_up==null||c.limit_down==null)?"不可用":c.limit_up+" / "+c.limit_down)].join("");
+ $("dashBreadthNote").textContent="质量通过 "+(data.coverage?.quality_approved??0)+" / 已上市 "+(data.coverage?.listed_universe??0)+"；涨跌停仅在明确价格限制记录可用时统计。";
+ }catch(error){$("dashBreadthDate").textContent="不可用";target.innerHTML=dashEmpty(error.message);$("dashBreadthNote").textContent=""}
+}
+async function loadDashboardIndustries(){
+ const target=$("dashIndustries");target.innerHTML=dashEmpty("正在读取…");
+ try{const data=await dashboardApi("/api/v1/market/industry-heat?limit=6");$("dashIndustryDate").textContent=(data.trade_date||"无交易日")+" · "+(data.status||"unknown");
+ target.innerHTML=(data.items||[]).map(item=>'<div class="dashboard-row"><span>'+esc(item.industry)+' <span class="muted">· '+esc(item.members)+' 只</span></span><span style="text-align:right"><strong>'+fmt(item.average_pct_change)+'%</strong><br><span class="muted">上涨 '+esc(item.advancing)+' / 下跌 '+esc(item.declining)+'</span></span></div>').join("")||dashEmpty("暂无可验证行业行情");
+ $("dashIndustryNote").textContent="成员等权平均涨跌幅，不代表官方行业指数；概念板块未包含。";
+ }catch(error){$("dashIndustryDate").textContent="不可用";target.innerHTML=dashEmpty(error.message);$("dashIndustryNote").textContent=""}
+}
+async function loadDashboardWatchlists(selected){
+ const select=$("dashWatchlist");
+ try{const data=await dashboardApi("/api/v1/watchlists");select.replaceChildren();(data.items||[]).forEach(item=>{const option=document.createElement("option");option.value=item.id;option.textContent=item.name+" · "+item.stock_count+" 只";select.append(option)});
+ if(selected)select.value=String(selected);if(!select.value){$("dashWatchlistSummary").innerHTML=dashEmpty("暂无自选列表");$("dashWatchlistItems").innerHTML="";return}
+ await loadDashboardWatchlistSummary();
+ }catch(error){select.innerHTML='<option value="">自选列表不可用</option>';$("dashWatchlistSummary").innerHTML=dashEmpty(error.message)}
+}
+async function loadDashboardWatchlistSummary(){
+ const id=$("dashWatchlist").value,target=$("dashWatchlistSummary");if(!id){target.innerHTML=dashEmpty("请选择自选列表");return}
+ $("dashWatchlistItems").innerHTML="";
+ try{const data=await dashboardApi("/api/v1/watchlists/"+encodeURIComponent(id)+"/summary"),s=data.summary||{};
+ target.innerHTML=[dashStat("关注股票",s.total),dashStat("行情可用",s.available),dashStat("覆盖率",s.coverage_ratio==null?"—":(s.coverage_ratio*100).toFixed(1)+"%"),dashStat("上涨",s.advancing),dashStat("下跌",s.declining),dashStat("缺失 / 未验证",(s.missing??0)+" / "+(s.unverified??0))].join("");
+ $("dashWatchlistItems").innerHTML=(data.items||[]).slice(0,5).map(item=>'<div class="dashboard-row"><span>'+esc(item.name||item.code)+' <span class="muted">'+esc(item.code)+'</span></span><span>'+esc(item.status==="available"?(item.pct_chg==null?"—":fmt(item.pct_chg)+"%"):item.status)+'</span></div>').join("")||dashEmpty("列表暂无股票");
+ }catch(error){target.innerHTML=dashEmpty(error.message)}
+}
+async function loadDashboardTasksAlerts(){
+ const tasks=$("dashTasks"),alerts=$("dashAlerts");tasks.innerHTML=dashEmpty("正在读取…");alerts.innerHTML=dashEmpty("正在读取…");
+ try{const data=await dashboardApi("/api/v1/workspace/task-alert-summary?limit=6"),t=data.tasks||{},a=data.alerts||{};
+ const rows=[...(t.failed||[]).map(x=>({kind:"失败",item:x})),...(t.active||[]).map(x=>({kind:"进行中",item:x}))].slice(0,6);
+ tasks.innerHTML=rows.map(({kind,item})=>'<div class="dashboard-row"><span>'+esc(kind)+' · '+esc(item.task_type)+' / '+esc(item.source)+'<br><span class="muted">任务 #'+esc(item.task_id)+' · '+esc(item.finished_at||item.started_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("")||dashEmpty("当前没有失败或运行中的采集任务");
+ const events=a.recent||[];alerts.innerHTML=events.map(item=>'<div class="dashboard-row"><span>'+esc(item.code)+' · '+esc(item.trade_date||"日期未知")+'<br><span class="muted">观察价 '+esc(item.observed_price)+' / 目标价 '+esc(item.target_price)+'</span></span><strong>'+(item.is_read?"已读":"未读")+'</strong></div>').join("")||dashEmpty(a.status==="unavailable"?"预警事件源暂不可用":"暂无本人预警事件");
+ $("dashTaskScope").textContent=(t.scope||data.note||"")+" · 未读预警："+(a.unread_count==null?"不可用":a.unread_count);
+ }catch(error){tasks.innerHTML=dashEmpty(error.message);alerts.innerHTML=dashEmpty(error.message);$("dashTaskScope").textContent="摘要接口暂不可用；未使用演示数据。"}
+}
+async function loadWorkspaceDashboard(){
+ await Promise.all([loadDashboardIndices(),loadDashboardBreadth(),loadDashboardIndustries(),loadDashboardTasksAlerts()]);
+ await loadDashboardWatchlists();
+}
+$("dashWatchlist").addEventListener("change",loadDashboardWatchlistSummary);
+$("dashRefresh").addEventListener("click",loadWorkspaceDashboard);
 function setDefaultChartDates(){
  const end=new Date(),start=new Date(end);start.setDate(start.getDate()-120);
  const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -342,7 +418,7 @@ $("priceAlertReadAll").addEventListener("click",async()=>{const button=$("priceA
 $("priceAlertEvents").addEventListener("click",async event=>{const button=event.target.closest("[data-read-price-event]");if(!button)return;button.disabled=true;try{await watchApi("/api/v1/research/alerts/price-rules/events/"+encodeURIComponent(button.dataset.readPriceEvent)+"/read",{method:"PATCH",body:"{}"});await loadPriceAlerts()}catch(error){$("priceAlertMessage").textContent=error.message;button.disabled=false}});
 $("priceAlertRules").addEventListener("click",async event=>{const button=event.target.closest("[data-delete-price-rule]");if(!button)return;button.disabled=true;try{await watchApi("/api/v1/research/alerts/price-rules/"+encodeURIComponent(button.dataset.deletePriceRule),{method:"DELETE"});await loadPriceAlerts()}catch(error){$("priceAlertMessage").textContent=error.message;button.disabled=false}});
 document.querySelectorAll("[data-jump]").forEach(button=>button.addEventListener("click",()=>{const target=Array.from(document.querySelectorAll("nav button")).find(item=>item.dataset.page===button.dataset.jump);if(target)target.click()}));
-load();
+load();loadWorkspaceDashboard();
 </script></body></html>"""
 
 
