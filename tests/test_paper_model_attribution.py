@@ -389,3 +389,53 @@ def test_order_idempotency_rejects_malformed_model_identity_types(
         comparison_role=expected_role,
     )
 
+
+
+@pytest.mark.parametrize(
+    ("order_version", "candidate_version"),
+    [
+        (True, 1),
+        (1, True),
+        (0, 1),
+        (1, 0),
+    ],
+)
+def test_candidate_execution_rejects_non_positive_or_boolean_model_ids(
+    order_version, candidate_version,
+):
+    order = SimpleNamespace(
+        model_version_id=order_version,
+        model_comparison_run_id=None,
+        model_comparison_role="candidate",
+        reason="stock-pool-model:1;scheduled rebalance",
+    )
+    with pytest.raises(ValueError, match="结构化归因缺失"):
+        _assert_candidate_order_attribution(order, candidate_version)
+
+
+@pytest.mark.parametrize(
+    ("order_run", "expected_run", "order_version", "expected_version", "role"),
+    [
+        (True, 1, 42, 42, "candidate"),
+        (9, True, 42, 42, "candidate"),
+        (9, 9, True, 42, "candidate"),
+        (9, 9, 42, True, "candidate"),
+        (9, 9, 42, 42, "unknown"),
+    ],
+)
+def test_paired_execution_rejects_malformed_structured_identity(
+    order_run, expected_run, order_version, expected_version, role,
+):
+    order = SimpleNamespace(
+        model_version_id=order_version,
+        model_comparison_run_id=order_run,
+        model_comparison_role=role,
+        reason=f"stock-pool-pair:{expected_run}:{role}:{expected_version};scheduled",
+    )
+    with pytest.raises(ValueError, match="结构化归因缺失"):
+        _assert_candidate_order_attribution(
+            order, None,
+            paired_comparison_run_id=expected_run,
+            paired_comparison_role=role,
+            paired_model_version_id=expected_version,
+        )
