@@ -39,7 +39,7 @@ class EvidenceReference(BaseModel):
         if (
             not normalized
             or any(character.isspace() or ord(character) < 32 for character in normalized)
-            or "\\\\" in normalized
+            or "\\" in normalized
         ):
             raise ValueError("证据链接不能包含空白、控制字符或反斜杠")
         try:
