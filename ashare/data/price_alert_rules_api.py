@@ -175,4 +175,21 @@ def build_router(user_dependency) -> APIRouter:
             session.commit()
         return {"updated": int(result.rowcount or 0), "is_read": True}
 
+    @router.get("/deliveries")
+    def list_deliveries(limit: int = 100, user: dict | None = Depends(user_dependency)):
+        owner_id = _owner(user)
+        if isinstance(limit, bool) or not 1 <= limit <= 500:
+            raise HTTPException(status_code=422, detail="limit 必须在 1 至 500 之间")
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT d.id,d.event_id,d.channel,d.status,d.attempt_count,
+                       d.delivered_at,d.last_error_code,d.created_at,d.updated_at,
+                       e.code,e.trade_date,e.observed_price,e.target_price
+                FROM stock_price_alert_deliveries d
+                JOIN stock_price_alert_events e ON e.id=d.event_id AND e.owner_id=d.owner_id
+                WHERE d.owner_id=:owner
+                ORDER BY d.created_at DESC,d.id DESC LIMIT :limit
+            """), {"owner": owner_id, "limit": limit}).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
     return router
