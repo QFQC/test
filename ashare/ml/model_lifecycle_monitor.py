@@ -18,6 +18,24 @@ from ashare.ml.model_lifecycle import (
 )
 MAX_PROMOTION_OBSERVATION_DAYS = 60
 
+_ROLLOUT_COUNTER_FIELDS = (
+    "order_count", "rejected_count", "fill_count", "invalid_fee_count",
+    "unattributed_order_count", "cash_movement_count",
+)
+
+
+def _rollout_execution_counters(row) -> dict:
+    """Accept only canonical nonnegative SQL COUNT integers within BIGINT range."""
+    counters = {}
+    for key in _ROLLOUT_COUNTER_FIELDS:
+        value = row[key]
+        if (type(value) is not int or value < 0 or value > 2**63 - 1):
+            raise ValueError("invalid persisted rollout execution counter")
+        counters[key] = value
+    return counters
+
+
+
 from ashare.ml.model_lifecycle_nav import (
     load_rollout_nav_metrics,
     persist_rollout_nav,
@@ -723,20 +741,20 @@ def monitor_model_rollouts() -> dict:
                          AND COALESCE(idempotency_key,'')<>CONCAT('account-opening:',:account)) AS cash_movement_count
                 """), {"account": account_id, "started_at": started_at,
                        "start_date": start_date, "tag": tag}).mappings().one()
-                stats = {
-                    key: int(row[key] or 0)
-                    for key in (
-                        "order_count", "rejected_count", "fill_count",
-                        "invalid_fee_count", "unattributed_order_count",
-                        "cash_movement_count",
-                    )
-                }
+                try:
+                    stats = _rollout_execution_counters(row)
+                except (KeyError, TypeError, ValueError):
+                    # Malformed persisted counters are execution-integrity
+                    # failures and must enter the normal rollback path.
+                    stats = {key: 0 for key in _ROLLOUT_COUNTER_FIELDS}
+                    stats["reconciliation_failed"] = 1
                 try:
                     from ashare.paper_trading.service import reconcile_paper_account
                     reconciliation = reconcile_paper_account(account_id)
-                    stats["reconciliation_failed"] = int(
-                        reconciliation is None
-                        or reconciliation.get("status") != "consistent"
+                    stats["reconciliation_failed"] = max(
+                        stats.get("reconciliation_failed", 0),
+                        int(reconciliation is None
+                            or reconciliation.get("status") != "consistent"),
                     )
                 except Exception:
                     stats["reconciliation_failed"] = 1
