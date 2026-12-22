@@ -294,7 +294,11 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
     buy_rows = frame[entry_mask & risk_mask & ~frame["code"].isin(positions)].copy()
     buy_rows = buy_rows.sort_values("code", kind="stable")
     position = rules["position"]
-    buy_rows = buy_rows.head(position["max_positions"])
+    # Existing holdings inside this strategy's universe consume position slots;
+    # only holdings scheduled to exit on this signal date free a slot.
+    held_after_exit = (positions & codes) - sell_codes
+    available_slots = max(0, position["max_positions"] - len(held_after_exit))
+    buy_rows = buy_rows.head(available_slots)
     count = len(buy_rows)
     weight = min(position["max_single_weight"], position["max_position"] / count) if count else 0.0
     execute_date = context.execute_date
