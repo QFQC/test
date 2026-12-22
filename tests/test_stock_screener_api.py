@@ -190,11 +190,16 @@ def test_saved_screener_crud_is_owner_scoped_and_validates_criteria(monkeypatch)
 
     created = create(
         SavedScanPayload(name="低估值银行", criteria={"market": "sh", "min_pe": 5, "max_pe": 12,
-                                                     "logic": "or", "exclude_st": True}),
+                                                     "logic": "or", "exclude_st": True,
+                                                     "condition_groups": {"logic": "and", "conditions": [
+                                                         {"field": "roe", "operator": "gte", "value": 8},
+                                                         {"field": "industry", "operator": "contains", "value": "银行"},
+                                                     ]}}),
         user={"id": "alice", "role": "user"},
     )
     scan_id = created["id"]
     assert created["criteria"]["logic"] == "or"
+    assert created["criteria"]["condition_groups"]["logic"] == "and"
 
     assert len(list_items(user={"id": "alice", "role": "user"})["items"]) == 1
 
