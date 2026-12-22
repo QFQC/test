@@ -43,7 +43,7 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
         if (
             isinstance(probability, bool)
             or not isinstance(probability, (int, float))
-            or not 0.0 <= float(probability) <= 1.0
+            or not 0.0 <= probability <= 1.0
             or isinstance(top_n, bool)
             or not isinstance(top_n, int)
             or not 1 <= top_n <= 1000
