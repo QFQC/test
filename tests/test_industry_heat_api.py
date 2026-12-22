@@ -196,3 +196,30 @@ def test_industry_heat_ignores_future_dated_bars_when_selecting_snapshot_date(in
     result = _endpoint()(user={"id": "reader"}, limit=30)
     assert result["trade_date"] == "2026-12-21"
     assert result["coverage"]["bars_on_date"] == 3
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("open", 12),
+        ("high", 9),
+        ("low", 11),
+        ("close", 12),
+        ("volume", float("inf")),
+        ("amount", -1),
+    ],
+)
+def test_industry_heat_excludes_invalid_ohlcv_constituents(
+    industry_store, field, value,
+):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh600000").one()
+    setattr(bar, field, value)
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["constituents"][0]["code"] == "sh600001"
+    assert result["coverage"]["unverified_or_unclassified"] >= 1
