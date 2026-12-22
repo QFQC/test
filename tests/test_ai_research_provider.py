@@ -304,3 +304,13 @@ def test_provider_rejects_unencodable_unicode_in_credentials_and_model(field):
             environ=env,
             opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
         )
+
+
+@pytest.mark.parametrize("role", [[], {}, 1, True])
+def test_provider_rejects_non_string_message_role_before_network_call(role):
+    with pytest.raises(AIResearchProviderError, match="消息格式无效"):
+        generate_chat_completion(
+            [{"role": role, "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
+        )
