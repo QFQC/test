@@ -322,6 +322,19 @@ def build_router(user_dependency) -> APIRouter:
                 same_response = (
                     baseline.page_response_sha256 == candidate.page_response_sha256
                 )
+                pagination_counts_comparable = bool(
+                    same_scope
+                    and baseline.reported_total_pages is not None
+                    and candidate.reported_total_pages is not None
+                )
+                if not same_scope:
+                    pagination_count_comparison = "different_query_scope"
+                elif not pagination_counts_comparable:
+                    pagination_count_comparison = "reported_total_unavailable"
+                elif baseline.reported_total_pages == candidate.reported_total_pages:
+                    pagination_count_comparison = "same_reported_page_count"
+                else:
+                    pagination_count_comparison = "reported_page_count_changed"
                 comparisons.append({
                     "scan_id": candidate.id,
                     "requested_period": [
@@ -338,7 +351,18 @@ def build_router(user_dependency) -> APIRouter:
                     "failure_stage": candidate.failure_stage,
                     "failure_type": candidate.failure_type,
                     "reported_total_pages": candidate.reported_total_pages,
+                    "baseline_reported_total_pages": baseline.reported_total_pages,
+                    "reported_total_pages_delta": (
+                        candidate.reported_total_pages - baseline.reported_total_pages
+                        if pagination_counts_comparable else None
+                    ),
+                    "pagination_count_comparison": pagination_count_comparison,
                     "pages_scanned": candidate.pages_scanned,
+                    "baseline_pages_scanned": baseline.pages_scanned,
+                    "pages_scanned_delta": (
+                        candidate.pages_scanned - baseline.pages_scanned
+                        if same_scope else None
+                    ),
                     **_scan_pagination_reconciliation(candidate),
                     "fetched_count": candidate.fetched_count,
                     "saved_count": candidate.saved_count,
