@@ -122,7 +122,7 @@ def build_router(current_user_dependency):
                 pct_change = bar.pct_chg
                 if pct_change is not None:
                     try:
-                        if not isfinite(float(pct_change)):
+                        if not _finite_market_number(pct_change):
                             numeric_valid = False
                     except (TypeError, ValueError, OverflowError):
                         numeric_valid = False
