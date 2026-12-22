@@ -27,3 +27,15 @@ def test_strategy_rule_builder_contains_complete_rule_sections():
     for section in ("股票池", "入场规则", "出场规则", "仓位规则", "风险规则"):
         assert section in _RULE_BUILDER_HTML
     assert "/api/v1/strategies/" in _RULE_BUILDER_HTML
+
+
+def test_strategy_rule_builder_ui_supports_recursive_groups_without_dropping_nested_rules():
+    from ashare.strategies.strategy_rule_builder_ui import _RULE_BUILDER_HTML
+
+    assert "function makeGroup(section,parent,initial,depth)" in _RULE_BUILDER_HTML
+    assert "function renderNode(section,parent,node,depth)" in _RULE_BUILDER_HTML
+    assert "function readNode(node)" in _RULE_BUILDER_HTML
+    assert "添加子组" in _RULE_BUILDER_HTML
+    assert "规则分组最多 4 层" in _RULE_BUILDER_HTML
+    assert "规则条件总数不能超过 40" in _RULE_BUILDER_HTML
+    assert "该版本包含更深层嵌套规则" not in _RULE_BUILDER_HTML
