@@ -218,3 +218,17 @@ def test_watchlist_summary_uses_one_point_in_time_cutoff_per_request(
 
     assert result["summary"]["latest_trade_date"] == "2026-12-21"
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("field,value", [("high", 9), ("low", 11), ("open", 12), ("close", 12)])
+def test_watchlist_summary_rejects_inconsistent_ohlc(watchlist_store, field, value):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh600000").one()
+    setattr(bar, field, value)
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_close"
