@@ -1,0 +1,91 @@
+from datetime import datetime
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+from ashare.data import workspace_layout_api as api
+
+
+@pytest.fixture
+def layout_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE app_users (id VARCHAR(64) PRIMARY KEY)"))
+        connection.execute(text("""
+            CREATE TABLE stock_workspace_layouts (
+                id CHAR(36) PRIMARY KEY, owner_id VARCHAR(64) NOT NULL,
+                name VARCHAR(80) NOT NULL, layout_json TEXT NOT NULL,
+                is_default INTEGER NOT NULL, version INTEGER NOT NULL,
+                created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+                UNIQUE(owner_id,name)
+            )
+        """))
+        connection.execute(text("INSERT INTO app_users(id) VALUES ('owner-a'),('owner-b')"))
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 10, 0, 0))
+    yield engine
+    engine.dispose()
+
+
+def _endpoints():
+    router = api.build_router(lambda: {"id": "owner-a", "role": "user"})
+    return {(route.path, method): route.endpoint
+            for route in router.routes for method in (route.methods or set())}
+
+
+def test_workspace_layout_crud_default_reset_and_owner_isolation(layout_store):
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate, WorkspaceLayoutUpdate
+    owner = {"id": "owner-a", "role": "user"}
+    endpoints = _endpoints()
+    create = endpoints[("/api/v1/workspace/layouts", "POST")]
+    first = create(WorkspaceLayoutCreate(name="研究工作台",
+        layout={"panels": ["market", "watchlist"]}, make_default=True), user=owner)
+    assert first["is_default"] is True and first["version"] == 1
+    second = create(WorkspaceLayoutCreate(name="多图布局",
+        layout={"charts": [{"code": "sh600000"}]}), user=owner)
+    items = endpoints[("/api/v1/workspace/layouts", "GET")](user=owner)["items"]
+    assert items[0]["id"] == first["id"]
+    update = endpoints[("/api/v1/workspace/layouts/{layout_id}", "PUT")]
+    changed = update(first["id"], WorkspaceLayoutUpdate(
+        name="研究工作台新版", layout={"panels": ["chart"]}, expected_version=1), user=owner)
+    assert changed["version"] == 2 and changed["layout"] == {"panels": ["chart"]}
+    with pytest.raises(HTTPException) as stale:
+        update(first["id"], WorkspaceLayoutUpdate(name="过期写入", expected_version=1), user=owner)
+    assert stale.value.status_code == 409
+    set_default = endpoints[("/api/v1/workspace/layouts/{layout_id}/default", "POST")]
+    assert set_default(second["id"], user=owner)["is_default"] is True
+    items = endpoints[("/api/v1/workspace/layouts", "GET")](user=owner)["items"]
+    assert sum(item["is_default"] for item in items) == 1
+    reset = endpoints[("/api/v1/workspace/layouts/reset", "POST")]
+    assert reset(user=owner) == {"reset": True, "default_layout": {}}
+    assert not any(item["is_default"] for item in
+        endpoints[("/api/v1/workspace/layouts", "GET")](user=owner)["items"])
+    get_layout = endpoints[("/api/v1/workspace/layouts/{layout_id}", "GET")]
+    with pytest.raises(HTTPException) as hidden:
+        get_layout(first["id"], user={"id": "owner-b"})
+    assert hidden.value.status_code == 404
+
+
+def test_workspace_layout_validates_size_depth_and_duplicate_name(layout_store):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="bad", layout={"value": float("nan")})
+    nested = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": 1}}}}}}}}}
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="bad", layout=nested)
+    create = _endpoints()[("/api/v1/workspace/layouts", "POST")]
+    payload = WorkspaceLayoutCreate(name="same", layout={})
+    create(payload, user={"id": "owner-a"})
+    with pytest.raises(HTTPException) as duplicate:
+        create(payload, user={"id": "owner-a"})
+    assert duplicate.value.status_code == 409
+
+
+def test_workspace_layout_rejects_missing_account(layout_store):
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+    create = _endpoints()[("/api/v1/workspace/layouts", "POST")]
+    with pytest.raises(HTTPException) as missing:
+        create(WorkspaceLayoutCreate(name="layout", layout={}), user={"id": "unknown"})
+    assert missing.value.status_code == 401
