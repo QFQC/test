@@ -172,3 +172,38 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
                            for spec in multi_strategy_config.strategies],
         }},
     )
+
+def export_backtest_external_inputs(run_id: str, destination: str | Path, *,
+                                    task_store_dir: str | Path | None = None) -> dict:
+    """Export a completed managed run's verified external inputs as a portable bundle."""
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id 必须是非空字符串")
+    if task_store_dir is None:
+        task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR") or None
+    if task_store_dir is None:
+        raise BacktestError("未配置回测任务注册目录，无法导出外部输入")
+    from .portable_inputs import export_external_inputs
+
+    registry = BacktestRunRegistry(task_store_dir)
+    return export_external_inputs(registry, run_id.strip(), destination)
+
+
+def import_backtest_external_inputs(bundle_path: str | Path, artifact_root: str | Path) -> dict:
+    """Import and verify a portable input bundle into the destination artifact store."""
+    from .portable_inputs import import_external_inputs
+
+    return import_external_inputs(bundle_path, artifact_root)
+
+
+def prepare_backtest_config_from_portable_inputs(
+    config: BacktestConfig, bundle_path: str | Path, artifact_root: str | Path,
+) -> BacktestConfig:
+    """Import portable artifacts and return a config bound to their verified paths."""
+    from .portable_inputs import (
+        apply_external_inputs_to_config,
+        import_external_inputs,
+    )
+
+    imported_paths = import_external_inputs(bundle_path, artifact_root)
+    return apply_external_inputs_to_config(config, imported_paths)
+
