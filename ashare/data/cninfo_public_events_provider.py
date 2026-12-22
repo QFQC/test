@@ -327,7 +327,8 @@ def extract_cninfo_structured_facts(
 
     by_field = {}
     for fact in facts:
-        by_field.setdefault(fact["field_name"], set()).add(fact["raw_value"])
+        comparable_value = fact.get("normalized_value") or fact["raw_value"]
+        by_field.setdefault(fact["field_name"], set()).add(comparable_value)
     conflicts = {
         field_name: sorted(values)
         for field_name, values in by_field.items()
