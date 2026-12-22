@@ -21,9 +21,10 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, *, close, insert_rowcount=1, direction="above"):
+    def __init__(self, *, close, insert_rowcount=1, update_rowcount=1, direction="above"):
         self.close = close
         self.insert_rowcount = insert_rowcount
+        self.update_rowcount = update_rowcount
         self.direction = direction
         self.statements = []
 
@@ -50,6 +51,8 @@ class _Session:
                 "trade_date": date(2026, 12, 21),
                 "close": self.close,
             })
+        if "UPDATE stock_price_alert_rules" in sql:
+            return _Result(rowcount=self.update_rowcount)
         if "INSERT IGNORE INTO stock_price_alert_events" in sql:
             return _Result(rowcount=self.insert_rowcount)
         return _Result(rowcount=1)
@@ -123,3 +126,21 @@ def test_price_alert_uses_latest_quality_record_for_market_evidence(monkeypatch)
     )
     assert "q.id=(SELECT q2.id FROM data_quality q2" in bar_sql
     assert "ORDER BY q2.checked_at DESC,q2.id DESC LIMIT 1" in bar_sql
+
+
+def test_price_alert_does_not_emit_event_if_rule_was_deactivated_concurrently(monkeypatch):
+    session = _Session(close=Decimal("11"), update_rowcount=0)
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["evaluated_rules"] == 1
+    assert result["triggered"] == []
+    assert not any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
+    update_sql, params = next(
+        (sql, params) for sql, params in session.statements
+        if "UPDATE stock_price_alert_rules" in sql
+    )
+    assert "AND is_active=1" in update_sql
+    assert params["owner"] == "user-1"
+
