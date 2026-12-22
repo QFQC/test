@@ -222,6 +222,10 @@ def build_router(user_dependency) -> APIRouter:
     def delete_layout(layout_id: str, user: dict | None = Depends(user_dependency)):
         owner = _owner(user)
         with SessionLocal() as session:
+            # Serialize deletion with create/default/reset operations for this owner.
+            # Otherwise a concurrent set_default can pass its existence check,
+            # lose the row to DELETE, and fail its final SELECT after commit.
+            _lock_owner(session, owner)
             result = session.execute(text(
                 "DELETE FROM stock_workspace_layouts WHERE id=:id AND owner_id=:owner"
             ), {"id": layout_id, "owner": owner})
