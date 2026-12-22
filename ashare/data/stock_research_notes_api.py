@@ -19,13 +19,45 @@ class EvidenceReference(BaseModel):
     source: str = Field(default="", max_length=80)
     observed_at: str | None = Field(default=None, max_length=40)
 
+    @field_validator("label")
+    @classmethod
+    def normalize_label(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("证据标签不能为空")
+        return normalized
+
+    @field_validator("source")
+    @classmethod
+    def normalize_source(cls, value: str) -> str:
+        return value.strip()
+
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str) -> str:
-        parsed = urlsplit(value.strip())
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
-            raise ValueError("证据链接必须是有效的 HTTP/HTTPS URL，且不能包含凭据")
-        return value.strip()
+        normalized = value.strip()
+        if (
+            not normalized
+            or any(character.isspace() or ord(character) < 32 for character in normalized)
+            or "\\\\" in normalized
+        ):
+            raise ValueError("证据链接不能包含空白、控制字符或反斜杠")
+        try:
+            parsed = urlsplit(normalized)
+            hostname = parsed.hostname
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("证据链接主机名或端口无效") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or (port is not None and not 1 <= port <= 65535)
+        ):
+            raise ValueError("证据链接必须是有效的绝对 HTTP/HTTPS URL，且不能包含凭据")
+        return normalized
 
 
 class ResearchNoteCreate(BaseModel):
