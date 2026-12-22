@@ -279,3 +279,17 @@ def test_provider_rejects_invalid_unicode_completion_content():
             environ=CONFIG,
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
+
+
+@pytest.mark.parametrize("payload", [
+    b'{"choices":[{"message":{"content":"first"}}],"choices":[{"message":{"content":"second"}}]}',
+    b'{"choices":[{"message":{"content":"valid"}}],"usage":{"total_tokens":NaN}}',
+    b'{"choices":[{"message":{"content":"valid"}}],"usage":{"total_tokens":Infinity}}',
+])
+def test_provider_rejects_duplicate_keys_and_nonstandard_json_numbers(payload):
+    with pytest.raises(AIResearchProviderError, match="无效响应"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
