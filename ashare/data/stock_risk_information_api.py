@@ -215,6 +215,7 @@ def build_router(current_user_dependency):
                 "code": stock.code,
                 "name": stock.name,
                 "as_of": request_as_of.isoformat(),
+                "listing_status_temporal_scope": "current_stock_master_snapshot_not_historical",
                 "latest_market_trade_date": (
                     latest_bar_date[0].isoformat() if latest_bar_date is not None else None
                 ),
