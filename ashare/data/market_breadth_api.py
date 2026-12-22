@@ -78,7 +78,7 @@ def build_router(current_user_dependency):
             activity_approved = 0
             total_amount = Decimal("0")
             total_volume = Decimal("0")
-            activity_complete = missing_bar_count == 0
+            activity_complete = missing_bar_count == 0 and ambiguous_bar_count == 0
             activity_sources = set()
             limit_up = 0
             limit_down = 0
