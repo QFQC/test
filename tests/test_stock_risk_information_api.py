@@ -94,6 +94,22 @@ def test_risk_information_uses_latest_quality_check_not_stale_failure(risk_store
     assert by_code["suspension"]["status"] == "present"
 
 
+def test_risk_information_rejects_ambiguous_same_day_bars(risk_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(code="sh600000", trade_date=date(2026, 12, 21),
+                         open=10, high=11, low=9, close=10.5, volume=120,
+                         amount=1260, source="other_provider", adjust_type="none",
+                         quality_status="passed", is_st=0, tradestatus=1))
+    session.commit()
+    session.close()
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert result["quality_status"] == "ambiguous"
+    assert by_code["market_data_quality"]["status"] == "ambiguous"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
+
+
 def test_risk_information_requires_auth_and_known_stock(risk_store):
     endpoint = _endpoint()
     with pytest.raises(HTTPException) as unauthenticated:
