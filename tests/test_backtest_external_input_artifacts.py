@@ -307,3 +307,31 @@ def test_portable_bundle_import_normalizes_oversized_json_integer_before_install
         import_external_inputs(bundle, artifact_root)
 
     assert not (artifact_root / "external_inputs").exists()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"run_id":"run-1","run_id":"run-2"}',
+        '{"run_id":"run-1","nested":{"x":1,"x":2}}',
+        '{"run_id":"run-1","metric":NaN}',
+        '{"run_id":"../escape"}',
+        '{"run_id":"bad\\\\path"}',
+        '[]',
+    ],
+)
+def test_resume_checkpoint_rejects_ambiguous_or_unsafe_run_identity(tmp_path, payload):
+    from ashare.backtest.service import _checkpoint_run_id
+
+    checkpoint = tmp_path / "checkpoint.json"
+    checkpoint.write_text(payload, encoding="utf-8")
+    with pytest.raises(BacktestError):
+        _checkpoint_run_id(checkpoint)
+
+
+def test_resume_checkpoint_accepts_bounded_safe_run_identity(tmp_path):
+    from ashare.backtest.service import _checkpoint_run_id
+
+    checkpoint = tmp_path / "checkpoint.json"
+    checkpoint.write_text('{"run_id":"run-2026_12.1"}', encoding="utf-8")
+    assert _checkpoint_run_id(checkpoint) == "run-2026_12.1"
