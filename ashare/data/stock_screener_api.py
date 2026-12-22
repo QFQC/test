@@ -280,14 +280,20 @@ def build_router(user_dependency) -> APIRouter:
                 if isinstance(item["result_json"], str) else item["result_json"]
             for item in result_rows
         ]
-        if len(results) != int(row["result_count"]):
-            raise HTTPException(status_code=409, detail="历史结果快照不完整，拒绝返回部分结果")
+        matched_codes = json.loads(row["matched_codes_json"]) \
+            if isinstance(row["matched_codes_json"], str) else row["matched_codes_json"]
+        snapshot_codes = [item.get("code") for item in results if isinstance(item, dict)]
+        if (
+            len(results) != int(row["result_count"])
+            or len(snapshot_codes) != len(results)
+            or snapshot_codes != matched_codes
+        ):
+            raise HTTPException(status_code=409, detail="历史结果快照不完整或校验不一致，拒绝返回")
         return {
             **dict(row),
             "criteria": json.loads(row["criteria_json"])
                 if isinstance(row["criteria_json"], str) else row["criteria_json"],
-            "matched_codes": json.loads(row["matched_codes_json"])
-                if isinstance(row["matched_codes_json"], str) else row["matched_codes_json"],
+            "matched_codes": matched_codes,
             "results": results,
         }
 
