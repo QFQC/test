@@ -180,3 +180,36 @@ def test_rule_composer_rejects_bidirectional_text_controls(value):
 
     with pytest.raises(ValueError, match="双向文本控制符"):
         normalize_strategy_rules(rules)
+
+
+def test_rule_composer_enforces_group_depth_boundary():
+    leaf = {"field": "close", "operator": "gt", "value": 10}
+    allowed = leaf
+    for _ in range(4):
+        allowed = {"logic": "and", "conditions": [allowed]}
+    rules = _rules()
+    rules["entry"] = allowed
+    normalize_strategy_rules(rules)
+
+    too_deep = {"logic": "and", "conditions": [allowed]}
+    rules["entry"] = too_deep
+    with pytest.raises(ValueError, match="最多嵌套 4 层"):
+        normalize_strategy_rules(rules)
+
+
+def test_rule_composer_enforces_condition_count_boundary():
+    rules = _rules()
+    rules["entry"] = {
+        "logic": "and",
+        "conditions": [
+            {"field": "close", "operator": "gt", "value": index}
+            for index in range(40)
+        ],
+    }
+    normalize_strategy_rules(rules)
+
+    rules["entry"]["conditions"].append(
+        {"field": "close", "operator": "gt", "value": 41}
+    )
+    with pytest.raises(ValueError, match="不能超过 40"):
+        normalize_strategy_rules(rules)
