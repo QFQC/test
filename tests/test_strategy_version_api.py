@@ -34,7 +34,7 @@ def test_strategy_config_rejects_unknown_template():
 
 def test_strategy_config_rejects_oversized_payload():
     with pytest.raises(service.StrategyVersionError):
-        service._validate_config("short_momentum_breakout", {"note": "x" * 33000})
+        service._validate_config("short_momentum_breakout", {"min_breakout_pct": "x" * 33000})
 
 
 def test_strategy_api_exposes_owner_scoped_editor_and_version_routes():
