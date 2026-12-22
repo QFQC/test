@@ -23,11 +23,15 @@ def _valid_ohlc(bar) -> bool:
         high_price = Decimal(str(bar.high))
         low_price = Decimal(str(bar.low))
         close_price = Decimal(str(bar.close))
+        volume = Decimal(str(bar.volume))
+        amount = Decimal(str(bar.amount))
     except Exception:
         return False
-    values = (open_price, high_price, low_price, close_price)
+    prices = (open_price, high_price, low_price, close_price)
+    activity = (volume, amount)
     return (
-        all(value.is_finite() and value > 0 for value in values)
+        all(value.is_finite() and value > 0 for value in prices)
+        and all(value.is_finite() and value >= 0 for value in activity)
         and high_price >= max(open_price, close_price)
         and low_price <= min(open_price, close_price)
         and high_price >= low_price
