@@ -25,10 +25,9 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, *, close, insert_rowcount=1, update_rowcount=1, direction="above"):
+    def __init__(self, *, close, insert_rowcount=1, direction="above"):
         self.close = close
         self.insert_rowcount = insert_rowcount
-        self.update_rowcount = update_rowcount
         self.statements = []
 
     def __enter__(self):
@@ -54,8 +53,6 @@ class _Session:
                 "trade_date": date(2026, 12, 21),
                 "close": self.close,
             })
-        if "UPDATE stock_price_alert_rules" in sql:
-            return _Result(rowcount=self.update_rowcount)
         if "INSERT IGNORE INTO stock_price_alert_events" in sql:
             return _Result(rowcount=self.insert_rowcount)
         if "SELECT id FROM stock_price_alert_events" in sql:
@@ -145,15 +142,12 @@ def test_new_price_alert_persists_in_app_delivery_receipt_atomically(monkeypatch
 
 
 
-def test_price_alert_evaluation_skips_rule_disabled_after_initial_read(monkeypatch):
-    session = _Session(close=Decimal("11"), update_rowcount=0)
+def test_price_alert_evaluation_locks_active_rules_before_market_checks(monkeypatch):
+    session = _Session(close=Decimal("11"))
     monkeypatch.setattr(service, "SessionLocal", lambda: session)
 
-    result = service.evaluate_price_alert_rules(owner_id="user-1")
+    service.evaluate_price_alert_rules(owner_id="user-1")
 
-    assert result["evaluated_rules"] == 1
-    assert result["triggered"] == []
-    assert result["unavailable_rule_ids"] == []
-    assert any("UPDATE stock_price_alert_rules" in sql for sql, _ in session.statements)
-    assert not any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
-    assert not any("INSERT IGNORE INTO stock_price_alert_deliveries" in sql for sql, _ in session.statements)
+    rule_query = next(sql for sql, _ in session.statements
+                      if "SELECT id,owner_id,code,direction,target_price,source" in sql)
+    assert "FOR UPDATE" in rule_query
