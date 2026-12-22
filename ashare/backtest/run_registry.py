@@ -361,7 +361,11 @@ class BacktestRunRegistry:
         target = artifact_root / artifact_ref
         if target.is_symlink() or not target.resolve().is_relative_to(artifact_root):
             raise BacktestError("回测外部输入工件路径越界")
+        # Only regular files are valid artifacts. In particular, do not open a
+        # FIFO/device supplied in place of the content-addressed CSV.
         try:
+            if not target.is_file() or target.stat().st_size != size:
+                raise BacktestError("回测外部输入工件类型或大小与清单不一致")
             raw = target.read_bytes()
         except OSError as exc:
             raise BacktestError("回测外部输入工件缺失或不可读取") from exc
