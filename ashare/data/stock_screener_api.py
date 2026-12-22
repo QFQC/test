@@ -495,10 +495,6 @@ def build_router(user_dependency) -> APIRouter:
                 "codes": json.dumps([item["code"] for item in items], ensure_ascii=False),
                 "quality_policy": quality_policy, "pit_policy": financial_pit_policy,
             })
-            result_snapshots = json.dumps(
-                jsonable_encoder(items), ensure_ascii=False, sort_keys=True,
-                separators=(",", ":"), allow_nan=False,
-            )
             for ordinal, item in enumerate(items):
                 session.execute(text("""
                     INSERT INTO stock_screener_run_results
