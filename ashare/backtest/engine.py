@@ -1954,6 +1954,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "engine_semantics_version": ENGINE_SEMANTICS_VERSION,
             "input_fingerprint": input_fingerprint,
             "data_fingerprint": data_fingerprint,
+            "data_manifest": data_manifest,
             # ML promotion evidence is emitted only after the loader's
             # strict mode has verified that every loaded signal/execution bar
             # has exactly one passed DataQuality record. Ordinary backtests
