@@ -53,6 +53,8 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "当前质量汇总中没有非通过状态记录" in response.text
     assert "/api/v1/stocks/" in response.text and "/fundamentals" in response.text
     assert "模拟入金" in response.text and "模拟出金" in response.text
+    assert "/orders" in response.text and "/fills?limit=100" in response.text
+    assert "提交模拟委托" in response.text and "撤单" in response.text
     assert "演示" not in response.text
 
 
