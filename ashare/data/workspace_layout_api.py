@@ -22,7 +22,11 @@ def _validate_layout(value: dict) -> dict:
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
         raise ValueError("布局必须是有限且可序列化的 JSON") from exc
-    if len(encoded.encode("utf-8")) > 32768:
+    try:
+        encoded_size = len(encoded.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("布局包含无效 Unicode 字符") from exc
+    if encoded_size > 32768:
         raise ValueError("布局内容不能超过 32 KiB")
     def inspect_node(node, depth=0):
         if depth > 8:
