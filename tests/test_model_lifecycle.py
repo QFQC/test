@@ -973,6 +973,7 @@ def test_rollback_postconditions_require_restored_champion_artifact(monkeypatch)
         def one_or_none(self):
             return {
                 "champion_version_id": 41,
+                "previous_version_id": None,
                 "candidate_version_id": None,
                 "rollout_state": "rolled_back",
             }
@@ -1004,6 +1005,7 @@ def test_rollback_postconditions_fail_closed_when_restored_artifact_unavailable(
         def one_or_none(self):
             return {
                 "champion_version_id": 41,
+                "previous_version_id": None,
                 "candidate_version_id": None,
                 "rollout_state": "rolled_back",
             }
@@ -1032,6 +1034,7 @@ def test_rollback_postconditions_reject_candidate_left_in_shadow():
         def one_or_none(self):
             return {
                 "champion_version_id": 41,
+                "previous_version_id": None,
                 "candidate_version_id": 42,
                 "rollout_state": "rolled_back",
             }
