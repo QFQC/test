@@ -98,7 +98,7 @@ def build_router(current_user_dependency):
                     and latest_quality is not None
                     and latest_quality.quality_status == "passed"
                 )
-                if not quality_ok or bar.tradestatus is None:
+                if (not quality_ok or type(bar.tradestatus) is not int\n                        or bar.tradestatus not in (0, 1)):
                     counts["unverified"] += 1
                     continue
                 if bar.tradestatus == 0:
