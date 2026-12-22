@@ -35,6 +35,8 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
 
     assert response.status_code == 200
     assert response.text.count('data-page="') == 13
+    assert response.text.count('id="trading"') == 1
+    assert 'id="tradingStatus"' in response.text
     assert "/api/v1/research/universe?" in response.text
     assert "/api/v1/stocks/" in response.text and "/money-flow?" in response.text
     assert "candlestickChart" in response.text
