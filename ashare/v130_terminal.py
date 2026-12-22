@@ -156,13 +156,17 @@ async function loadDashboardWatchlists(selected){
  await loadDashboardWatchlistSummary();
  }catch(error){select.innerHTML='<option value="">自选列表不可用</option>';$("dashWatchlistSummary").innerHTML=dashEmpty(error.message)}
 }
+let dashboardWatchlistSummaryRequestVersion=0;
 async function loadDashboardWatchlistSummary(){
+ const requestVersion=++dashboardWatchlistSummaryRequestVersion;
  const id=$("dashWatchlist").value,target=$("dashWatchlistSummary");if(!id){target.innerHTML=dashEmpty("请选择自选列表");return}
  $("dashWatchlistItems").innerHTML="";
- try{const data=await dashboardApi("/api/v1/watchlists/"+encodeURIComponent(id)+"/summary"),s=data.summary||{};
+ try{const data=await dashboardApi("/api/v1/watchlists/"+encodeURIComponent(id)+"/summary");
+ if(requestVersion!==dashboardWatchlistSummaryRequestVersion||id!==$("dashWatchlist").value)return;
+ const s=data.summary||{};
  target.innerHTML=[dashStat("关注股票",s.total),dashStat("行情可用",s.available),dashStat("覆盖率",s.coverage_ratio==null?"—":(s.coverage_ratio*100).toFixed(1)+"%"),dashStat("上涨",s.advancing),dashStat("下跌",s.declining),dashStat("缺失 / 未验证",(s.missing??0)+" / "+(s.unverified??0))].join("");
  $("dashWatchlistItems").innerHTML=(data.items||[]).slice(0,5).map(item=>'<div class="dashboard-row"><span>'+esc(item.name||item.code)+' <span class="muted">'+esc(item.code)+'</span></span><span>'+esc(item.status==="available"?(item.pct_change==null?"—":fmt(item.pct_change)+"%"):item.status)+'</span></div>').join("")||dashEmpty("列表暂无股票");
- }catch(error){target.innerHTML=dashEmpty(error.message)}
+ }catch(error){if(requestVersion===dashboardWatchlistSummaryRequestVersion&&id===$("dashWatchlist").value)target.innerHTML=dashEmpty(error.message)}
 }
 async function loadDashboardTasksAlerts(){
  const tasks=$("dashTasks"),training=$("dashTrainingTasks"),alerts=$("dashAlerts");tasks.innerHTML=dashEmpty("正在读取…");training.innerHTML=dashEmpty("正在读取…");alerts.innerHTML=dashEmpty("正在读取…");
