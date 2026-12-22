@@ -334,3 +334,9 @@
 - Draft PR #628 复用 PR #621 的 owner-scoped versioned layout API，新增终端保存新布局、更新布局（expected_version）、恢复布局、设为默认和重置操作。
 - 当前快照保存 active page、K 线证券/日期/周期/复权/指标开关、选股基础条件及资金流证券/周期；重新打开终端时恢复当前用户默认布局。重置只清除默认布局指派，不删除已保存布局。
 - 新增 `tests/test_v130_workbench_dashboard_ui.py` 布局契约断言，未执行；浏览器 E2E 和 MySQL migration 0032 验证未执行。依赖 PR #621 后端 API 集成。
+
+
+### R-005 个股研究风险信息 UI 增量（2026-12-22）
+- Draft PR #628 在个股研究页新增风险信息面板，复用 PR #622 的登录态 API；展示系统已有上市/退市、ST、停牌、行情质量证据及 major_abnormal_events unsupported 状态。
+- UI 显示 as_of、数据源、质量状态与每项风险的证据来源；unknown/unsupported、请求失败均明确提示不能据此认定无风险。重大异常/公告数据源仍未实现。
+- 新增 `tests/test_v130_workbench_dashboard_ui.py` 风险面板契约测试，未执行；浏览器 E2E 未执行。
