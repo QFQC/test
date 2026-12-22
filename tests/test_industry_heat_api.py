@@ -318,3 +318,19 @@ def test_industry_heat_rejects_bidi_controls_in_industry_labels(industry_store, 
     assert financial["members"] == 1
     assert all(control not in row["industry"] for row in result["items"])
 
+
+
+def test_industry_heat_excludes_derived_return_without_valid_previous_close(industry_store):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh600000").one()
+    bar.pct_chg = None
+    bar.preclose = None
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["constituents"][0]["code"] == "sh600001"
+    assert result["coverage"]["unverified_or_unclassified"] == 1
