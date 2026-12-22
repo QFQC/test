@@ -79,3 +79,25 @@ def test_multi_strategy_runner_forwards_artifact_store(monkeypatch):
     assert result == "result"
     assert captured["external_input_artifact_dir"] == artifact_dir
     assert captured["multi_strategy_config"] is multi
+
+def test_content_addressed_verification_rejects_symlink_without_following_it(tmp_path):
+    from ashare.backtest.portable_inputs import _matches_content_addressed_file
+
+    raw = b"immutable-input"
+    digest = hashlib.sha256(raw).hexdigest()
+    target = tmp_path / "real.csv"
+    target.write_bytes(raw)
+    link = tmp_path / f"{digest}.csv"
+    link.symlink_to(target)
+
+    assert _matches_content_addressed_file(link, len(raw), digest) is False
+
+
+def test_content_addressed_verification_rejects_non_regular_file(tmp_path):
+    from ashare.backtest.portable_inputs import _matches_content_addressed_file
+
+    directory = tmp_path / ("a" * 64 + ".csv")
+    directory.mkdir()
+
+    assert _matches_content_addressed_file(directory, 0, "a" * 64) is False
+
