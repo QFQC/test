@@ -285,3 +285,9 @@
 - `dev-1.3.0/docs/product/v1.3.0/README.md` 与 PR #605 均记录：13 页原型和信息架构已批准，PR #605 已合并 main，原型门禁通过。
 - 但当前 `main/docs/product/v1.3.0/README.md` 的阶段文字仍写“产品原型重新评审/原型确认前不启动生产功能开发”，与 PR #605 合并事实及 dev README 冲突，属于 main 侧文档未同步，不应据此把原型审批重新置为未通过。
 - 本轮不直接改写 main；待最终集成时统一修正文档并保留 PR #605 的审批依据。功能开发仍必须遵守 README 中其余未完成的验收、审查、CI 和发布门禁。
+
+
+### 自选股摘要 W-004 并行开发增量（2026-12-22）
+- 新分支 `feature/v130-watchlist-summary` 新增 `ashare/data/watchlist_summary_api.py` 与登录态 `GET /api/v1/watchlists/{watchlist_id}/summary`，并注册路由。
+- 接口严格先按当前用户 ID 校验自选列表所有权；不存在或属于他人的列表统一返回 404。摘要提供总数、质量通过覆盖率、上涨/下跌/平盘统计及逐股状态。
+- 逐股行情只用不复权日线，且要求 DailyBar 与全部同源同日 DataQuality 记录通过；缺失/失败时不泄露收盘价和涨跌幅。新增 `tests/test_watchlist_summary_api.py` 覆盖质量门禁与用户隔离，测试未执行；前端接线/E2E 未完成。未触发 CI，未修改生产环境。
