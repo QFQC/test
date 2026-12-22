@@ -182,9 +182,10 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                     raise BacktestError("回测外部输入归档清单超过大小限制")
                 manifest_raw = archive.read("manifest.json")
                 manifest = json.loads(manifest_raw.decode("utf-8"), object_pairs_hook=_strict_json_object)
+                if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "source_run_id", "inputs"}:
+                    raise BacktestError("回测外部输入归档清单字段集合无效")
                 if (
-                    not isinstance(manifest, dict)
-                    or type(manifest.get("schema_version")) is not int
+                    type(manifest.get("schema_version")) is not int
                     or manifest.get("schema_version") != SCHEMA_VERSION
                     or not isinstance(manifest.get("source_run_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", manifest["source_run_id"])
