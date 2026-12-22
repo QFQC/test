@@ -58,7 +58,15 @@ def normalize_condition_tree(tree: Any) -> str:
         if not isinstance(operator, str) or operator not in FIELD_OPERATORS[field]:
             raise HTTPException(status_code=422, detail=f"{field} 不支持操作符 {operator}")
         if field in NUMERIC_FIELDS:
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            try:
+                finite_numeric = (
+                    not isinstance(value, bool)
+                    and isinstance(value, (int, float))
+                    and math.isfinite(value)
+                )
+            except (OverflowError, TypeError, ValueError):
+                finite_numeric = False
+            if not finite_numeric:
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须是有限数值")
             numeric_bounds = {
                 "close": (0, 10000000), "pct_chg": (-100, 1000),
