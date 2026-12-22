@@ -288,3 +288,21 @@ def test_market_indices_rejects_missing_or_blank_provider_source(index_store, in
     assert item["status"] == "unverified"
     assert item["reason"] == "quality_missing_or_failed"
     assert "close" not in item
+
+
+def test_market_indices_breaks_equal_timestamp_quality_ties_by_latest_id(index_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+
+    assert item["status"] == "unverified"
+    assert item["reason"] == "quality_missing_or_failed"
+    assert "close" not in item
