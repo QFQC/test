@@ -170,7 +170,7 @@ def test_price_alert_uses_only_point_in_time_bar_and_latest_quality_record(monke
         (sql, params) for sql, params in session.statements
         if "SELECT b.trade_date,b.close" in sql
     )
-    assert "b.trade_date<=:as_of_date" in sql
+    assert "b.trade_date<=:as_of_date" in sql\n    assert "SELECT COUNT(*) FROM daily_bars duplicate_bar" in sql\n        assert "duplicate_bar.trade_date=b.trade_date" in sql
     assert "x.trade_date<=:as_of_date" in sql
     assert "q.checked_at<=:as_of_timestamp" in sql
     assert "q2.checked_at<=:as_of_timestamp" in sql
