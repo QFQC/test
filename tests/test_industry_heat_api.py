@@ -285,3 +285,19 @@ def test_industry_heat_excludes_overflowed_derived_return(industry_store):
     assert bank["members"] == 1
     assert bank["constituents"][0]["code"] == "sh600001"
     assert result["coverage"]["unverified_or_unclassified"] == 1
+
+
+def test_industry_heat_uses_clean_classification_when_industry_label_has_controls(industry_store):
+    session = api.SessionLocal()
+    stock = session.query(Stock).filter_by(code="sh600000").one()
+    stock.industry = "银行\\n伪造标签"
+    stock.industry_classification = "金融"
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    financial = next(row for row in result["items"] if row["industry"] == "金融")
+    assert financial["source_field"] == "industry_classification"
+    assert financial["members"] == 1
+    assert all(row["industry"] != "银行\\n伪造标签" for row in result["items"])
