@@ -56,6 +56,10 @@ def test_industry_heat_uses_equal_weight_member_returns(industry_store):
     assert by_name["银行"]["members"] == 2
     assert by_name["银行"]["average_pct_change"] == pytest.approx(0.5)
     assert by_name["计算机"]["average_pct_change"] == pytest.approx(3.0)
+    assert [item["code"] for item in by_name["银行"]["constituents"]] == [
+        "sh600000", "sh600001"
+    ]
+    assert by_name["银行"]["constituents_truncated"] is False
 
 
 def test_industry_heat_excludes_failed_quality_evidence(industry_store):
