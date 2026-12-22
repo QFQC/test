@@ -21,6 +21,22 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
         assert job.misfire_grace_time is not None and job.misfire_grace_time > 0
 
 
+def test_price_alert_evaluation_is_separately_opt_in(monkeypatch):
+    monkeypatch.delenv("STOCK1_PRICE_ALERT_EVALUATION_ENABLED", raising=False)
+    assert "price_alert_rule_evaluation" not in {
+        job.id for job in scheduler.build_scheduler().get_jobs()
+    }
+
+    monkeypatch.setenv("STOCK1_PRICE_ALERT_EVALUATION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_ALERT_EVALUATION_SECONDS", "180")
+    enabled = scheduler.build_scheduler()
+    job = enabled.get_job("price_alert_rule_evaluation")
+    assert job is not None
+    assert job.trigger.interval.total_seconds() == 180
+    assert job.max_instances == 1
+    assert job.coalesce is True
+
+
 def test_price_limit_refresh_is_separately_opt_in(monkeypatch):
     monkeypatch.delenv("STOCK1_PRICE_LIMIT_REFRESH_ENABLED", raising=False)
     assert "daily_price_limit_refresh" not in {
