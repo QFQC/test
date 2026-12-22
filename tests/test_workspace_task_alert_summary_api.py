@@ -155,3 +155,80 @@ def test_training_summary_limits_each_status_independently(task_alert_store):
     assert [item["task_id"] for item in result["training"]["failed"]] == [30]
     assert len(result["training"]["active"]) == 1
     assert result["training"]["active"][0]["task_id"] == 44
+
+
+def test_admin_workspace_summary_includes_read_only_backtest_registry(tmp_path, monkeypatch, task_alert_store):
+    import json
+
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    records = [
+        {
+            "run_id": "run-completed", "status": "completed",
+            "created_at": "2026-12-21T08:00:00+00:00",
+            "started_at": "2026-12-21T08:01:00+00:00",
+            "finished_at": "2026-12-21T08:02:00+00:00",
+            "config": {"strategy_name": "momentum"},
+            "result": {"strategy_name": "momentum", "trade_count": 12,
+                       "total_return": 0.08, "max_drawdown": 0.03},
+            "error": None,
+        },
+        {
+            "run_id": "run-failed", "status": "failed",
+            "created_at": "2026-12-22T08:00:00+00:00",
+            "config": {"strategy_name": "mean_reversion"},
+            "result": None, "error": "protected diagnostic",
+        },
+    ]
+    for record in records:
+        (runs_dir / f"{record['run_id']}.json").write_text(
+            json.dumps(record), encoding="utf-8",
+        )
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+
+    result = _endpoint()(user={"id": "admin-1", "role": "admin"}, limit=8)
+
+    summary = result["tasks"]["backtests"]
+    assert summary["status"] == "available"
+    assert summary["status_counts"] == {"completed": 1, "failed": 1}
+    assert summary["recent_completed"][0]["task_id"] == "run-completed"
+    assert summary["recent_completed"][0]["trade_count"] == 12
+    assert summary["failed"][0]["task_id"] == "run-failed"
+    assert summary["failed"][0]["has_error"] is True
+    assert "protected diagnostic" not in str(summary)
+    assert not (tmp_path / "experiments").exists()
+    assert not (tmp_path / "optimization_batches").exists()
+
+
+def test_non_admin_workspace_summary_never_reads_global_backtest_registry(tmp_path, monkeypatch, task_alert_store):
+    import json
+
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / "private-run.json").write_text(json.dumps({
+        "run_id": "private-run", "status": "completed", "config": {},
+        "result": {}, "error": None,
+    }), encoding="utf-8")
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
+
+    assert result["tasks"]["backtests"]["status"] == "unavailable"
+    assert result["tasks"]["backtests"]["reason"] == "admin_role_required"
+    assert result["tasks"]["backtests"]["status_counts"] == {}
+
+
+def test_admin_backtest_summary_fails_closed_when_any_registry_record_is_corrupt(tmp_path):
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / "good.json").write_text(
+        '{"run_id":"good","status":"completed"}', encoding="utf-8",
+    )
+    (runs_dir / "corrupt.json").write_text("{not-json", encoding="utf-8")
+
+    result = api._backtest_task_summary(str(tmp_path), 8)
+
+    assert result["status"] == "unavailable"
+    assert result["status_counts"] == {}
+    assert result["failed"] == []
+    assert result["recent_completed"] == []
