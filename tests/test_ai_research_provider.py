@@ -1,0 +1,112 @@
+import json
+from io import BytesIO
+
+import pytest
+
+from ashare.ai_research_provider import (
+    AIResearchProviderError,
+    generate_chat_completion,
+    provider_status,
+)
+
+
+CONFIG = {
+    "AI_RESEARCH_API_BASE_URL": "https://ai.example.test/v1",
+    "AI_RESEARCH_API_KEY": "test-secret",
+    "AI_RESEARCH_MODEL": "research-model",
+    "AI_RESEARCH_TIMEOUT_SECONDS": "12",
+}
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, size=-1):
+        return self.payload[:size]
+
+
+def test_provider_status_never_exposes_secret():
+    status = provider_status(CONFIG)
+    assert status == {
+        "configured": True,
+        "provider": "openai-compatible",
+        "model": "research-model",
+    }
+    assert "test-secret" not in str(status)
+
+
+def test_provider_fails_closed_when_not_configured():
+    assert provider_status({})["configured"] is False
+    with pytest.raises(AIResearchProviderError, match="尚未配置"):
+        generate_chat_completion([{"role": "user", "content": "test"}], environ={})
+
+
+@pytest.mark.parametrize("url", [
+    "http://remote.example.test/v1",
+    "https://user:pass@ai.example.test/v1",
+    "https://ai.example.test/v1?token=secret",
+])
+def test_provider_rejects_unsafe_endpoint(url):
+    env = {**CONFIG, "AI_RESEARCH_API_BASE_URL": url}
+    with pytest.raises(AIResearchProviderError):
+        generate_chat_completion([{"role": "user", "content": "test"}], environ=env)
+
+
+def test_provider_sends_bounded_openai_compatible_request_and_parses_response():
+    captured = {}
+
+    def opener(request, timeout):
+        captured["url"] = request.full_url
+        captured["headers"] = dict(request.header_items())
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return FakeResponse(json.dumps({
+            "choices": [{"message": {"content": "研究草稿"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        }).encode())
+
+    result = generate_chat_completion(
+        [{"role": "user", "content": "分析请求"}],
+        environ=CONFIG,
+        opener=opener,
+    )
+    assert result == {
+        "content": "研究草稿",
+        "model": "research-model",
+        "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+    }
+    assert captured["url"] == "https://ai.example.test/v1/chat/completions"
+    assert captured["payload"]["model"] == "research-model"
+    assert captured["timeout"] == 12
+    assert captured["headers"]["Authorization"] == "Bearer test-secret"
+
+
+def test_provider_rejects_oversized_context_before_network_call():
+    with pytest.raises(AIResearchProviderError, match="总长度"):
+        generate_chat_completion(
+            [{"role": "user", "content": "x" * 12000}] * 4,
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
+        )
+
+
+def test_provider_does_not_leak_provider_error_body():
+    from urllib.error import HTTPError
+
+    def opener(*_args, **_kwargs):
+        raise HTTPError("https://ai.example.test", 401, "unauthorized", {}, BytesIO(b"test-secret"))
+
+    with pytest.raises(AIResearchProviderError) as exc:
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=opener,
+        )
+    assert "test-secret" not in str(exc.value)
