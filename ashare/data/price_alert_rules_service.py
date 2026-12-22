@@ -43,8 +43,16 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
             if bar is None:
                 unavailable.append(rule["id"])
                 continue
-            close = Decimal(str(bar["close"]))
-            target = Decimal(str(rule["target_price"]))
+            try:
+                close = Decimal(str(bar["close"]))
+                target = Decimal(str(rule["target_price"]))
+            except Exception:
+                unavailable.append(rule["id"])
+                continue
+            if (not close.is_finite() or close <= 0
+                    or not target.is_finite() or target <= 0):
+                unavailable.append(rule["id"])
+                continue
             hit = close >= target if rule["direction"] == "above" else close <= target
             session.execute(text("""
                 UPDATE stock_price_alert_rules
