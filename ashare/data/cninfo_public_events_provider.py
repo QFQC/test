@@ -194,7 +194,127 @@ def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
     return candidates
 
 
-def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES) -> dict:
+STRUCTURED_FACT_PATTERNS = (
+    ("record_date", re.compile(r"(?:股权登记日|股东登记日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
+    ("ex_dividend_date", re.compile(r"(?:除权除息日|除息日|除权日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
+    ("payment_date", re.compile(r"(?:现金红利发放日|红利发放日|派息日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
+    ("implementation_date", re.compile(r"(?:实施日期|实施日|生效日期|生效日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
+    ("new_shares_listing_date", re.compile(r"(?:新增股份上市日|新增股份上市日期|上市流通日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
+    ("cash_dividend_per_10_shares", re.compile(r"每\s*10\s*股.{0,24}?(?:派发|派送|派发现金红利|现金分红)\s*(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
+    ("cash_dividend_per_share", re.compile(r"每股.{0,16}?(?:派发|派送|现金红利)\s*(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
+    ("bonus_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?送(?:红股)?\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
+    ("capitalization_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?转增\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
+    ("rights_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?配售\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
+    ("rights_issue_price_per_share", re.compile(r"配股价格(?:为|：|:)?\s*(?P<value>\d+(?:\.\d+)?)\s*元\s*/\s*股")),
+)
+
+
+def extract_cninfo_structured_facts(
+    *,
+    title: str | None,
+    pages: list[dict],
+    source_event_id: str | None = None,
+    source_url: str | None = None,
+    document_url: str | None = None,
+) -> dict:
+    """Return unverified, page-located corporate-action fact candidates in memory."""
+    page_texts = [
+        (page.get("page_number"), page.get("text") or "", page.get("text_sha256"))
+        for page in pages
+    ]
+    combined_text = "\n".join(text for _, text, _ in page_texts)
+    classification_text = (title or "") + "\n" + combined_text
+    event_type = _event_type(title or "") if title else "announcement"
+    classification_candidates = []
+    for keywords, candidate_type in (
+        (("分红", "派息", "利润分配", "现金红利"), "dividend"),
+        (("送股", "转增"), "bonus_issue"),
+        (("配股",), "rights_issue"),
+        (("拆股", "股份拆细"), "split"),
+        (("并股", "股份合并"), "consolidation"),
+        (("停牌",), "suspension"),
+        (("复牌",), "resumption"),
+        (("退市", "终止上市"), "delisting"),
+    ):
+        for keyword in keywords:
+            position = classification_text.find(keyword)
+            if position >= 0:
+                classification_candidates.append({
+                    "event_type": candidate_type,
+                    "matched_keyword": keyword,
+                    "verification_status": "unverified_source_text",
+                })
+                break
+
+    facts = []
+    seen = set()
+    for page_number, page_text, page_digest in page_texts:
+        for field_name, pattern in STRUCTURED_FACT_PATTERNS:
+            for match in pattern.finditer(page_text):
+                start, end = match.span()
+                value_start, value_end = match.span("value")
+                raw_value = match.group("value")
+                identity = (page_number, field_name, start, end, raw_value)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                quote_start = max(0, start - 72)
+                quote_end = min(len(page_text), end + 72)
+                quote = page_text[quote_start:quote_end]
+                facts.append({
+                    "field_name": field_name,
+                    "raw_value": raw_value,
+                    "matched_text": match.group(0),
+                    "page_number": page_number,
+                    "character_start": start,
+                    "character_end": end,
+                    "value_character_start": value_start,
+                    "value_character_end": value_end,
+                    "evidence_quote": quote,
+                    "page_text_sha256": page_digest or hashlib.sha256(page_text.encode("utf-8")).hexdigest(),
+                    "evidence_quote_sha256": hashlib.sha256(quote.encode("utf-8")).hexdigest(),
+                    "verification_status": "unverified_source_text",
+                    "semantic_interpretation": None,
+                })
+
+    by_field = {}
+    for fact in facts:
+        by_field.setdefault(fact["field_name"], set()).add(fact["raw_value"])
+    conflicts = {
+        field_name: sorted(values)
+        for field_name, values in by_field.items()
+        if len(values) > 1
+    }
+    unique_event_types = sorted({item["event_type"] for item in classification_candidates})
+    if not combined_text.strip():
+        status = "no_embedded_text"
+    elif conflicts:
+        status = "conflicting_candidates"
+    elif facts:
+        status = "candidate_facts_extracted"
+    else:
+        status = "no_structured_facts"
+    return {
+        "source": SOURCE,
+        "source_event_id": source_event_id,
+        "title": title,
+        "source_url": source_url,
+        "document_url": document_url,
+        "title_event_type_candidate": event_type,
+        "event_type_candidates": classification_candidates,
+        "event_type_conflict": len(unique_event_types) > 1,
+        "structured_fact_status": status,
+        "fact_candidates": facts,
+        "fact_candidate_count": len(facts),
+        "field_conflicts": conflicts,
+        "requires_human_review": bool(facts or conflicts or classification_candidates),
+        "verification_status": "unverified_source_text",
+        "persistence": "memory_only",
+        "note": "字段仅为公告文本中的模式匹配候选，保留页码/字符偏移/原文片段与 SHA-256；不解析为已确认事实，不写数据库或本地文件。多个不同值仅标记冲突，不能自动选择新值或覆盖旧值。",
+    }
+
+
+def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES, title: str | None = None, source_event_id: str | None = None, source_url: str | None = None) -> dict:
     """Extract bounded text from an official CNINFO PDF entirely in memory.
 
     The original PDF is never written to disk or persisted in the database.
@@ -270,8 +390,16 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
         else "truncated" if total_pages > len(page_records) or len(text) >= MAX_EXTRACTED_CHARS
         else "text_extracted"
     )
+    structured_facts = extract_cninfo_structured_facts(
+        title=title,
+        pages=page_records,
+        source_event_id=source_event_id,
+        source_url=source_url,
+        document_url=document_url,
+    )
     return {
         "document_url": document_url,
+        "structured_facts": structured_facts,
         "document_sha256": hashlib.sha256(raw).hexdigest(),
         "extracted_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "extractor": "pypdf",
@@ -428,7 +556,7 @@ def fetch_cninfo_stock_announcements(
             if not document_url:
                 continue
             try:
-                extracted = extract_cninfo_pdf_text(document_url, max_pages=pdf_max_pages)
+                extracted = extract_cninfo_pdf_text(\n                    document_url, max_pages=pdf_max_pages, title=row[\"title\"],\n                    source_event_id=row[\"source_event_id\"], source_url=row[\"source_url\"],\n                )
                 # Text is returned to the explicit caller only; it is not added
                 # to rows/payload and therefore cannot be persisted by this flow.
                 pdf_extractions.append({
