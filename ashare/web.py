@@ -379,6 +379,18 @@ def _allocate_backtest_artifacts(task_store_dir: str):
     return run_id, checkpoint_path, output_dir
 
 
+def _build_backtest_run_registry(root: Path):
+    """Build the registry reader for an already configured task-store root."""
+    from ashare.backtest.run_registry import BacktestRunRegistry
+
+    registry = BacktestRunRegistry.__new__(BacktestRunRegistry)
+    registry.root = root
+    registry.runs_dir = root / "runs"
+    registry.experiments_dir = root / "experiments"
+    registry.optimization_batches_dir = root / "optimization_batches"
+    return registry
+
+
 def _managed_report_directory(root: Path, run_id: str, stored_output_dir=None):
     """Resolve a report directory only when it is the expected task-store child."""
     report_root = root / "reports"
