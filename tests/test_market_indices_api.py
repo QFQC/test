@@ -80,8 +80,11 @@ def test_market_indices_does_not_use_adjusted_bars(index_store):
     assert item["reason"] == "missing_daily_bar"
 
 
-@pytest.mark.parametrize("preclose", [0, -1, None])
-def test_market_indices_does_not_derive_return_from_nonpositive_or_missing_preclose(index_store, preclose):
+@pytest.mark.parametrize(
+    "preclose,expected_status",
+    [(0, "unverified"), (-1, "unverified"), (None, "available")],
+)
+def test_market_indices_requires_positive_previous_close_when_present(index_store, preclose, expected_status):
     session = api.SessionLocal()
     bar = session.query(DailyBar).filter(DailyBar.code == "sh000001").one()
     bar.preclose = preclose
@@ -91,8 +94,12 @@ def test_market_indices_does_not_derive_return_from_nonpositive_or_missing_precl
 
     result = _endpoint()(user={"id": "reader"})
     item = next(row for row in result["items"] if row["code"] == "sh000001")
-    assert item["status"] == "available"
-    assert item["pct_change"] is None
+    assert item["status"] == expected_status
+    if expected_status == "available":
+        assert item["pct_change"] is None
+    else:
+        assert item["reason"] == "invalid_numeric_market_data"
+        assert "close" not in item
 
 
 def test_market_indices_rejects_ambiguous_same_day_provider_bars(index_store):
