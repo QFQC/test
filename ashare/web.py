@@ -986,6 +986,10 @@ from ashare.ml.api import build_router as build_stock_analysis_router
 
 app.include_router(build_stock_analysis_router(require_api_key, require_user_or_api_key, _current_user))
 
+from ashare.data.stock_universe_api import build_router as build_stock_universe_router
+
+app.include_router(build_stock_universe_router(require_user_or_api_key))
+
 
 def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
     """Require an authenticated owner before a backtest can load a private pool model."""
