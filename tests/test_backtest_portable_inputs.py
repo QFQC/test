@@ -196,3 +196,31 @@ def test_portable_import_does_not_create_target_store_for_invalid_archive(tmp_pa
     assert not target_root.exists()
     assert not (target_root / "external_inputs").exists()
 
+
+
+def test_portable_import_rejects_excessive_zip_member_count(tmp_path):
+    bundle = tmp_path / "too-many-members.zip"
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({
+            "schema_version": 1,
+            "source_run_id": "portable-run-001",
+            "inputs": [{
+                "field_name": "factor_data_path",
+                "member": "inputs/factor_data_path/" + "a" * 64 + ".csv",
+                "sha256": "a" * 64,
+                "size_bytes": 0,
+            }],
+        }))
+        for index in range(11):
+            archive.writestr(f"padding/{index}.bin", b"")
+    with pytest.raises(BacktestError, match="成员数量"):
+        import_external_inputs(bundle, tmp_path / "target")
+
+
+def test_portable_import_rejects_oversized_manifest_before_json_parse(tmp_path):
+    bundle = tmp_path / "oversized-manifest.zip"
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", b" " * (64 * 1024 + 1))
+    with pytest.raises(BacktestError, match="清单超过大小限制"):
+        import_external_inputs(bundle, tmp_path / "target")
+    assert not (tmp_path / "target").exists()
