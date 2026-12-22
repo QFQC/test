@@ -2289,6 +2289,67 @@ def paper_account_valuation_api(account_id: str, user: dict | None = Depends(req
     }
 
 
+@app.get("/api/v1/paper/accounts/{account_id}/nav", dependencies=[Depends(require_user_or_api_key)], tags=["paper-trading"])
+def paper_account_nav_history_api(
+    account_id: str,
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    limit: int = Query(default=252, ge=1, le=252),
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    """Rebuild daily paper NAV from ledger, fills and quality-approved market bars."""
+    _ensure_paper_account_access(account_id, user)
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date 不能晚于 end_date")
+    if (end_date - start_date).days > 550:
+        raise HTTPException(status_code=422, detail="单次净值查询日期范围不能超过 550 个自然日")
+
+    from ashare.ml.model_lifecycle_nav import reconstruct_daily_nav
+    from ashare.ml.model_lifecycle import ModelLifecycleError
+
+    with SessionLocal() as session:
+        trade_dates = session.execute(text("""
+            SELECT trade_date
+            FROM trade_calendar
+            WHERE market='cn' AND is_open=1
+              AND trade_date>=:start_date AND trade_date<=:end_date
+            ORDER BY trade_date
+            LIMIT :fetch_limit
+        """), {
+            "start_date": start_date,
+            "end_date": end_date,
+            "fetch_limit": limit + 1,
+        }).scalars().all()
+        truncated = len(trade_dates) > limit
+        selected_dates = trade_dates[:limit]
+        items = []
+        for trade_day in selected_dates:
+            try:
+                snapshot = reconstruct_daily_nav(
+                    session,
+                    account_id=account_id,
+                    trade_date=trade_day,
+                    source="baostock",
+                    adjust_type="none",
+                    limit_source="baostock_rule_v1",
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{trade_day.isoformat()} 净值无法可信重建，已停止返回部分曲线：{exc}",
+                ) from exc
+            items.append({**snapshot, "trade_date": trade_day.isoformat()})
+
+    return {
+        "account_id": account_id,
+        "source": "baostock",
+        "adjust_type": "none",
+        "reconstruction": "paper_ledger_and_fills_with_quality_approved_daily_bars",
+        "truncated": truncated,
+        "items": items,
+    }
+
+
 @app.post("/api/v1/paper/accounts/{account_id}/status", dependencies=[Depends(require_user_or_api_key)])
 def set_paper_account_status_api(account_id: str, payload: PaperAccountStatusRequest, user: dict | None = Depends(require_user_or_api_key)):
     _ensure_paper_account_access(account_id, user)
