@@ -275,8 +275,21 @@ def test_reconcile_flags_ambiguous_legacy_model_order_without_structured_attribu
     assert incomplete[0]["model_version_id"] is None
 
 
-def test_reconcile_fails_closed_on_fill_comparison_role_mismatch(reset_global_test_database):
-    account_id = create_account("fill-role-mismatch", "10000")["account_id"]
+@pytest.mark.parametrize(
+    ("fill_model_version_id", "fill_comparison_run_id", "fill_comparison_role"),
+    [
+        (43, 9, "candidate"),
+        (42, 10, "candidate"),
+        (42, 9, "incumbent"),
+    ],
+)
+def test_reconcile_fails_closed_on_any_fill_model_attribution_mismatch(
+    reset_global_test_database,
+    fill_model_version_id,
+    fill_comparison_run_id,
+    fill_comparison_role,
+):
+    account_id = create_account("fill-attribution-mismatch", "10000")["account_id"]
     order_id = str(uuid4())
     now = datetime(2026, 12, 21, 10, 0)
     with SessionLocal() as session, session.begin():
@@ -320,9 +333,9 @@ def test_reconcile_fails_closed_on_fill_comparison_role_mismatch(reset_global_te
             slippage=Decimal("0"),
             net_cash_change=Decimal("-1000"),
             market_snapshot_id="sh600000:2026-12-22:baostock:baostock",
-            model_version_id=42,
-            model_comparison_run_id=9,
-            model_comparison_role="incumbent",
+            model_version_id=fill_model_version_id,
+            model_comparison_run_id=fill_comparison_run_id,
+            model_comparison_role=fill_comparison_role,
             created_at=datetime(2026, 12, 22, 9, 30),
         ))
         session.add(PaperPosition(
@@ -342,5 +355,9 @@ def test_reconcile_fails_closed_on_fill_comparison_role_mismatch(reset_global_te
         if item["code"] == "fill_model_attribution_mismatch"
     ]
     assert len(mismatches) == 1
+    assert mismatches[0]["order_model_version_id"] == 42
+    assert mismatches[0]["fill_model_version_id"] == fill_model_version_id
+    assert mismatches[0]["order_comparison_run_id"] == 9
+    assert mismatches[0]["fill_comparison_run_id"] == fill_comparison_run_id
     assert mismatches[0]["order_comparison_role"] == "candidate"
-    assert mismatches[0]["fill_comparison_role"] == "incumbent"
+    assert mismatches[0]["fill_comparison_role"] == fill_comparison_role
