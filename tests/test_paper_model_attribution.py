@@ -7,6 +7,7 @@ import pytest
 
 from ashare.database import (
     PaperFill,
+    PaperLedgerEntry,
     PaperOrder,
     PaperPosition,
     SessionLocal,
@@ -502,3 +503,24 @@ def test_cash_movement_rejects_invalid_transaction_identifiers_before_database(
     )
     with pytest.raises(ValueError, match="transaction_id"):
         service.apply_cash_movement("account-a", transaction_id, "deposit", "1.00")
+
+
+def test_reconcile_rejects_cash_ledger_event_with_wrong_sign(reset_global_test_database):
+    account_id = create_account("cash-ledger-sign", "10000")["account_id"]
+    with SessionLocal() as session, session.begin():
+        opening = session.query(PaperLedgerEntry).filter_by(
+            account_id=account_id,
+            idempotency_key=f"account-opening:{account_id}",
+        ).one()
+        # Preserve the account-wide cash sum while corrupting the event meaning.
+        opening.event_type = "withdrawal"
+
+    report = reconcile_paper_account(account_id)
+    assert report is not None
+    invalid = [
+        item for item in report["discrepancies"]
+        if item["code"] == "cash_ledger_event_sign_invalid"
+    ]
+    assert len(invalid) == 1
+    assert invalid[0]["event_type"] == "withdrawal"
+    assert invalid[0]["amount"] == "10000.0000"
