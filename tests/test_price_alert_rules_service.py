@@ -123,4 +123,3 @@ def test_new_price_alert_persists_in_app_delivery_receipt_atomically(monkeypatch
     assert delivery[0][1]["event"] == 44
     assert delivery[0][1]["owner"] == "user-1"
     assert "VALUES (:event,:owner,'in_app','delivered',1,:now,:now,:now)" in delivery[0][0]
-    assert session.statements[-1][0] == "COMMIT" if False else True
