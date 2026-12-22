@@ -105,6 +105,15 @@ def test_chart_annotations_store_and_resolve_date_price_anchors():
     assert "chartDrawingGeometry(d,chartDrawingRows)" in source
     assert "item.anchors[editingDrawing.xKey===\"x1\"?\"start\":\"end\"]" in source
 
+def test_chart_price_alert_creation_requires_unadjusted_candle_and_audits_trigger_snapshot():
+    assert 'id="chartAlertCreate"' in TERMINAL_HTML
+    assert 'id="chartAlertTarget"' in TERMINAL_HTML
+    assert 'window.chartAlertHover={code:$("chartCode").value.trim(),close:Number(row.close),trade_date:row.trade_date}' in TERMINAL_HTML
+    assert '$("chartAdjust").value!=="none"' in TERMINAL_HTML
+    assert 'source:"baostock"' in TERMINAL_HTML
+    assert '交易日期、观察价和目标价快照' in TERMINAL_HTML
+
+
 def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
     source = TERMINAL_HTML
     assert 'id="multiChartWorkspace"' in source
