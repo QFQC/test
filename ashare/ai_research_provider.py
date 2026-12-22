@@ -140,6 +140,7 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
     if isinstance(usage, dict):
         for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
             value = usage.get(key)
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            if (isinstance(value, int) and not isinstance(value, bool)
+                    and 0 <= value <= 2**63 - 1):
                 safe_usage[key] = value
     return {"content": content.strip(), "model": config["model"], "usage": safe_usage}
