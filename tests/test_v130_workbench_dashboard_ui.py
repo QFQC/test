@@ -66,6 +66,6 @@ def test_chart_drawing_tools_are_scoped_to_chart_query_and_saved_in_workspace_la
     assert '<option value="rectangle">矩形区间</option>' in TERMINAL_HTML
     assert '<option value="fibonacci">斐波那契回撤</option>' in TERMINAL_HTML
     assert "currentChartDrawingSignature" in TERMINAL_HTML
-    assert "drawings:chartDrawings.slice(-200)" in TERMINAL_HTML
+    assert "drawings:chartDrawings.slice(-100)" in TERMINAL_HTML
     assert 'id="chartDrawingUndo"' in TERMINAL_HTML
     assert 'id="chartDrawingClear"' in TERMINAL_HTML
