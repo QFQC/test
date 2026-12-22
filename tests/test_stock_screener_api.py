@@ -98,13 +98,35 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
     )
     assert [item["code"] for item in or_result["items"]] == ["sh600000"]
     assert or_result["condition_logic"] == "or"
+    nested_result = route.endpoint(
+        source="baostock", adjust_type="qfq", market=None, industry=None,
+        min_price=None, max_price=None, min_pct_chg=None, max_pct_chg=None,
+        min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
+        min_pb=None, max_pb=None, min_roe=None, min_revenue_growth=None,
+        min_profit_growth=None, max_debt_ratio=None, logic="and",
+        condition_groups=__import__("json").dumps({
+            "logic": "or",
+            "conditions": [
+                {"field": "close", "operator": "gt", "value": 11},
+                {"logic": "and", "conditions": [
+                    {"field": "market", "operator": "eq", "value": "sh"},
+                    {"field": "roe", "operator": "gt", "value": 9},
+                ]},
+            ],
+        }),
+        exclude_st=True, limit=100, user={"id": "user", "role": "user"},
+    )
+    assert [item["code"] for item in nested_result["items"]] == ["sh600000"]
+    assert nested_result["condition_groups"]["logic"] == "or"
     assert result["items"][0]["roe"] == 10
     assert result["items"][0]["fundamental_ann_date"] == "2026-08-20"
     history = next(item for item in router.routes
                    if getattr(item, "path", None) == "/api/v1/research/screener/history")
     history_result = history.endpoint(limit=20, user={"id": "user", "role": "user"})
-    assert len(history_result["items"]) == 2
+    assert len(history_result["items"]) == 3
     assert all(item["matched_codes"] == ["sh600000"] for item in history_result["items"])
+    assert any(item["criteria"].get("condition_groups", {}).get("logic") == "or"
+               for item in history_result["items"])
     assert {item["criteria"]["logic"] for item in history_result["items"]} == {"and", "or"}
     detail = next(item for item in router.routes
                   if getattr(item, "path", None) == "/api/v1/research/screener/history/{run_id}")
