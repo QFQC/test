@@ -298,3 +298,24 @@ def test_breadth_marks_return_arithmetic_overflow_unverified(breadth_store):
 
     assert result["counts"]["unverified"] == 1
     assert result["counts"]["advancing"] == 1
+
+
+def test_breadth_ignores_quality_checks_after_fixed_request_cutoff(breadth_store, monkeypatch):
+    monkeypatch.setattr(
+        api, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 22, 0, 30),
+    )
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 31),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    # A future failure must not rewrite what was knowable at request time.
+    assert result["counts"]["unverified"] == 0
+    assert result["counts"]["advancing"] == 1
