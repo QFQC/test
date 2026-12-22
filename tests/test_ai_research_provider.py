@@ -193,3 +193,14 @@ def test_provider_rejects_invalid_choice_shapes_and_empty_content(payload):
             environ=CONFIG,
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
+
+
+def test_provider_normalizes_excessively_nested_json_response():
+    payload = b"[" * 1200 + b"0" + b"]" * 1200
+    with pytest.raises(AIResearchProviderError, match="无效响应"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
+
