@@ -78,9 +78,10 @@ def _decode_and_verify_version(params_json: Any, expected_digest: str) -> dict:
             params, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         )
-    except (TypeError, ValueError) as exc:
+        canonical_bytes = canonical.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
         raise StrategyVersionError("策略版本参数快照不可规范化，拒绝使用") from exc
-    actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    actual_digest = hashlib.sha256(canonical_bytes).hexdigest()
     if not isinstance(expected_digest, str) or actual_digest != expected_digest:
         raise StrategyVersionError("策略版本 SHA-256 校验失败，拒绝使用")
     return params
