@@ -225,14 +225,26 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     except Exception as exc:
         raise ValueError("CNINFO PDF 文本解析失败；不执行 OCR 或伪造内容") from exc
     text = "\n\n".join(chunks)
+    candidates = extract_cninfo_evidence_candidates(page_records)
+    candidate_counts = {
+        kind: sum(1 for item in candidates if item["candidate_type"] == kind)
+        for kind in ("date", "amount_or_share_count", "percentage")
+    }
+    extraction_status = (
+        "no_embedded_text" if not text.strip()
+        else "truncated" if total_pages > len(page_records) or len(text) >= MAX_EXTRACTED_CHARS
+        else "text_extracted"
+    )
     return {
         "document_url": document_url,
         "page_count": total_pages,
         "pages_extracted": len(page_records),
         "text_characters": len(text),
+        "text_extraction_status": extraction_status,
+        "evidence_candidate_counts": candidate_counts,
         "pages": page_records,
-        "evidence_candidates": extract_cninfo_evidence_candidates(page_records),
-        "text_truncated": total_pages > selected_pages or len(text) >= MAX_EXTRACTED_CHARS,
+        "evidence_candidates": candidates,
+        "text_truncated": extraction_status == "truncated",
         "ocr_performed": False,
         "persistence": "memory_only",
         "text": text,
