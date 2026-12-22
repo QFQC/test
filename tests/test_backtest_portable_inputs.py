@@ -616,3 +616,33 @@ def test_import_rejects_excessively_nested_manifest_without_creating_store(tmp_p
         import_external_inputs(bundle, target_root)
 
     assert not (target_root / "external_inputs").exists()
+
+
+def test_import_rejects_special_file_members_before_creating_store(tmp_path):
+    import stat
+
+    bundle = tmp_path / "special-member.zip"
+    target_root = tmp_path / "target"
+    raw = b"not a regular file"
+    digest = hashlib.sha256(raw).hexdigest()
+    manifest = {
+        "schema_version": 1,
+        "source_run_id": "portable-run-special",
+        "inputs": [{
+            "field_name": "factor_data_path",
+            "member": f"inputs/factor_data_path/{digest}.csv",
+            "sha256": digest,
+            "size_bytes": len(raw),
+        }],
+    }
+    info = zipfile.ZipInfo(f"inputs/factor_data_path/{digest}.csv")
+    info.create_system = 3
+    info.external_attr = (stat.S_IFIFO | 0o600) << 16
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+        archive.writestr(info, raw)
+
+    with pytest.raises(BacktestError, match="特殊文件类型"):
+        import_external_inputs(bundle, target_root)
+
+    assert not (target_root / "external_inputs").exists()
