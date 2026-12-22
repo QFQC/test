@@ -235,6 +235,7 @@ def build_router(current_user_dependency):
         quality_status: str | None = Query(default=None, pattern="^(unverified|passed|failed)$"),
         as_of: datetime | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=100000),
         user: dict = Depends(current_user_dependency),
     ):
         """Return persisted source events visible at the requested PIT timestamp.
@@ -281,7 +282,7 @@ def build_router(current_user_dependency):
             rows = query.order_by(
                 StockPublicEvent.published_at.desc(),
                 StockPublicEvent.id.asc(),
-            ).limit(limit).all()
+            ).offset(offset).limit(limit).all()
             return {
                 "code": stock.code,
                 "name": stock.name,
@@ -291,6 +292,8 @@ def build_router(current_user_dependency):
                 "total_records": total,
                 "returned_records": len(rows),
                 "limit": limit,
+                "offset": offset,
+                "next_offset": offset + len(rows) if offset + len(rows) < total else None,
                 "items": [{
                     "id": item.id,
                     "event_type": item.event_type,
