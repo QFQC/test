@@ -94,12 +94,23 @@ def build_router(current_user_dependency):
                                   "reason": "quality_missing_or_failed"})
                     continue
                 try:
+                    open_price = Decimal(str(bar.open))
+                    high_price = Decimal(str(bar.high))
+                    low_price = Decimal(str(bar.low))
                     close = Decimal(str(bar.close))
                     pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
                     preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
                 except Exception:
+                    open_price = high_price = low_price = Decimal("NaN")
                     close, pct, preclose = Decimal("NaN"), None, None
-                close_value = _finite_float(close) if close.is_finite() and close > 0 else None
+                ohlc = (open_price, high_price, low_price, close)
+                ohlc_valid = (
+                    all(value.is_finite() and value > 0 for value in ohlc)
+                    and high_price >= max(open_price, close)
+                    and low_price <= min(open_price, close)
+                    and high_price >= low_price
+                )
+                close_value = _finite_float(close) if ohlc_valid else None
                 if close_value is None:
                     counts["unverified"] += 1
                     items.append({"code": code, "name": row["name"],
