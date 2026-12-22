@@ -52,6 +52,10 @@ def _provider_config(environ=None) -> dict:
     if any(unicodedata.category(char) == "Cc" for char in api_key + model):
         raise AIResearchProviderError("AI 提供方凭据或模型名称包含非法控制字符")
     try:
+        (api_key + model).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AIResearchProviderError("AI 提供方凭据或模型名称包含无效 Unicode 字符") from exc
+    try:
         timeout = int(env.get("AI_RESEARCH_TIMEOUT_SECONDS", "30"))
     except (TypeError, ValueError) as exc:
         raise AIResearchProviderError("AI 请求超时配置无效") from exc
