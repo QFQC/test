@@ -102,9 +102,24 @@ def build_router(current_user_dependency):
                     close = Decimal(str(bar.close))
                     pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
                     preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
+                    volume = Decimal(str(bar.volume)) if bar.volume is not None else None
+                    amount = Decimal(str(bar.amount)) if bar.amount is not None else None
                 except Exception:
                     open_price = high_price = low_price = Decimal("NaN")
                     close, pct, preclose = Decimal("NaN"), None, None
+                    volume = amount = None
+                activity_valid = (
+                    volume is not None and amount is not None
+                    and volume.is_finite() and amount.is_finite()
+                    and volume >= 0 and amount >= 0
+                )
+                if not activity_valid:
+                    counts["unverified"] += 1
+                    items.append({"code": code, "name": row["name"],
+                                  "status": "unverified",
+                                  "trade_date": bar.trade_date.isoformat(),
+                                  "reason": "invalid_market_activity"})
+                    continue
                 ohlc = (open_price, high_price, low_price, close)
                 ohlc_valid = (
                     all(value.is_finite() and value > 0 for value in ohlc)
