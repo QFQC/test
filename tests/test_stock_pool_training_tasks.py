@@ -440,3 +440,24 @@ def test_training_task_stale_flag_rejects_mixed_aware_and_naive_heartbeat_timest
     assert ml_api._stock_pool_training_task_is_stale(
         status="running", heartbeat_at=naive_heartbeat, now=aware_now,
     ) is True
+
+
+@pytest.mark.parametrize("model_version", ["v1\\nadmin", "v1\\u0085admin", "v" * 161])
+def test_training_task_success_rejects_unsafe_model_version_before_database(
+    model_version, monkeypatch,
+):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("invalid model version must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="模型身份"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1,
+            status="succeeded",
+            result={
+                "model_version": model_version,
+                "stock_pool_id": "a" * 16,
+                "artifact_sha256": "b" * 64,
+                "sample_counts": {"train": 10},
+            },
+        )
