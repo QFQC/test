@@ -311,6 +311,8 @@ def test_paired_comparison_metrics_requires_valid_date_and_positive_run_id():
     assert malformed_date.status_code == 422
 
 def test_list_paired_comparison_runs_is_scoped_to_signed_in_owner(monkeypatch):
+    from datetime import date
+
     rows = [{
         "id": 31,
         "candidate_version_id": 12,
