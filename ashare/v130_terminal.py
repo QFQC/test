@@ -596,7 +596,10 @@ async function loadResearchPublicEvents(){
    times.textContent="发布时间："+item.published_at+" · 可用时间："+item.available_at+" · 生效时间："+(item.effective_at||"未提供");
    card.appendChild(times);
    if(item.summary){const summary=document.createElement("p");summary.textContent=item.summary;card.appendChild(summary)}
-   const source=document.createElement("a");source.href=item.source_url;source.target="_blank";source.rel="noopener noreferrer";source.textContent="打开原始来源";card.appendChild(source);
+   const source=document.createElement("a");source.href=item.source_url;source.target="_blank";source.rel="noopener noreferrer";source.textContent="打开公告详情页";card.appendChild(source);
+   if(item.document_url && item.document_url.startsWith("https://static.cninfo.com.cn/")){
+    const documentLink=document.createElement("a");documentLink.href=item.document_url;documentLink.target="_blank";documentLink.rel="noopener noreferrer";documentLink.textContent="在线查看 PDF 原文";documentLink.style.marginLeft="12px";card.appendChild(documentLink);
+   }
    const hash=document.createElement("div");hash.className="muted";hash.textContent="来源事件 ID："+item.source_event_id+" · SHA-256："+item.content_sha256;card.appendChild(hash);
    $("researchEventsRows").appendChild(card);
   }
