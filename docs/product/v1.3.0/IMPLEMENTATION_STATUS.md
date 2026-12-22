@@ -308,3 +308,9 @@
 - `REQUIREMENTS_CHECKLIST.md` 已将 G-005、R-005、W-001–W-004 状态更新为“Draft PR 已提交、UI/测试/验收待完成”，不再误标为完全未开始，也不标为完成。
 - W-005（任务/预警摘要）、W-003 概念热度、工作台全市场列表与摘要 UI、图表绘图/多图/图表预警/资金流周期联动、策略可视化规则树、回测跨环境完整重放、候选账户隔离与账本归因 E2E、Champion 回滚后健康检查、MySQL 迁移与运行验收等仍属于后续剩余范围。
 - 所有并行分支当前均未达到 DoD。先继续实现剩余功能并补齐必要测试；不重复审查/测试未变化的历史已完成实现。完整 CI 仍只在全部功能、正式审查和测试准备完成后集中执行。
+
+
+### W-005 任务与预警摘要并行增量（2026-12-22）
+- 新分支 `feature/v130-workspace-task-alert-summary` 新增 `ashare/data/workspace_task_alert_summary_api.py` 与登录态 `GET /api/v1/workspace/task-alert-summary`。
+- 任务状态来自持久化 `collect_tasks`，返回失败、运行中和最近完成任务；当前明确不包含训练/回测任务注册表，避免用采集任务伪装完整任务中心。预警摘要只查询当前用户自己的 `stock_price_alert_events`，并在表不存在时返回明确 unavailable，不泄露其他用户事件。
+- 新增 `tests/test_workspace_task_alert_summary_api.py` 覆盖任务状态、账户隔离预警及事件表缺失状态；测试尚未执行。工作台 UI、训练/回测任务源整合、浏览器 E2E 未完成。未触发 CI，未修改生产环境。
