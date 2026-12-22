@@ -185,7 +185,8 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     )
     with opener.open(request, timeout=30) as response:
         final_url = urlsplit(response.geturl())
-        if (final_url.scheme != "https" or final_url.hostname != "static.cninfo.com.cn"\n                or final_url.username or final_url.password or final_url.port not in (None, 443)):
+        if (final_url.scheme != "https" or final_url.hostname != "static.cninfo.com.cn"
+                or final_url.username or final_url.password or final_url.port not in (None, 443)):
             raise ValueError("CNINFO PDF 重定向到了非官方域名；拒绝读取")
         content_type = (response.headers.get("Content-Type") or "").lower()
         if "pdf" not in content_type and not document_url.lower().endswith(".pdf"):
@@ -362,9 +363,25 @@ def fetch_cninfo_stock_announcements(
                 f"&orgId={org_id}&announcementTime={announcement_day}"
             )
             adjunct = str(item.get("adjunctUrl") or "").strip().lstrip("/")
+            if adjunct and (
+                "\\" in adjunct
+                or any(part in {".", ".."} for part in adjunct.split("/"))
+                or "?" in adjunct
+                or "#" in adjunct
+            ):
+                raise ValueError("CNINFO 公告附件路径无效")
             document_url = STATIC_BASE + adjunct if adjunct else None
-            if document_url and not document_url.startswith(STATIC_BASE):
-                raise ValueError("CNINFO PDF 地址不在官方静态文件域名")
+            if document_url:
+                parsed_document = urlsplit(document_url)
+                if (
+                    parsed_document.scheme != "https"
+                    or parsed_document.hostname != "static.cninfo.com.cn"
+                    or parsed_document.username
+                    or parsed_document.password
+                    or parsed_document.port not in (None, 443)
+                    or not parsed_document.path.lower().endswith(".pdf")
+                ):
+                    raise ValueError("CNINFO PDF 地址不符合官方 HTTPS PDF 约束")
             rows.append({
                 "source": SOURCE,
                 "source_event_id": announcement_id,
