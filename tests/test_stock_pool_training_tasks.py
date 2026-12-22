@@ -490,3 +490,41 @@ def test_training_task_snapshot_rejects_excessively_nested_json():
     snapshot = ("[" * 2000) + "0" + ("]" * 2000)
     with pytest.raises(ValueError, match="JSON 损坏"):
         ml_api._load_stock_pool_task_snapshot(snapshot)
+
+
+@pytest.mark.parametrize(
+    ("request_json", "result_json", "expected_request", "expected_result"),
+    [
+        ('{"codes":["sh600000"],"codes":["sz000001"]}', None, "invalid", "valid"),
+        ('{"codes":["sh600000"]}', '{"model_version":"v1","model_version":"v2"}', "valid", "invalid"),
+        ('{"codes":["sh600000"]}', '{"metric":NaN}', "valid", "invalid"),
+    ],
+)
+def test_training_task_list_rejects_ambiguous_or_non_finite_snapshots(
+    monkeypatch, request_json, result_json, expected_request, expected_result,
+):
+    calls = []
+    rows = [{
+        "id": 37, "status": "failed", "source": "baostock",
+        "adjust_type": "qfq", "start_date": date(2025, 1, 1),
+        "end_date": date(2025, 12, 31), "horizon": 5,
+        "stock_pool_id": "e" * 16, "request_json": request_json,
+        "result_json": result_json, "error_code": "TRAINING_FAILED",
+        "created_at": datetime(2026, 12, 22, 9),
+        "started_at": datetime(2026, 12, 22, 9),
+        "finished_at": datetime(2026, 12, 22, 9, 1),
+        "heartbeat_at": datetime(2026, 12, 22, 9, 1),
+    }]
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    try:
+        response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks?limit=5")
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["request_integrity"] == expected_request
+    assert item["result_integrity"] == expected_result
+    if expected_result == "invalid":
+        assert item["result"] is None
