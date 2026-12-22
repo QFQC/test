@@ -156,8 +156,8 @@ def build_router(current_user_dependency):
                 "status": "available" if approved else "unverified",
                 "counts": {
                     **counts,
-                    "limit_up": limit_up if limit_verified else None,
-                    "limit_down": limit_down if limit_verified else None,
+                    "limit_up": limit_up if approved > 0 and limit_verified == approved else None,
+                    "limit_down": limit_down if approved > 0 and limit_verified == approved else None,
                 },
                 "coverage": {
                     "listed_universe": len(listed_codes),
@@ -165,6 +165,7 @@ def build_router(current_user_dependency):
                     "missing_bars": missing_bar_count,
                     "quality_approved": approved,
                     "price_limit_verified": limit_verified,
+                    "price_limit_coverage_complete": approved > 0 and limit_verified == approved,
                     "activity_approved": activity_approved,
                 },
                 "activity": {
