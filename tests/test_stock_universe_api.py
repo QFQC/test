@@ -49,7 +49,7 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/auth/me" in response.text
     assert "/api/v1/auth/change-password" in response.text
     assert "AI 对话、引用溯源" in response.text
-    assert "没有配置可调用的生成式 AI" in response.text
+    assert "尚未配置可调用的生成式 AI" in response.text
     assert "当前质量汇总中没有非通过状态记录" in response.text
     assert "/api/v1/stocks/" in response.text and "/fundamentals" in response.text
     assert "模拟入金" in response.text and "模拟出金" in response.text
