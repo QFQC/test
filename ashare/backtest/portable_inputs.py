@@ -22,6 +22,7 @@ SCHEMA_VERSION = 1
 MAX_INPUTS = 9
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
 _ALLOWED_FIELDS = frozenset({
     "factor_data_path",
     "security_status_path",
@@ -133,6 +134,8 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
         with zipfile.ZipFile(bundle_path, "r") as archive:
             infos = archive.infolist()
             names = [item.filename for item in infos]
+            if len(infos) > MAX_INPUTS + 1:
+                raise BacktestError("回测外部输入归档成员数量超过限制")
             if len(names) != len(set(names)) or "manifest.json" not in names:
                 raise BacktestError("回测外部输入归档目录重复或缺少清单")
             if any(not _safe_member(name) for name in names):
@@ -141,6 +144,9 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                 raise BacktestError("回测外部输入归档不允许符号链接")
             if sum(item.file_size for item in infos) > MAX_BUNDLE_BYTES:
                 raise BacktestError("回测外部输入归档解压大小超过限制")
+            manifest_info = archive.getinfo("manifest.json")
+            if manifest_info.file_size > MAX_MANIFEST_BYTES:
+                raise BacktestError("回测外部输入归档清单超过大小限制")
             manifest_raw = archive.read("manifest.json")
             manifest = json.loads(manifest_raw.decode("utf-8"), object_pairs_hook=_strict_json_object)
             if (
