@@ -283,6 +283,8 @@ def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
         if path.suffix != ".csv" or not _DIGEST_RE.fullmatch(digest):
             raise BacktestError("导入的回测外部输入文件名缺少内容摘要")
         try:
+            if path.stat().st_size > MAX_INPUT_BYTES:
+                raise BacktestError("导入的回测外部输入超过单文件大小限制")
             raw = path.read_bytes()
         except OSError as exc:
             raise BacktestError("导入的回测外部输入文件无法读取") from exc
