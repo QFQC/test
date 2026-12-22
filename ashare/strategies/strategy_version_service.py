@@ -25,6 +25,10 @@ def _validate_config(strategy_key: str, params: Any) -> tuple[dict, str, str]:
         raise StrategyVersionError("策略类型不能为空")
     if not isinstance(params, dict):
         raise StrategyVersionError("策略参数必须是 JSON 对象")
+    strategy_class = _registry().get_class(strategy_key)
+    unknown = sorted(set(params) - set(strategy_class.default_params))
+    if unknown:
+        raise StrategyVersionError("存在未知策略参数：" + ", ".join(unknown))
     try:
         encoded = json.dumps(params, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError) as exc:
