@@ -1521,3 +1521,30 @@ def test_rollout_execution_rejection_rate_gate_has_explicit_boundaries(
         assert reason == "模拟执行完整性检查通过"
     else:
         assert "拒绝率" in reason
+
+
+@pytest.mark.parametrize("account_id", [None, "", "   "])
+def test_candidate_pending_cleanup_reports_failure_without_bound_account(
+    monkeypatch, account_id,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: pytest.fail("missing account identity must not query orders"),
+    )
+    assert monitor._cancel_candidate_pending_orders(
+        account_id=account_id, candidate_version_id=17,
+    ) == {"cancelled": 0, "failed": 1}
+
+
+def test_candidate_pending_cleanup_without_candidate_is_noop(monkeypatch):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: pytest.fail("no candidate means no cleanup query"),
+    )
+    assert monitor._cancel_candidate_pending_orders(
+        account_id=None, candidate_version_id=None,
+    ) == {"cancelled": 0, "failed": 0}
