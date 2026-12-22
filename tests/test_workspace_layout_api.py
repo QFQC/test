@@ -186,3 +186,11 @@ def test_workspace_default_changes_advance_layout_versions_idempotently(layout_s
     reset = endpoints[("/api/v1/workspace/layouts/reset", "POST")]
     assert reset(user=owner)["reset"] is True
     assert get_layout(second["id"], user=owner)["version"] == 3
+
+
+def test_workspace_layout_rejects_invalid_unicode(layout_store):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+
+    with pytest.raises(ValidationError, match="无效 Unicode"):
+        WorkspaceLayoutCreate(name="invalid-unicode", layout={"label": "\ud800"})
