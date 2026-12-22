@@ -440,6 +440,24 @@ class StrategySleeveLedger:
             if position.sellable_quantity > 0
         }
 
+    def positions_for_strategy(self, strategy_name: str) -> list[dict]:
+        """Return only the positions owned by one configured strategy sleeve."""
+        if not isinstance(strategy_name, str) or not strategy_name.strip():
+            raise ValueError("strategy_name 必须是非空字符串")
+        name = strategy_name.strip()
+        self._require_known_strategies([name], "读取策略持仓")
+        rows = []
+        for code, by_strategy in sorted(self._positions.items()):
+            position = by_strategy.get(name)
+            if position is None or position.quantity <= 0:
+                continue
+            rows.append({
+                "code": code,
+                "quantity": int(position.quantity),
+                "sellable_quantity": int(position.sellable_quantity),
+            })
+        return rows
+
     def sellable_quantity(self, code: str,
                           strategy_names: Iterable[str] | None = None) -> int:
         """Return sellable quantity, optionally restricted to selected strategies."""
