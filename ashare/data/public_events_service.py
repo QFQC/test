@@ -1,0 +1,125 @@
+"""Validated persistence boundary for source-backed public market events.
+
+This module deliberately does not fetch data or assert provider completeness.
+Provider adapters must supply explicit publication/availability timestamps and
+source URLs. Newly ingested records remain unverified until a separate trusted
+quality process can establish their provenance and coverage.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+import hashlib
+import json
+from urllib.parse import urlsplit
+
+from sqlalchemy import select
+
+from ashare.database import SessionLocal, StockPublicEvent, now_shanghai_naive
+from ashare.data.stock_service import normalize_stock_code
+
+EVENT_TYPES = {
+    "announcement", "dividend", "bonus_issue", "rights_issue", "split",
+    "consolidation", "suspension", "resumption", "delisting", "regulatory",
+    "risk_notice", "other",
+}
+MAX_BATCH = 1000
+MAX_PAYLOAD_BYTES = 65536
+
+
+def _valid_text(value, field, maximum):
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ValueError(f"{field} 必须是 1 至 {maximum} 字符的非空文本")
+    if any(ord(char) < 32 and char not in "\t\n\r" for char in value):
+        raise ValueError(f"{field} 包含控制字符")
+    return value.strip()
+
+
+def _valid_timestamp(value, field):
+    if not isinstance(value, datetime) or value.tzinfo is not None:
+        raise ValueError(f"{field} 必须是无时区的上海本地 datetime")
+    return value
+
+
+def _prepare(row):
+    if not isinstance(row, dict):
+        raise ValueError("公开事件记录必须是对象")
+    source = _valid_text(row.get("source"), "source", 50)
+    source_event_id = _valid_text(row.get("source_event_id"), "source_event_id", 128)
+    code = normalize_stock_code(row.get("code"))
+    event_type = row.get("event_type")
+    if event_type not in EVENT_TYPES:
+        raise ValueError("event_type 不在允许列表")
+    title = _valid_text(row.get("title"), "title", 300)
+    summary = row.get("summary")
+    if summary is not None:
+        summary = _valid_text(summary, "summary", 4000)
+    published_at = _valid_timestamp(row.get("published_at"), "published_at")
+    available_at = _valid_timestamp(row.get("available_at"), "available_at")
+    effective_at = row.get("effective_at")
+    if effective_at is not None:
+        effective_at = _valid_timestamp(effective_at, "effective_at")
+    if available_at < published_at:
+        raise ValueError("available_at 不得早于 published_at，避免 PIT 未来信息泄漏")
+    source_url = _valid_text(row.get("source_url"), "source_url", 1000)
+    parsed = urlsplit(source_url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError("source_url 必须是无凭据的 HTTPS 来源链接")
+    payload = row.get("payload", {})
+    if not isinstance(payload, dict):
+        raise ValueError("payload 必须是 JSON 对象")
+    payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    if len(payload_json.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+        raise ValueError("payload 超过 64 KiB 限制")
+    canonical = json.dumps({
+        "source": source, "source_event_id": source_event_id, "code": code,
+        "event_type": event_type, "title": title, "summary": summary,
+        "published_at": published_at.isoformat(), "available_at": available_at.isoformat(),
+        "effective_at": effective_at.isoformat() if effective_at else None,
+        "source_url": source_url, "payload": payload,
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    content_sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    event_id = hashlib.sha256(f"{source}\0{source_event_id}".encode("utf-8")).hexdigest()
+    return {
+        "id": event_id, "source": source, "source_event_id": source_event_id,
+        "code": code, "event_type": event_type, "title": title, "summary": summary,
+        "published_at": published_at, "available_at": available_at, "effective_at": effective_at,
+        "source_url": source_url, "content_sha256": content_sha256,
+        "payload_json": payload_json, "quality_status": "unverified",
+        "collected_at": now_shanghai_naive(),
+    }
+
+
+def upsert_public_events(rows: list[dict], *, session=None) -> int:
+    """Idempotently persist immutable provider events; never mark them trusted."""
+    if not isinstance(rows, list) or len(rows) > MAX_BATCH:
+        raise ValueError("公开事件批次必须是数组且最多包含 1000 条")
+    prepared = [_prepare(row) for row in rows]
+    identities = [(item["source"], item["source_event_id"]) for item in prepared]
+    if len(identities) != len(set(identities)):
+        raise ValueError("同一批次包含重复来源事件 ID")
+
+    owns_session = session is None
+    db = session or SessionLocal()
+    try:
+        inserted = 0
+        for item in prepared:
+            existing = db.scalar(select(StockPublicEvent).where(
+                StockPublicEvent.source == item["source"],
+                StockPublicEvent.source_event_id == item["source_event_id"],
+            ))
+            if existing is not None:
+                if existing.content_sha256 != item["content_sha256"]:
+                    raise ValueError("不可变公开事件内容发生变化；拒绝覆盖既有来源记录")
+                continue
+            db.add(StockPublicEvent(**item))
+            inserted += 1
+        if owns_session:
+            db.commit()
+        return inserted
+    except Exception:
+        if owns_session:
+            db.rollback()
+        raise
+    finally:
+        if owns_session:
+            db.close()

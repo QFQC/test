@@ -9,7 +9,7 @@ from decimal import Decimal
 import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException
-from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
+from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent, now_shanghai_naive
 from ashare.data.stock_service import normalize_stock_code
 
 
@@ -160,9 +160,41 @@ def build_router(current_user_dependency):
                     risks.append({"code": "suspension", "severity": "unknown", "status": "unknown",
                                   "source": "daily_bars.tradestatus", "trade_date": bar.trade_date.isoformat()})
 
-            risks.append({"code": "major_abnormal_events", "severity": "unknown",
-                          "status": "unsupported",
-                          "detail": "当前数据库没有可验证的重大异常事件/公告持久化来源。"})
+            public_events = (
+                session.query(StockPublicEvent)
+                .filter(
+                    StockPublicEvent.code == normalized,
+                    StockPublicEvent.available_at <= request_as_of,
+                    StockPublicEvent.published_at <= request_as_of,
+                )
+                .order_by(StockPublicEvent.published_at.desc(), StockPublicEvent.id.asc())
+                .limit(20)
+                .all()
+            )
+            # Event presence is not proof of complete market/provider coverage.
+            # Keep the category incomplete even when individual source records exist.
+            risks.append({
+                "code": "major_abnormal_events",
+                "severity": "unknown",
+                "status": "no_records" if not public_events else "partial_unverified",
+                "detail": (
+                    "未发现已持久化的可用公告/公司行为记录；不能据此判断不存在风险。"
+                    if not public_events else
+                    "已读取部分公告/公司行为记录，但尚无可信来源覆盖证明，不能据此认定风险信息完整。"
+                ),
+                "known_events": [{
+                    "event_type": item.event_type,
+                    "title": item.title,
+                    "summary": item.summary,
+                    "published_at": item.published_at.isoformat(),
+                    "available_at": item.available_at.isoformat(),
+                    "effective_at": item.effective_at.isoformat() if item.effective_at else None,
+                    "source": item.source,
+                    "source_url": item.source_url,
+                    "quality_status": item.quality_status,
+                    "content_sha256": item.content_sha256,
+                } for item in public_events],
+            })
             return {
                 "code": stock.code,
                 "name": stock.name,

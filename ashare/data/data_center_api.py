@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 
-from ashare.database import CollectTask, DataQuality, DataSource, SessionLocal
+from ashare.database import CollectTask, DataQuality, DataSource, SessionLocal, StockPublicEvent
 
 
 def _iso(value):
@@ -96,6 +96,57 @@ def build_router(user_dependency) -> APIRouter:
             except ValueError as exc:
                 from fastapi import HTTPException
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            session.close()
+
+    @router.get("/public-events")
+    def public_event_coverage(
+        code: str | None = Query(default=None, max_length=10),
+        limit: int = Query(default=100, ge=1, le=500),
+    ):
+        """Read persisted public-event provenance without implying coverage completeness."""
+        session = SessionLocal()
+        try:
+            query = session.query(
+                StockPublicEvent.source,
+                StockPublicEvent.event_type,
+                StockPublicEvent.quality_status,
+                func.count(StockPublicEvent.id).label("record_count"),
+                func.count(func.distinct(StockPublicEvent.code)).label("stock_count"),
+                func.max(StockPublicEvent.published_at).label("latest_published_at"),
+                func.max(StockPublicEvent.available_at).label("latest_available_at"),
+            )
+            if code:
+                from ashare.data.stock_service import normalize_stock_code
+                from fastapi import HTTPException
+                try:
+                    normalized = normalize_stock_code(code)
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+                query = query.filter(StockPublicEvent.code == normalized)
+            rows = query.group_by(
+                StockPublicEvent.source,
+                StockPublicEvent.event_type,
+                StockPublicEvent.quality_status,
+            ).order_by(
+                StockPublicEvent.source.asc(),
+                StockPublicEvent.event_type.asc(),
+                StockPublicEvent.quality_status.asc(),
+            ).limit(limit).all()
+            return {
+                "coverage_status": "unattested",
+                "coverage_complete": False,
+                "note": "记录数量不代表公告或公司行为来源覆盖完整；必须另行验证来源授权、历史覆盖和 PIT。",
+                "items": [{
+                    "source": row.source,
+                    "event_type": row.event_type,
+                    "quality_status": row.quality_status,
+                    "record_count": row.record_count,
+                    "stock_count": row.stock_count,
+                    "latest_published_at": _iso(row.latest_published_at),
+                    "latest_available_at": _iso(row.latest_available_at),
+                } for row in rows],
+            }
         finally:
             session.close()
 

@@ -415,6 +415,36 @@ class StockMoneyFlow(Base):
     )
 
 
+class StockPublicEvent(Base):
+    """Immutable, provenance-carrying public announcements and corporate actions."""
+    __tablename__ = "stock_public_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    available_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    effective_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    source_url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    quality_status: Mapped[str] = mapped_column(String(16), nullable=False, default="unverified")
+    collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        UniqueConstraint("source", "source_event_id", name="uq_stock_public_event_source_id"),
+        CheckConstraint("event_type IN ('announcement','dividend','bonus_issue','rights_issue','split','consolidation','suspension','resumption','delisting','regulatory','risk_notice','other')", name="ck_stock_public_event_type"),
+        CheckConstraint("quality_status IN ('unverified','passed','failed')", name="ck_stock_public_event_quality"),
+        CheckConstraint("available_at >= published_at", name="ck_stock_public_event_pit"),
+        Index("idx_stock_public_events_code_available", "code", "available_at", "quality_status"),
+        Index("idx_stock_public_events_type_effective", "event_type", "effective_at"),
+    )
+
+
 class DataSource(Base):
     __tablename__ = "data_sources"
 
@@ -862,6 +892,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0031_v1_3_0_paper_fill_attribution",
     "0032_v1_3_0_workspace_layouts",
     "0033_v1_3_0_stock_pool_training_tasks",
+    "0034_v1_3_0_stock_public_events",
 })
 
 
@@ -896,7 +927,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_price_alert_rules", "stock_price_alert_events", "stock_price_alert_deliveries", "stock_workspace_layouts", "stock_pool_training_tasks",
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
-                "stock_screener_runs", "stock_screener_run_results",
+                "stock_screener_runs", "stock_screener_run_results", "stock_public_events",
             })
         missing = sorted(required_tables - table_names)
         if missing:
