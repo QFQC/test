@@ -65,6 +65,42 @@ def build_router(user_dependency) -> APIRouter:
         finally:
             session.close()
 
+    @router.get("/coverage")
+    def market_coverage(
+        start_date=None,
+        end_date=None,
+        source: str = Query(default="baostock", min_length=1, max_length=30),
+        adjust_type: str = Query(default="qfq", pattern="^(qfq|hfq|none)$"),
+        sample_limit: int = Query(default=100, ge=1, le=500),
+        market: str = Query(default="cn", pattern="^(cn|hk)$"),
+    ):
+        from datetime import date as date_type
+        from ashare.database import now_shanghai_naive
+        from ashare.data.market_coverage_service import summarize_market_coverage
+
+        today = now_shanghai_naive().date()
+        resolved_end = end_date or today
+        resolved_start = start_date or (resolved_end - __import__("datetime").timedelta(days=29))
+        if not isinstance(resolved_start, date_type) or not isinstance(resolved_end, date_type):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=422, detail="日期格式无效")
+        if resolved_start > resolved_end or resolved_end > today or (resolved_end - resolved_start).days > 365:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=422, detail="日期范围无效：最多 366 天且不能包含未来日期")
+        session = SessionLocal()
+        try:
+            try:
+                return summarize_market_coverage(
+                    session, start_date=resolved_start, end_date=resolved_end,
+                    source=source, adjust_type=adjust_type,
+                    sample_limit=sample_limit, market=market,
+                )
+            except ValueError as exc:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            session.close()
+
     @router.get("/quality")
     def quality_summary(
         source: str | None = Query(default=None, max_length=30),
