@@ -176,6 +176,9 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
     """Release all unexecuted candidate orders after promotion or rollback."""
     if candidate_version_id is None:
         return {"cancelled": 0, "failed": 0}
+    if (type(candidate_version_id) is not int
+            or not 1 <= candidate_version_id <= 2**63 - 1):
+        return {"cancelled": 0, "failed": 1}
     if not isinstance(account_id, str) or not account_id.strip():
         # A known candidate without its bound account cannot be proven clean.
         # Report a cleanup failure so promotion/rollback observability remains
@@ -190,12 +193,17 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
             WHERE account_id=:account
         """), {"account": account_id}).mappings().one_or_none()
         if paired_binding is not None:
+            comparison_run_id = paired_binding["comparison_run_id"]
+            bound_model_version_id = paired_binding["model_version_id"]
             if (paired_binding["role"] != "candidate"
-                    or int(paired_binding["model_version_id"]) != int(candidate_version_id)):
-                raise ValueError("paired candidate cleanup role/model binding mismatch")
+                    or type(comparison_run_id) is not int
+                    or not 1 <= comparison_run_id <= 2**63 - 1
+                    or type(bound_model_version_id) is not int
+                    or bound_model_version_id != candidate_version_id):
+                return {"cancelled": 0, "failed": 1}
             order_tag = (
-                f"stock-pool-pair:{int(paired_binding['comparison_run_id'])}:"
-                f"candidate:{int(candidate_version_id)};%"
+                f"stock-pool-pair:{comparison_run_id}:"
+                f"candidate:{candidate_version_id};%"
             )
         else:
             order_tag = f"stock-pool-model:{candidate_version_id};%"
@@ -217,9 +225,9 @@ def _cancel_candidate_pending_orders(*, account_id: str | None,
             if paired_binding is not None:
                 result = cancel_order(
                     str(order_id),
-                    paired_comparison_run_id=int(paired_binding["comparison_run_id"]),
+                    paired_comparison_run_id=paired_binding["comparison_run_id"],
                     paired_comparison_role=paired_binding["role"],
-                    paired_model_version_id=int(paired_binding["model_version_id"]),
+                    paired_model_version_id=paired_binding["model_version_id"],
                     allow_ended_paired_cleanup=True,
                 )
             else:
