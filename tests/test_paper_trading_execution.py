@@ -2506,3 +2506,37 @@ def test_paired_order_execution_query_excludes_orders_created_on_same_trade_date
     compiled=str(query.compile(compile_kwargs={"literal_binds":True}))
     assert "created_at <" in compiled
     assert "2026-12-22 00:00:00" in compiled
+
+
+def test_historical_replay_checks_execution_watermark_before_expiring_orders(monkeypatch):
+    from datetime import date
+    from ashare.paper_trading import service
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def scalar(self, statement):
+            sql = str(statement)
+            if "paper_fills" in sql.lower():
+                return None
+            if "paper_accounts.last_execution_date" in sql.lower():
+                return date(2026, 12, 22)
+            raise AssertionError(f"unexpected query before expiry: {sql}")
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        service, "expire_paper_orders_for_day",
+        lambda *args, **kwargs: pytest.fail("historical replay must be rejected before expiry"),
+    )
+
+    with pytest.raises(ValueError, match="执行水位已推进"):
+        service.execute_paper_orders_for_day(
+            date(2026, 12, 21),
+            bar_source="baostock",
+            limit_source="baostock",
+            account_id="paper-account",
+        )
