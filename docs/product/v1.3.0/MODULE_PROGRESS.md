@@ -333,3 +333,9 @@
 - `TECHNICAL_REQUIREMENTS.md`、`ACCEPTANCE_CRITERIA.md`
 - `INFORMATION_ARCHITECTURE.md`、`USER_FLOWS.md`
 - `UI_DESIGN_SYSTEM.md`、`PAGE_PROTOTYPES.md`、`prototypes/index.html`
+
+### 公告首次观察时间精度增量（2026-12-23）
+- CNINFO Provider 在逐条处理公告响应时捕获 `first_observed_at`，并同时写入 `available_at` 与 `collected_at`；不再等全部分页结束后才生成采集时间，避免分页扫描耗时被错误记为每条公告的首次采集时间。
+- 公共事件持久化边界允许显式传入无时区上海本地 `collected_at`，缺省时仍由服务端生成；拒绝 `collected_at < available_at`。重复来源事件仍只核对不可变内容摘要，不覆盖已保存的首次可用/采集时间。
+- 该改动只修正新采集记录的时间戳采样位置；既有记录不会回填或重写，真实采集及覆盖核验仍未执行。
+

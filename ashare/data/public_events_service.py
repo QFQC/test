@@ -58,8 +58,15 @@ def _prepare(row):
     effective_at = row.get("effective_at")
     if effective_at is not None:
         effective_at = _valid_timestamp(effective_at, "effective_at")
+    collected_at = row.get("collected_at")
+    if collected_at is None:
+        collected_at = now_shanghai_naive()
+    else:
+        collected_at = _valid_timestamp(collected_at, "collected_at")
     if available_at < published_at:
         raise ValueError("available_at 不得早于 published_at，避免 PIT 未来信息泄漏")
+    if collected_at < available_at:
+        raise ValueError("collected_at 不得早于 available_at，采集时间必须反映可用记录已被实际接收")
     source_url = _valid_text(row.get("source_url"), "source_url", 1000)
     if (
         any(char.isspace() or ord(char) < 32 for char in source_url)
@@ -106,7 +113,7 @@ def _prepare(row):
         "published_at": published_at, "available_at": available_at, "effective_at": effective_at,
         "source_url": source_url, "content_sha256": content_sha256,
         "payload_json": payload_json, "quality_status": "unverified",
-        "collected_at": now_shanghai_naive(),
+        "collected_at": collected_at,
     }
 
 

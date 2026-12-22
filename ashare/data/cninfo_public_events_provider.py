@@ -524,6 +524,10 @@ def fetch_cninfo_stock_announcements(
             document_url = STATIC_BASE + adjunct if adjunct else None
             if document_url:
                 _validate_cninfo_pdf_url(document_url, label="CNINFO 公告附件地址")
+            # Capture observation time while processing this response item;
+            # do not defer collected_at until the complete pagination batch is
+            # assembled and persisted.
+            first_observed_at = now_shanghai_naive()
             rows.append({
                 "source": SOURCE,
                 "source_event_id": announcement_id,
@@ -533,7 +537,8 @@ def fetch_cninfo_stock_announcements(
                 "published_at": published_at,
                 # This is the actual first-observed time of this response, not a
                 # reconstructed historical availability timestamp.
-                "available_at": now_shanghai_naive(),
+                "available_at": first_observed_at,
+                "collected_at": first_observed_at,
                 "effective_at": None,
                 "source_url": detail_url,
                 "payload": {
