@@ -94,7 +94,12 @@ def export_external_inputs(registry, run_id: str, destination: str | os.PathLike
         bundle_manifest, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
-    destination = Path(destination).expanduser().resolve()
+    destination_input = Path(destination).expanduser()
+    if destination_input.is_symlink():
+        raise BacktestError("回测外部输入导出目标不得是符号链接")
+    destination = destination_input.resolve()
+    if destination.exists() and not destination.is_file():
+        raise BacktestError("回测外部输入导出目标必须是普通文件")
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent))
     os.close(fd)
