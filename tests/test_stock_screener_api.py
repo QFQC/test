@@ -116,6 +116,15 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
     with pytest.raises(HTTPException) as owner_error:
         detail.endpoint(result["run_id"], user={"id": "other-user", "role": "user"})
     assert owner_error.value.status_code == 404
+    with factory.begin() as session:
+        session.execute(text("""
+            UPDATE stock_screener_run_results
+            SET result_json=:payload
+            WHERE run_id=:run_id AND ordinal=0
+        """), {"payload": '{"code":"sz000001"}', "run_id": result["run_id"]})
+    with pytest.raises(HTTPException) as corrupt_error:
+        detail.endpoint(result["run_id"], user={"id": "user", "role": "user"})
+    assert corrupt_error.value.status_code == 409
     engine.dispose()
 
 
