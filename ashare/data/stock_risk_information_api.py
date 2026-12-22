@@ -1,0 +1,104 @@
+"""Owner-authenticated, evidence-backed stock risk information API.
+
+Only persisted stock-master, unadjusted daily-bar and DataQuality records are
+used. Unsupported risk categories are reported explicitly rather than inferred.
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import and_
+
+from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
+from ashare.data.stock_service import normalize_stock_code
+
+
+def build_router(current_user_dependency):
+    router = APIRouter()
+
+    @router.get("/api/v1/stocks/{code}/risk-information", tags=["research"])
+    def get_stock_risk_information(code: str, user: dict = Depends(current_user_dependency)):
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+
+        session = SessionLocal()
+        try:
+            stock = session.query(Stock).filter(Stock.code == normalized).one_or_none()
+            if stock is None:
+                raise HTTPException(status_code=404, detail="股票不存在")
+
+            bar = (
+                session.query(DailyBar)
+                .filter(DailyBar.code == normalized, DailyBar.adjust_type == "none")
+                .order_by(DailyBar.trade_date.desc(), DailyBar.id.desc())
+                .first()
+            )
+            quality = None
+            if bar is not None:
+                quality = (
+                    session.query(DataQuality)
+                    .filter(
+                        DataQuality.code == normalized,
+                        DataQuality.trade_date == bar.trade_date,
+                        DataQuality.source == bar.source,
+                        DataQuality.adjust_type == "none",
+                    )
+                    .order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
+                    .first()
+                )
+
+            risks = []
+            status = str(stock.listing_status or "unknown").strip().lower()
+            if status in {"delisted", "terminated", "退市"}:
+                risks.append({"code": "delisted", "severity": "critical",
+                              "status": "present", "source": "stocks.listing_status"})
+            elif status in {"active", "listed", "上市"}:
+                risks.append({"code": "listing_status", "severity": "info",
+                              "status": "listed", "source": "stocks.listing_status"})
+            else:
+                risks.append({"code": "listing_status", "severity": "unknown",
+                              "status": "unknown", "source": "stocks.listing_status"})
+
+            if bar is None or quality is None or quality.quality_status != "passed" or bar.quality_status != "passed":
+                risks.append({"code": "market_data_quality", "severity": "high",
+                              "status": "unverified", "source": "daily_bars/data_quality"})
+            else:
+                if bar.is_st == 1:
+                    risks.append({"code": "st", "severity": "high", "status": "present",
+                                  "source": "daily_bars.is_st", "trade_date": bar.trade_date.isoformat()})
+                elif bar.is_st == 0:
+                    risks.append({"code": "st", "severity": "info", "status": "not_flagged",
+                                  "source": "daily_bars.is_st", "trade_date": bar.trade_date.isoformat()})
+                else:
+                    risks.append({"code": "st", "severity": "unknown", "status": "unknown",
+                                  "source": "daily_bars.is_st", "trade_date": bar.trade_date.isoformat()})
+                if bar.tradestatus == 0:
+                    risks.append({"code": "suspension", "severity": "high", "status": "present",
+                                  "source": "daily_bars.tradestatus", "trade_date": bar.trade_date.isoformat()})
+                elif bar.tradestatus == 1:
+                    risks.append({"code": "suspension", "severity": "info", "status": "not_flagged",
+                                  "source": "daily_bars.tradestatus", "trade_date": bar.trade_date.isoformat()})
+                else:
+                    risks.append({"code": "suspension", "severity": "unknown", "status": "unknown",
+                                  "source": "daily_bars.tradestatus", "trade_date": bar.trade_date.isoformat()})
+
+            risks.append({"code": "major_abnormal_events", "severity": "unknown",
+                          "status": "unsupported",
+                          "detail": "当前数据库没有可验证的重大异常事件/公告持久化来源。"})
+            return {
+                "code": stock.code,
+                "name": stock.name,
+                "as_of": bar.trade_date.isoformat() if bar is not None else None,
+                "data_source": bar.source if bar is not None else None,
+                "quality_status": quality.quality_status if quality is not None else "missing",
+                "risks": risks,
+                "complete": all(item["severity"] not in {"unknown"} for item in risks),
+                "disclaimer": "仅展示系统已持久化且可追溯的信息；unsupported/unknown 不代表不存在风险。",
+            }
+        finally:
+            session.close()
+
+    return router
