@@ -150,3 +150,68 @@ def test_content_addressed_verification_fails_closed_without_no_follow_support(
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
 
     assert _matches_content_addressed_file(artifact, len(raw), digest) is False
+
+
+def _write_portable_bundle(path, entries):
+    import json
+    import zipfile
+
+    manifest_entries = []
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for field_name, raw in entries.items():
+            digest = hashlib.sha256(raw).hexdigest()
+            member = f"inputs/{field_name}/{digest}.csv"
+            archive.writestr(member, raw)
+            manifest_entries.append({
+                "field_name": field_name,
+                "member": member,
+                "sha256": digest,
+                "size_bytes": len(raw),
+            })
+        archive.writestr("manifest.json", json.dumps({
+            "schema_version": 1,
+            "source_run_id": "portable-run-1",
+            "inputs": manifest_entries,
+        }, sort_keys=True, separators=(",", ":")))
+
+
+def test_portable_bundle_import_installs_verified_inputs_idempotently(tmp_path):
+    from ashare.backtest.portable_inputs import import_external_inputs
+
+    raw = b"code,date,factor\\nsh600000,2026-12-21,1.25\\n"
+    bundle = tmp_path / "inputs.zip"
+    _write_portable_bundle(bundle, {"factor_data_path": raw})
+    artifact_root = tmp_path / "artifacts"
+
+    first = import_external_inputs(bundle, artifact_root)
+    second = import_external_inputs(bundle, artifact_root)
+
+    digest = hashlib.sha256(raw).hexdigest()
+    expected = artifact_root / "external_inputs" / f"{digest}.csv"
+    assert first == second == {"factor_data_path": str(expected)}
+    assert expected.read_bytes() == raw
+
+
+def test_portable_bundle_preflights_all_existing_objects_before_installing(
+    tmp_path,
+):
+    from ashare.backtest.portable_inputs import import_external_inputs
+
+    first_raw = b"first immutable input"
+    second_raw = b"second immutable input"
+    bundle = tmp_path / "inputs.zip"
+    _write_portable_bundle(bundle, {
+        "factor_data_path": first_raw,
+        "security_status_path": second_raw,
+    })
+
+    artifact_dir = tmp_path / "artifacts" / "external_inputs"
+    artifact_dir.mkdir(parents=True)
+    second_digest = hashlib.sha256(second_raw).hexdigest()
+    (artifact_dir / f"{second_digest}.csv").write_bytes(b"corrupt")
+
+    with pytest.raises(BacktestError, match="损坏的同名内容寻址工件"):
+        import_external_inputs(bundle, tmp_path / "artifacts")
+
+    first_digest = hashlib.sha256(first_raw).hexdigest()
+    assert not (artifact_dir / f"{first_digest}.csv").exists()
