@@ -27,6 +27,11 @@ def test_strategy_config_rejects_invalid_or_nonfinite_parameters(params):
         service._validate_config("short_momentum_breakout", params)
 
 
+def test_strategy_config_rejects_unknown_template():
+    with pytest.raises(service.StrategyVersionError, match="模板不存在"):
+        service._validate_config("not_registered", {})
+
+
 def test_strategy_config_rejects_oversized_payload():
     with pytest.raises(service.StrategyVersionError):
         service._validate_config("short_momentum_breakout", {"note": "x" * 33000})
