@@ -471,3 +471,25 @@ def test_apply_external_inputs_rejects_non_csv_content_addressed_file(tmp_path):
 
     with pytest.raises(BacktestError, match="内容摘要"):
         apply_external_inputs_to_config(config, {"factor_data_path": str(artifact)})
+
+
+def test_apply_external_inputs_rejects_oversized_artifact_before_reading(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    raw = b"small placeholder"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / f"{digest}.csv"
+    with artifact.open("wb") as stream:
+        stream.truncate(64 * 1024 * 1024 + 1)
+
+    def unexpected_read(_path):
+        raise AssertionError("oversized artifact must be rejected before reading")
+
+    monkeypatch.setattr(Path, "read_bytes", unexpected_read)
+    with pytest.raises(BacktestError, match="单文件大小限制"):
+        apply_external_inputs_to_config(config, {"factor_data_path": str(artifact)})
