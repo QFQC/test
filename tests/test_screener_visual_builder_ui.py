@@ -25,3 +25,9 @@ def test_screener_visual_tree_uses_server_supported_fields_and_operators():
 def test_saved_screener_condition_tree_restores_visual_editor():
     assert "loadScreenVisualTree(c.condition_groups||null)" in TERMINAL_HTML
     assert 'criteria.condition_groups=JSON.parse(nested)' in TERMINAL_HTML
+
+
+def test_screener_visual_builder_fails_closed_on_empty_values():
+    assert "请为数值条件填写有效数字" in TERMINAL_HTML
+    assert "请为文本条件填写有效值" in TERMINAL_HTML
+    assert 'if(!syncScreenVisualJson())throw new Error(screenVisualError' in TERMINAL_HTML
