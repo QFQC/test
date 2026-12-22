@@ -218,8 +218,7 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
         if target.exists():
             if not target.is_file():
                 raise BacktestError("回测外部输入目标工件必须是普通文件")
-            existing = target.read_bytes()
-            if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
+            if not _matches_content_addressed_file(target, len(raw), digest):
                 raise BacktestError("目标环境已存在损坏的同名内容寻址工件")
         else:
             pending.append((field_name, digest, raw, target))
@@ -243,8 +242,7 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                     os.link(temporary, target)
                     installed.append(target)
                 except FileExistsError:
-                    existing = target.read_bytes()
-                    if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
+                    if not _matches_content_addressed_file(target, len(raw), digest):
                         raise BacktestError("并发导入的同名内容寻址工件校验失败")
             finally:
                 try:
@@ -261,6 +259,19 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                 pass
         raise
     return paths
+
+
+def _matches_content_addressed_file(path: Path, expected_size: int, digest: str) -> bool:
+    """Check size before reading an existing immutable object into memory."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        if path.stat().st_size != expected_size:
+            return False
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise BacktestError("目标环境已有外部输入工件无法读取") from exc
+    return len(raw) == expected_size and hashlib.sha256(raw).hexdigest() == digest
 
 
 def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
