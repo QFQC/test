@@ -293,3 +293,14 @@ def test_provider_rejects_duplicate_keys_and_nonstandard_json_numbers(payload):
             environ=CONFIG,
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
+
+
+@pytest.mark.parametrize("field", ["AI_RESEARCH_API_KEY", "AI_RESEARCH_MODEL"])
+def test_provider_rejects_unencodable_unicode_in_credentials_and_model(field):
+    env = {**CONFIG, field: "\ud800"}
+    with pytest.raises(AIResearchProviderError, match="无效 Unicode"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=env,
+            opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
+        )
