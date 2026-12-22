@@ -194,3 +194,27 @@ def test_workspace_layout_rejects_invalid_unicode(layout_store):
 
     with pytest.raises(ValidationError, match="无效 Unicode"):
         WorkspaceLayoutCreate(name="invalid-unicode", layout={"label": "\ud800"})
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"panel":"one","panel":"two"}',
+        '{"panel":"ok","ratio":NaN}',
+        '{"panel":"ok","ratio":Infinity}',
+        '{"panel":"' + ("x" * 32769) + '"}',
+        '[1,2,3]',
+    ],
+)
+def test_workspace_layout_decode_fails_closed_on_corrupt_persisted_json(raw):
+    row = {
+        "id": "layout-a", "name": "layout", "layout_json": raw,
+        "is_default": 0, "version": 1,
+        "created_at": datetime(2026, 12, 22),
+        "updated_at": datetime(2026, 12, 22),
+    }
+
+    with pytest.raises(HTTPException) as error:
+        api._decode(row)
+
+    assert error.value.status_code == 500
