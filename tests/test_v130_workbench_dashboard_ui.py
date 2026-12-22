@@ -175,3 +175,13 @@ def test_watchlist_sorting_and_column_visibility_controls_are_wired():
     assert 'function applyWatchlistColumnVisibility()' in TERMINAL_HTML
     assert 'sort==="name-asc"' in TERMINAL_HTML
     assert 'sort==="added-desc"' in TERMINAL_HTML
+
+
+def test_industry_heat_supports_sorting_and_verified_constituent_research_links():
+    assert 'id="dashIndustrySort"' in TERMINAL_HTML
+    assert 'value="average"' in TERMINAL_HTML
+    assert 'value="advance"' in TERMINAL_HTML
+    assert 'value="members"' in TERMINAL_HTML
+    assert 'item.constituents||[]' in TERMINAL_HTML
+    assert '"/research?code="+encodeURIComponent(stock.code)' in TERMINAL_HTML
+    assert 'dashIndustrySort").addEventListener("change",loadDashboardIndustries)' in TERMINAL_HTML
