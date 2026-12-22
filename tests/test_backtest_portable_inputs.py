@@ -395,3 +395,28 @@ def test_portable_import_normalizes_decompression_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(zipfile.ZipFile, "read", fail_payload_read)
     with pytest.raises(BacktestError, match="归档损坏或不可读取"):
         import_external_inputs(bundle, tmp_path / "target")
+
+
+def test_portable_export_rejects_symlink_destination_without_touching_target(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    protected = tmp_path / "protected.zip"
+    protected.write_bytes(b"keep existing content")
+    destination = tmp_path / "export.zip"
+    destination.symlink_to(protected)
+
+    with pytest.raises(BacktestError, match="符号链接"):
+        export_external_inputs(source, run_id, destination)
+
+    assert protected.read_bytes() == b"keep existing content"
+    assert destination.is_symlink()
+
+
+def test_portable_export_rejects_directory_destination(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    destination = tmp_path / "export-directory"
+    destination.mkdir()
+
+    with pytest.raises(BacktestError, match="普通文件"):
+        export_external_inputs(source, run_id, destination)
+
+    assert destination.is_dir()
