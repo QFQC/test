@@ -89,6 +89,7 @@ def test_research_note_rejects_non_http_evidence_urls():
 
 
 def test_research_note_requires_existing_stock_and_valid_code(notes_store):
+    from pydantic import ValidationError
     from ashare.data.stock_research_notes_api import ResearchNoteCreate
 
     create = _endpoints()[("/api/v1/research/notes", "POST")]
