@@ -57,8 +57,13 @@ def _decode_and_verify_version(params_json: Any, expected_digest: str) -> dict:
             decoded[key] = value
         return decoded
 
-    if isinstance(params_json, str) and len(params_json.encode("utf-8")) > 32768:
-        raise StrategyVersionError("策略版本参数快照超过 32 KB 限制，拒绝使用")
+    if isinstance(params_json, str):
+        try:
+            encoded_size = len(params_json.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise StrategyVersionError("策略版本参数快照包含无效 Unicode，拒绝使用") from exc
+        if encoded_size > 32768:
+            raise StrategyVersionError("策略版本参数快照超过 32 KB 限制，拒绝使用")
     try:
         params = (
             json.loads(params_json, object_pairs_hook=reject_duplicate_keys)
