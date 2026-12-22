@@ -23,3 +23,9 @@ def test_workbench_dashboard_handles_missing_sources_without_fake_values():
     assert 'a.status==="unavailable"?"预警事件源暂不可用"' in TERMINAL_HTML
     assert "行情不可用" in TERMINAL_HTML
     assert '["q","market","industry","tradingStatus"]' in TERMINAL_HTML
+
+
+def test_workbench_dashboard_shows_market_activity_with_source_disclosure():
+    assert 'dashStat("成交额"' in TERMINAL_HTML
+    assert 'dashStat("成交量"' in TERMINAL_HTML
+    assert "单位沿用源数据" in TERMINAL_HTML
