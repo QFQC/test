@@ -148,7 +148,7 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
 
     result = paper_account_nav_history_api(
         account_id,
-        start_date=date(2026, 12, 20),
+        start_date=trade_day - timedelta(days=2),
         end_date=trade_day,
         user=None,
     )
@@ -174,7 +174,7 @@ def test_paper_nav_history_fails_closed_without_partial_curve(
     from ashare.web import paper_account_nav_history_api
 
     account_id = create_account("nav-history-fail-closed", "10000")["account_id"]
-    trade_day = date(2026, 12, 21)
+    trade_day = date.today()
     with SessionLocal() as session, session.begin():
         session.add(TradeCalendar(
             market="cn", trade_date=trade_day, is_open=1, source="test",
@@ -196,5 +196,5 @@ def test_paper_nav_history_fails_closed_without_partial_curve(
             user=None,
         )
     assert error.value.status_code == 409
-    assert "拒绝返回部分曲线" in error.value.detail
+    assert "已停止返回部分曲线" in error.value.detail
 
