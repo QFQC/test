@@ -42,6 +42,9 @@ services:
       - "127.0.0.1:${STOCK1_PORT:-8000}:8000"
     volumes:
       - stock1-data:/app/data
+    networks:
+      - default
+      - mysql
     read_only: true
     tmpfs:
       - /tmp
@@ -110,6 +113,9 @@ services:
       STOCK1_ALERT_DEDUPE_SECONDS: ${STOCK1_ALERT_DEDUPE_SECONDS:-300}
     volumes:
       - stock1-data:/app/data
+    networks:
+      - default
+      - mysql
     depends_on:
       stock1:
         condition: service_healthy
@@ -123,3 +129,8 @@ services:
 
 volumes:
   stock1-data:
+
+networks:
+  mysql:
+    external: true
+    name: mysql_default
