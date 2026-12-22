@@ -240,6 +240,7 @@ def _assert_rollout_manual_mutation_scope(
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
         or rollout_candidate_version_id <= 0
+        or rollout_candidate_version_id > 2**63 - 1
     ):
         raise ValueError("rollout_candidate_version_id 无效")
     paired_context = _validate_paired_execution_arguments(
@@ -1143,7 +1144,8 @@ def expire_paper_orders_for_day(
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
-        or rollout_candidate_version_id <= 0 or account_id is None
+        or rollout_candidate_version_id <= 0
+        or rollout_candidate_version_id > 2**63 - 1 or account_id is None
     ):
         raise ValueError("候选灰度到期处理必须提供有效候选版本和专用账户")
     if paired_context and account_id is None:
@@ -1306,7 +1308,8 @@ def execute_paper_orders_for_day(
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
-        or rollout_candidate_version_id <= 0 or account_id is None
+        or rollout_candidate_version_id <= 0
+        or rollout_candidate_version_id > 2**63 - 1 or account_id is None
     ):
         raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
     if paired_context and account_id is None:
