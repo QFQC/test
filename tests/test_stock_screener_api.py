@@ -8,6 +8,7 @@ from ashare.data.stock_screener_api import build_router
 
 
 def test_screener_requires_passed_quality_and_strictly_prior_financial_announcement(monkeypatch):
+    import pytest
     import ashare.data.stock_screener_api as screener_api
 
     engine = create_engine("sqlite://")
@@ -25,6 +26,13 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
                 result_count INTEGER NOT NULL, matched_codes_json JSON NOT NULL,
                 quality_policy VARCHAR(255) NOT NULL,
                 financial_pit_policy VARCHAR(255) NOT NULL
+            )
+        """))
+        connection.execute(text("""
+            CREATE TABLE stock_screener_run_results (
+                run_id CHAR(36) NOT NULL, owner_id VARCHAR(64) NOT NULL,
+                ordinal INTEGER NOT NULL, code VARCHAR(16) NOT NULL,
+                result_json JSON NOT NULL, PRIMARY KEY (run_id,ordinal)
             )
         """))
     factory = sessionmaker(bind=engine)
@@ -98,6 +106,16 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
     assert len(history_result["items"]) == 2
     assert all(item["matched_codes"] == ["sh600000"] for item in history_result["items"])
     assert {item["criteria"]["logic"] for item in history_result["items"]} == {"and", "or"}
+    detail = next(item for item in router.routes
+                  if getattr(item, "path", None) == "/api/v1/research/screener/history/{run_id}")
+    detail_result = detail.endpoint(result["run_id"], user={"id": "user", "role": "user"})
+    assert detail_result["result_count"] == 1
+    assert detail_result["results"] == result["items"]
+    assert detail_result["results"][0]["fundamental_ann_date"] == "2026-08-20"
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as owner_error:
+        detail.endpoint(result["run_id"], user={"id": "other-user", "role": "user"})
+    assert owner_error.value.status_code == 404
     engine.dispose()
 
 
