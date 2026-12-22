@@ -105,7 +105,8 @@ def build_router(current_user_dependency):
             if quality_row is None:
                 quality_status = "ambiguous" if len(latest_bars) > 1 else "missing"
             elif quality_row.quality_status in {"passed", "failed"}:
-                quality_status = quality_row.quality_status
+                source_valid = isinstance(bar.source, str) and bool(bar.source.strip())
+                quality_status = quality_row.quality_status if source_valid else "invalid"
             else:
                 quality_status = "invalid"
 
