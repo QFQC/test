@@ -233,6 +233,29 @@ def build_router(user_dependency) -> APIRouter:
                 raise HTTPException(status_code=404, detail="保存的选股方案不存在")
         return {"deleted": True, "id": scan_id}
 
+    @router.get("/screener/history")
+    def list_screener_history(
+        limit: int = Query(default=20, ge=1, le=100),
+        user=Depends(user_dependency),
+    ):
+        owner = _scan_owner(user)
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT id, scanned_at, source, adjust_type, criteria_json,
+                       result_count, matched_codes_json, quality_policy, financial_pit_policy
+                FROM stock_screener_runs
+                WHERE owner_id=:owner
+                ORDER BY scanned_at DESC,id DESC
+                LIMIT :limit
+            """), {"owner": owner, "limit": limit}).mappings().all()
+        return {"items": [{
+            **dict(row),
+            "criteria": json.loads(row["criteria_json"])
+                if isinstance(row["criteria_json"], str) else row["criteria_json"],
+            "matched_codes": json.loads(row["matched_codes_json"])
+                if isinstance(row["matched_codes_json"], str) else row["matched_codes_json"],
+        } for row in rows]}
+
     @router.get("/screener")
     def screen_research_universe(
         source: str = Query(default="baostock", min_length=1, max_length=30),
@@ -256,7 +279,9 @@ def build_router(user_dependency) -> APIRouter:
         logic: str = Query(default="and", pattern="^(and|or)$"),
         exclude_st: bool = True,
         limit: int = Query(default=100, ge=1, le=200),
+        user=Depends(user_dependency),
     ):
+        owner = _scan_owner(user)
         ranges = (
             (min_price, max_price, "价格"),
             (min_pct_chg, max_pct_chg, "涨跌幅"),
@@ -383,13 +408,9 @@ def build_router(user_dependency) -> APIRouter:
             rows = query.order_by(
                 DailyBar.pct_chg.desc().nullslast(), DailyBar.code.asc()
             ).limit(limit).all()
-            return {
-                "source": source,
-                "adjust_type": adjust_type,
-                "quality_policy": "latest bar requires explicit passed quality and no non-passed audit record",
-                "financial_pit_policy": "announcement date must be strictly earlier than each stock's selected trade date",
-                "condition_logic": logic,
-                "items": [{
+            quality_policy = "latest bar requires explicit passed quality and no non-passed audit record"
+            financial_pit_policy = "announcement date must be strictly earlier than each stock's selected trade date"
+            items = [{
                     "code": bar.code,
                     "name": name,
                     "market": stock_market,
@@ -411,7 +432,41 @@ def build_router(user_dependency) -> APIRouter:
                 } for (
                     bar, name, stock_market, stock_industry, report_period,
                     ann_date, roe, revenue_growth, profit_growth, debt_to_assets,
-                ) in rows],
+                ) in rows]
+            criteria = {
+                "source": source, "adjust_type": adjust_type, "market": market,
+                "industry": industry, "min_price": min_price, "max_price": max_price,
+                "min_pct_chg": min_pct_chg, "max_pct_chg": max_pct_chg,
+                "min_turnover": min_turnover, "max_turnover": max_turnover,
+                "min_pe": min_pe, "max_pe": max_pe, "min_pb": min_pb, "max_pb": max_pb,
+                "min_roe": min_roe, "min_revenue_growth": min_revenue_growth,
+                "min_profit_growth": min_profit_growth, "max_debt_ratio": max_debt_ratio,
+                "logic": logic, "exclude_st": exclude_st, "limit": limit,
+            }
+            criteria_json = json.dumps(criteria, ensure_ascii=False, sort_keys=True,
+                                       separators=(",", ":"), allow_nan=False)
+            run_id = str(uuid.uuid4())
+            scanned_at = now_shanghai_naive()
+            session.execute(text("""
+                INSERT INTO stock_screener_runs
+                  (id,owner_id,scanned_at,source,adjust_type,criteria_json,
+                   result_count,matched_codes_json,quality_policy,financial_pit_policy)
+                VALUES (:id,:owner,:scanned_at,:source,:adjust_type,:criteria,
+                        :result_count,:codes,:quality_policy,:pit_policy)
+            """), {
+                "id": run_id, "owner": owner, "scanned_at": scanned_at,
+                "source": source, "adjust_type": adjust_type,
+                "criteria": criteria_json, "result_count": len(items),
+                "codes": json.dumps([item["code"] for item in items], ensure_ascii=False),
+                "quality_policy": quality_policy, "pit_policy": financial_pit_policy,
+            })
+            session.commit()
+            return {
+                "run_id": run_id, "scanned_at": scanned_at.isoformat(),
+                "source": source, "adjust_type": adjust_type,
+                "quality_policy": quality_policy,
+                "financial_pit_policy": financial_pit_policy,
+                "condition_logic": logic, "items": items,
             }
         finally:
             session.close()
