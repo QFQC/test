@@ -165,11 +165,13 @@ async function loadDashboardWatchlistSummary(){
 }
 async function loadDashboardTasksAlerts(){
  const tasks=$("dashTasks"),alerts=$("dashAlerts");tasks.innerHTML=dashEmpty("正在读取…");alerts.innerHTML=dashEmpty("正在读取…");
- try{const data=await dashboardApi("/api/v1/workspace/task-alert-summary?limit=6"),t=data.tasks||{},a=data.alerts||{};
+ try{const [data,backtestData]=await Promise.all([dashboardApi("/api/v1/workspace/task-alert-summary?limit=6"),dashboardApi("/api/v1/backtests/runs?limit=6")]),t=data.tasks||{},a=data.alerts||{};
  const rows=[...(t.failed||[]).map(x=>({kind:"失败",item:x})),...(t.active||[]).map(x=>({kind:"进行中",item:x}))].slice(0,6);
- tasks.innerHTML=rows.map(({kind,item})=>'<div class="dashboard-row"><span>'+esc(kind)+' · '+esc(item.task_type)+' / '+esc(item.source)+'<br><span class="muted">任务 #'+esc(item.task_id)+' · '+esc(item.finished_at||item.started_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("")||dashEmpty("当前没有失败或运行中的采集任务");
+ const collectionRows=rows.map(({kind,item})=>'<div class="dashboard-row"><span>'+esc(kind)+' · '+esc(item.task_type)+' / '+esc(item.source)+'<br><span class="muted">采集任务 #'+esc(item.task_id)+' · '+esc(item.finished_at||item.started_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("");
+ const runRows=(backtestData.items||[]).slice(0,6).map(item=>'<div class="dashboard-row"><span>回测 · '+esc(item.strategy_name||"策略未命名")+'<br><span class="muted">Run '+esc(item.run_id)+' · '+esc(item.created_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("");
+ tasks.innerHTML=(collectionRows+runRows)||dashEmpty(backtestData.configured===false?"采集任务与回测注册表均无可用记录":"当前没有失败、运行中采集任务或已登记回测");
  const events=a.recent||[];alerts.innerHTML=events.map(item=>'<div class="dashboard-row"><span>'+esc(item.code)+' · '+esc(item.trade_date||"日期未知")+'<br><span class="muted">观察价 '+esc(item.observed_price)+' / 目标价 '+esc(item.target_price)+'</span></span><strong>'+(item.is_read?"已读":"未读")+'</strong></div>').join("")||dashEmpty(a.status==="unavailable"?"预警事件源暂不可用":"暂无本人预警事件");
- $("dashTaskScope").textContent=(t.scope||data.note||"")+" · 未读预警："+(a.unread_count==null?"不可用":a.unread_count);
+ $("dashTaskScope").textContent=(t.scope||data.note||"")+" · 回测注册表："+(backtestData.configured===false?"未配置":(backtestData.items||[]).length+" 条可见记录")+" · 未读预警："+(a.unread_count==null?"不可用":a.unread_count);
  }catch(error){tasks.innerHTML=dashEmpty(error.message);alerts.innerHTML=dashEmpty(error.message);$("dashTaskScope").textContent="摘要接口暂不可用；未使用演示数据。"}
 }
 async function loadWorkspaceDashboard(){
@@ -264,7 +266,7 @@ function bindChartInteractions(rows){
  svg.addEventListener("pointerup",event=>{if(!drawingStart)return;const p=localPoint(event);if(Math.hypot(p.x-drawingStart.x,p.y-drawingStart.y)>4){chartDrawings.push({tool:chartDrawingTool,x1:drawingStart.x,y1:drawingStart.y,x2:p.x,y2:p.y,signature:chartDrawingSignature});$("chartDrawingStatus").textContent="已绘制 "+chartDrawings.length+" 项；保存工作区布局以持久化。"}drawingStart=null;drawingPreview=null;svg.querySelector("#chartDrawingPreview")?.remove();refreshChartDrawings()});
  
  const updateCrosshair=(x,y)=>{const view=readView();vertical.setAttribute("x1",x);vertical.setAttribute("x2",x);vertical.setAttribute("y1",view.y);vertical.setAttribute("y2",view.y+view.height);horizontal.setAttribute("x1",view.x);horizontal.setAttribute("x2",view.x+view.width);horizontal.setAttribute("y1",y);horizontal.setAttribute("y2",y);vertical.style.display="";horizontal.style.display=""};
- svg.addEventListener("pointerdown",event=>{if(chartDrawingTool!=="none"||event.button!==0)return;const view=readView();drag={clientX:event.clientX,clientY:event.clientY,view};svg.setPointerCapture(event.pointerId)});
+ svg.addEventListener("pointerdown",event=>{if(chartDrawingTool!=="none"||event.button!==0)return;const point=localPoint(event);let nearest=null;chartDrawings.forEach((item,index)=>{if(item.signature!==chartDrawingSignature)return;[[item.x1,item.y1,"x1","y1"],[item.x2,item.y2,"x2","y2"]].forEach(([x,y,xKey,yKey])=>{const distance=Math.hypot(point.x-x,point.y-y);if(distance<=12&&(!nearest||distance<nearest.distance))nearest={index,xKey,yKey,distance}})});if(nearest){selectedChartDrawingIndex=nearest.index;editingDrawing={...nearest};svg.setPointerCapture(event.pointerId);refreshChartDrawings();info.textContent="已选中绘图端点；拖动可调整位置，保存工作区布局以持久化。";$("chartDrawingStatus").textContent="正在编辑第 "+(nearest.index+1)+" 项绘图端点。";return}selectedChartDrawingIndex=-1;refreshChartDrawings();const view=readView();drag={clientX:event.clientX,clientY:event.clientY,view};svg.setPointerCapture(event.pointerId)});
  svg.addEventListener("pointermove",event=>{
   const point=localPoint(event);
   if(editingDrawing){const item=chartDrawings[editingDrawing.index];if(item){item[editingDrawing.xKey]=point.x;item[editingDrawing.yKey]=point.y;refreshChartDrawings()}return}
