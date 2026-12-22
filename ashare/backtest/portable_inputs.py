@@ -331,7 +331,9 @@ def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
         try:
             # Open without following a final-component symlink, then validate
             # the opened descriptor rather than trusting a prior path check.
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            if not hasattr(os, "O_NOFOLLOW"):
+                raise BacktestError("当前平台不支持安全打开回测外部输入工件")
+            flags = os.O_RDONLY | os.O_NOFOLLOW
             descriptor = os.open(path, flags)
             try:
                 metadata = os.fstat(descriptor)
