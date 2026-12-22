@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
+import unicodedata
 from sqlalchemy import and_
 
 from ashare.database import DataQuality, DailyBar, SessionLocal, now_shanghai_naive
@@ -13,6 +14,16 @@ INDEX_UNIVERSE = (
     ("sz399001", "深证成指", "SZSE Component"),
     ("sz399006", "创业板指", "ChiNext"),
 )
+
+
+def _valid_provider_source(value) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not any(
+        unicodedata.category(char) == "Cc"
+        or unicodedata.bidirectional(char) in {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+        for char in value
+    )
 
 
 def _finite_market_number(value) -> bool:
@@ -87,7 +98,7 @@ def build_router(current_user_dependency):
                     .first()
                 )
                 quality_ok = (
-                    isinstance(bar.source, str) and bool(bar.source.strip())
+                    _valid_provider_source(bar.source)
                     and bar.quality_status == "passed"
                     and latest_quality is not None
                     and latest_quality.quality_status == "passed"
