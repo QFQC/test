@@ -560,3 +560,9 @@
 - 指数概览（#623）、市场宽度（#624）、行业热度（#625）和自选股摘要（#626）现按同证券/日期/数据源/复权口径下 checked_at DESC、id DESC 选取最新 DataQuality 记录。
 - 历史失败记录不再永久阻断后续通过复核；最新记录缺失或失败仍 fail-closed，且行情行自身 quality_status 仍须通过。
 - 四条分支均补充历史失败后最新通过的回归用例；测试未执行，CI 未触发。四个 PR 仍为 Draft、未合并，当前与 dev 分叉，mergeable=false，须后续按文件/模块整合，不能强制合并。
+
+
+### Champion 回滚后置校验与模拟成交归因补充（2026-12-22，Draft PR #616 / #620）
+- #616：回滚幂等重放测试更新为允许只读生命周期后置查询，并验证恢复 champion artifact 可加载；断言不执行 UPDATE。该变更是对新后置校验引入的测试行为调整，未执行测试。
+- #620：新增 paired comparison 成交归因角色错配测试，覆盖订单 candidate / 成交 incumbent 的不一致场景，对账应报告 fill_model_attribution_mismatch。测试未执行。
+- 两个 PR 仍为 Draft、未合并；分支与 dev-1.3.0 有分叉，后续需提取有效提交整合，不强制合并。
