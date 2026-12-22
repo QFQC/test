@@ -12,6 +12,7 @@ import unicodedata
 from fastapi import APIRouter, Depends, HTTPException, Query
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent, now_shanghai_naive
 from ashare.data.stock_service import normalize_stock_code
+from ashare.data.cninfo_public_events_provider import extract_cninfo_pdf_text
 
 
 def _binary_flag(value):
@@ -333,5 +334,71 @@ def build_router(current_user_dependency):
             }
         finally:
             session.close()
+
+    @router.get("/api/v1/stocks/{code}/public-events/{event_id}/corporate-action-facts", tags=["research"])
+    def get_public_event_corporate_action_facts(
+        code: str,
+        event_id: str,
+        max_pages: int = Query(default=10, ge=1, le=30),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """Explicitly extract bounded CNINFO PDF facts in memory; never persist PDF/text."""
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        session = SessionLocal()
+        try:
+            stock = session.query(Stock).filter(Stock.code == normalized).one_or_none()
+            if stock is None:
+                raise HTTPException(status_code=404, detail="股票不存在")
+            event = session.query(StockPublicEvent).filter(
+                StockPublicEvent.id == event_id,
+                StockPublicEvent.code == normalized,
+            ).one_or_none()
+            if event is None:
+                raise HTTPException(status_code=404, detail="公告记录不存在")
+            if event.source != "cninfo" or not isinstance(event.payload, dict):
+                raise HTTPException(status_code=422, detail="该公告不支持 CNINFO PDF 解析")
+            document_url = event.payload.get("document_url")
+            if not isinstance(document_url, str) or not document_url.startswith("https://static.cninfo.com.cn/"):
+                raise HTTPException(status_code=404, detail="该公告没有可解析的官方 PDF 附件")
+            title = event.title
+            source_url = event.source_url
+            source_event_id = event.source_event_id
+        finally:
+            session.close()
+        try:
+            extracted = extract_cninfo_pdf_text(
+                document_url, max_pages=max_pages, title=title,
+                source_event_id=source_event_id, source_url=source_url,
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise HTTPException(status_code=502, detail="官方公告 PDF 暂时无法解析；未保存文件或提取文本") from exc
+        structured = extracted.get("structured_facts") or {}
+        return {
+            "code": normalized,
+            "event_id": event_id,
+            "source": event.source,
+            "source_event_id": source_event_id,
+            "title": title,
+            "published_at": event.published_at.isoformat(),
+            "available_at": event.available_at.isoformat(),
+            "collected_at": event.collected_at.isoformat() if event.collected_at else None,
+            "source_url": source_url,
+            "document_url": document_url,
+            "document_sha256": extracted.get("document_sha256"),
+            "text_extraction_status": extracted.get("text_extraction_status"),
+            "page_count": extracted.get("page_count"),
+            "pages_extracted": extracted.get("pages_extracted"),
+            "structured_facts": structured,
+            "verification_status": "unverified_source_text",
+            "persistence": "memory_only",
+            "coverage_status": "unattested",
+            "coverage_complete": False,
+            "disclaimer": "本接口仅在用户显式请求时读取官方 PDF 并在内存中提取候选；不保存 PDF/文本，不构成事实核验或来源覆盖证明。",
+        }
 
     return router
