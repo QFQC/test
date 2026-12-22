@@ -28,6 +28,7 @@
 | [USER_FLOWS.md](./USER_FLOWS.md) | 端到端业务流程 |
 | [TECHNICAL_REQUIREMENTS.md](./TECHNICAL_REQUIREMENTS.md) | 系统边界、数据、正确性和工程约束 |
 | [RELEASE_PLAN.md](./RELEASE_PLAN.md) | 设计评审、开发、测试和发布阶段 |
+| [DEVELOPMENT_EXECUTION_RULES.md](./DEVELOPMENT_EXECUTION_RULES.md) | 需求冻结、六条并行工作流、接口先行、冲刺节奏、质量门禁与完成定义 |
 | [prototypes/index.html](./prototypes/index.html) | 可交互高保真原型 |
 
 ## 页面范围
