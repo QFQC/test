@@ -61,6 +61,7 @@ def build_router(current_user_dependency):
             total_amount = Decimal("0")
             total_volume = Decimal("0")
             activity_complete = True
+            activity_sources = set()
             limit_up = 0
             limit_down = 0
             limit_verified = 0
@@ -90,6 +91,7 @@ def build_router(current_user_dependency):
                     pct = (bar.close / bar.preclose - 1.0) * 100.0
                 approved += 1
                 # Aggregate only the same quality-approved, listed, active cohort.
+                activity_sources.add(bar.source)
                 amount = Decimal(str(bar.amount))
                 volume = Decimal(str(bar.volume))
                 if amount < 0 or volume < 0:
@@ -138,11 +140,12 @@ def build_router(current_user_dependency):
                     "activity_approved": activity_approved,
                 },
                 "activity": {
-                    "status": "available" if approved and activity_complete and activity_approved == approved else "unavailable",
-                    "amount_total": str(total_amount) if approved and activity_complete and activity_approved == approved else None,
-                    "volume_total": str(total_volume) if approved and activity_complete and activity_approved == approved else None,
+                    "status": "available" if approved and activity_complete and activity_approved == approved and len(activity_sources) == 1 else "unavailable",
+                    "amount_total": str(total_amount) if approved and activity_complete and activity_approved == approved and len(activity_sources) == 1 else None,
+                    "volume_total": str(total_volume) if approved and activity_complete and activity_approved == approved and len(activity_sources) == 1 else None,
+                    "source": next(iter(activity_sources)) if len(activity_sources) == 1 else None,
                     "unit": "provider_native",
-                    "security_count": activity_approved if activity_complete else None,
+                    "security_count": activity_approved if activity_complete and len(activity_sources) == 1 else None,
                     "note": "仅汇总通过行情质量与数据质量门禁的上市、正常交易证券；金额和成交量沿用各行情源原始单位。若存在负值或覆盖不完整则整体不可用。",
                 },
                 "source_policy": {
