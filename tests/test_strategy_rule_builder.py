@@ -171,3 +171,12 @@ def test_rule_composer_rejects_c1_unicode_control_characters_in_text_conditions(
     rules["entry"] = {"field": "industry", "operator": "eq", "value": value}
     with pytest.raises(ValueError, match="控制字符"):
         normalize_strategy_rules(rules)
+
+
+@pytest.mark.parametrize("value", ["bank\\u202e偽装", "bank\\u2066hidden\\u2069"])
+def test_rule_composer_rejects_bidirectional_text_controls(value):
+    rules = _rules()
+    rules["entry"] = {"field": "industry", "operator": "eq", "value": value}
+
+    with pytest.raises(ValueError, match="双向文本控制符"):
+        normalize_strategy_rules(rules)
