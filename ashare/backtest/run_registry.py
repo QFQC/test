@@ -386,7 +386,9 @@ class BacktestRunRegistry:
         required_tags = set(tags or [])
         records = []
         for path in self.runs_dir.glob("*.json"):
-            record = _read_json(path)
+            # Reuse the same integrity gate as direct run-detail reads; list
+            # responses also expose persisted data manifests to callers.
+            record = self.get_run(path.stem)
             if experiment_id and record.get("experiment_id") != experiment_id:
                 continue
             if status and record.get("status") != status:
