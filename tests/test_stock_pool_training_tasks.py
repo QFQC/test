@@ -224,3 +224,36 @@ def test_training_task_list_preserves_task_when_snapshots_are_corrupt(monkeypatc
     assert item["stock_count"] == 0
     assert item["result_integrity"] == "invalid"
     assert item["result"] is None
+
+
+def test_training_task_success_requires_result_snapshot_before_database_write():
+    try:
+        ml_api._finish_stock_pool_training_task(task_id=1, status="succeeded", result=None)
+    except ValueError as exc:
+        assert "结果快照" in str(exc)
+    else:
+        raise AssertionError("success without a result snapshot must be rejected")
+
+
+def test_training_task_failure_requires_bounded_error_code_before_database_write():
+    for error_code in (None, "", "x" * 81):
+        try:
+            ml_api._finish_stock_pool_training_task(
+                task_id=1, status="failed", error_code=error_code,
+            )
+        except ValueError as exc:
+            assert "错误代码" in str(exc)
+        else:
+            raise AssertionError("invalid failure error code must be rejected")
+
+
+def test_training_task_failure_cannot_persist_success_result_snapshot():
+    try:
+        ml_api._finish_stock_pool_training_task(
+            task_id=1, status="failed", result={"model_version": "v1"},
+            error_code="TRAINING_FAILED",
+        )
+    except ValueError as exc:
+        assert "成功结果快照" in str(exc)
+    else:
+        raise AssertionError("failed task must not carry a success snapshot")
