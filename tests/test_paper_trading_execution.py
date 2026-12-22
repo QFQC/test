@@ -2540,3 +2540,14 @@ def test_historical_replay_checks_execution_watermark_before_expiring_orders(mon
             limit_source="baostock",
             account_id="paper-account",
         )
+
+
+
+@pytest.mark.parametrize("model_version_id", [2**63, 2**80])
+def test_paired_execution_rejects_model_version_outside_mysql_bigint(model_version_id):
+    from ashare.paper_trading.service import _validate_paired_execution_arguments
+
+    with pytest.raises(ValueError, match="paired_model_version_id 无效"):
+        _validate_paired_execution_arguments(
+            55, "candidate", model_version_id, account_id="paired-account",
+        )
