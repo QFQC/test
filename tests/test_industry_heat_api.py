@@ -135,3 +135,19 @@ def test_industry_heat_excludes_overflowed_industry_aggregate(industry_store):
 
     assert all(row["industry"] != "银行" for row in result["items"])
     assert result["coverage"]["unverified_or_unclassified"] == 2
+
+
+
+def test_industry_heat_reports_listed_securities_without_daily_bars(industry_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sz000001").delete()
+    session.query(DataQuality).filter(DataQuality.code == "sz000001").delete()
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    assert result["coverage"]["listed_universe"] == 3
+    assert result["coverage"]["bars_on_date"] == 2
+    assert result["coverage"]["missing_bars"] == 1
+    assert result["coverage"]["unverified_or_unclassified"] == 1
