@@ -228,3 +228,22 @@ def test_market_indices_ignores_quality_checks_after_request_timestamp(index_sto
 
     assert item["status"] == "available"
     assert item["trade_date"] == "2026-12-21"
+
+
+def test_market_indices_rejects_overflowed_derived_pct_change(index_store):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter(DailyBar.code == "sh000001").one()
+    bar.close = 1e308
+    bar.open = 1e308
+    bar.high = 1e308
+    bar.low = 1e308
+    bar.preclose = 1e-308
+    bar.pct_chg = None
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_numeric_market_data"
+    assert "pct_change" not in item
