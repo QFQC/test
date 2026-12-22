@@ -351,3 +351,14 @@ def test_provider_rejects_bidirectional_controls_in_completion(control):
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
 
+
+
+@pytest.mark.parametrize("choices", [[], [None, {"message": {"content": "研究"}}], {}, None])
+def test_provider_rejects_ambiguous_or_invalid_choice_collections(choices):
+    payload = json.dumps({"choices": choices}, ensure_ascii=False).encode("utf-8")
+    with pytest.raises(AIResearchProviderError, match="无效响应"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
