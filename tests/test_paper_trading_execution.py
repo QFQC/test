@@ -2328,13 +2328,22 @@ def test_paired_order_attribution_requires_exact_run_role_and_model_prefix():
     from types import SimpleNamespace
     from ashare.paper_trading.service import _assert_candidate_order_attribution
     _assert_candidate_order_attribution(
-        SimpleNamespace(reason="stock-pool-pair:55:incumbent:90; automated baseline"),
+        SimpleNamespace(
+            reason="stock-pool-pair:55:incumbent:90; automated baseline",
+            model_version_id=90, model_comparison_run_id=55,
+            model_comparison_role="incumbent",
+        ),
         None,paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
-    for reason in ("manual order","stock-pool-pair:55:candidate:90; wrong role",
-                   "stock-pool-pair:54:incumbent:90; wrong run"):
-        with pytest.raises(ValueError,match="未归因订单"):
-            _assert_candidate_order_attribution(SimpleNamespace(reason=reason),None,
-                paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
+    for reason,version,run_id,role in (
+        ("manual order",90,55,"incumbent"),
+        ("stock-pool-pair:55:candidate:90; wrong role",90,55,"candidate"),
+        ("stock-pool-pair:54:incumbent:90; wrong run",90,54,"incumbent"),
+    ):
+        with pytest.raises(ValueError,match="结构化归因"):
+            _assert_candidate_order_attribution(SimpleNamespace(
+                reason=reason, model_version_id=version,
+                model_comparison_run_id=run_id, model_comparison_role=role,
+            ),None,paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
 
 
 def test_paired_execution_arguments_cannot_be_partial_or_mixed():
