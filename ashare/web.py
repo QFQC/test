@@ -2344,7 +2344,13 @@ def paper_account_nav_history_api(
                     status_code=409,
                     detail=f"{trade_day.isoformat()} 净值无法可信重建，已停止返回部分曲线：{exc}",
                 ) from exc
-            items.append({**snapshot, "trade_date": trade_day.isoformat()})
+            items.append({
+                **snapshot,
+                "trade_date": trade_day.isoformat(),
+                "cash": str(snapshot["cash"]),
+                "market_value": str(snapshot["market_value"]),
+                "nav": str(snapshot["nav"]),
+            })
 
     return {
         "account_id": account_id,
