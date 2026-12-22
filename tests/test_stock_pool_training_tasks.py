@@ -287,3 +287,19 @@ def test_training_task_list_hides_result_when_terminal_lifecycle_snapshot_is_inc
     assert item["result_integrity"] == "invalid"
     assert item["result"] is None
 
+@pytest.mark.parametrize(
+    "result",
+    [
+        {},
+        {"model_version": "v1", "stock_pool_id": "short", "artifact_sha256": "b" * 64, "sample_counts": {}},
+        {"model_version": "v1", "stock_pool_id": "a" * 16, "artifact_sha256": "bad", "sample_counts": {}},
+        {"model_version": "", "stock_pool_id": "a" * 16, "artifact_sha256": "b" * 64, "sample_counts": {}},
+        {"model_version": "v1", "stock_pool_id": "a" * 16, "artifact_sha256": "b" * 64, "sample_counts": []},
+    ],
+)
+def test_training_task_success_rejects_unverifiable_result_identity(result):
+    with pytest.raises(ValueError, match="模型身份"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1, status="succeeded", result=result,
+        )
+
