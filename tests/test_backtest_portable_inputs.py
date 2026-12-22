@@ -227,6 +227,32 @@ def test_portable_import_rejects_oversized_manifest_before_json_parse(tmp_path):
     assert not (tmp_path / "target").exists()
 
 
+
+def test_portable_import_rejects_unsupported_compression_before_install(tmp_path):
+    bundle = tmp_path / "unsupported-compression.zip"
+    raw = b"code,score\\nsh600000,1.5\\n"
+    digest = hashlib.sha256(raw).hexdigest()
+    member = f"inputs/factor_data_path/{digest}.csv"
+    manifest = {
+        "schema_version": 1,
+        "source_run_id": "portable-run-001",
+        "inputs": [{
+            "field_name": "factor_data_path",
+            "member": member,
+            "sha256": digest,
+            "size_bytes": len(raw),
+        }],
+    }
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr(member, raw, compress_type=zipfile.ZIP_BZIP2)
+
+    target_root = tmp_path / "target-registry" / "artifacts"
+    with pytest.raises(BacktestError, match="不支持的压缩算法"):
+        import_external_inputs(bundle, target_root)
+    assert not target_root.exists()
+
+
 def test_portable_import_rejects_symlink_members_before_install(tmp_path):
     bundle = tmp_path / "symlink-member.zip"
     digest = hashlib.sha256(b"target").hexdigest()
