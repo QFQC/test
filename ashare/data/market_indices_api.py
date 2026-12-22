@@ -15,6 +15,18 @@ INDEX_UNIVERSE = (
 )
 
 
+def _finite_market_number(value) -> bool:
+    """Reject booleans and non-finite values in persisted market numerics."""
+    from math import isfinite
+
+    if isinstance(value, bool) or value is None:
+        return False
+    try:
+        return isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def build_router(current_user_dependency):
     router = APIRouter()
 
@@ -91,9 +103,9 @@ def build_router(current_user_dependency):
                 from math import isfinite
                 numeric_values = (bar.close, bar.open, bar.high, bar.low, bar.volume, bar.amount)
                 try:
-                    numeric_valid = all(
-                        value is not None and isfinite(float(value))
-                        for value in numeric_values
+                    numeric_valid = (
+                        all(_finite_market_number(value) for value in numeric_values)
+                        and (bar.preclose is None or _finite_market_number(bar.preclose))
                     )
                     numeric_valid = (
                         numeric_valid
