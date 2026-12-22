@@ -97,6 +97,9 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "提交模拟委托" in response.text and "撤单" in response.text
     assert "历史净值曲线" in response.text
     assert "paperNavLoad" in response.text
+    assert "/api/v1/research/notes" in response.text
+    assert "researchNoteSave" in response.text
+    assert "研究笔记与证据" in response.text
     assert '/nav?' in response.text
     assert "个人价格阈值规则" in response.text
     assert "priceAlertCreate" in response.text
