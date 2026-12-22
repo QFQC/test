@@ -13,6 +13,7 @@ import unicodedata
 import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy import func
 from ashare.database import (
     DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent,
     StockPublicEventDocumentObservation, StockPublicEventCandidateEvidence, StockPublicEventCandidateReview, now_shanghai_naive,
@@ -690,6 +691,105 @@ def build_router(current_user_dependency):
                 StockPublicEventCandidateReview.reviewed_at.desc(),
                 StockPublicEventCandidateReview.id.desc(),
             ).offset(offset).limit(limit).all()
+
+            # Aggregate the complete event/fingerprint history independently of
+            # the current page, so pagination never changes the review summary.
+            summary_query = session.query(
+                StockPublicEventCandidateReview.candidate_fingerprint_sha256,
+                StockPublicEventCandidateReview.field_name,
+                StockPublicEventCandidateReview.document_sha256,
+                StockPublicEventCandidateReview.decision,
+                func.count(StockPublicEventCandidateReview.id),
+            ).filter(
+                StockPublicEventCandidateReview.event_id == event_id,
+                StockPublicEventCandidateReview.code == normalized,
+            )
+            reviewer_query = session.query(
+                StockPublicEventCandidateReview.candidate_fingerprint_sha256,
+                func.count(func.distinct(
+                    StockPublicEventCandidateReview.reviewer_user_id
+                )),
+            ).filter(
+                StockPublicEventCandidateReview.event_id == event_id,
+                StockPublicEventCandidateReview.code == normalized,
+            )
+            latest_query = session.query(
+                StockPublicEventCandidateReview.candidate_fingerprint_sha256,
+                func.max(StockPublicEventCandidateReview.reviewed_at),
+            ).filter(
+                StockPublicEventCandidateReview.event_id == event_id,
+                StockPublicEventCandidateReview.code == normalized,
+            )
+            if candidate_fingerprint_sha256 is not None:
+                summary_query = summary_query.filter(
+                    StockPublicEventCandidateReview.candidate_fingerprint_sha256
+                    == candidate_fingerprint_sha256
+                )
+                reviewer_query = reviewer_query.filter(
+                    StockPublicEventCandidateReview.candidate_fingerprint_sha256
+                    == candidate_fingerprint_sha256
+                )
+                latest_query = latest_query.filter(
+                    StockPublicEventCandidateReview.candidate_fingerprint_sha256
+                    == candidate_fingerprint_sha256
+                )
+            decision_rows = summary_query.group_by(
+                StockPublicEventCandidateReview.candidate_fingerprint_sha256,
+                StockPublicEventCandidateReview.field_name,
+                StockPublicEventCandidateReview.document_sha256,
+                StockPublicEventCandidateReview.decision,
+            ).all()
+            reviewer_rows = reviewer_query.group_by(
+                StockPublicEventCandidateReview.candidate_fingerprint_sha256
+            ).all()
+            latest_rows = latest_query.group_by(
+                StockPublicEventCandidateReview.candidate_fingerprint_sha256
+            ).all()
+
+            summaries = {}
+            for fingerprint, field_name, document_sha256, decision, count in decision_rows:
+                item = summaries.setdefault(fingerprint, {
+                    "candidate_fingerprint_sha256": fingerprint,
+                    "field_name": field_name,
+                    "document_sha256": document_sha256,
+                    "decision_counts": {
+                        "confirmed_in_document": 0,
+                        "rejected_in_document": 0,
+                        "ambiguous": 0,
+                    },
+                    "review_count": 0,
+                    "distinct_reviewer_count": 0,
+                    "latest_reviewed_at": None,
+                })
+                item["decision_counts"][decision] = int(count)
+                item["review_count"] += int(count)
+            for fingerprint, reviewer_count in reviewer_rows:
+                if fingerprint in summaries:
+                    summaries[fingerprint]["distinct_reviewer_count"] = int(reviewer_count)
+            for fingerprint, latest_reviewed_at in latest_rows:
+                if fingerprint in summaries and latest_reviewed_at is not None:
+                    summaries[fingerprint]["latest_reviewed_at"] = latest_reviewed_at.isoformat()
+            for item in summaries.values():
+                counts = item["decision_counts"]
+                has_confirmed = counts["confirmed_in_document"] > 0
+                has_rejected = counts["rejected_in_document"] > 0
+                has_ambiguous = counts["ambiguous"] > 0
+                if has_confirmed and has_rejected:
+                    status = "mixed_confirmed_and_rejected"
+                elif has_confirmed and has_ambiguous:
+                    status = "confirmed_with_ambiguous"
+                elif has_rejected and has_ambiguous:
+                    status = "rejected_with_ambiguous"
+                elif has_confirmed:
+                    status = "confirmed_only"
+                elif has_rejected:
+                    status = "rejected_only"
+                else:
+                    status = "ambiguous_only"
+                item["recorded_decision_pattern"] = status
+                item["is_system_verified"] = False
+                item["pit_fact_eligibility"] = "not_eligible"
+
             return {
                 "code": normalized,
                 "event_id": event_id,
@@ -699,6 +799,9 @@ def build_router(current_user_dependency):
                 "next_offset": offset + len(rows) if offset + len(rows) < total else None,
                 "fact_verification_status": "human_review_records_only_not_system_verified",
                 "pit_fact_eligibility": "not_eligible",
+                "candidate_review_summaries": [
+                    summaries[key] for key in sorted(summaries)
+                ],
                 "reviews": [{
                     "id": row.id,
                     "observation_id": row.observation_id,
@@ -710,7 +813,7 @@ def build_router(current_user_dependency):
                     "reviewer_user_id": row.reviewer_user_id,
                     "reviewed_at": row.reviewed_at.isoformat(),
                 } for row in rows],
-                "note": "这里只展示追加式人工意见记录，不保存候选值/引文，不将人工意见自动升级为已核验事实；当前文档缺少历史快照，来源覆盖仍未证明。",
+                "note": "汇总统计指定公告下各候选指纹的全部追加式历史意见，不受当前记录分页影响；同一操作者可追加多条意见，决策分布不等于独立多数表决或最终事实结论。这里只保存指纹和核验元数据，不保存候选值/引文，不自动升级为系统已核验事实；历史文档快照缺失、来源覆盖未证明，PIT 继续 not_eligible。",
             }
         finally:
             session.close()
