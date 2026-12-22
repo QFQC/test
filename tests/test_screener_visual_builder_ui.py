@@ -31,3 +31,7 @@ def test_screener_visual_builder_fails_closed_on_empty_values():
     assert "请为数值条件填写有效数字" in TERMINAL_HTML
     assert "请为文本条件填写有效值" in TERMINAL_HTML
     assert 'if(!syncScreenVisualJson())throw new Error(screenVisualError' in TERMINAL_HTML
+
+
+def test_screener_rebuilds_value_control_for_field_type_changes():
+    assert 'node.field==="market"?"sh":screenNumericFields.includes(node.field)?10:"";renderScreenVisualBuilder()' in TERMINAL_HTML
