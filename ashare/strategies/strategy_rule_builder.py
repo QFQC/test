@@ -154,6 +154,21 @@ def strategy_rules_fingerprint(rules: dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _coerce_bool(value):
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, bool):
+        return value
+    if value == 1 or value == 0:
+        return bool(value)
+    normalized = str(value).strip().lower()
+    if normalized in {"1", "true", "yes", "y", "是"}:
+        return True
+    if normalized in {"0", "false", "no", "n", "否"}:
+        return False
+    return None
+
+
 def _condition_mask(frame: pd.DataFrame, tree: dict) -> pd.Series:
     if "logic" in tree:
         masks = [_condition_mask(frame, child) for child in tree["conditions"]]
@@ -170,11 +185,7 @@ def _condition_mask(frame: pd.DataFrame, tree: dict) -> pd.Series:
         if field in NUMERIC_FIELDS:
             actual = pd.to_numeric(series, errors="coerce")
         elif field in BOOLEAN_FIELDS:
-            actual = series.map(
-                lambda item: item if isinstance(item, bool)
-                else True if item is None or pd.isna(item)
-                else str(item).strip().lower() in {"1", "true", "yes", "y", "是"}
-            )
+            actual = series.map(_coerce_bool)
         else:
             actual = series.astype("string")
         operations = {
@@ -190,7 +201,7 @@ def _condition_mask(frame: pd.DataFrame, tree: dict) -> pd.Series:
         raise ValueError(f"策略规则字段 {field} 无法按指定类型比较") from exc
     if field in NUMERIC_FIELDS:
         mask = mask & actual.notna()
-    elif field in TEXT_FIELDS:
+    elif field in TEXT_FIELDS | BOOLEAN_FIELDS:
         mask = mask & actual.notna()
     return mask.fillna(False).astype(bool)
 
@@ -270,21 +281,17 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
     if risk["exclude_st"]:
         if "is_st" not in frame.columns:
             raise ValueError("ST 风险过滤缺少 is_st 数据，拒绝执行")
-        st_mask = frame["is_st"].map(
-            lambda item: True if item is None or pd.isna(item)
-            else item is True or item == 1 or str(item).strip().lower() in {"1", "true", "yes", "y", "是"}
-        )
+        # Unknown/missing ST state is treated as risky and excluded.
+        st_mask = frame["is_st"].map(lambda item: True if _coerce_bool(item) is None else _coerce_bool(item))
         risk_mask = risk_mask & ~st_mask
 
+    if not isinstance(context.metadata, dict):
+        raise ValueError("StrategyContext.metadata 必须是对象")
     positions = _current_position_codes(context.metadata.get("positions"))
     current_rows = frame[frame["code"].isin(positions)]
     sell_codes = set(current_rows.loc[exit_mask.reindex(current_rows.index, fill_value=False), "code"])
     buy_rows = frame[entry_mask & risk_mask & ~frame["code"].isin(positions)].copy()
-    if "score" in buy_rows.columns:
-        buy_rows["_rule_score"] = pd.to_numeric(buy_rows["score"], errors="coerce").fillna(0.0)
-        buy_rows = buy_rows.sort_values(["_rule_score", "code"], ascending=[False, True], kind="stable")
-    else:
-        buy_rows = buy_rows.sort_values("code", kind="stable")
+    buy_rows = buy_rows.sort_values("code", kind="stable")
     position = rules["position"]
     buy_rows = buy_rows.head(position["max_positions"])
     count = len(buy_rows)
@@ -299,7 +306,7 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
     for row in buy_rows.to_dict("records"):
         signals.append(StrategySignal(
             code=row["code"], signal_date=context.signal_date, execute_date=execute_date,
-            action="buy", score=float(row.get("_rule_score", 0.0)), reason="rule_composer:entry_match",
+            action="buy", reason="rule_composer:entry_match",
             target_weight=weight,
         ))
     return StrategyResult(
