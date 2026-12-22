@@ -55,3 +55,11 @@ def test_screener_visual_builder_validates_leaf_shape_and_field_operator_pair():
 def test_screener_visual_builder_rejects_malformed_group_shape():
     assert 'Object.keys(node).sort().join(",")!=="conditions,logic"' in TERMINAL_HTML
     assert '||!Array.isArray(node.conditions)' in TERMINAL_HTML
+
+
+def test_screener_visual_builder_exposes_clear_condition_tree_action():
+    from pathlib import Path
+    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    assert 'id="screenClearVisual">清空条件树</button>' in source
+    assert '$("screenClearVisual").addEventListener("click"' in source
+    assert '可视化条件树已清空；其他筛选项保持不变。' in source
