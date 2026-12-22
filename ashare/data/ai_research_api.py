@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -125,6 +127,149 @@ def build_router(user_dependency) -> APIRouter:
         _owner(user)
         # Never expose provider URL, API key, or environment values.
         return provider_status()
+
+    @router.get("/context/{code}")
+    def get_research_context(
+        code: str,
+        as_of: date | None = None,
+        market_bar_limit: int = 5,
+        financial_limit: int = 10,
+        user: dict | None = Depends(user_dependency),
+    ):
+        """Assemble only persisted, time-bounded system evidence for AI research."""
+        _owner(user)
+        normalized_code = code.strip().lower()
+        if not (len(normalized_code) == 8
+                and normalized_code.startswith(("sh", "sz", "bj"))
+                and normalized_code[2:].isdigit()):
+            raise HTTPException(status_code=422, detail="股票代码格式无效")
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        cutoff = as_of or today
+        if cutoff > today:
+            raise HTTPException(status_code=422, detail="研究时点不能晚于当前日期")
+        if (isinstance(market_bar_limit, bool) or not isinstance(market_bar_limit, int)
+                or not 1 <= market_bar_limit <= 20):
+            raise HTTPException(status_code=422, detail="行情证据条数必须在 1 至 20 之间")
+        if (isinstance(financial_limit, bool) or not isinstance(financial_limit, int)
+                or not 1 <= financial_limit <= 20):
+            raise HTTPException(status_code=422, detail="财务证据条数必须在 1 至 20 之间")
+
+        with SessionLocal() as session:
+            stock = session.execute(text("""
+                SELECT code,name,market,industry,listing_status,source,updated_at
+                FROM stocks WHERE code=:code
+            """), {"code": normalized_code}).mappings().one_or_none()
+            if stock is None:
+                raise HTTPException(status_code=404, detail="股票不在系统股票主数据中")
+
+            bars = session.execute(text("""
+                SELECT b.trade_date,b.open,b.high,b.low,b.close,b.volume,b.amount,
+                       b.pct_chg,b.pe_ttm,b.pb_mrq,b.is_st,b.source,b.adjust_type,
+                       b.collected_at
+                FROM daily_bars b
+                WHERE b.code=:code AND b.trade_date<=:as_of
+                  AND b.adjust_type='none' AND b.quality_status='passed'
+                  AND EXISTS (
+                    SELECT 1 FROM data_quality q
+                    WHERE q.code=b.code AND q.trade_date=b.trade_date
+                      AND q.source=b.source AND q.adjust_type=b.adjust_type
+                      AND q.quality_status='passed'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM data_quality q
+                    WHERE q.code=b.code AND q.trade_date=b.trade_date
+                      AND q.source=b.source AND q.adjust_type=b.adjust_type
+                      AND q.quality_status<>'passed'
+                  )
+                ORDER BY b.trade_date DESC,b.collected_at DESC,b.id DESC
+                LIMIT :limit
+            """), {
+                "code": normalized_code, "as_of": cutoff,
+                "limit": market_bar_limit,
+            }).mappings().all()
+
+            financial = session.execute(text("""
+                SELECT report_period,ann_date,source,roe,debt_to_assets,
+                       revenue_growth,profit_growth,gross_margin,current_ratio,
+                       quick_ratio,operating_cashflow_to_revenue,eps,bps,
+                       total_revenue,net_profit_parent,total_assets,total_liabilities,
+                       collected_at
+                FROM financial_statement_snapshots
+                WHERE code=:code AND ann_date<=:as_of AND report_period<=:as_of
+                ORDER BY ann_date DESC,report_period DESC,source
+                LIMIT :limit
+            """), {
+                "code": normalized_code, "as_of": cutoff,
+                "limit": financial_limit,
+            }).mappings().all()
+
+        def json_value(value):
+            return value.isoformat() if hasattr(value, "isoformat") else value
+
+        evidence = [{
+            "ref_id": f"stock:{normalized_code}",
+            "label": f"{stock['name']} 股票主数据",
+            "source": stock["source"] or "stocks",
+            "observed_at": json_value(stock["updated_at"]),
+            "content": json.dumps({
+                key: json_value(stock[key]) for key in
+                ("code","name","market","industry","listing_status","source","updated_at")
+            }, ensure_ascii=False, default=str),
+        }]
+        for row in bars:
+            trade_day = json_value(row["trade_date"])
+            source = str(row["source"])
+            adjust = str(row["adjust_type"])
+            evidence.append({
+                "ref_id": f"bar:{normalized_code}:{trade_day}:{source}:{adjust}",
+                "label": f"{trade_day} 质量通过日线行情（不复权）",
+                "source": source,
+                "observed_at": json_value(row["collected_at"]) or trade_day,
+                "content": json.dumps({
+                    key: json_value(row[key]) for key in (
+                        "trade_date","open","high","low","close","volume","amount",
+                        "pct_chg","pe_ttm","pb_mrq","is_st","source","adjust_type",
+                        "collected_at",
+                    )
+                }, ensure_ascii=False, default=str),
+            })
+        for row in financial:
+            report_period = json_value(row["report_period"])
+            ann_date = json_value(row["ann_date"])
+            source = str(row["source"])
+            evidence.append({
+                "ref_id": f"financial:{normalized_code}:{report_period}:{ann_date}:{source}",
+                "label": f"{report_period} 财务快照（公告可用日 {ann_date}）",
+                "source": source,
+                "observed_at": ann_date,
+                "content": json.dumps({
+                    key: json_value(row[key]) for key in (
+                        "report_period","ann_date","source","roe","debt_to_assets",
+                        "revenue_growth","profit_growth","gross_margin","current_ratio",
+                        "quick_ratio","operating_cashflow_to_revenue","eps","bps",
+                        "total_revenue","net_profit_parent","total_assets",
+                        "total_liabilities","collected_at",
+                    )
+                }, ensure_ascii=False, default=str),
+            })
+        gaps = []
+        if not bars:
+            gaps.append("没有找到该研究时点之前同时满足行情质量通过与质量记录通过的未复权日线；未提供行情证据。")
+        if not financial:
+            gaps.append("没有找到公告可用日不晚于研究时点的财务快照；未提供财务证据。")
+        gaps.append("系统当前没有公告/公司行为原始记录表；announcement_summary 任务不能由此上下文支持。")
+        return {
+            "code": normalized_code,
+            "as_of": cutoff.isoformat(),
+            "status": "available" if len(evidence) > 1 else "limited",
+            "evidence": evidence,
+            "data_gaps": gaps,
+            "supported_task_types": [
+                "stock_summary","financial_interpretation","strategy_ideas","risk_checklist",
+            ],
+            "unsupported_task_types": ["announcement_summary"],
+            "notice": "只包含系统已持久化的股票主数据、质量通过的不复权日线和按公告可用日筛选的财务快照；不包含公告原文或未验证数据。",
+        }
 
     @router.post("/draft")
     def create_research_draft(
