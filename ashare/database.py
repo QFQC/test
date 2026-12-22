@@ -470,7 +470,7 @@ class StockPublicEventScan(Base):
         CheckConstraint("requested_start_date <= requested_end_date", name="ck_public_event_scan_period"),
         CheckConstraint("pages_scanned >= 0 AND page_size > 0 AND max_pages > 0", name="ck_public_event_scan_pages"),
         CheckConstraint("fetched_count >= 0 AND saved_count >= 0", name="ck_public_event_scan_counts"),
-        CheckConstraint("page_scan_status IN ('complete','partial')", name="ck_public_event_scan_status"),
+        CheckConstraint("page_scan_status IN ('complete','partial','failed')", name="ck_public_event_scan_status"),
         Index("idx_public_event_scans_code_started", "code", "started_at"),
         Index("idx_public_event_scans_source_period", "source", "requested_start_date", "requested_end_date"),
     )

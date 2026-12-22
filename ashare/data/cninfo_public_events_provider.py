@@ -504,6 +504,7 @@ def _persist_scan_manifest(
     saved_count: int,
     page_scan_complete: bool,
     page_response_digests: list[str],
+    scan_status: str | None = None,
 ) -> str:
     scope = {
         "source": SOURCE,
@@ -536,7 +537,7 @@ def _persist_scan_manifest(
             max_pages=max_pages,
             fetched_count=fetched_count,
             saved_count=saved_count,
-            page_scan_status="complete" if page_scan_complete else "partial",
+            page_scan_status=scan_status or ("complete" if page_scan_complete else "partial"),
             query_scope_sha256=scope_sha256,
             page_response_sha256=response_sha256,
         ))
@@ -600,7 +601,19 @@ def fetch_cninfo_stock_announcements(
             "sortType": "",
             "isHLtitle": "true",
         }
-        result = _request_json(opener, ANNOUNCEMENT_QUERY, data=urlencode(params).encode("utf-8"))
+        try:
+            result = _request_json(opener, ANNOUNCEMENT_QUERY, data=urlencode(params).encode("utf-8"))
+        except Exception:
+            if persist:
+                _persist_scan_manifest(
+                    code=normalized, start_date=start_date, end_date=end_date,
+                    started_at=scan_started_at, finished_at=now_shanghai_naive(),
+                    reported_total_pages=total_pages, pages_scanned=pages_scanned,
+                    page_size=page_size, max_pages=max_pages, fetched_count=len(rows),
+                    saved_count=0, page_scan_complete=False,
+                    page_response_digests=page_response_digests, scan_status="failed",
+                )
+            raise
         if not isinstance(result, dict):
             raise ValueError("CNINFO 公告查询返回结构异常")
         page_response_digests.append(hashlib.sha256(

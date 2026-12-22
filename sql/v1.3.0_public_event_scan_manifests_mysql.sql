@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS stock_public_event_scans (
     CONSTRAINT ck_public_event_scan_period CHECK (requested_start_date <= requested_end_date),
     CONSTRAINT ck_public_event_scan_pages CHECK (pages_scanned >= 0 AND page_size > 0 AND max_pages > 0),
     CONSTRAINT ck_public_event_scan_counts CHECK (fetched_count >= 0 AND saved_count >= 0),
-    CONSTRAINT ck_public_event_scan_status CHECK (page_scan_status IN ('complete','partial'))
+    CONSTRAINT ck_public_event_scan_status CHECK (page_scan_status IN ('complete','partial','failed'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT IGNORE INTO schema_migrations(version, checksum)
