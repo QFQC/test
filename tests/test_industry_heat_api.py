@@ -1,0 +1,86 @@
+from datetime import date, datetime
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, DataQuality, DailyBar, Stock
+from ashare.data import industry_heat_api as api
+
+
+@pytest.fixture
+def industry_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__,
+    ])
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    session = factory()
+    stocks = [
+        Stock(code="sh600000", name="A", market="SH", industry="银行",
+              listing_status="listed"),
+        Stock(code="sh600001", name="B", market="SH", industry="银行",
+              listing_status="listed"),
+        Stock(code="sz000001", name="C", market="SZ", industry="计算机",
+              listing_status="listed"),
+    ]
+    session.add_all(stocks)
+    for code, pct in [("sh600000", 2.0), ("sh600001", -1.0), ("sz000001", 3.0)]:
+        session.add(DailyBar(
+            code=code, trade_date=date(2026, 12, 21), open=10, high=11,
+            low=9, close=10 + pct / 10, volume=100, amount=1000,
+            preclose=10, pct_chg=pct, source="baostock",
+            adjust_type="none", quality_status="passed",
+        ))
+        session.add(DataQuality(
+            code=code, trade_date=date(2026, 12, 21), source="baostock",
+            adjust_type="none", quality_status="passed",
+            checked_at=datetime(2026, 12, 22),
+        ))
+    session.commit()
+    session.close()
+    yield engine
+    engine.dispose()
+
+
+def _endpoint():
+    router = api.build_router(lambda: {"id": "reader"})
+    return next(route.endpoint for route in router.routes
+                if route.path == "/api/v1/market/industry-heat")
+
+
+def test_industry_heat_uses_equal_weight_member_returns(industry_store):
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+    by_name = {row["industry"]: row for row in result["items"]}
+    assert by_name["银行"]["members"] == 2
+    assert by_name["银行"]["average_pct_change"] == pytest.approx(0.5)
+    assert by_name["计算机"]["average_pct_change"] == pytest.approx(3.0)
+
+
+def test_industry_heat_excludes_failed_quality_evidence(industry_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 1),
+    ))
+    session.commit()
+    session.close()
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["average_pct_change"] == pytest.approx(-1.0)
+
+
+def test_industry_heat_does_not_mix_adjusted_bars(industry_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh600002", trade_date=date(2026, 12, 21), open=10, high=11,
+        low=9, close=12, volume=100, amount=1000, pct_chg=20,
+        source="baostock", adjust_type="qfq", quality_status="passed",
+    ))
+    session.commit()
+    session.close()
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+    assert all(row["industry"] != "未知行业" for row in result["items"])
