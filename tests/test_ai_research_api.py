@@ -158,6 +158,9 @@ def test_ai_research_draft_can_be_saved_as_owner_scoped_note(monkeypatch):
     assert insert["code"] == "sh600000"
     assert "fin-2026-q3" in insert["body"]
     assert "未提供现金流数据" in insert["body"]
+    persisted_evidence = json.loads(insert["evidence"])
+    assert persisted_evidence[0]["ref_id"] == "fin-2026-q3"
+    assert persisted_evidence[0]["content"] == _payload().evidence[0].content
 
 
 def test_ai_research_note_save_rejects_foreign_evidence_reference():
