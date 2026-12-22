@@ -283,9 +283,12 @@ def _matches_content_addressed_file(path: Path, expected_size: int, digest: str)
     """Verify an immutable object through a no-follow descriptor and bounded read."""
     descriptor = -1
     try:
-        # Avoid the lstat/open race: a path can be replaced by a symlink after
-        # a separate is_symlink() check. Validate the opened inode instead.
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        # Without O_NOFOLLOW, a descriptor-based open would still follow a
+        # final-component symlink. Refuse verification rather than weakening
+        # the immutable-artifact guarantee on unsupported platforms.
+        if not hasattr(os, "O_NOFOLLOW"):
+            return False
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         metadata = os.fstat(descriptor)
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != expected_size:
             return False
