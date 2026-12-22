@@ -249,3 +249,14 @@
 - 在已有内容寻址工件基础上，增加 ZIP 可移植导出/导入、清单校验、字段白名单、路径/符号链接/额外成员拒绝、大小上限、SHA-256/长度复核，以及将导入路径注入 BacktestConfig 副本的接口。
 - 新增跨 registry 环境往返、内容篡改、路径穿越、额外成员、未知字段及配置注入测试；尚未执行。
 - 尚未实现用户授权 API/终端操作、数据库行情快照/代码依赖等完整 replay envelope，以及导入后实际回测执行和结果等价性验证；BT-001 仍为部分实现。
+
+
+### 模拟成交结构化模型归因增量（2026-12-22，Draft PR #620）
+- 现状审计确认：历史模拟交易账本、订单、成交、费用和 NAV 重建能力已存在；Candidate/Champion 专用账户与 paired run/role/model 绑定也已存在。此前订单主要依赖可读 `reason` 字符串保存模型归因，成交记录没有独立的模型版本/run/role 字段，成交层无法仅靠结构化字段进行可靠筛选与对账。
+- Draft PR #620 在 `paper_orders` 与 `paper_fills` 增加 nullable 的 `model_version_id`、`model_comparison_run_id`、`model_comparison_role`，订单创建时写入，成交在同一成交事务内复制订单归因；历史文本 reason 仅保留作诊断。
+- Candidate 单模型灰度写入 candidate 版本与角色；paired 比较写入精确 run/role/model。执行前订单归属校验和 paired 批次完整性查询改用结构化字段，避免把自由文本标签当作唯一身份依据。
+- 账户只读对账增加订单归因完整性与成交/订单归因一致性检查；成交列表和订单读取模型展示结构化归因。
+- 新增 MySQL migration `0031_v1_3_0_paper_fill_attribution`，按权威 rollout/paired 账户绑定及匹配的历史 reason 安全回填；无法唯一确定的历史行保持空值，由对账显式报错，不猜测补齐。Schema Guard 增加该迁移要求。
+- 新增候选/paired 结构化归因、成交列表输出、订单/成交归因不一致对账测试，并更新已有 paired 归因测试；**均已编写、尚未执行**。迁移未应用，CI 未触发。
+- PR #620 仍为 Draft，目标 `dev-1.3.0`；尚未合并。0030 站内通知回执迁移与 0031 成交归因迁移的最终顺序需在完整集成时统一核对。
+- 本增量不重写模拟交易撮合、账本、NAV、Candidate/Champion 生命周期状态机，也未触碰生产数据库、容器或 volume。
