@@ -685,6 +685,11 @@ class WatchlistStockRequest(BaseModel):
     model_config = {"extra": "forbid"}
     code: str = Field(min_length=1, max_length=20)
 
+class WatchlistBulkStockRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    operation: Literal["add", "remove"]
+    codes: list[str] = Field(min_length=1, max_length=100)
+
 
 def _current_user(stock1_session: str | None = Cookie(default=None)):
     from ashare.auth.service import get_session_user
@@ -848,6 +853,86 @@ def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depen
         if result.rowcount == 0:
             raise HTTPException(status_code=404, detail="自选股项目不存在")
         return {"watchlist_id": watchlist_id, "code": normalized, "status": "removed"}
+    finally:
+        session.close()
+
+
+@app.post("/api/v1/watchlists/{watchlist_id}/stocks/batch", tags=["watchlists"])
+def update_user_watchlist_stocks_batch(
+    watchlist_id: int,
+    payload: WatchlistBulkStockRequest,
+    user: dict = Depends(_current_user),
+):
+    """Atomically add or remove up to 100 owner-scoped watchlist stocks."""
+    normalized_codes = []
+    try:
+        for raw_code in payload.codes:
+            code = _normalize_browser_stock_code(raw_code)
+            if code not in normalized_codes:
+                normalized_codes.append(code)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    if not normalized_codes:
+        raise HTTPException(status_code=422, detail="至少需要一个有效股票代码")
+
+    session = SessionLocal()
+    try:
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+
+        changed = []
+        unchanged = []
+        if payload.operation == "add":
+            # Validate the entire request before writing, so unknown symbols cannot
+            # leave a partially updated watchlist.
+            missing = [
+                code for code in normalized_codes
+                if session.execute(
+                    text("SELECT code FROM stocks WHERE code=:code"), {"code": code}
+                ).scalar_one_or_none() is None
+            ]
+            if missing:
+                raise HTTPException(status_code=404, detail="股票代码不存在：" + ", ".join(missing))
+            for code in normalized_codes:
+                exists = session.execute(text("""
+                    SELECT stock_code FROM user_watchlist_stocks
+                    WHERE watchlist_id=:watchlist_id AND stock_code=:code
+                """), {"watchlist_id": watchlist_id, "code": code}).scalar_one_or_none()
+                if exists is not None:
+                    unchanged.append(code)
+                    continue
+                session.execute(text("""
+                    INSERT INTO user_watchlist_stocks(watchlist_id,stock_code)
+                    VALUES (:watchlist_id,:code)
+                """), {"watchlist_id": watchlist_id, "code": code})
+                changed.append(code)
+        else:
+            for code in normalized_codes:
+                result = session.execute(text("""
+                    DELETE FROM user_watchlist_stocks
+                    WHERE watchlist_id=:watchlist_id AND stock_code=:code
+                """), {"watchlist_id": watchlist_id, "code": code})
+                if result.rowcount:
+                    changed.append(code)
+                else:
+                    unchanged.append(code)
+        session.commit()
+        return {
+            "watchlist_id": watchlist_id,
+            "operation": payload.operation,
+            "requested": len(normalized_codes),
+            "changed": changed,
+            "unchanged": unchanged,
+            "changed_count": len(changed),
+            "unchanged_count": len(unchanged),
+        }
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
