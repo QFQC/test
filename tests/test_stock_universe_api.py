@@ -62,6 +62,9 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "历史净值曲线" in response.text
     assert "paperNavLoad" in response.text
     assert '/nav?' in response.text
+    assert "个人价格阈值规则" in response.text
+    assert "priceAlertCreate" in response.text
+    assert "priceAlertReadAll" in response.text
     assert "演示" not in response.text
 
 
