@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -36,6 +37,52 @@ def _normalize_scan_criteria(criteria):
     unknown = sorted(set(criteria) - allowed)
     if unknown:
         raise HTTPException(status_code=422, detail="存在不支持的筛选字段：" + ", ".join(unknown))
+    for key in ("source", "adjust_type", "market", "industry"):
+        if key in criteria and not isinstance(criteria[key], str):
+            raise HTTPException(status_code=422, detail=f"{key} 必须是字符串")
+    if "source" in criteria and not 1 <= len(criteria["source"].strip()) <= 30:
+        raise HTTPException(status_code=422, detail="source 长度必须为 1 至 30")
+    if criteria.get("adjust_type", "qfq") not in {"qfq", "hfq", "none"}:
+        raise HTTPException(status_code=422, detail="adjust_type 仅支持 qfq/hfq/none")
+    if criteria.get("market") not in (None, "", "sh", "sz", "bj"):
+        raise HTTPException(status_code=422, detail="market 仅支持 sh/sz/bj")
+    if criteria.get("logic", "and") not in {"and", "or"}:
+        raise HTTPException(status_code=422, detail="logic 仅支持 and/or")
+    if "exclude_st" in criteria and not isinstance(criteria["exclude_st"], bool):
+        raise HTTPException(status_code=422, detail="exclude_st 必须是布尔值")
+    if "limit" in criteria and (
+        isinstance(criteria["limit"], bool) or not isinstance(criteria["limit"], int)
+        or not 1 <= criteria["limit"] <= 200
+    ):
+        raise HTTPException(status_code=422, detail="limit 必须是 1 至 200 的整数")
+    numeric_ranges = {
+        "min_price": (0, None), "max_price": (0, None),
+        "min_pct_chg": (-100, 1000), "max_pct_chg": (-100, 1000),
+        "min_turnover": (0, None), "max_turnover": (0, None),
+        "min_pe": (0, None), "max_pe": (0, None),
+        "min_pb": (0, None), "max_pb": (0, None),
+        "min_roe": (-1000, 1000), "min_revenue_growth": (-10000, 100000),
+        "min_profit_growth": (-10000, 100000), "max_debt_ratio": (0, 1000),
+    }
+    for key, (minimum, maximum) in numeric_ranges.items():
+        if key not in criteria:
+            continue
+        value = criteria[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise HTTPException(status_code=422, detail=f"{key} 必须是有限数值")
+        if minimum is not None and (value < minimum or (key in {"min_price", "max_price"} and value == 0)):
+            raise HTTPException(status_code=422, detail=f"{key} 超出允许范围")
+        if maximum is not None and value > maximum:
+            raise HTTPException(status_code=422, detail=f"{key} 超出允许范围")
+    for lower, upper, label in (
+        ("min_price", "max_price", "价格"),
+        ("min_pct_chg", "max_pct_chg", "涨跌幅"),
+        ("min_turnover", "max_turnover", "换手率"),
+        ("min_pe", "max_pe", "市盈率"),
+        ("min_pb", "max_pb", "市净率"),
+    ):
+        if lower in criteria and upper in criteria and criteria[lower] > criteria[upper]:
+            raise HTTPException(status_code=422, detail=f"{label}下限不能大于上限")
     try:
         encoded = json.dumps(criteria, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"), allow_nan=False)
