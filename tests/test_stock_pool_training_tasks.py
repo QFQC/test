@@ -461,3 +461,24 @@ def test_training_task_success_rejects_unsafe_model_version_before_database(
                 "sample_counts": {"train": 10},
             },
         )
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        '{"codes":["sh600000"],"codes":["sz000001"]}',
+        '{"metrics":{"score":NaN}}',
+        '{"metrics":{"score":Infinity}}',
+        '{"outer":{"value":1,"value":2}}',
+    ],
+)
+def test_training_task_snapshot_rejects_duplicate_keys_and_non_finite_numbers(snapshot):
+    with pytest.raises(ValueError):
+        ml_api._load_stock_pool_task_snapshot(snapshot)
+
+
+def test_training_task_snapshot_accepts_strict_nested_json_object():
+    snapshot = ml_api._load_stock_pool_task_snapshot(
+        '{"codes":["sh600000"],"metrics":{"score":0.75}}'
+    )
+    assert snapshot == {"codes": ["sh600000"], "metrics": {"score": 0.75}}
+
