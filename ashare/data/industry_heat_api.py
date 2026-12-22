@@ -10,11 +10,19 @@ from fastapi import APIRouter, Depends
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
 
 
+_BIDI_CONTROLS = frozenset({
+    "\\u202a", "\\u202b", "\\u202d", "\\u202e", "\\u202c",
+    "\\u2066", "\\u2067", "\\u2068", "\\u2069",
+})
+
+
 def _clean_industry_label(value):
     if not isinstance(value, str):
         return None
     value = value.strip()
-    if not value or any(unicodedata.category(char) == "Cc" for char in value):
+    if (not value
+            or any(unicodedata.category(char) == "Cc" or char in _BIDI_CONTROLS
+                   for char in value)):
         return None
     try:
         value.encode("utf-8")
