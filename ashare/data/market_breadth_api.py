@@ -70,16 +70,18 @@ def build_router(current_user_dependency):
             limit_down = 0
             limit_verified = 0
             for code, bar in latest_by_code.items():
-                quality_rows = session.query(DataQuality).filter(
+                latest_quality = session.query(DataQuality).filter(
                     DataQuality.code == code,
                     DataQuality.trade_date == latest_date,
                     DataQuality.source == bar.source,
                     DataQuality.adjust_type == "none",
-                ).all()
+                ).order_by(
+                    DataQuality.checked_at.desc(), DataQuality.id.desc(),
+                ).first()
                 quality_ok = (
                     bar.quality_status == "passed"
-                    and bool(quality_rows)
-                    and all(row.quality_status == "passed" for row in quality_rows)
+                    and latest_quality is not None
+                    and latest_quality.quality_status == "passed"
                 )
                 if not quality_ok or bar.tradestatus is None:
                     counts["unverified"] += 1
