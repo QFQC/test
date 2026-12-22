@@ -67,6 +67,8 @@ def test_mysql_schema_guard_requires_every_v120_v121_migration():
         "0020_v1_2_1_paired_incumbent_comparison",
         "0021_v1_2_1_paired_order_batch",
         "0022_v1_2_1_paired_market_input_fingerprint",
+        "0023_v1_3_0_stock_money_flows",
+        "0024_v1_3_0_price_alert_rules",
     }
 
 
@@ -171,5 +173,31 @@ def test_schema_guard_does_not_create_missing_database_file(tmp_path):
         with pytest.raises(RuntimeError, match="Database file does not exist"):
             assert_schema_migrated(engine)
         assert not database.exists()
+    finally:
+        engine.dispose()
+
+
+
+def test_schema_guard_rejects_missing_price_alert_migration(monkeypatch, tmp_path):
+    database = tmp_path / "guard-missing-price-alerts.db"
+    engine = _create_migrated_database(database)
+    monkeypatch.setattr(
+        migrate,
+        "migration_status",
+        lambda path: [
+            {"version": version, "status": "applied"}
+            for version in REQUIRED_VERSIONS
+        ],
+    )
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("INSERT INTO schema_migrations(version, checksum) VALUES ('0024_v1_3_0_price_alert_rules', 'x')")
+            )
+            connection.execute(
+                text("DELETE FROM schema_migrations WHERE version = '0024_v1_3_0_price_alert_rules'")
+            )
+        with pytest.raises(RuntimeError, match="0024_v1_3_0_price_alert_rules"):
+            assert_schema_migrated(engine)
     finally:
         engine.dispose()
