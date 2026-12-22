@@ -34,6 +34,7 @@ def build_router(user_dependency) -> APIRouter:
         min_revenue_growth: float | None = Query(default=None, ge=-10000, le=100000),
         min_profit_growth: float | None = Query(default=None, ge=-10000, le=100000),
         max_debt_ratio: float | None = Query(default=None, gt=0, le=1000),
+        logic: str = Query(default="and", pattern="^(and|or)$"),
         exclude_st: bool = True,
         limit: int = Query(default=100, ge=1, le=200),
     ):
@@ -124,38 +125,44 @@ def build_router(user_dependency) -> APIRouter:
                 DailyBar.source == source,
                 DailyBar.adjust_type == adjust_type,
             )
+            conditions = []
             if market:
-                query = query.filter(Stock.market == market)
+                conditions.append(Stock.market == market)
             if industry:
-                query = query.filter(Stock.industry.like(f"%{industry.strip()}%"))
+                conditions.append(Stock.industry.like(f"%{industry.strip()}%"))
             if min_price is not None:
-                query = query.filter(DailyBar.close >= min_price)
+                conditions.append(DailyBar.close >= min_price)
             if max_price is not None:
-                query = query.filter(DailyBar.close <= max_price)
+                conditions.append(DailyBar.close <= max_price)
             if min_pct_chg is not None:
-                query = query.filter(DailyBar.pct_chg >= min_pct_chg)
+                conditions.append(DailyBar.pct_chg >= min_pct_chg)
             if max_pct_chg is not None:
-                query = query.filter(DailyBar.pct_chg <= max_pct_chg)
+                conditions.append(DailyBar.pct_chg <= max_pct_chg)
             if min_turnover is not None:
-                query = query.filter(DailyBar.turn >= min_turnover)
+                conditions.append(DailyBar.turn >= min_turnover)
             if max_turnover is not None:
-                query = query.filter(DailyBar.turn <= max_turnover)
+                conditions.append(DailyBar.turn <= max_turnover)
             if min_pe is not None:
-                query = query.filter(DailyBar.pe_ttm >= min_pe)
+                conditions.append(DailyBar.pe_ttm >= min_pe)
             if max_pe is not None:
-                query = query.filter(DailyBar.pe_ttm <= max_pe)
+                conditions.append(DailyBar.pe_ttm <= max_pe)
             if min_pb is not None:
-                query = query.filter(DailyBar.pb_mrq >= min_pb)
+                conditions.append(DailyBar.pb_mrq >= min_pb)
             if max_pb is not None:
-                query = query.filter(DailyBar.pb_mrq <= max_pb)
+                conditions.append(DailyBar.pb_mrq <= max_pb)
             if min_roe is not None:
-                query = query.filter(financial.c.roe >= min_roe)
+                conditions.append(financial.c.roe >= min_roe)
             if min_revenue_growth is not None:
-                query = query.filter(financial.c.revenue_growth >= min_revenue_growth)
+                conditions.append(financial.c.revenue_growth >= min_revenue_growth)
             if min_profit_growth is not None:
-                query = query.filter(financial.c.profit_growth >= min_profit_growth)
+                conditions.append(financial.c.profit_growth >= min_profit_growth)
             if max_debt_ratio is not None:
-                query = query.filter(financial.c.debt_to_assets <= max_debt_ratio)
+                conditions.append(financial.c.debt_to_assets <= max_debt_ratio)
+            if conditions:
+                query = query.filter(
+                    or_(*conditions) if logic == "or" else and_(*conditions)
+                )
+            # Safety exclusions are hard gates and never weakened by OR logic.
             if exclude_st:
                 query = query.filter(or_(DailyBar.is_st.is_(None), DailyBar.is_st == 0))
 
@@ -167,6 +174,7 @@ def build_router(user_dependency) -> APIRouter:
                 "adjust_type": adjust_type,
                 "quality_policy": "latest bar requires explicit passed quality and no non-passed audit record",
                 "financial_pit_policy": "announcement date must be strictly earlier than each stock's selected trade date",
+                "condition_logic": logic,
                 "items": [{
                     "code": bar.code,
                     "name": name,
