@@ -1,10 +1,51 @@
 """PIT- and quality-gated V1.3.0 stock screener."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, func, or_
+import json
+import uuid
 
-from ashare.database import DataQuality, DailyBar, FinancialStatementSnapshot, SessionLocal, Stock
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import and_, func, or_, text
+
+from ashare.database import DataQuality, DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, now_shanghai_naive
+
+
+class SavedScanPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+    criteria: dict = Field(default_factory=dict)
+
+
+def _scan_owner(user):
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(status_code=401, detail="保存选股条件需要登录账户")
+    return str(user["id"])
+
+
+def _normalize_scan_criteria(criteria):
+    if not isinstance(criteria, dict):
+        raise HTTPException(status_code=422, detail="选股条件必须是 JSON 对象")
+    allowed = {
+        "source", "adjust_type", "market", "industry", "min_price", "max_price",
+        "min_pct_chg", "max_pct_chg", "min_turnover", "max_turnover",
+        "min_pe", "max_pe", "min_pb", "max_pb", "min_roe",
+        "min_revenue_growth", "min_profit_growth", "max_debt_ratio",
+        "logic", "exclude_st", "limit",
+    }
+    unknown = sorted(set(criteria) - allowed)
+    if unknown:
+        raise HTTPException(status_code=422, detail="存在不支持的筛选字段：" + ", ".join(unknown))
+    try:
+        encoded = json.dumps(criteria, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="选股条件必须是有限且可序列化的 JSON") from exc
+    if len(encoded.encode("utf-8")) > 16384:
+        raise HTTPException(status_code=422, detail="保存的选股条件不能超过 16 KB")
+    return encoded
+
+
 
 
 def build_router(user_dependency) -> APIRouter:
@@ -13,6 +54,94 @@ def build_router(user_dependency) -> APIRouter:
         tags=["research-screener"],
         dependencies=[Depends(user_dependency)],
     )
+
+    @router.get("/screener/saved")
+    def list_saved_scans(user=Depends(user_dependency)):
+        owner = _scan_owner(user)
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT id,name,criteria_json,created_at,updated_at
+                FROM stock_saved_scans WHERE owner_id=:owner
+                ORDER BY updated_at DESC,id
+            """), {"owner": owner}).mappings().all()
+        return {"items": [{
+            **dict(row),
+            "criteria": json.loads(row["criteria_json"])
+                if isinstance(row["criteria_json"], str) else row["criteria_json"],
+        } for row in rows]}
+
+    @router.post("/screener/saved", status_code=201)
+    def create_saved_scan(payload: SavedScanPayload, user=Depends(user_dependency)):
+        owner = _scan_owner(user)
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="选股方案名称不能为空")
+        criteria_json = _normalize_scan_criteria(payload.criteria)
+        scan_id = str(uuid.uuid4())
+        now = now_shanghai_naive()
+        with SessionLocal() as session:
+            lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+            if session.execute(text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+                               {"owner": owner}).scalar_one_or_none() is None:
+                raise HTTPException(status_code=401, detail="登录账户不存在或已失效")
+            count = session.execute(text("""
+                SELECT COUNT(*) FROM stock_saved_scans WHERE owner_id=:owner
+            """), {"owner": owner}).scalar_one()
+            if int(count) >= 100:
+                raise HTTPException(status_code=409, detail="每个账户最多保存 100 个选股方案")
+            duplicate = session.execute(text("""
+                SELECT id FROM stock_saved_scans
+                WHERE owner_id=:owner AND LOWER(name)=LOWER(:name)
+            """), {"owner": owner, "name": name}).scalar_one_or_none()
+            if duplicate is not None:
+                raise HTTPException(status_code=409, detail="同一账户下方案名称已存在")
+            session.execute(text("""
+                INSERT INTO stock_saved_scans
+                  (id,owner_id,name,criteria_json,created_at,updated_at)
+                VALUES (:id,:owner,:name,:criteria,:now,:now)
+            """), {"id": scan_id, "owner": owner, "name": name,
+                   "criteria": criteria_json, "now": now})
+            session.commit()
+        return {"id": scan_id, "name": name, "criteria": json.loads(criteria_json),
+                "created_at": now, "updated_at": now}
+
+    @router.patch("/screener/saved/{scan_id}")
+    def update_saved_scan(scan_id: str, payload: SavedScanPayload, user=Depends(user_dependency)):
+        owner = _scan_owner(user)
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="选股方案名称不能为空")
+        criteria_json = _normalize_scan_criteria(payload.criteria)
+        now = now_shanghai_naive()
+        with SessionLocal() as session:
+            duplicate = session.execute(text("""
+                SELECT id FROM stock_saved_scans
+                WHERE owner_id=:owner AND LOWER(name)=LOWER(:name) AND id<>:id
+            """), {"owner": owner, "name": name, "id": scan_id}).scalar_one_or_none()
+            if duplicate is not None:
+                raise HTTPException(status_code=409, detail="同一账户下方案名称已存在")
+            changed = session.execute(text("""
+                UPDATE stock_saved_scans SET name=:name,criteria_json=:criteria,updated_at=:now
+                WHERE id=:id AND owner_id=:owner
+            """), {"name": name, "criteria": criteria_json, "now": now,
+                   "id": scan_id, "owner": owner})
+            if changed.rowcount != 1:
+                raise HTTPException(status_code=404, detail="保存的选股方案不存在")
+            session.commit()
+        return {"id": scan_id, "name": name, "criteria": json.loads(criteria_json),
+                "updated_at": now}
+
+    @router.delete("/screener/saved/{scan_id}")
+    def delete_saved_scan(scan_id: str, user=Depends(user_dependency)):
+        owner = _scan_owner(user)
+        with SessionLocal() as session:
+            changed = session.execute(text("""
+                DELETE FROM stock_saved_scans WHERE id=:id AND owner_id=:owner
+            """), {"id": scan_id, "owner": owner})
+            session.commit()
+            if changed.rowcount != 1:
+                raise HTTPException(status_code=404, detail="保存的选股方案不存在")
+        return {"deleted": True, "id": scan_id}
 
     @router.get("/screener")
     def screen_research_universe(
