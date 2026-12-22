@@ -43,11 +43,14 @@ def _load_stock_pool_task_snapshot(raw: str) -> dict:
     def reject_non_finite(value):
         raise ValueError("训练任务快照包含非有限 JSON 数值")
 
-    value = json.loads(
-        raw,
-        object_pairs_hook=reject_duplicate_keys,
-        parse_constant=reject_non_finite,
-    )
+    try:
+        value = json.loads(
+            raw,
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_non_finite,
+        )
+    except (json.JSONDecodeError, RecursionError, TypeError, UnicodeError) as exc:
+        raise ValueError("训练任务快照 JSON 损坏或无法解码") from exc
     if not isinstance(value, dict):
         raise ValueError("训练任务快照必须为 JSON 对象")
     return value
