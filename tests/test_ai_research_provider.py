@@ -204,3 +204,18 @@ def test_provider_normalizes_excessively_nested_json_response():
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
 
+@pytest.mark.parametrize("field,value", [
+    ("AI_RESEARCH_API_KEY", "secret\\r\\nX-Injected: yes"),
+    ("AI_RESEARCH_API_KEY", "secret\\x00value"),
+    ("AI_RESEARCH_MODEL", "model\\nname"),
+    ("AI_RESEARCH_MODEL", "model\\x7fname"),
+])
+def test_provider_rejects_control_characters_in_credentials_and_model(field, value):
+    env = {**CONFIG, field: value}
+    with pytest.raises(AIResearchProviderError, match="控制字符"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=env,
+            opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
+        )
+
