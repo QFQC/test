@@ -14,6 +14,26 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
+def _scan_pagination_reconciliation(scan):
+    reported_total = scan.reported_total_pages
+    scanned = scan.pages_scanned or 0
+    if scan.page_scan_status == "failed":
+        status = "scan_failed"
+    elif reported_total is None:
+        status = "reported_total_pages_unavailable"
+    elif scanned >= reported_total:
+        status = "reported_pages_scanned"
+    else:
+        status = "reported_pages_remaining"
+    return {
+        "pagination_reconciliation_status": status,
+        "reported_pages_remaining": (
+            None if reported_total is None else max(0, reported_total - scanned)
+        ),
+        "pagination_reconciled_to_reported_total": status == "reported_pages_scanned",
+    }
+
+
 def build_router(user_dependency) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1/research/data-center",
@@ -223,7 +243,7 @@ def build_router(user_dependency) -> APIRouter:
             return {
                 "coverage_status": "unattested",
                 "coverage_complete": False,
-                "note": "扫描清单仅证明系统记录过一次指定范围的接口请求及响应摘要，不证明来源已授权完整、官方公告无遗漏或证券/事件范围覆盖完整。",
+                "note": "分页对账状态只比较已扫描页数与来源接口报告的总页数；即使已扫描全部报告页，也不证明来源目录/证券范围/公告类型完整或接口本身无遗漏。扫描失败或未报告总页数时不判定分页对账完成。",
                 "filters": {
                     "code": code,
                     "source": source,
@@ -241,6 +261,7 @@ def build_router(user_dependency) -> APIRouter:
                     "finished_at": _iso(row.finished_at),
                     "reported_total_pages": row.reported_total_pages,
                     "pages_scanned": row.pages_scanned,
+                    **_scan_pagination_reconciliation(row),
                     "page_size": row.page_size,
                     "max_pages": row.max_pages,
                     "fetched_count": row.fetched_count,
@@ -318,6 +339,7 @@ def build_router(user_dependency) -> APIRouter:
                     "failure_type": candidate.failure_type,
                     "reported_total_pages": candidate.reported_total_pages,
                     "pages_scanned": candidate.pages_scanned,
+                    **_scan_pagination_reconciliation(candidate),
                     "fetched_count": candidate.fetched_count,
                     "saved_count": candidate.saved_count,
                     "same_query_scope": same_scope,
@@ -341,7 +363,7 @@ def build_router(user_dependency) -> APIRouter:
                     "next_offset": next_offset,
                 },
                 "comparisons": comparisons,
-                "note": "重叠扫描仅用于比较查询范围、分页状态和响应摘要是否变化；摘要相同不证明公告无遗漏，摘要不同也不单独证明来源数据错误。",
+                "note": "重叠扫描仅用于比较查询范围、分页状态和响应摘要；分页对账只以接口报告的总页数为边界，摘要相同或扫描完全部报告页均不证明来源目录/证券范围/公告类型完整。",
             }
         finally:
             session.close()
