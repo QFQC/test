@@ -536,6 +536,33 @@ class CollectTask(Base):
         ),
     )
 
+class StockPoolTrainingTask(Base):
+    """Durable, owner-scoped history for stock-pool model training requests."""
+    __tablename__ = "stock_pool_training_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="running")
+    source: Mapped[str] = mapped_column(String(30), nullable=False)
+    adjust_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    horizon: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_pool_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_json: Mapped[str] = mapped_column(Text, nullable=False)
+    result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('running','succeeded','failed')", name="ck_stock_pool_training_task_status"),
+        Index("idx_stock_pool_training_owner_created", "owner_id", "created_at"),
+        Index("idx_stock_pool_training_status_created", "status", "created_at"),
+    )
+
+
 # 6. 采集任务明细
 class CollectTaskItem(Base):
     __tablename__ = "collect_task_items"
@@ -813,6 +840,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0027_v1_3_0_saved_screener_scans",
     "0028_v1_3_0_screener_run_history",
     "0029_v1_3_0_screener_result_snapshots",
+    "0033_v1_3_0_stock_pool_training_tasks",
 })
 
 
@@ -848,6 +876,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
                 "stock_screener_runs", "stock_screener_run_results",
+                "stock_pool_training_tasks",
             })
         missing = sorted(required_tables - table_names)
         if missing:
