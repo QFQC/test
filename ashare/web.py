@@ -1017,6 +1017,10 @@ from ashare.data.price_alert_rules_api import build_router as build_price_alert_
 
 app.include_router(build_price_alert_rules_router(require_user_or_api_key))
 
+from ashare.data.stock_research_notes_api import build_router as build_stock_research_notes_router
+
+app.include_router(build_stock_research_notes_router(require_user_or_api_key))
+
 from ashare.strategies.strategy_version_api import build_router as build_strategy_version_router
 
 app.include_router(build_strategy_version_router(require_user_or_api_key))
