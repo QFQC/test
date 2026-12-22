@@ -182,8 +182,9 @@ async function loadDashboardTasksAlerts(){
  }catch(error){tasks.innerHTML=dashEmpty(error.message);training.innerHTML=dashEmpty(error.message);alerts.innerHTML=dashEmpty(error.message);$("dashTaskScope").textContent="摘要接口暂不可用；未使用演示数据。"}
 }
 async function loadWorkspaceDashboard(){
+ const selectedWatchlist=$("dashWatchlist").value;
  await Promise.all([loadDashboardIndices(),loadDashboardBreadth(),loadDashboardIndustries(),loadDashboardTasksAlerts()]);
- await loadDashboardWatchlists();
+ await loadDashboardWatchlists(selectedWatchlist);
 }
 $("dashIndustrySort").addEventListener("change",loadDashboardIndustries);
 $("dashWatchlist").addEventListener("change",loadDashboardWatchlistSummary);
