@@ -193,3 +193,12 @@ def test_watchlist_summary_excludes_future_dated_bars(watchlist_store, monkeypat
     assert by_code["sh600000"]["pct_change"] == 10
     assert by_code["sh600003"]["status"] == "missing"
     assert by_code["sh600003"]["reason"] == "missing_unadjusted_bar"
+
+
+def test_watchlist_summary_numeric_conversion_rejects_float_overflow_and_infinity():
+    from decimal import Decimal
+
+    assert api._finite_float(Decimal("12.5")) == 12.5
+    assert api._finite_float(Decimal("1e10000")) is None
+    assert api._finite_float(Decimal("Infinity")) is None
+    assert api._finite_float(Decimal("NaN")) is None
