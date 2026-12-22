@@ -288,3 +288,16 @@ def test_ai_context_rejects_future_cutoff_and_requires_owner():
     with pytest.raises(HTTPException) as anonymous:
         endpoint("sh600000", user=None)
     assert anonymous.value.status_code == 401
+
+
+def test_ai_context_caps_combined_evidence_to_draft_request_limit():
+    from datetime import date
+
+    endpoint = _endpoints()[("/api/v1/research/assistant/context/{code}", "GET")]
+    with pytest.raises(HTTPException) as rejected:
+        endpoint(
+            "sh600000", as_of=date.today(),
+            market_bar_limit=10, financial_limit=10,
+            user={"id": "owner-a"},
+        )
+    assert rejected.value.status_code == 422
