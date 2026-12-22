@@ -1173,3 +1173,20 @@ def test_rollout_auto_execution_accepts_schedule_after_enabled_fundamental_refre
     built = scheduler.build_scheduler()
     assert built.get_job("daily_fundamental_refresh") is not None
     assert built.get_job("model_rollout_paper_execution") is not None
+
+
+def test_price_alert_evaluation_is_separately_opt_in(monkeypatch):
+    monkeypatch.delenv("STOCK1_PRICE_ALERT_EVALUATION_ENABLED", raising=False)
+    assert "price_alert_rule_evaluation" not in {
+        job.id for job in scheduler.build_scheduler().get_jobs()
+    }
+
+    monkeypatch.setenv("STOCK1_PRICE_ALERT_EVALUATION_ENABLED", "true")
+    monkeypatch.setenv("STOCK1_PRICE_ALERT_EVALUATION_SECONDS", "180")
+    enabled = scheduler.build_scheduler()
+    job = enabled.get_job("price_alert_rule_evaluation")
+    assert job is not None
+    assert job.trigger.interval.total_seconds() == 180
+    assert job.max_instances == 1
+    assert job.coalesce is True
+
