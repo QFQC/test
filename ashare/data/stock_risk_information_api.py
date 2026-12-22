@@ -6,7 +6,7 @@ used. Unsupported risk categories are reported explicitly rather than inferred.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
+from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
 from ashare.data.stock_service import normalize_stock_code
 
 
@@ -30,7 +30,11 @@ def build_router(current_user_dependency):
 
             latest_bar_date = (
                 session.query(DailyBar.trade_date)
-                .filter(DailyBar.code == normalized, DailyBar.adjust_type == "none")
+                .filter(
+                    DailyBar.code == normalized,
+                    DailyBar.adjust_type == "none",
+                    DailyBar.trade_date <= now_shanghai_naive().date(),
+                )
                 .order_by(DailyBar.trade_date.desc())
                 .first()
             )
@@ -42,6 +46,7 @@ def build_router(current_user_dependency):
                         DailyBar.code == normalized,
                         DailyBar.adjust_type == "none",
                         DailyBar.trade_date == latest_bar_date[0],
+                        DailyBar.trade_date <= now_shanghai_naive().date(),
                     )
                     .order_by(DailyBar.id.asc())
                     .all()
