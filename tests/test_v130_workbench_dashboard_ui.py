@@ -38,3 +38,13 @@ def test_money_flow_period_presets_and_chart_range_link_are_wired():
     assert 'page_size:$("flowPeriod").value' in TERMINAL_HTML
     assert 'id="flowSyncChart"' in TERMINAL_HTML
     assert 'loadCandlestickChart();' in TERMINAL_HTML
+
+
+def test_workspace_layout_controls_use_owner_scoped_versioned_api():
+    assert 'id="workspaceLayoutSelect"' in TERMINAL_HTML
+    assert '"/api/v1/workspace/layouts"' in TERMINAL_HTML
+    assert 'expected_version:currentWorkspaceLayout.version' in TERMINAL_HTML
+    assert '"/api/v1/workspace/layouts/reset"' in TERMINAL_HTML
+    assert '"/default"' in TERMINAL_HTML
+    assert "active_page" in TERMINAL_HTML
+    assert "show_macd" in TERMINAL_HTML
