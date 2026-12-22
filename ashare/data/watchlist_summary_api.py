@@ -77,6 +77,13 @@ def build_router(current_user_dependency):
                                   "reason": "ambiguous_market_sources"})
                     continue
                 bar = latest_rows[0]
+                if not isinstance(bar.source, str) or not bar.source.strip():
+                    counts["unverified"] += 1
+                    items.append({"code": code, "name": row["name"],
+                                  "status": "unverified",
+                                  "trade_date": bar.trade_date.isoformat(),
+                                  "reason": "invalid_market_source"})
+                    continue
                 latest_quality = session.query(DataQuality).filter(
                     DataQuality.code == code,
                     DataQuality.trade_date == bar.trade_date,
