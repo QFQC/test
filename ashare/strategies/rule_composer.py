@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from ashare.strategies.strategy_base import BaseStrategy
+from ashare.strategies.strategy_registry import register_strategy
 from ashare.strategies.strategy_rule_builder import (
     build_rule_strategy_result,
     normalize_strategy_rules,
 )
 
 
+@register_strategy
 class RuleComposerStrategy(BaseStrategy):
     name = "rule_composer"
     description = "组合股票池、入场、出场、仓位与风险规则的可复现策略"
