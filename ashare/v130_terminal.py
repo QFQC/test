@@ -124,7 +124,7 @@ function bindChartInteractions(rows){
  if(!svg||!info)return;
  const base={x:0,y:0,width:1100,height:700},minScale=1,maxScale=8;
  svg.style.touchAction="none";
- const readView=()=>{const a=(svg.getAttribute("viewBox")||"0 0 1100 700").trim().split(/\\s+/).map(Number);return {x:a[0],y:a[1],width:a[2],height:a[3]}};
+ const readView=()=>{const a=(svg.getAttribute("viewBox")||"0 0 1100 700").trim().split(/\s+/).map(Number);return {x:a[0],y:a[1],width:a[2],height:a[3]}};
  const setView=v=>{const width=Math.min(base.width,Math.max(base.width/maxScale,v.width)),height=Math.min(base.height,Math.max(base.height/maxScale,v.height));const x=Math.max(0,Math.min(base.width-width,v.x)),y=Math.max(0,Math.min(base.height-height,v.y));svg.setAttribute("viewBox",[x,y,width,height].join(" "));};
  const vertical=svg.querySelector("#chartCrosshairV"),horizontal=svg.querySelector("#chartCrosshairH");
  let drag=null;
