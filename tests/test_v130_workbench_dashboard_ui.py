@@ -1,0 +1,25 @@
+from ashare.v130_terminal import TERMINAL_HTML
+
+
+def test_workbench_dashboard_wires_quality_gated_market_summaries():
+    assert 'id="dashIndices"' in TERMINAL_HTML
+    assert 'id="dashBreadth"' in TERMINAL_HTML
+    assert 'id="dashIndustries"' in TERMINAL_HTML
+    assert '"/api/v1/market/indices"' in TERMINAL_HTML
+    assert '"/api/v1/market/breadth"' in TERMINAL_HTML
+    assert '"/api/v1/market/industry-heat?limit=6"' in TERMINAL_HTML
+    assert "成员等权平均涨跌幅，不代表官方行业指数" in TERMINAL_HTML
+
+
+def test_workbench_dashboard_uses_owner_scoped_watchlist_and_alert_endpoints():
+    assert 'id="dashWatchlist"' in TERMINAL_HTML
+    assert '"/api/v1/watchlists/"+encodeURIComponent(id)+"/summary"' in TERMINAL_HTML
+    assert '"/api/v1/workspace/task-alert-summary?limit=6"' in TERMINAL_HTML
+    assert "预警仅查询当前用户" not in TERMINAL_HTML  # API response owns this scope declaration.
+    assert "未使用演示数据" in TERMINAL_HTML
+
+
+def test_workbench_dashboard_handles_missing_sources_without_fake_values():
+    assert 'a.status==="unavailable"?"预警事件源暂不可用"' in TERMINAL_HTML
+    assert "行情不可用" in TERMINAL_HTML
+    assert '["q","market","industry","tradingStatus"]' in TERMINAL_HTML
