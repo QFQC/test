@@ -14,7 +14,7 @@ import json
 import os
 import re
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor
 from http.cookiejar import CookieJar
 from zoneinfo import ZoneInfo
@@ -119,6 +119,40 @@ MAX_PDF_PAGES = 30
 MAX_EXTRACTED_CHARS = 120000
 
 
+def _validate_cninfo_pdf_url(value: str, *, label: str = "CNINFO PDF 地址") -> None:
+    """Reject unsafe URL components, including encoded/double-encoded traversal."""
+    if not isinstance(value, str) or not value or any(ord(char) < 0x20 for char in value):
+        raise ValueError(f"{label}无效")
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "static.cninfo.com.cn"
+        or parsed.username
+        or parsed.password
+        or parsed.port not in (None, 443)
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.lower().endswith(".pdf")
+    ):
+        raise ValueError(f"{label}不符合官方 HTTPS PDF 约束")
+    decoded_path = parsed.path
+    for _ in range(4):
+        if (
+            "\\" in decoded_path
+            or any(part in {".", ".."} for part in decoded_path.split("/"))
+            or any(ord(char) < 0x20 for char in decoded_path)
+            or "?" in decoded_path
+            or "#" in decoded_path
+        ):
+            raise ValueError(f"{label}包含不安全路径")
+        next_path = unquote(decoded_path)
+        if next_path == decoded_path:
+            break
+        decoded_path = next_path
+    else:
+        raise ValueError(f"{label}编码层数异常")
+
+
 def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
     """Find literal date/amount/percentage strings with page-local evidence.
 
@@ -166,16 +200,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     The original PDF is never written to disk or persisted in the database.
     Extraction is explicitly invoked and does not change event verification.
     """
-    parsed = urlsplit(document_url)
-    if (
-        parsed.scheme != "https"
-        or parsed.hostname != "static.cninfo.com.cn"
-        or parsed.username
-        or parsed.password
-        or parsed.port not in (None, 443)
-        or not parsed.path.lower().endswith(".pdf")
-    ):
-        raise ValueError("只允许解析 static.cninfo.com.cn 官方 HTTPS PDF")
+    _validate_cninfo_pdf_url(document_url, label="待解析 PDF 地址")
     if type(max_pages) is not int or not 1 <= max_pages <= MAX_PDF_PAGES:
         raise ValueError("PDF 最大解析页数必须在 1 至 30 之间")
     opener = _opener()
@@ -184,10 +209,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
         headers={"User-Agent": USER_AGENT, "Referer": SEARCH_PAGE, "Accept": "application/pdf"},
     )
     with opener.open(request, timeout=30) as response:
-        final_url = urlsplit(response.geturl())
-        if (final_url.scheme != "https" or final_url.hostname != "static.cninfo.com.cn"
-                or final_url.username or final_url.password or final_url.port not in (None, 443)):
-            raise ValueError("CNINFO PDF 重定向到了非官方域名；拒绝读取")
+        _validate_cninfo_pdf_url(response.geturl(), label="CNINFO PDF 重定向地址")
         content_type = (response.headers.get("Content-Type") or "").lower()
         if "pdf" not in content_type and not document_url.lower().endswith(".pdf"):
             raise ValueError("官方响应未声明 PDF 内容类型")
@@ -363,25 +385,9 @@ def fetch_cninfo_stock_announcements(
                 f"&orgId={org_id}&announcementTime={announcement_day}"
             )
             adjunct = str(item.get("adjunctUrl") or "").strip().lstrip("/")
-            if adjunct and (
-                "\\" in adjunct
-                or any(part in {".", ".."} for part in adjunct.split("/"))
-                or "?" in adjunct
-                or "#" in adjunct
-            ):
-                raise ValueError("CNINFO 公告附件路径无效")
             document_url = STATIC_BASE + adjunct if adjunct else None
             if document_url:
-                parsed_document = urlsplit(document_url)
-                if (
-                    parsed_document.scheme != "https"
-                    or parsed_document.hostname != "static.cninfo.com.cn"
-                    or parsed_document.username
-                    or parsed_document.password
-                    or parsed_document.port not in (None, 443)
-                    or not parsed_document.path.lower().endswith(".pdf")
-                ):
-                    raise ValueError("CNINFO PDF 地址不符合官方 HTTPS PDF 约束")
+                _validate_cninfo_pdf_url(document_url, label="CNINFO 公告附件地址")
             rows.append({
                 "source": SOURCE,
                 "source_event_id": announcement_id,
