@@ -1,0 +1,135 @@
+"""Authenticated market breadth computed from persisted, quality-approved unadjusted bars."""
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import func
+
+from ashare.database import (
+    DataQuality, DailyBar, DailyPriceLimit, SessionLocal, Stock,
+)
+
+
+def build_router(current_user_dependency):
+    router = APIRouter()
+
+    @router.get("/api/v1/market/breadth", tags=["market"])
+    def market_breadth(user: dict = Depends(current_user_dependency)):
+        session = SessionLocal()
+        try:
+            latest_date = (
+                session.query(func.max(DailyBar.trade_date))
+                .filter(DailyBar.adjust_type == "none")
+                .scalar()
+            )
+            if latest_date is None:
+                return {
+                    "trade_date": None, "status": "unavailable",
+                    "counts": {"advancing": 0, "declining": 0, "unchanged": 0,
+                               "suspended": 0, "unverified": 0,
+                               "limit_up": None, "limit_down": None},
+                    "coverage": {"listed_universe": 0, "bars_on_date": 0,
+                                 "quality_approved": 0},
+                    "note": "缺少不复权日线，市场广度不可用；涨跌停统计需要同日、明确来源的价格限制记录。",
+                }
+
+            listed_codes = {
+                row[0] for row in session.query(Stock.code).filter(
+                    Stock.listing_status == "listed"
+                ).all()
+            }
+            bars = (
+                session.query(DailyBar)
+                .filter(
+                    DailyBar.trade_date == latest_date,
+                    DailyBar.adjust_type == "none",
+                    DailyBar.code.in_(listed_codes) if listed_codes else False,
+                )
+                .order_by(DailyBar.code.asc(), DailyBar.id.desc())
+                .all()
+            )
+            latest_by_code = {}
+            for bar in bars:
+                latest_by_code.setdefault(bar.code, bar)
+
+            counts = {"advancing": 0, "declining": 0, "unchanged": 0,
+                      "suspended": 0, "unverified": 0}
+            approved = 0
+            limit_up = 0
+            limit_down = 0
+            limit_verified = 0
+            for code, bar in latest_by_code.items():
+                quality_rows = session.query(DataQuality).filter(
+                    DataQuality.code == code,
+                    DataQuality.trade_date == latest_date,
+                    DataQuality.source == bar.source,
+                    DataQuality.adjust_type == "none",
+                ).all()
+                quality_ok = (
+                    bar.quality_status == "passed"
+                    and bool(quality_rows)
+                    and all(row.quality_status == "passed" for row in quality_rows)
+                )
+                if not quality_ok or bar.tradestatus is None:
+                    counts["unverified"] += 1
+                    continue
+                if bar.tradestatus == 0:
+                    counts["suspended"] += 1
+                    continue
+                pct = bar.pct_chg
+                if pct is None:
+                    if bar.preclose is None or bar.preclose <= 0:
+                        counts["unverified"] += 1
+                        continue
+                    pct = (bar.close / bar.preclose - 1.0) * 100.0
+                approved += 1
+                if pct > 0:
+                    counts["advancing"] += 1
+                elif pct < 0:
+                    counts["declining"] += 1
+                else:
+                    counts["unchanged"] += 1
+
+                limits = session.query(DailyPriceLimit).filter(
+                    DailyPriceLimit.code == code,
+                    DailyPriceLimit.trade_date == latest_date,
+                    DailyPriceLimit.security_status == "active",
+                ).all()
+                # Multiple provider records are not silently combined. Only a
+                # single explicit provider record can establish a limit event.
+                if len(limits) != 1:
+                    continue
+                limit = limits[0]
+                limit_verified += 1
+                close = Decimal(str(bar.close))
+                if close >= limit.upper_limit:
+                    limit_up += 1
+                if close <= limit.lower_limit:
+                    limit_down += 1
+
+            return {
+                "trade_date": latest_date.isoformat(),
+                "status": "available" if approved else "unverified",
+                "counts": {
+                    **counts,
+                    "limit_up": limit_up if limit_verified else None,
+                    "limit_down": limit_down if limit_verified else None,
+                },
+                "coverage": {
+                    "listed_universe": len(listed_codes),
+                    "bars_on_date": len(latest_by_code),
+                    "quality_approved": approved,
+                    "price_limit_verified": limit_verified,
+                },
+                "source_policy": {
+                    "bars": "daily_bars.adjust_type=none; matching DataQuality rows must all pass",
+                    "price_limits": "only a unique same-day DailyPriceLimit row with security_status=active",
+                },
+                "note": "仅统计最新持久化交易日的明确上市股票；停牌、缺少质量证据或涨跌幅依据的证券单独披露。涨跌停缺少唯一明确价格限制记录时不提供总数。",
+            }
+        finally:
+            session.close()
+
+    return router
