@@ -118,3 +118,22 @@ def test_risk_information_requires_auth_and_known_stock(risk_store):
     with pytest.raises(HTTPException) as missing:
         endpoint("sh600001", user={"id": "owner-a"})
     assert missing.value.status_code == 404
+
+
+
+def test_risk_information_excludes_future_dated_market_bars(risk_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(code="sh600000", trade_date=date(2026, 12, 23),
+                         open=20, high=21, low=19, close=20.5, volume=200,
+                         amount=4100, source="baostock", adjust_type="none",
+                         quality_status="passed", is_st=0, tradestatus=1))
+    session.add(DataQuality(code="sh600000", trade_date=date(2026, 12, 23),
+                            source="baostock", adjust_type="none",
+                            quality_status="passed", checked_at=datetime(2026, 12, 22)))
+    session.commit()
+    session.close()
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert result["as_of"] == "2026-12-21"
+    assert by_code["st"]["status"] == "present"
+    assert by_code["suspension"]["status"] == "present"
