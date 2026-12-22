@@ -57,13 +57,14 @@ def build_router(current_user_dependency):
             for bar in bars:
                 latest_by_code.setdefault(bar.code, bar)
 
+            missing_bar_count = max(0, len(listed_codes) - len(latest_by_code))
             counts = {"advancing": 0, "declining": 0, "unchanged": 0,
-                      "suspended": 0, "unverified": 0}
+                      "suspended": 0, "unverified": missing_bar_count}
             approved = 0
             activity_approved = 0
             total_amount = Decimal("0")
             total_volume = Decimal("0")
-            activity_complete = True
+            activity_complete = missing_bar_count == 0
             activity_sources = set()
             limit_up = 0
             limit_down = 0
@@ -161,6 +162,7 @@ def build_router(current_user_dependency):
                 "coverage": {
                     "listed_universe": len(listed_codes),
                     "bars_on_date": len(latest_by_code),
+                    "missing_bars": missing_bar_count,
                     "quality_approved": approved,
                     "price_limit_verified": limit_verified,
                     "activity_approved": activity_approved,
