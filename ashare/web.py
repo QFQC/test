@@ -3573,3 +3573,7 @@ if __name__ == "__main__":
         timeout_keep_alive=5,
         timeout_graceful_shutdown=30,
     )
+
+
+from ashare.data.workspace_layout_api import build_router as build_workspace_layout_router
+app.include_router(build_workspace_layout_router(require_user_or_api_key))
