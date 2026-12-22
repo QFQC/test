@@ -303,3 +303,26 @@ def test_training_task_success_rejects_unverifiable_result_identity(result):
             task_id=1, status="succeeded", result=result,
         )
 
+
+
+@pytest.mark.parametrize(
+    "sample_counts",
+    [
+        {},
+        {"train": 0},
+        {"train": -1},
+        {"train": True},
+        {"train": 1.5},
+        {"train": 2**63},
+        {"": 10},
+    ],
+)
+def test_training_task_success_rejects_invalid_sample_count_values(sample_counts):
+    with pytest.raises(ValueError, match="样本统计"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1, status="succeeded",
+            result={
+                "model_version": "v1", "stock_pool_id": "a" * 16,
+                "artifact_sha256": "b" * 64, "sample_counts": sample_counts,
+            },
+        )
