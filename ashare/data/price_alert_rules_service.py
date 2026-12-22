@@ -103,6 +103,13 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                     (event_id,owner_id,channel,status,attempt_count,delivered_at,created_at,updated_at)
                 VALUES (:event,:owner,'in_app','delivered',1,:now,:now,:now)
             """), {"event": event_id, "owner": rule["owner_id"], "now": now})
+            receipt = session.execute(text("""
+                SELECT id,status FROM stock_price_alert_deliveries
+                WHERE event_id=:event AND owner_id=:owner AND channel='in_app'
+            """), {"event": event_id, "owner": rule["owner_id"]}).mappings().one_or_none()
+            if receipt is None or receipt["status"] != "delivered":
+                unavailable.append(rule["id"])
+                continue
             if is_new_event:
                 triggered.append({
                     "event_id": event_id, "rule_id": rule["id"],
