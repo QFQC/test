@@ -463,6 +463,8 @@ class StockPublicEventScan(Base):
     fetched_count: Mapped[int] = mapped_column(Integer, nullable=False)
     saved_count: Mapped[int] = mapped_column(Integer, nullable=False)
     page_scan_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    failure_stage: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    failure_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     query_scope_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     page_response_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
@@ -961,6 +963,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_price_alert_rules", "stock_price_alert_events", "stock_price_alert_deliveries", "stock_workspace_layouts", "stock_pool_training_tasks",
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
+                "stock_public_event_scans",
                 "stock_screener_runs", "stock_screener_run_results", "stock_public_events",
             })
         missing = sorted(required_tables - table_names)

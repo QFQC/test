@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS stock_public_event_scans (
     fetched_count INT NOT NULL,
     saved_count INT NOT NULL,
     page_scan_status VARCHAR(16) NOT NULL,
+    failure_stage VARCHAR(40) NULL,
+    failure_type VARCHAR(100) NULL,
     query_scope_sha256 CHAR(64) NOT NULL,
     page_response_sha256 CHAR(64) NOT NULL,
     PRIMARY KEY (id),

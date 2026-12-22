@@ -505,6 +505,9 @@ def _persist_scan_manifest(
     page_scan_complete: bool,
     page_response_digests: list[str],
     scan_status: str | None = None,
+    failure_stage: str | None = None,
+    failure_type: str | None = None,
+    session=None,
 ) -> str:
     scope = {
         "source": SOURCE,
@@ -521,9 +524,10 @@ def _persist_scan_manifest(
         "".join(page_response_digests).encode("ascii")
     ).hexdigest()
     scan_id = str(uuid.uuid4())
-    session = SessionLocal()
+    owns_session = session is None
+    db = session or SessionLocal()
     try:
-        session.add(StockPublicEventScan(
+        db.add(StockPublicEventScan(
             id=scan_id,
             source=SOURCE,
             code=code,
@@ -538,17 +542,21 @@ def _persist_scan_manifest(
             fetched_count=fetched_count,
             saved_count=saved_count,
             page_scan_status=scan_status or ("complete" if page_scan_complete else "partial"),
+            failure_stage=failure_stage,
+            failure_type=failure_type,
             query_scope_sha256=scope_sha256,
             page_response_sha256=response_sha256,
         ))
-        session.commit()
+        if owns_session:
+            db.commit()
         return scan_id
     except Exception:
-        session.rollback()
+        if owns_session:
+            db.rollback()
         raise
     finally:
-        session.close()
-
+        if owns_session:
+            db.close()
 
 def fetch_cninfo_stock_announcements(
     code: str,
@@ -575,148 +583,172 @@ def fetch_cninfo_stock_announcements(
 
     scan_started_at = now_shanghai_naive()
     page_response_digests: list[str] = []
-    opener = _opener()
-    # Bootstrap a first-party cookie before calling the query endpoint.
-    opener.open(Request(SEARCH_PAGE, headers={"User-Agent": USER_AGENT}), timeout=20).close()
-    org_id = _resolve_org_id(opener, stock_code)
-    column = "sse" if normalized.startswith("sh") else "bse" if normalized.startswith("bj") else "szse"
+    stage = "bootstrap"
     rows: list[dict] = []
     total_pages: int | None = None
     pages_scanned = 0
+    session = SessionLocal() if persist else None
+    try:
+        opener = _opener()
+        # Bootstrap a first-party cookie before calling the query endpoint.
+        opener.open(Request(SEARCH_PAGE, headers={"User-Agent": USER_AGENT}), timeout=20).close()
+        stage = "security_resolution"
+        org_id = _resolve_org_id(opener, stock_code)
+        column = "sse" if normalized.startswith("sh") else "bse" if normalized.startswith("bj") else "szse"
 
-    for page in range(1, max_pages + 1):
-        params = {
-            "pageNum": str(page),
-            "pageSize": str(page_size),
-            "column": column,
-            "tabName": "fulltext",
-            "plate": "",
-            "stock": f"{stock_code},{org_id}",
-            "searchkey": "",
-            "secid": "",
-            "category": "",
-            "trade": "",
-            "seDate": f"{start_date.isoformat()}~{end_date.isoformat()}",
-            "sortName": "",
-            "sortType": "",
-            "isHLtitle": "true",
-        }
-        try:
+        for page in range(1, max_pages + 1):
+            params = {
+                "pageNum": str(page),
+                "pageSize": str(page_size),
+                "column": column,
+                "tabName": "fulltext",
+                "plate": "",
+                "stock": f"{stock_code},{org_id}",
+                "searchkey": "",
+                "secid": "",
+                "category": "",
+                "trade": "",
+                "seDate": f"{start_date.isoformat()}~{end_date.isoformat()}",
+                "sortName": "",
+                "sortType": "",
+                "isHLtitle": "true",
+            }
+            stage = "page_request"
             result = _request_json(opener, ANNOUNCEMENT_QUERY, data=urlencode(params).encode("utf-8"))
-        except Exception:
-            if persist:
+            if not isinstance(result, dict):
+                raise ValueError("CNINFO 公告查询返回结构异常")
+            page_response_digests.append(hashlib.sha256(
+                json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest())
+            stage = "response_validation"
+            announcements = result.get("announcements")
+            if not isinstance(announcements, list):
+                raise ValueError("CNINFO 公告响应缺少 announcements 列表")
+            raw_total_pages = result.get("totalpages")
+            if raw_total_pages is None:
+                reported_total_pages = None
+            else:
+                if type(raw_total_pages) is int:
+                    reported_total_pages = raw_total_pages
+                elif isinstance(raw_total_pages, str) and re.fullmatch(r"[0-9]+", raw_total_pages.strip()):
+                    reported_total_pages = int(raw_total_pages.strip())
+                else:
+                    raise ValueError("CNINFO totalpages 必须是非负整数或数字字符串")
+                if reported_total_pages < 0:
+                    raise ValueError("CNINFO totalpages 不能为负数")
+            if pages_scanned == 0:
+                total_pages = reported_total_pages
+            elif reported_total_pages != total_pages:
+                raise ValueError("CNINFO 分页期间 totalpages 发生变化；拒绝将不稳定扫描标记为完整")
+            pages_scanned = page
+            if total_pages == 0 and announcements:
+                raise ValueError("CNINFO totalpages 为 0 但仍返回公告记录")
+            for item in announcements:
+                if not isinstance(item, dict):
+                    raise ValueError("CNINFO 公告记录格式异常")
+                returned_code = str(item.get("secCode") or "").strip()
+                if returned_code != stock_code:
+                    raise ValueError("CNINFO 返回了非请求股票的公告")
+                announcement_id = str(item.get("announcementId") or "").strip()
+                title = str(item.get("announcementTitle") or "").strip()
+                if not announcement_id or not title:
+                    raise ValueError("CNINFO 公告缺少唯一 ID 或标题")
+                published_at = _published_at(item.get("announcementTime"))
+                if not start_date <= published_at.date() <= end_date:
+                    raise ValueError("CNINFO 公告发布时间超出请求日期范围")
+                announcement_day = published_at.date().isoformat()
+                detail_url = (
+                    "https://www.cninfo.com.cn/new/disclosure/detail?"
+                    + urlencode({
+                        "stockCode": stock_code,
+                        "announcementId": announcement_id,
+                        "orgId": org_id,
+                        "announcementTime": announcement_day,
+                    })
+                )
+                adjunct = str(item.get("adjunctUrl") or "").strip().lstrip("/")
+                document_url = STATIC_BASE + adjunct if adjunct else None
+                if document_url:
+                    _validate_cninfo_pdf_url(document_url, label="CNINFO 公告附件地址")
+                # Capture observation time while processing this response item;
+                # do not defer collected_at until the complete pagination batch is
+                # assembled and persisted.
+                first_observed_at = now_shanghai_naive()
+                rows.append({
+                    "source": SOURCE,
+                    "source_event_id": announcement_id,
+                    "code": normalized,
+                    "event_type": _event_type(title),
+                    "title": title,
+                    "published_at": published_at,
+                    # This is the actual first-observed time of this response, not a
+                    # reconstructed historical availability timestamp.
+                    "available_at": first_observed_at,
+                    "collected_at": first_observed_at,
+                    "effective_at": None,
+                    "source_url": detail_url,
+                    "payload": {
+                        "document_url": document_url,
+                        "issuer_name": str(item.get("secName") or ""),
+                        "issuer_org_id": org_id,
+                        "announcement_time_raw": str(item.get("announcementTime") or ""),
+                        "adjunct_type": str(item.get("adjunctType") or ""),
+                        "provider": "CNINFO public web disclosure query",
+                    },
+                })
+            if not announcements or (total_pages is not None and page >= total_pages):
+                break
+            if page < max_pages:
+                time.sleep(MIN_REQUEST_INTERVAL_SECONDS)
+
+        complete_pages = bool(
+            total_pages is not None
+            and total_pages <= max_pages
+            and pages_scanned >= total_pages
+        )
+        stage = "event_persistence"
+        rows = _deduplicate_provider_rows(rows)
+        if persist and rows:
+            _preserve_first_seen_availability(rows)
+        saved = upsert_public_events(rows, session=session) if persist and rows else 0
+        scan_finished_at = now_shanghai_naive()
+        stage = "manifest_persistence"
+        scan_manifest_id = _persist_scan_manifest(
+            code=normalized, start_date=start_date, end_date=end_date,
+            started_at=scan_started_at, finished_at=scan_finished_at,
+            reported_total_pages=total_pages, pages_scanned=pages_scanned,
+            page_size=page_size, max_pages=max_pages, fetched_count=len(rows),
+            saved_count=saved, page_scan_complete=complete_pages,
+            page_response_digests=page_response_digests,
+            session=session,
+        ) if persist else None
+        if persist:
+            session.commit()
+
+    except Exception as scan_error:
+        if session is not None:
+            session.rollback()
+        if persist:
+            try:
                 _persist_scan_manifest(
                     code=normalized, start_date=start_date, end_date=end_date,
                     started_at=scan_started_at, finished_at=now_shanghai_naive(),
-                    reported_total_pages=total_pages, pages_scanned=pages_scanned,
-                    page_size=page_size, max_pages=max_pages, fetched_count=len(rows),
+                    reported_total_pages=total_pages if "total_pages" in locals() else None,
+                    pages_scanned=pages_scanned if "pages_scanned" in locals() else 0,
+                    page_size=page_size, max_pages=max_pages,
+                    fetched_count=len(rows) if "rows" in locals() else 0,
                     saved_count=0, page_scan_complete=False,
-                    page_response_digests=page_response_digests, scan_status="failed",
+                    page_response_digests=page_response_digests,
+                    scan_status="failed", failure_stage=stage,
+                    failure_type=type(scan_error).__name__,
                 )
-            raise
-        if not isinstance(result, dict):
-            raise ValueError("CNINFO 公告查询返回结构异常")
-        page_response_digests.append(hashlib.sha256(
-            json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest())
-        announcements = result.get("announcements")
-        if not isinstance(announcements, list):
-            raise ValueError("CNINFO 公告响应缺少 announcements 列表")
-        raw_total_pages = result.get("totalpages")
-        if raw_total_pages is None:
-            reported_total_pages = None
-        else:
-            if type(raw_total_pages) is int:
-                reported_total_pages = raw_total_pages
-            elif isinstance(raw_total_pages, str) and re.fullmatch(r"[0-9]+", raw_total_pages.strip()):
-                reported_total_pages = int(raw_total_pages.strip())
-            else:
-                raise ValueError("CNINFO totalpages 必须是非负整数或数字字符串")
-            if reported_total_pages < 0:
-                raise ValueError("CNINFO totalpages 不能为负数")
-        if pages_scanned == 0:
-            total_pages = reported_total_pages
-        elif reported_total_pages != total_pages:
-            raise ValueError("CNINFO 分页期间 totalpages 发生变化；拒绝将不稳定扫描标记为完整")
-        pages_scanned = page
-        if total_pages == 0 and announcements:
-            raise ValueError("CNINFO totalpages 为 0 但仍返回公告记录")
-        for item in announcements:
-            if not isinstance(item, dict):
-                raise ValueError("CNINFO 公告记录格式异常")
-            returned_code = str(item.get("secCode") or "").strip()
-            if returned_code != stock_code:
-                raise ValueError("CNINFO 返回了非请求股票的公告")
-            announcement_id = str(item.get("announcementId") or "").strip()
-            title = str(item.get("announcementTitle") or "").strip()
-            if not announcement_id or not title:
-                raise ValueError("CNINFO 公告缺少唯一 ID 或标题")
-            published_at = _published_at(item.get("announcementTime"))
-            if not start_date <= published_at.date() <= end_date:
-                raise ValueError("CNINFO 公告发布时间超出请求日期范围")
-            announcement_day = published_at.date().isoformat()
-            detail_url = (
-                "https://www.cninfo.com.cn/new/disclosure/detail?"
-                + urlencode({
-                    "stockCode": stock_code,
-                    "announcementId": announcement_id,
-                    "orgId": org_id,
-                    "announcementTime": announcement_day,
-                })
-            )
-            adjunct = str(item.get("adjunctUrl") or "").strip().lstrip("/")
-            document_url = STATIC_BASE + adjunct if adjunct else None
-            if document_url:
-                _validate_cninfo_pdf_url(document_url, label="CNINFO 公告附件地址")
-            # Capture observation time while processing this response item;
-            # do not defer collected_at until the complete pagination batch is
-            # assembled and persisted.
-            first_observed_at = now_shanghai_naive()
-            rows.append({
-                "source": SOURCE,
-                "source_event_id": announcement_id,
-                "code": normalized,
-                "event_type": _event_type(title),
-                "title": title,
-                "published_at": published_at,
-                # This is the actual first-observed time of this response, not a
-                # reconstructed historical availability timestamp.
-                "available_at": first_observed_at,
-                "collected_at": first_observed_at,
-                "effective_at": None,
-                "source_url": detail_url,
-                "payload": {
-                    "document_url": document_url,
-                    "issuer_name": str(item.get("secName") or ""),
-                    "issuer_org_id": org_id,
-                    "announcement_time_raw": str(item.get("announcementTime") or ""),
-                    "adjunct_type": str(item.get("adjunctType") or ""),
-                    "provider": "CNINFO public web disclosure query",
-                },
-            })
-        if not announcements or (total_pages is not None and page >= total_pages):
-            break
-        if page < max_pages:
-            time.sleep(MIN_REQUEST_INTERVAL_SECONDS)
+            except Exception as manifest_error:
+                raise scan_error from manifest_error
+        raise
+    finally:
+        if session is not None:
+            session.close()
 
-    complete_pages = bool(
-        total_pages is not None
-        and total_pages <= max_pages
-        and pages_scanned >= total_pages
-    )
-    rows = _deduplicate_provider_rows(rows)
-    if persist and rows:
-        _preserve_first_seen_availability(rows)
-    saved = upsert_public_events(rows) if persist and rows else 0
-    scan_finished_at = now_shanghai_naive()
-    scan_manifest_id = _persist_scan_manifest(
-        code=normalized, start_date=start_date, end_date=end_date,
-        started_at=scan_started_at, finished_at=scan_finished_at,
-        reported_total_pages=total_pages, pages_scanned=pages_scanned,
-        page_size=page_size, max_pages=max_pages, fetched_count=len(rows),
-        saved_count=saved, page_scan_complete=complete_pages,
-        page_response_digests=page_response_digests,
-    ) if persist else None
     pdf_extractions = []
     if extract_pdf_text:
         for row in rows:

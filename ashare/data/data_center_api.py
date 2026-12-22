@@ -223,6 +223,8 @@ def build_router(user_dependency) -> APIRouter:
                     "fetched_count": row.fetched_count,
                     "saved_count": row.saved_count,
                     "page_scan_status": row.page_scan_status,
+                    "failure_stage": row.failure_stage,
+                    "failure_type": row.failure_type,
                     "query_scope_sha256": row.query_scope_sha256,
                     "page_response_sha256": row.page_response_sha256,
                 } for row in rows],
