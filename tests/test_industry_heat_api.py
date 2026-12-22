@@ -249,3 +249,20 @@ def test_industry_heat_fails_closed_when_derived_return_overflows(industry_store
     assert bank["members"] == 1
     assert bank["constituents"][0]["code"] == "sh600001"
     assert result["coverage"]["unverified_or_unclassified"] == 1
+
+
+def test_industry_heat_ignores_future_quality_checks(industry_store, monkeypatch):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 1),
+    ))
+    session.commit()
+    session.close()
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 0, 0))
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 2
