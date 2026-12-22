@@ -170,3 +170,18 @@ def test_risk_information_ignores_future_quality_checks(risk_store, monkeypatch)
     assert result["quality_status"] == "passed"
     by_code = {item["code"]: item for item in result["risks"]}
     assert by_code["st"]["status"] == "present"
+
+
+def test_risk_information_fails_closed_for_invalid_ohlc_even_when_quality_passed(risk_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.high: 8,
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert by_code["market_data_quality"]["status"] == "unverified"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
