@@ -11,11 +11,18 @@ import os
 import socket
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 
 class AIResearchProviderError(RuntimeError):
     """Safe, user-displayable provider configuration or request failure."""
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    """Do not forward provider credentials to a redirected origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def _provider_config(environ=None) -> dict:
@@ -98,7 +105,7 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         },
         method="POST",
     )
-    send = opener or urlopen
+    send = opener or build_opener(_RejectRedirects()).open
     try:
         with send(request, timeout=config["timeout"]) as response:
             raw = response.read(2_000_001)
