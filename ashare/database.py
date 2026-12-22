@@ -839,6 +839,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "ml_stock_pool_paired_comparison_runs",
                 "ml_stock_pool_paired_comparison_accounts",
                 "ml_stock_pool_paired_comparison_nav",
+                "stock_price_alert_rules", "stock_price_alert_events",
             })
         missing = sorted(required_tables - table_names)
         if missing:
