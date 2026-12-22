@@ -233,3 +233,29 @@ def test_provider_rejects_c1_unicode_control_characters_before_network(field, va
             opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
         )
 
+
+
+@pytest.mark.parametrize(
+    "usage_value",
+    [True, -1, 1.5, "12", 2**63],
+)
+def test_provider_omits_usage_counters_outside_safe_integer_range(usage_value):
+    payload = json.dumps({
+        "choices": [{"message": {"content": "研究草稿"}}],
+        "usage": {
+            "prompt_tokens": usage_value,
+            "completion_tokens": 20,
+            "total_tokens": 30,
+        },
+    }).encode()
+
+    result = generate_chat_completion(
+        [{"role": "user", "content": "分析请求"}],
+        environ=CONFIG,
+        opener=lambda *_args, **_kwargs: FakeResponse(payload),
+    )
+
+    assert result["usage"] == {
+        "completion_tokens": 20,
+        "total_tokens": 30,
+    }
