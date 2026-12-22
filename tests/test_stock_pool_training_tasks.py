@@ -326,3 +326,42 @@ def test_training_task_success_rejects_invalid_sample_count_values(sample_counts
                 "artifact_sha256": "b" * 64, "sample_counts": sample_counts,
             },
         )
+
+
+@pytest.mark.parametrize("task_id", [True, False, 0, -1, 2**63, "1", 1.0])
+def test_training_task_terminal_update_rejects_invalid_task_id_before_database(
+    task_id, monkeypatch,
+):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("invalid task id must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="任务 ID"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=task_id, status="failed", error_code="TRAINING_FAILED",
+        )
+
+
+@pytest.mark.parametrize("task_id", [True, False, 0, -1, 2**63, "1", 1.0])
+def test_training_task_heartbeat_rejects_invalid_task_id_before_database(
+    task_id, monkeypatch,
+):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("invalid task id must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="任务 ID"):
+        ml_api._heartbeat_stock_pool_training_task(task_id=task_id)
+
+
+def test_training_task_terminal_update_rejects_non_string_status_before_database(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("invalid status must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="终态"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1, status=["failed"],
+        )
