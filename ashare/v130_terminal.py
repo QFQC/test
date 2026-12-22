@@ -91,7 +91,7 @@ $("nav").addEventListener("click",e=>{const button=e.target.closest("button[data
 let currentWorkspaceLayout=null;
 function captureWorkspaceLayout(){
  const active=document.querySelector("nav button.active");
- return {active_page:active?.dataset.page||"workspace",chart:{code:$("chartCode").value,start:$("chartStart").value,end:$("chartEnd").value,period:$("chartPeriod").value,adjust:$("chartAdjust").value,show_ma:$("chartShowMA").checked,show_ema:$("chartShowEMA").checked,show_macd:$("chartShowMACD").checked,show_rsi:$("chartShowRSI").checked,drawings:chartDrawings.filter(d=>d.signature===currentChartDrawingSignature())},screener:{logic:$("screenLogic").value,condition_groups:$("screenConditionGroups").value,market:$("screenMarket").value,industry:$("screenIndustry").value},money_flow:{code:$("flowCode").value,period:$("flowPeriod").value}};
+ return {active_page:active?.dataset.page||"workspace",chart:{code:$("chartCode").value,start:$("chartStart").value,end:$("chartEnd").value,period:$("chartPeriod").value,adjust:$("chartAdjust").value,show_ma:$("chartShowMA").checked,show_ema:$("chartShowEMA").checked,show_macd:$("chartShowMACD").checked,show_rsi:$("chartShowRSI").checked,drawings:chartDrawings.slice(-200)},screener:{logic:$("screenLogic").value,condition_groups:$("screenConditionGroups").value,market:$("screenMarket").value,industry:$("screenIndustry").value},money_flow:{code:$("flowCode").value,period:$("flowPeriod").value}};
 }
 function applyWorkspaceLayout(layout){
  const value=layout||{},chart=value.chart||{},screen=value.screener||{},flow=value.money_flow||{};chartDrawings=Array.isArray(chart.drawings)?chart.drawings.filter(d=>d&&["line","horizontal","rectangle","fibonacci"].includes(d.tool)&&[d.x1,d.y1,d.x2,d.y2].every(v=>Number.isFinite(Number(v)))&&typeof d.signature==="string").slice(0,200):[];
@@ -228,7 +228,22 @@ function renderCandlesticks(rows){
  return svg;
 }
 function currentChartDrawingSignature(){return [$("chartCode").value.trim(),$("chartStart").value,$("chartEnd").value,$("chartPeriod").value,$("chartAdjust").value].join("|")}
-function refreshChartDrawings(){const group=$("candlestickChart").querySelector("#chartDrawings");if(group)group.remove();if(chartDrawings.length){const svg=$("candlestickChart").querySelector("svg");if(svg){const ns="http://www.w3.org/2000/svg",g=document.createElementNS(ns,"g");g.id="chartDrawings";g.setAttribute("pointer-events","none");chartDrawings.filter(d=>d.signature===chartDrawingSignature).forEach(d=>{const el=document.createElementNS(ns,d.tool==="rectangle"?"rect":"line");el.setAttribute("stroke","#f0c674");el.setAttribute("stroke-width","2");if(d.tool==="rectangle"){el.setAttribute("x",Math.min(d.x1,d.x2));el.setAttribute("y",Math.min(d.y1,d.y2));el.setAttribute("width",Math.abs(d.x2-d.x1));el.setAttribute("height",Math.abs(d.y2-d.y1));el.setAttribute("fill","#f0c674");el.setAttribute("fill-opacity",".08")}else{el.setAttribute("x1",Math.min(d.x1,d.x2));el.setAttribute("x2",Math.max(d.x1,d.x2));el.setAttribute("y1",d.tool==="horizontal"?d.y1:d.y1);el.setAttribute("y2",d.tool==="horizontal"?d.y1:d.y2);if(d.tool==="horizontal")el.setAttribute("stroke-dasharray","7 4")}g.appendChild(el)});svg.appendChild(g)}}}
+function refreshChartDrawings(){
+ const old=$("candlestickChart").querySelector("#chartDrawings");if(old)old.remove();
+ const svg=$("candlestickChart").querySelector("svg");if(!svg)return;
+ const ns="http://www.w3.org/2000/svg",g=document.createElementNS(ns,"g");g.id="chartDrawings";g.setAttribute("pointer-events","none");
+ chartDrawings.filter(d=>d.signature===chartDrawingSignature).forEach(d=>{
+  const color="#f0c674";
+  if(d.tool==="fibonacci"){
+   [0,.236,.382,.5,.618,.786,1].forEach(level=>{const line=document.createElementNS(ns,"line"),label=document.createElementNS(ns,"text"),yy=d.y1+(d.y2-d.y1)*level;line.setAttribute("x1",Math.min(d.x1,d.x2));line.setAttribute("x2",Math.max(d.x1,d.x2));line.setAttribute("y1",yy);line.setAttribute("y2",yy);line.setAttribute("stroke",color);line.setAttribute("stroke-width","1");line.setAttribute("stroke-dasharray","5 3");label.setAttribute("x",Math.min(d.x1,d.x2)+5);label.setAttribute("y",yy-3);label.setAttribute("fill",color);label.setAttribute("font-size","10");label.textContent=(level*100).toFixed(1)+"%";g.append(line,label)});
+  }else if(d.tool==="rectangle"){
+   const el=document.createElementNS(ns,"rect");el.setAttribute("x",Math.min(d.x1,d.x2));el.setAttribute("y",Math.min(d.y1,d.y2));el.setAttribute("width",Math.abs(d.x2-d.x1));el.setAttribute("height",Math.abs(d.y2-d.y1));el.setAttribute("fill",color);el.setAttribute("fill-opacity",".08");el.setAttribute("stroke",color);el.setAttribute("stroke-width","2");g.appendChild(el);
+  }else{
+   const el=document.createElementNS(ns,"line");el.setAttribute("x1",d.tool==="horizontal"?Math.min(d.x1,d.x2):d.x1);el.setAttribute("x2",Math.max(d.x1,d.x2));el.setAttribute("y1",d.y1);el.setAttribute("y2",d.tool==="horizontal"?d.y1:d.y2);el.setAttribute("stroke",color);el.setAttribute("stroke-width","2");if(d.tool==="horizontal")el.setAttribute("stroke-dasharray","7 4");g.appendChild(el);
+  }
+ });
+ svg.appendChild(g);
+}
 function setChartDrawingTool(value){chartDrawingTool=value;$("chartDrawingTool").value=value;$("chartDrawingStatus").textContent=value==="none"?"浏览/平移模式":({line:"点击并拖动绘制趋势线",horizontal:"点击并拖动绘制水平线",rectangle:"点击并拖动绘制矩形区间",fibonacci:"点击并拖动绘制斐波那契回撤"}[value]||"")}
 function bindChartInteractions(rows){
  const svg=$("candlestickChart").querySelector("svg"),info=$("chartInteractionInfo");
