@@ -223,3 +223,26 @@ def test_industry_heat_excludes_invalid_ohlcv_constituents(
     assert bank["members"] == 1
     assert bank["constituents"][0]["code"] == "sh600001"
     assert result["coverage"]["unverified_or_unclassified"] >= 1
+
+
+def test_industry_heat_fails_closed_when_derived_return_overflows(industry_store):
+    from decimal import Overflow, localcontext
+
+    session = api.SessionLocal()
+    session.query(DailyBar).filter_by(code="sh600000").update({
+        DailyBar.close: 1_000_000_000,
+        DailyBar.preclose: 0.000000001,
+        DailyBar.pct_chg: None,
+    })
+    session.commit()
+    session.close()
+
+    with localcontext() as context:
+        context.Emax = 8
+        context.traps[Overflow] = True
+        result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["constituents"][0]["code"] == "sh600001"
+    assert result["coverage"]["unverified_or_unclassified"] == 1
