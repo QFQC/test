@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from math import isfinite
 import os
 from pathlib import Path
@@ -224,26 +225,49 @@ def build_router(current_user_dependency):
                     ORDER BY created_at DESC,id DESC
                     LIMIT :limit
                 """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
-                unread = session.execute(text("""
+                invalid_read_flags = session.execute(text("""
                     SELECT COUNT(*) FROM stock_price_alert_events
-                    WHERE owner_id=:owner AND is_read=0
+                    WHERE owner_id=:owner AND (is_read IS NULL OR is_read NOT IN (0,1))
                 """), {"owner": str(user["id"])}).scalar_one()
-                alerts = {
-                    "status": "available",
-                    "unread_count": int(unread or 0),
-                    "recent": [
-                        {
-                            "event_id": row["id"], "code": row["code"],
-                            "trade_date": row["trade_date"].isoformat() if row["trade_date"] else None,
-                            "observed_price": str(row["observed_price"]),
-                            "target_price": str(row["target_price"]),
-                            "is_read": bool(row["is_read"]),
-                            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
-                        }
-                        for row in rows
-                    ],
-                    "reason": None,
-                }
+                valid_rows = True
+                for row in rows:
+                    try:
+                        observed = Decimal(str(row["observed_price"]))
+                        target = Decimal(str(row["target_price"]))
+                    except Exception:
+                        valid_rows = False
+                        break
+                    if (
+                        type(row["is_read"]) is not int or row["is_read"] not in (0, 1)
+                        or not isinstance(row["code"], str) or not row["code"].strip()
+                        or not observed.is_finite() or observed <= 0
+                        or not target.is_finite() or target <= 0
+                    ):
+                        valid_rows = False
+                        break
+                if invalid_read_flags or not valid_rows:
+                    alerts["reason"] = "alert_event_data_invalid"
+                else:
+                    unread = session.execute(text("""
+                        SELECT COUNT(*) FROM stock_price_alert_events
+                        WHERE owner_id=:owner AND is_read=0
+                    """), {"owner": str(user["id"])}).scalar_one()
+                    alerts = {
+                        "status": "available",
+                        "unread_count": int(unread or 0),
+                        "recent": [
+                            {
+                                "event_id": row["id"], "code": row["code"],
+                                "trade_date": row["trade_date"].isoformat() if row["trade_date"] else None,
+                                "observed_price": str(row["observed_price"]),
+                                "target_price": str(row["target_price"]),
+                                "is_read": row["is_read"] == 1,
+                                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                            }
+                            for row in rows
+                        ],
+                        "reason": None,
+                    }
 
             def task_payload(task):
                 return {
