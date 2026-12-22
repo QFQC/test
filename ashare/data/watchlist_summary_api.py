@@ -61,14 +61,17 @@ def build_router(current_user_dependency):
                                   "reason": "ambiguous_market_sources"})
                     continue
                 bar = latest_rows[0]
-                quality_rows = session.query(DataQuality).filter(
+                latest_quality = session.query(DataQuality).filter(
                     DataQuality.code == code,
                     DataQuality.trade_date == bar.trade_date,
                     DataQuality.source == bar.source,
                     DataQuality.adjust_type == "none",
-                ).all()
-                if (bar.quality_status != "passed" or not quality_rows
-                        or any(q.quality_status != "passed" for q in quality_rows)):
+                ).order_by(
+                    DataQuality.checked_at.desc(),
+                    DataQuality.id.desc(),
+                ).first()
+                if (bar.quality_status != "passed" or latest_quality is None
+                        or latest_quality.quality_status != "passed"):
                     counts["unverified"] += 1
                     items.append({"code": code, "name": row["name"],
                                   "status": "unverified",
