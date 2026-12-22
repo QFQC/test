@@ -48,3 +48,12 @@ def test_workspace_layout_controls_use_owner_scoped_versioned_api():
     assert '"/default"' in TERMINAL_HTML
     assert "active_page" in TERMINAL_HTML
     assert "show_macd" in TERMINAL_HTML
+
+
+def test_stock_research_exposes_evidence_backed_risk_information():
+    assert 'id="researchRiskLoad"' in TERMINAL_HTML
+    assert 'id="researchRiskMeta"' in TERMINAL_HTML
+    assert '"/risk-information"' in TERMINAL_HTML
+    assert "不能视为无风险" in TERMINAL_HTML
+    assert "不能据此认定无风险" in TERMINAL_HTML
+    assert "major_abnormal_events" in TERMINAL_HTML
