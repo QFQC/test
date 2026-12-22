@@ -811,6 +811,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0025_v1_3_0_strategy_versions",
     "0026_v1_3_0_research_notes",
     "0027_v1_3_0_saved_screener_scans",
+    "0028_v1_3_0_screener_run_history",
 })
 
 
@@ -845,6 +846,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_price_alert_rules", "stock_price_alert_events",
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
+                "stock_screener_runs",
             })
         missing = sorted(required_tables - table_names)
         if missing:
