@@ -1,10 +1,22 @@
 """Owner-scoped workspace task and alert summary backed by persisted records."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import inspect, text
 
-from ashare.database import CollectTask, SessionLocal
+from ashare.database import CollectTask, SessionLocal, now_shanghai_naive
+
+
+def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None = None) -> bool:
+    """Flag stale liveness evidence without mutating persisted task state."""
+    if status != "running":
+        return False
+    if heartbeat_at is None:
+        return True
+    current = now or now_shanghai_naive()
+    return (current - heartbeat_at).total_seconds() > 90
 
 
 def build_router(current_user_dependency):
@@ -80,6 +92,9 @@ def build_router(current_user_dependency):
                         "started_at": row["started_at"].isoformat() if row["started_at"] else None,
                         "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
                         "heartbeat_at": row["heartbeat_at"].isoformat() if row["heartbeat_at"] else None,
+                        "is_stale": _training_task_is_stale(
+                            status=row["status"], heartbeat_at=row["heartbeat_at"],
+                        ),
                         "has_error": bool(row["error_code"]),
                     }
                 training_rows = [training_payload(row) for row in rows]
