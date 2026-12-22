@@ -1794,40 +1794,41 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_id": fill.id,
                     "order_id": fill.order_id,
                 })
-            elif fill.code != linked_order.code or fill.side != linked_order.side:
-                discrepancies.append({
-                    "code": "fill_order_identity_mismatch",
-                    "fill_id": fill.id,
-                    "order_id": fill.order_id,
-                    "fill_code": fill.code,
-                    "order_code": linked_order.code,
-                    "fill_side": fill.side,
-                    "order_side": linked_order.side,
-                })
-            elif (
-                fill.model_version_id != linked_order.model_version_id
-                or fill.model_comparison_run_id != linked_order.model_comparison_run_id
-                or fill.model_comparison_role != linked_order.model_comparison_role
-            ):
-                discrepancies.append({
-                    "code": "fill_model_attribution_mismatch",
-                    "fill_id": fill.id,
-                    "order_id": fill.order_id,
-                    "order_model_version_id": linked_order.model_version_id,
-                    "fill_model_version_id": fill.model_version_id,
-                    "order_comparison_run_id": linked_order.model_comparison_run_id,
-                    "fill_comparison_run_id": fill.model_comparison_run_id,
-                    "order_comparison_role": linked_order.model_comparison_role,
-                    "fill_comparison_role": fill.model_comparison_role,
-                })
-            elif fill.trade_date <= linked_order.created_at.date():
-                discrepancies.append({
+            else:
+                if fill.code != linked_order.code or fill.side != linked_order.side:
+                    discrepancies.append({
+                        "code": "fill_order_identity_mismatch",
+                        "fill_id": fill.id,
+                        "order_id": fill.order_id,
+                        "fill_code": fill.code,
+                        "order_code": linked_order.code,
+                        "fill_side": fill.side,
+                        "order_side": linked_order.side,
+                    })
+                if (
+                    fill.model_version_id != linked_order.model_version_id
+                    or fill.model_comparison_run_id != linked_order.model_comparison_run_id
+                    or fill.model_comparison_role != linked_order.model_comparison_role
+                ):
+                    discrepancies.append({
+                        "code": "fill_model_attribution_mismatch",
+                        "fill_id": fill.id,
+                        "order_id": fill.order_id,
+                        "order_model_version_id": linked_order.model_version_id,
+                        "fill_model_version_id": fill.model_version_id,
+                        "order_comparison_run_id": linked_order.model_comparison_run_id,
+                        "fill_comparison_run_id": fill.model_comparison_run_id,
+                        "order_comparison_role": linked_order.model_comparison_role,
+                        "fill_comparison_role": fill.model_comparison_role,
+                    })
+                if fill.trade_date <= linked_order.created_at.date():
+                    discrepancies.append({
                     "code": "fill_violates_t_plus_one",
                     "fill_id": fill.id,
                     "order_id": fill.order_id,
                     "order_created_date": linked_order.created_at.date().isoformat(),
                     "fill_trade_date": fill.trade_date.isoformat(),
-                })
+                    })
 
         # Rebuild total position quantity independently from immutable fills.
         # Paper trading has no manual position-adjustment path; corporate-action
