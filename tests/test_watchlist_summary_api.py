@@ -117,3 +117,35 @@ def test_watchlist_summary_rejects_infinite_pct_change(watchlist_store):
     assert item["status"] == "unverified"
     assert item["reason"] == "invalid_pct_change"
     assert "close" not in item
+
+
+def test_watchlist_summary_uses_latest_quality_check_after_historical_failure(watchlist_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600001")
+    assert item["status"] == "available"
+    assert item["pct_change"] == -10
+
+
+def test_watchlist_summary_latest_failed_quality_check_still_fails_closed(watchlist_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 23, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "quality_missing_or_failed"
