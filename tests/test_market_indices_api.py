@@ -262,3 +262,22 @@ def test_market_indices_rejects_overflowed_derived_pct_change(index_store):
 )
 def test_market_index_numeric_validator_rejects_boolean_and_non_finite_values(value, expected):
     assert api._finite_market_number(value) is expected
+
+
+
+@pytest.mark.parametrize("invalid_source", ["", "   ", None])
+def test_market_indices_rejects_missing_or_blank_provider_source(index_store, invalid_source):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh000001").one()
+    bar.source = invalid_source
+    quality = session.query(DataQuality).filter_by(code="sh000001").one()
+    quality.source = invalid_source
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+
+    assert item["status"] == "unverified"
+    assert item["reason"] == "quality_missing_or_failed"
+    assert "close" not in item
