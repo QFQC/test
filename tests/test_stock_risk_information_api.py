@@ -77,6 +77,23 @@ def test_risk_information_fails_closed_if_any_matching_quality_record_failed(ris
     assert "suspension" not in by_code
 
 
+def test_risk_information_uses_latest_quality_check_not_stale_failure(risk_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(code="sh600000", trade_date=date(2026, 12, 21),
+                            source="baostock", adjust_type="none",
+                            quality_status="failed", checked_at=datetime(2026, 12, 22, 0, 1)))
+    session.add(DataQuality(code="sh600000", trade_date=date(2026, 12, 21),
+                            source="baostock", adjust_type="none",
+                            quality_status="passed", checked_at=datetime(2026, 12, 22, 0, 2)))
+    session.commit()
+    session.close()
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert result["quality_status"] == "passed"
+    assert by_code["st"]["status"] == "present"
+    assert by_code["suspension"]["status"] == "present"
+
+
 def test_risk_information_requires_auth_and_known_stock(risk_store):
     endpoint = _endpoint()
     with pytest.raises(HTTPException) as unauthenticated:
