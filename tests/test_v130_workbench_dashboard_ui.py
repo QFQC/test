@@ -79,3 +79,14 @@ def test_chart_drawing_endpoint_editing_is_available():
     assert "正在编辑第 " in source
     assert "拖动可调整位置" in source
     assert 'item[editingDrawing.xKey]=point.x' in source
+
+
+def test_chart_drawing_endpoint_editing_and_backtest_dashboard_summary():
+    from pathlib import Path
+
+    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    assert 'editingDrawing={...nearest}' in source
+    assert 'item[editingDrawing.xKey]=point.x' in source
+    assert '拖动可调整位置' in source
+    assert '/api/v1/backtests/runs?limit=6' in source
+    assert '回测注册表：' in source
