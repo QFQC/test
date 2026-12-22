@@ -383,7 +383,7 @@ function bindMultiChartLinking(card,rows){
   document.querySelectorAll("[data-multi-chart-slot] svg #chartCrosshairV").forEach(line=>line.style.display="none");
  });
  svg.addEventListener("wheel",event=>{
-  event.preventDefault();const point=localPoint(event),view=(svg.getAttribute("viewBox")||"0 0 1100 700").split(/\\s+/).map(Number);
+  event.preventDefault();const point=localPoint(event),view=(svg.getAttribute("viewBox")||"0 0 1100 700").split(/\s+/).map(Number);
   const normalized=Math.max(0,Math.min(1,point.x/1100));
   const current=1100/view[2],factor=event.deltaY<0?1.15:1/1.15;
   applyMultiChartZoom(current*factor,normalized);
