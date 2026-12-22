@@ -459,3 +459,8 @@
 - 新增登录态 `GET /api/v1/stocks/{code}/public-events/{event_id}/document-observations`，分页返回该公告的历史 PDF SHA-256、获取/解析时间、页数、提取状态和解析器 schema 版本。
 - 观察历史仅含元数据，不提供 PDF/全文/候选恢复能力；明确 `historical_document_snapshot_available=false`、`pit_fact_eligibility=not_attested`。
 - 观察写入前将前次哈希复制为标量，避免事务提交后 ORM 对象过期/Session 关闭导致读取历史摘要失败。
+
+
+### M06 PDF 观察历史变化识别（2026-12-23）
+- 观察历史分页按获取时间倒序读取，并额外读取一条相邻旧记录作为边界，逐条返回前次文档 SHA-256 及 `changed_since_previous_observation`；跨页边界也可正确比较。
+- 变化状态只说明两次显式获取的 PDF 字节摘要不同，不推断具体内容变化原因，也不提升历史快照或 PIT 资格。

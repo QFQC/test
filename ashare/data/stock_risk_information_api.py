@@ -493,10 +493,11 @@ def build_router(current_user_dependency):
                 StockPublicEventDocumentObservation.code == normalized,
             )
             total = query.count()
-            rows = query.order_by(
+            observation_page = query.order_by(
                 StockPublicEventDocumentObservation.document_retrieved_at.desc(),
                 StockPublicEventDocumentObservation.id.desc(),
-            ).offset(offset).limit(limit).all()
+            ).offset(offset).limit(limit + 1).all()
+            rows = observation_page[:limit]
             return {
                 "code": normalized,
                 "event_id": event_id,
@@ -512,6 +513,14 @@ def build_router(current_user_dependency):
                     "id": row.id,
                     "document_url": row.document_url,
                     "document_sha256": row.document_sha256,
+                    "previous_document_sha256": (
+                        observation_page[index + 1].document_sha256
+                        if index + 1 < len(observation_page) else None
+                    ),
+                    "changed_since_previous_observation": (
+                        row.document_sha256 != observation_page[index + 1].document_sha256
+                        if index + 1 < len(observation_page) else None
+                    ),
                     "document_retrieved_at": row.document_retrieved_at.isoformat(),
                     "parse_completed_at": row.parse_completed_at.isoformat(),
                     "page_count": row.page_count,
@@ -522,7 +531,7 @@ def build_router(current_user_dependency):
                     "extractor": row.extractor,
                     "extractor_evidence_schema": row.extractor_evidence_schema,
                     "created_at": row.created_at.isoformat(),
-                } for row in rows],
+                } for index, row in enumerate(rows)],
                 "disclaimer": (
                     "这里只保存并展示文档获取元数据与 SHA-256；不保存 PDF/全文/候选，"
                     "哈希不能重建历史文档，也不能单独证明历史 PIT 事实。"
