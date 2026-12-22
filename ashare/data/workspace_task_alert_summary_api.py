@@ -69,14 +69,24 @@ def build_router(current_user_dependency):
                 "status_counts": {}, "failed": [], "active": [], "recent_completed": [],
             }
             if inspect(session.get_bind()).has_table("stock_pool_training_tasks"):
-                rows = session.execute(text("""
-                    SELECT id, status, source, stock_pool_id, start_date, end_date,
-                           created_at, started_at, finished_at, heartbeat_at, error_code
-                    FROM stock_pool_training_tasks
-                    WHERE owner_id=:owner
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT :limit
-                """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
+                # Fetch each task state independently. A single global LIMIT can
+                # otherwise let a burst of running tasks hide older failures or
+                # completed runs from the dashboard's separate status sections.
+                def fetch_training_rows(status):
+                    return session.execute(text("""
+                        SELECT id, status, source, stock_pool_id, start_date, end_date,
+                               created_at, started_at, finished_at, heartbeat_at, error_code
+                        FROM stock_pool_training_tasks
+                        WHERE owner_id=:owner AND status=:status
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT :limit
+                    """), {
+                        "owner": str(user["id"]), "status": status, "limit": limit,
+                    }).mappings().all()
+
+                failed_rows = fetch_training_rows("failed")
+                active_rows = fetch_training_rows("running")
+                completed_rows = fetch_training_rows("succeeded")
                 counts = session.execute(text("""
                     SELECT status, COUNT(*) AS n
                     FROM stock_pool_training_tasks WHERE owner_id=:owner
@@ -99,12 +109,11 @@ def build_router(current_user_dependency):
                         ),
                         "has_error": bool(row["error_code"]),
                     }
-                training_rows = [training_payload(row) for row in rows]
                 training = {
                     "status": "available", "reason": None, "status_counts": count_map,
-                    "failed": [row for row in training_rows if row["status"] == "failed"],
-                    "active": [row for row in training_rows if row["status"] == "running"],
-                    "recent_completed": [row for row in training_rows if row["status"] == "succeeded"],
+                    "failed": [training_payload(row) for row in failed_rows],
+                    "active": [training_payload(row) for row in active_rows],
+                    "recent_completed": [training_payload(row) for row in completed_rows],
                 }
 
             alerts = {
