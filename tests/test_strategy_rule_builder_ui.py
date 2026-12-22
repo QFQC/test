@@ -35,6 +35,12 @@ def test_strategy_rule_builder_ui_supports_recursive_groups_without_dropping_nes
     assert "function makeGroup(section,parent,initial,depth)" in _RULE_BUILDER_HTML
     assert "function renderNode(section,parent,node,depth)" in _RULE_BUILDER_HTML
     assert "function readNode(node)" in _RULE_BUILDER_HTML
+    assert "function moveNode(node,delta)" in _RULE_BUILDER_HTML
+    assert 'up.textContent="上移";down.textContent="下移"' in _RULE_BUILDER_HTML
+    assert "moveNode(row,-1)" in _RULE_BUILDER_HTML
+    assert "moveNode(row,1)" in _RULE_BUILDER_HTML
+    assert "moveNode(group,-1)" in _RULE_BUILDER_HTML
+    assert "moveNode(group,1)" in _RULE_BUILDER_HTML
     assert "添加子组" in _RULE_BUILDER_HTML
     assert _RULE_BUILDER_HTML.count("data-add-group=") == 3
     assert "makeRow(button.dataset.add,$(button.dataset.add+\"Rows\"))" in _RULE_BUILDER_HTML
