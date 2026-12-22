@@ -600,7 +600,11 @@ def fetch_cninfo_stock_announcements(
         if page < max_pages:
             time.sleep(MIN_REQUEST_INTERVAL_SECONDS)
 
-    complete_pages = bool(\n        total_pages is not None\n        and total_pages <= max_pages\n        and pages_scanned >= total_pages\n    )
+    complete_pages = bool(
+        total_pages is not None
+        and total_pages <= max_pages
+        and pages_scanned >= total_pages
+    )
     rows = _deduplicate_provider_rows(rows)
     if persist and rows:
         _preserve_first_seen_availability(rows)
@@ -638,6 +642,7 @@ def fetch_cninfo_stock_announcements(
         "fetched": len(rows),
         "saved": saved,
         "reported_total_pages": total_pages,
+        "pages_scanned": pages_scanned,
         "pages_limit": max_pages,
         "page_scan_complete": complete_pages,
         "coverage_status": "unattested",
