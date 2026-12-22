@@ -360,7 +360,7 @@ def build_router(current_user_dependency):
             ).one_or_none()
             if event is None:
                 raise HTTPException(status_code=404, detail="公告记录不存在")
-            if event.source != "cninfo" or not isinstance(event.payload, dict):
+            if event.source != "cninfo_public" or not isinstance(event.payload, dict):
                 raise HTTPException(status_code=422, detail="该公告不支持 CNINFO PDF 解析")
             document_url = event.payload.get("document_url")
             if not isinstance(document_url, str) or not document_url.startswith("https://static.cninfo.com.cn/"):
