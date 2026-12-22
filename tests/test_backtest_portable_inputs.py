@@ -293,3 +293,55 @@ def test_portable_import_preflights_all_existing_targets_before_install(tmp_path
 
     assert not (target_root / f"{first_digest}.csv").exists()
     assert corrupt_target.read_bytes() == b"tampered"
+
+
+def test_portable_import_rolls_back_new_links_when_later_install_fails(tmp_path, monkeypatch):
+    import ashare.backtest.portable_inputs as portable
+
+    first_raw = b"first new immutable input"
+    second_raw = b"second new immutable input"
+    first_digest = hashlib.sha256(first_raw).hexdigest()
+    second_digest = hashlib.sha256(second_raw).hexdigest()
+    manifest = {
+        "schema_version": 1,
+        "source_run_id": "portable-run-rollback",
+        "inputs": [
+            {
+                "field_name": "factor_data_path",
+                "member": f"inputs/factor_data_path/{first_digest}.csv",
+                "sha256": first_digest,
+                "size_bytes": len(first_raw),
+            },
+            {
+                "field_name": "security_status_path",
+                "member": f"inputs/security_status_path/{second_digest}.csv",
+                "sha256": second_digest,
+                "size_bytes": len(second_raw),
+            },
+        ],
+    }
+    bundle = tmp_path / "rollback.zip"
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr(manifest["inputs"][0]["member"], first_raw)
+        archive.writestr(manifest["inputs"][1]["member"], second_raw)
+
+    target_root = tmp_path / "target" / "artifacts"
+    real_link = portable.os.link
+    calls = 0
+
+    def fail_second_link(source, destination):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated storage failure")
+        return real_link(source, destination)
+
+    monkeypatch.setattr(portable.os, "link", fail_second_link)
+    with pytest.raises(OSError, match="simulated storage failure"):
+        import_external_inputs(bundle, target_root)
+
+    installed_dir = target_root / "external_inputs"
+    assert not (installed_dir / f"{first_digest}.csv").exists()
+    assert not (installed_dir / f"{second_digest}.csv").exists()
+    assert list(installed_dir.iterdir()) == []
