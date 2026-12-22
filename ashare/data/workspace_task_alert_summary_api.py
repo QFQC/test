@@ -47,6 +47,49 @@ def build_router(current_user_dependency):
                 recent_completed = []
                 active_tasks = []
 
+            # Training tasks are owner-scoped and may be unavailable until the
+            # corresponding migration is installed. Never expose another user's
+            # task rows, and never infer a task registry from transient process state.
+            training = {
+                "status": "unavailable", "reason": "training_task_table_unavailable",
+                "status_counts": {}, "failed": [], "active": [], "recent_completed": [],
+            }
+            if inspect(session.get_bind()).has_table("stock_pool_training_tasks"):
+                rows = session.execute(text("""
+                    SELECT id, status, source, stock_pool_id, start_date, end_date,
+                           created_at, started_at, finished_at, heartbeat_at, error_code
+                    FROM stock_pool_training_tasks
+                    WHERE owner_id=:owner
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT :limit
+                """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
+                counts = session.execute(text("""
+                    SELECT status, COUNT(*) AS n
+                    FROM stock_pool_training_tasks WHERE owner_id=:owner
+                    GROUP BY status
+                """), {"owner": str(user["id"])}).mappings().all()
+                count_map = {str(row["status"]): int(row["n"]) for row in counts}
+                def training_payload(row):
+                    return {
+                        "task_id": row["id"], "task_type": "stock_pool_training",
+                        "source": row["source"], "stock_pool_id": row["stock_pool_id"],
+                        "status": row["status"],
+                        "start_date": row["start_date"].isoformat() if row["start_date"] else None,
+                        "end_date": row["end_date"].isoformat() if row["end_date"] else None,
+                        "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                        "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                        "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
+                        "heartbeat_at": row["heartbeat_at"].isoformat() if row["heartbeat_at"] else None,
+                        "has_error": bool(row["error_code"]),
+                    }
+                training_rows = [training_payload(row) for row in rows]
+                training = {
+                    "status": "available", "reason": None, "status_counts": count_map,
+                    "failed": [row for row in training_rows if row["status"] == "failed"],
+                    "active": [row for row in training_rows if row["status"] == "running"],
+                    "recent_completed": [row for row in training_rows if row["status"] == "succeeded"],
+                }
+
             alerts = {
                 "status": "unavailable",
                 "unread_count": None,
@@ -99,14 +142,15 @@ def build_router(current_user_dependency):
                 "tasks": {
                     "status": "available" if is_admin else "unavailable",
                     "reason": None if is_admin else "admin_role_required",
-                    "scope": "global collect_tasks are visible to admins only; training and backtest job registries are not represented by this source",
+                    "scope": "collect_tasks are admin-only; training tasks are owner-scoped; backtest task registry is not yet represented",
                     "status_counts": status_counts,
                     "failed": [task_payload(task) for task in failed_tasks],
                     "active": [task_payload(task) for task in active_tasks],
                     "recent_completed": [task_payload(task) for task in recent_completed],
                 },
+                "training": training,
                 "alerts": alerts,
-                "note": "任务摘要只覆盖 collect_tasks 中真实持久化的采集任务；训练/回测任务须从各自任务注册表接入。预警仅查询当前登录用户的持久化事件；缺少事件表时明确返回不可用。",
+                "note": "采集任务仅管理员可见；股票池训练任务按 owner_id 隔离；回测任务注册表尚未接入。预警仅查询当前用户事件，缺表时明确返回不可用。",
             }
         finally:
             session.close()
