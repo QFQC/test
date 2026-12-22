@@ -774,6 +774,79 @@ def recover_model_lifecycle_at_startup() -> dict:
         return {"status": "failed", "exception_type": type(exc).__name__}
 
 
+def run_price_alert_evaluation_job() -> dict:
+    """Evaluate all active user-owned threshold rules against verified latest bars.
+
+    Trigger rows are unique per (rule, trade_date), so scheduler retries and
+    overlapping deployments cannot duplicate a user's alert event.
+    """
+    assert_schema_migrated()
+    from decimal import Decimal
+    from sqlalchemy import text
+    from ashare.database import SessionLocal
+
+    evaluated = 0
+    triggered = 0
+    unavailable = 0
+    with SessionLocal() as session:
+        rules = session.execute(text("""
+            SELECT id,owner_id,code,direction,target_price,source
+            FROM stock_price_alert_rules
+            WHERE is_active=1
+            ORDER BY id
+        """)).mappings().all()
+        now = now_shanghai_naive()
+        for rule in rules:
+            evaluated += 1
+            bar = session.execute(text("""
+                SELECT b.trade_date,b.close
+                FROM daily_bars b
+                WHERE b.code=:code AND b.source=:source AND b.adjust_type='none'
+                  AND b.trade_date=(SELECT MAX(x.trade_date) FROM daily_bars x
+                    WHERE x.code=b.code AND x.source=b.source
+                      AND x.adjust_type=b.adjust_type)
+                  AND EXISTS (SELECT 1 FROM data_quality q
+                    WHERE q.code=b.code AND q.trade_date=b.trade_date
+                      AND q.source=b.source AND q.adjust_type=b.adjust_type
+                      AND q.quality_status='passed')
+                  AND NOT EXISTS (SELECT 1 FROM data_quality q
+                    WHERE q.code=b.code AND q.trade_date=b.trade_date
+                      AND q.source=b.source AND q.adjust_type=b.adjust_type
+                      AND q.quality_status<>'passed')
+                LIMIT 1
+            """), {"code": rule["code"], "source": rule["source"]}).mappings().one_or_none()
+            if bar is None:
+                unavailable += 1
+                continue
+            close = Decimal(str(bar["close"]))
+            target = Decimal(str(rule["target_price"]))
+            hit = close >= target if rule["direction"] == "above" else close <= target
+            session.execute(text("""
+                UPDATE stock_price_alert_rules
+                SET last_evaluated_date=:trade_date,updated_at=:now
+                WHERE id=:id AND owner_id=:owner
+            """), {"trade_date": bar["trade_date"], "now": now,
+                   "id": rule["id"], "owner": rule["owner_id"]})
+            if not hit:
+                continue
+            result = session.execute(text("""
+                INSERT IGNORE INTO stock_price_alert_events
+                    (rule_id,owner_id,code,trade_date,observed_price,target_price,created_at)
+                VALUES (:rule,:owner,:code,:trade_date,:observed,:target,:now)
+            """), {"rule": rule["id"], "owner": rule["owner_id"],
+                   "code": rule["code"], "trade_date": bar["trade_date"],
+                   "observed": str(close), "target": str(target), "now": now})
+            if result.rowcount == 1:
+                triggered += 1
+        session.commit()
+    logger.info("price_alert_evaluation_finished", extra={
+        "evaluated_rules": evaluated, "new_trigger_events": triggered,
+        "unavailable_rules": unavailable,
+    })
+    return {"status": "completed", "evaluated_rules": evaluated,
+            "new_trigger_events": triggered, "unavailable_rules": unavailable}
+
+
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
@@ -895,6 +968,24 @@ def build_scheduler() -> BlockingScheduler:
             max_instances=1,
             coalesce=True,
             misfire_grace_time=3600,
+            replace_existing=True,
+        )
+
+    price_alert_interval = _bounded_int(
+        "STOCK1_PRICE_ALERT_EVALUATION_SECONDS", 300, 60, 3600
+    )
+    price_alert_enabled = os.getenv(
+        "STOCK1_PRICE_ALERT_EVALUATION_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if price_alert_enabled:
+        scheduler.add_job(
+            run_price_alert_evaluation_job,
+            IntervalTrigger(seconds=price_alert_interval, timezone=TZ),
+            id="price_alert_rule_evaluation",
+            name="个人价格阈值预警规则自动评估",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=price_alert_interval,
             replace_existing=True,
         )
 
