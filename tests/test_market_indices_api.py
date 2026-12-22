@@ -193,3 +193,19 @@ def test_market_indices_rejects_inconsistent_ohlc_ranges(index_store, field, val
     item = next(row for row in result["items"] if row["code"] == "sh000001")
     assert item["status"] == "unverified"
     assert item["reason"] == "invalid_numeric_market_data"
+
+
+def test_market_indices_reads_one_point_in_time_cutoff_per_request(index_store, monkeypatch):
+    calls = []
+    values = [datetime(2026, 12, 22, 23, 59), datetime(2026, 12, 23, 0, 1)]
+
+    def clock():
+        calls.append(True)
+        return values[min(len(calls) - 1, 1)]
+
+    monkeypatch.setattr(api, "now_shanghai_naive", clock)
+    result = _endpoint()(user={"id": "reader"})
+
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert calls == [True]
+    assert item["trade_date"] == "2026-12-21"
