@@ -721,7 +721,7 @@ async function loadResearchFundamentals(){
    $("researchMessage").textContent=data.note||"暂无已采集财务数据。";return;
   }
   const labels={roe:"ROE (%)",debt_to_assets:"资产负债率 (%)",revenue_growth:"营业收入同比 (%)",profit_growth:"归母净利润同比 (%)",gross_margin:"毛利率 (%)",current_ratio:"流动比率",quick_ratio:"速动比率",operating_cashflow_to_revenue:"经营现金流/营收",eps:"每股收益",bps:"每股净资产",total_revenue:"营业总收入（供应商原始单位）",net_profit_parent:"归母净利润（供应商原始单位）",total_assets:"总资产（供应商原始单位）",total_liabilities:"总负债（供应商原始单位）"};
-  $("researchFundamentalMeta").textContent="PIT 截止日期："+(data.as_of_date||"—")+" · 报告期："+data.items.report_period+" · 公告日期："+data.items.ann_date+" · 采集时间："+(data.items.collected_at||"来源未提供")+" · 来源："+data.source+" · 规则：ann_date 必须早于 as_of_date（公告只有日期，无时分，故排除截止日当天公告）。";
+  $("researchFundamentalMeta").textContent="PIT 截止日期："+(data.as_of_date||"—")+" · 报告期："+data.items.report_period+" · 公告日期："+data.items.ann_date+" · 采集时间："+(data.items.collected_at||"来源未提供")+" · 来源："+data.source+" · 可用时间规则：(data.availability_rule||"announcement_date_strictly_before_as_of_date")+" · 公告时间粒度："+(data.availability_granularity||"date_only")+"；采集时间不等于公告可用时间。";
   $("researchFundamentalRows").innerHTML=Object.entries(labels).map(([key,label])=>'<tr><td>'+label+'</td><td class="num">'+esc(data.items[key]??"—")+'</td></tr>').join("");
   $("researchMessage").textContent=data.note||"财务快照查询完成。";
  }catch(error){

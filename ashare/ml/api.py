@@ -476,7 +476,11 @@ def build_router(
             "history_end_date": str(calculated.iloc[-1]["trade_date"]),
             "history_rows": int(len(calculated)),
             "market_snapshot": {
-                key: (None if pd.isna(latest.get(key)) else latest.get(key))
+                key: (
+                    None if pd.isna(latest.get(key))
+                    else latest.get(key).item() if hasattr(latest.get(key), "item")
+                    else latest.get(key)
+                )
                 for key in (
                     "close", "pct_chg", "volume", "amount", "turn",
                     "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
@@ -635,15 +639,20 @@ def build_router(
             normalized = _normalize_stock_code(code)
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
-        cutoff = as_of or now_shanghai_naive().date()
+        today = now_shanghai_naive().date()
+        cutoff = as_of or today
+        if cutoff > today:
+            raise HTTPException(status_code=422, detail="财务 PIT 查询日期不能晚于当前日期")
         snapshot = get_fundamental_snapshot(normalized, cutoff)
         return {
             "code": normalized,
             "as_of_date": cutoff.isoformat(),
+            "availability_rule": "announcement_date_strictly_before_as_of_date",
+            "availability_granularity": "date_only",
             "available": snapshot is not None,
             "source": snapshot["source"] if snapshot else None,
             "items": snapshot,
-            "note": "仅使用公告日期早于查询日期的财报数据；缺失字段保持 null，不推算或填充。",
+            "note": "仅使用公告日期严格早于查询日期的财报数据；公告只有日期没有时分，因此排除查询截止日当天公告。采集时间是系统实际入库时间，不等同于公告可用时间；缺失字段保持 null，不推算或填充。",
         }
 
 
