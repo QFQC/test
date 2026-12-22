@@ -1451,3 +1451,42 @@ def test_rollout_execution_rejects_monitor_counters_outside_database_integer_ran
     )
     assert not healthy
     assert "数据无效" in reason
+
+
+@pytest.mark.parametrize(
+    "counter_name",
+    [
+        "order_count",
+        "rejected_count",
+        "fill_count",
+        "invalid_fee_count",
+        "unattributed_order_count",
+        "cash_movement_count",
+        "reconciliation_failed",
+        "stale_pre_promotion_fill_count",
+        "stale_pre_promotion_pending_count",
+    ],
+)
+@pytest.mark.parametrize("invalid_value", [True, -1, 2**63])
+def test_rollout_execution_rejects_invalid_values_for_every_monitor_counter(
+    counter_name, invalid_value,
+):
+    counters = {
+        "order_count": 2,
+        "rejected_count": 0,
+        "fill_count": 1,
+        "invalid_fee_count": 0,
+        "unattributed_order_count": 0,
+        "cash_movement_count": 0,
+        "reconciliation_failed": 0,
+        "stale_pre_promotion_fill_count": 0,
+        "stale_pre_promotion_pending_count": 0,
+    }
+    counters[counter_name] = invalid_value
+
+    healthy, reason = assess_rollout_execution(
+        account_status="active", **counters,
+    )
+
+    assert healthy is False
+    assert reason == "模拟交易监控数据无效"
