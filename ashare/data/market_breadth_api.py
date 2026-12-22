@@ -116,7 +116,11 @@ def build_router(current_user_dependency):
                     if preclose is None or not preclose.is_finite() or preclose <= 0:
                         counts["unverified"] += 1
                         continue
-                    pct = (close / preclose - 1) * Decimal("100")
+                    try:
+                        pct = (close / preclose - 1) * Decimal("100")
+                    except ArithmeticError:
+                        counts["unverified"] += 1
+                        continue
                 if not pct.is_finite():
                     counts["unverified"] += 1
                     continue
