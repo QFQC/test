@@ -1015,6 +1015,9 @@ from ashare.v130_terminal import build_router as build_v130_terminal_router
 
 app.include_router(build_v130_terminal_router(_current_user))
 
+from ashare.data.industry_heat_api import build_router as build_industry_heat_router
+app.include_router(build_industry_heat_router(_current_user))
+
 from ashare.data.stock_money_flow_api import build_router as build_stock_money_flow_router
 
 app.include_router(build_stock_money_flow_router(require_user_or_api_key))
