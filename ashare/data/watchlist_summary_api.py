@@ -41,7 +41,8 @@ def build_router(current_user_dependency):
                 ORDER BY s.stock_code
             """), {"watchlist_id": watchlist_id}).mappings().all()
 
-            as_of_date = now_shanghai_naive().date()
+            request_as_of = now_shanghai_naive()
+            as_of_date = request_as_of.date()
             items = []
             counts = {"available": 0, "unverified": 0, "missing": 0,
                       "advancing": 0, "declining": 0, "unchanged": 0}
@@ -81,6 +82,7 @@ def build_router(current_user_dependency):
                     DataQuality.trade_date == bar.trade_date,
                     DataQuality.source == bar.source,
                     DataQuality.adjust_type == "none",
+                    DataQuality.checked_at <= request_as_of,
                 ).order_by(
                     DataQuality.checked_at.desc(),
                     DataQuality.id.desc(),
