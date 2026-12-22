@@ -91,10 +91,10 @@ $("nav").addEventListener("click",e=>{const button=e.target.closest("button[data
 let currentWorkspaceLayout=null;
 function captureWorkspaceLayout(){
  const active=document.querySelector("nav button.active");
- return {active_page:active?.dataset.page||"workspace",chart:{code:$("chartCode").value,start:$("chartStart").value,end:$("chartEnd").value,period:$("chartPeriod").value,adjust:$("chartAdjust").value,show_ma:$("chartShowMA").checked,show_ema:$("chartShowEMA").checked,show_macd:$("chartShowMACD").checked,show_rsi:$("chartShowRSI").checked,drawings:chartDrawings.slice(-200)},screener:{logic:$("screenLogic").value,condition_groups:$("screenConditionGroups").value,market:$("screenMarket").value,industry:$("screenIndustry").value},money_flow:{code:$("flowCode").value,period:$("flowPeriod").value}};
+ return {active_page:active?.dataset.page||"workspace",chart:{code:$("chartCode").value,start:$("chartStart").value,end:$("chartEnd").value,period:$("chartPeriod").value,adjust:$("chartAdjust").value,show_ma:$("chartShowMA").checked,show_ema:$("chartShowEMA").checked,show_macd:$("chartShowMACD").checked,show_rsi:$("chartShowRSI").checked,drawings:chartDrawings.slice(-100)},screener:{logic:$("screenLogic").value,condition_groups:$("screenConditionGroups").value,market:$("screenMarket").value,industry:$("screenIndustry").value},money_flow:{code:$("flowCode").value,period:$("flowPeriod").value}};
 }
 function applyWorkspaceLayout(layout){
- const value=layout||{},chart=value.chart||{},screen=value.screener||{},flow=value.money_flow||{};chartDrawings=Array.isArray(chart.drawings)?chart.drawings.filter(d=>d&&["line","horizontal","rectangle","fibonacci"].includes(d.tool)&&[d.x1,d.y1,d.x2,d.y2].every(v=>Number.isFinite(Number(v)))&&typeof d.signature==="string").slice(0,200):[];
+ const value=layout||{},chart=value.chart||{},screen=value.screener||{},flow=value.money_flow||{};chartDrawings=Array.isArray(chart.drawings)?chart.drawings.filter(d=>d&&["line","horizontal","rectangle","fibonacci"].includes(d.tool)&&[d.x1,d.y1,d.x2,d.y2].every(v=>Number.isFinite(Number(v)))&&typeof d.signature==="string").slice(0,100):[];
  $("chartCode").value=chart.code||"";$("chartStart").value=chart.start||"";$("chartEnd").value=chart.end||"";
  $("chartPeriod").value=chart.period||"daily";$("chartAdjust").value=chart.adjust||"qfq";
  $("chartShowMA").checked=chart.show_ma!==false;$("chartShowEMA").checked=chart.show_ema!==false;$("chartShowMACD").checked=chart.show_macd!==false;$("chartShowRSI").checked=chart.show_rsi!==false;
