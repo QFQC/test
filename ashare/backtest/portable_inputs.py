@@ -127,8 +127,8 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
         raise BacktestError("回测外部输入归档缺失或超过大小限制")
     artifact_root = Path(artifact_root).expanduser().resolve()
     target_root = artifact_root / "external_inputs"
-    target_root.mkdir(parents=True, exist_ok=True)
 
+    # Validate the complete archive before creating or modifying the target store.
     try:
         with zipfile.ZipFile(bundle_path, "r") as archive:
             infos = archive.infolist()
@@ -184,6 +184,7 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
     except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
         raise BacktestError("回测外部输入归档损坏或不可读取") from exc
 
+    target_root.mkdir(parents=True, exist_ok=True)
     paths = {}
     for field_name, (digest, raw) in verified.items():
         target = target_root / f"{digest}.csv"
