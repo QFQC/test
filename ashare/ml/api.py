@@ -652,14 +652,35 @@ def build_router(
             """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
         items = []
         for row in rows:
-            request = json.loads(row["request_json"])
-            result = json.loads(row["result_json"]) if row["result_json"] else None
+            request_integrity = "valid"
+            try:
+                request = json.loads(row["request_json"])
+                if not isinstance(request, dict):
+                    raise ValueError("request snapshot is not an object")
+            except (TypeError, ValueError):
+                # Keep the persisted task visible, but never derive a stock count
+                # from a malformed or unexpected request snapshot.
+                request = {}
+                request_integrity = "invalid"
+            codes = request.get("codes")
+            if not isinstance(codes, list) or any(not isinstance(code, str) for code in codes):
+                request_integrity = "invalid"
+                codes = []
+            result_integrity = "valid"
+            try:
+                result = json.loads(row["result_json"]) if row["result_json"] else None
+                if result is not None and not isinstance(result, dict):
+                    raise ValueError("result snapshot is not an object")
+            except (TypeError, ValueError):
+                result = None
+                result_integrity = "invalid"
             heartbeat_at = row["heartbeat_at"]
             items.append({
                 "id": row["id"], "status": row["status"], "source": row["source"],
                 "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
                 "end_date": row["end_date"].isoformat(), "horizon": row["horizon"],
-                "stock_pool_id": row["stock_pool_id"], "stock_count": len(request.get("codes") or []),
+                "stock_pool_id": row["stock_pool_id"], "stock_count": len(codes),
+                "request_integrity": request_integrity, "result_integrity": result_integrity,
                 "result": result, "error_code": row["error_code"],
                 "created_at": row["created_at"].isoformat() if row["created_at"] else None,
                 "started_at": row["started_at"].isoformat() if row["started_at"] else None,
