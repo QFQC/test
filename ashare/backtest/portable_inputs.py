@@ -263,16 +263,35 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
 
 
 def _matches_content_addressed_file(path: Path, expected_size: int, digest: str) -> bool:
-    """Check size before reading an existing immutable object into memory."""
+    """Verify an immutable object through a no-follow descriptor and bounded read."""
+    descriptor = -1
     try:
-        if path.is_symlink() or not path.is_file():
+        # Avoid the lstat/open race: a path can be replaced by a symlink after
+        # a separate is_symlink() check. Validate the opened inode instead.
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size != expected_size:
             return False
-        if path.stat().st_size != expected_size:
-            return False
-        raw = path.read_bytes()
+        digest_state = hashlib.sha256()
+        total = 0
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1
+            while True:
+                chunk = stream.read(min(1024 * 1024, expected_size + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > expected_size:
+                    return False
+                digest_state.update(chunk)
+        return total == expected_size and digest_state.hexdigest() == digest
     except OSError as exc:
+        if getattr(exc, "errno", None) in {getattr(os, "ELOOP", 40)}:
+            return False
         raise BacktestError("目标环境已有外部输入工件无法读取") from exc
-    return len(raw) == expected_size and hashlib.sha256(raw).hexdigest() == digest
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
