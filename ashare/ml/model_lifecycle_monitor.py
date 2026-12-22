@@ -1032,6 +1032,9 @@ def monitor_promoted_champions() -> dict:
         account_id = rollout["account_id"]
         promoted_at = rollout["promoted_at"]
         try:
+            # Keep all post-promotion date/time decisions on one request
+            # snapshot, including the completed-market-day cutoff.
+            observed_at = now_shanghai_naive()
             with SessionLocal() as session:
                 locked = session.execute(text("""
                     SELECT rollout_state,champion_version_id,previous_version_id
@@ -1048,7 +1051,7 @@ def monitor_promoted_champions() -> dict:
                 # Release the lifecycle row lock before cancel_order acquires
                 # the paper-account lock and rechecks lifecycle ownership.
                 session.commit()
-                if promoted_at is None or promoted_at > now_shanghai_naive() + timedelta(minutes=5):
+                if promoted_at is None or promoted_at > observed_at + timedelta(minutes=5):
                     raise ValueError("冠军晋级审计时间缺失或位于未来")
                 if not account_id or rollout["account_status"] != "active":
                     raise ValueError("晋级后冠军专用模拟账户不存在或已停用")
@@ -1060,7 +1063,7 @@ def monitor_promoted_champions() -> dict:
                 result["cancelled_orders"] += stale_cleanup["cancelled"]
                 result["cancellation_failures"] += stale_cleanup["failed"]
                 start_date = promoted_at.date() + timedelta(days=1)
-                now = now_shanghai_naive()
+                now = observed_at
                 latest_completed_date = (
                     now.date() if now.hour >= 20 else now.date() - timedelta(days=1)
                 )
