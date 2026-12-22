@@ -192,3 +192,10 @@ def test_dashboard_refresh_preserves_selected_watchlist():
     loader = source[source.index("async function loadWorkspaceDashboard"):source.index('$("dashIndustrySort").addEventListener')]
     assert 'const selectedWatchlist=$("dashWatchlist").value' in loader
     assert 'await loadDashboardWatchlists(selectedWatchlist)' in loader
+
+
+def test_dashboard_refresh_reads_watchlist_selection_after_parallel_panels_finish():
+    source = TERMINAL_HTML
+    loader = source[source.index("async function loadWorkspaceDashboard"):source.index('$("dashIndustrySort").addEventListener')]
+    assert loader.index("await Promise.all(") < loader.index('const selectedWatchlist=$("dashWatchlist").value')
+    assert loader.index('const selectedWatchlist=$("dashWatchlist").value') < loader.index("await loadDashboardWatchlists(selectedWatchlist)")
