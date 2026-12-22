@@ -41,6 +41,12 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/research/screener?" in response.text
     assert "PIT 门禁筛选" in response.text
     assert "/api/v1/paper/accounts" in response.text
+    assert "/api/v1/models/stock-pool/lifecycle?" in response.text
+    assert "/api/v1/backtests/runs?" in response.text
+    assert "/api/v1/research/data-center/sources" in response.text
+    assert "/api/v1/research/data-center/quality" in response.text
+    assert "/api/v1/research/data-center/tasks" in response.text
+    assert "/api/v1/stocks/" in response.text and "/fundamentals" in response.text
     assert "模拟入金" in response.text and "模拟出金" in response.text
     assert "演示" not in response.text
 
@@ -102,3 +108,16 @@ def test_stock_universe_returns_only_explicitly_passed_latest_unadjusted_bars(mo
     assert [item["code"] for item in result["items"]] == ["sh600000"]
     assert result["items"][0]["quality_status"] == "passed"
     engine.dispose()
+
+
+def test_data_center_router_requires_authenticated_dependency():
+    from ashare.data.data_center_api import build_router
+
+    router = build_router(lambda: {"id": "user", "role": "user"})
+    paths = {item.path for item in router.routes}
+    assert paths == {
+        "/api/v1/research/data-center/sources",
+        "/api/v1/research/data-center/tasks",
+        "/api/v1/research/data-center/quality",
+    }
+    assert all("GET" in item.methods for item in router.routes)
