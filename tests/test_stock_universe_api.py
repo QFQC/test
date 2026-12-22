@@ -19,3 +19,21 @@ def test_stock_universe_router_exposes_paged_filtered_endpoint():
     )
     assert "GET" in route.methods
     assert route.endpoint.__name__ == "list_research_universe"
+
+
+def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
+    client = TestClient(web.app)
+    assert client.get("/terminal").status_code == 401
+
+    web.app.dependency_overrides[web._current_user] = lambda: {
+        "id": "terminal-test-user", "role": "user",
+    }
+    try:
+        response = client.get("/terminal")
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    assert response.text.count('data-page="') == 13
+    assert "/api/v1/research/universe?" in response.text
+    assert "演示" not in response.text
