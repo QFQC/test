@@ -97,3 +97,48 @@ def test_strategy_version_read_rejects_oversized_persisted_snapshot_before_decod
     oversized = '{"payload":"' + ("x" * 32768) + '"}'
     with pytest.raises(service.StrategyVersionError, match="超过 32 KB"):
         service._decode_and_verify_version(oversized, "0" * 64)
+
+
+def test_strategy_rename_locks_owner_before_case_insensitive_duplicate_check(monkeypatch):
+    statements = []
+
+    class Result:
+        rowcount = 1
+        def __init__(self, value=None):
+            self.value = value
+        def scalar_one_or_none(self):
+            return self.value
+
+    class Dialect:
+        name = "mysql"
+
+    class Bind:
+        dialect = Dialect()
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def get_bind(self):
+            return Bind()
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            statements.append(sql)
+            if "SELECT id FROM app_users" in sql:
+                return Result("owner-a")
+            if "SELECT id FROM stock_strategy_definitions" in sql:
+                return Result(None)
+            return Result()
+        def commit(self):
+            pass
+
+    monkeypatch.setattr(service, "SessionLocal", Session)
+    monkeypatch.setattr(service, "get_version", lambda *_args, **_kwargs: {"id": "strategy-a"})
+
+    result = service.rename_strategy("owner-a", "strategy-a", "Renamed")
+
+    assert result == {"id": "strategy-a"}
+    assert "FOR UPDATE" in statements[0]
+    assert "app_users" in statements[0]
+    assert "LOWER(name)=LOWER(:name)" in statements[1]
