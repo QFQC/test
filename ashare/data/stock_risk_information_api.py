@@ -378,7 +378,7 @@ def build_router(current_user_dependency):
         except (ValueError, RuntimeError, OSError) as exc:
             raise HTTPException(status_code=502, detail="官方公告 PDF 暂时无法解析；未保存文件或提取文本") from exc
         structured = extracted.get("structured_facts") or {}
-        document_retrieved_at = now_shanghai_naive()
+        document_parse_completed_at = now_shanghai_naive()
         return {
             "code": normalized,
             "event_id": event_id,
@@ -388,7 +388,10 @@ def build_router(current_user_dependency):
             "published_at": event.published_at.isoformat(),
             "available_at": event.available_at.isoformat(),
             "collected_at": event.collected_at.isoformat() if event.collected_at else None,
-            "document_retrieved_at": document_retrieved_at.isoformat(),
+            "document_fetch_started_at": extracted.get("document_fetch_started_at"),
+            "document_fetched_at": extracted.get("document_fetched_at"),
+            "document_retrieved_at": extracted.get("document_fetched_at"),
+            "document_parse_completed_at": document_parse_completed_at.isoformat(),
             "historical_document_snapshot_available": False,
             "pit_fact_eligibility": "not_attested",
             "source_url": source_url,

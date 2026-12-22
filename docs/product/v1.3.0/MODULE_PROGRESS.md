@@ -428,3 +428,9 @@
 - 公司行为候选读取 API 增加 `document_retrieved_at`、`historical_document_snapshot_available=false` 和 `pit_fact_eligibility=not_attested`。
 - 明确当前访问的 PDF 可能已被来源更新；即使公告事件本身具有历史首次可用/采集时间，也不能把当前 PDF 内容回溯视为当时文档版本或直接用于历史训练/回测。
 - 该接口仍仅内存解析，不持久化 PDF/文本/候选，不改变公告记录质量状态；未执行测试或真实 PDF 联调。
+
+
+### CNINFO PDF 获取与解析时间分离（2026-12-23）
+- PDF Provider 分别捕获发起下载前的 `document_fetch_started_at` 和响应字节读取完成后的 `document_fetched_at`，均使用 Asia/Shanghai 本地时间；不再把 PDF 文本解析结束时间误当作文件获取时间。
+- 按需公司行为 API 的 `document_retrieved_at` 现在与 `document_fetched_at` 对齐，并另行返回 `document_parse_completed_at`，使文件获取和解析耗时边界可区分。
+- 时间字段只存在于本次内存响应；PDF、全文、候选仍不持久化，历史文档快照仍不可用，PIT 资格仍为 not_attested。未执行测试或真实 PDF 联调。

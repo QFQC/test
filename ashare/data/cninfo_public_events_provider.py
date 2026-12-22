@@ -382,6 +382,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     _validate_cninfo_pdf_url(document_url, label="待解析 PDF 地址")
     if type(max_pages) is not int or not 1 <= max_pages <= MAX_PDF_PAGES:
         raise ValueError("PDF 最大解析页数必须在 1 至 30 之间")
+    document_fetch_started_at = now_shanghai_naive()
     opener = build_opener(HTTPCookieProcessor(CookieJar()), _CNINFOPDFRedirectHandler())
     request = Request(
         document_url,
@@ -402,6 +403,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
                     raise
                 raise ValueError("CNINFO PDF Content-Length 无效") from exc
         raw = response.read(MAX_PDF_BYTES + 1)
+        document_fetched_at = now_shanghai_naive()
     if len(raw) > MAX_PDF_BYTES:
         raise ValueError("CNINFO PDF 超过 12 MiB 内存解析限制")
     if not raw.startswith(b"%PDF-"):
@@ -458,6 +460,8 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     )
     return {
         "document_url": document_url,
+        "document_fetch_started_at": document_fetch_started_at.isoformat(),
+        "document_fetched_at": document_fetched_at.isoformat(),
         "structured_facts": structured_facts,
         "document_sha256": hashlib.sha256(raw).hexdigest(),
         "extracted_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
