@@ -1594,3 +1594,48 @@ def test_candidate_pending_cleanup_fails_closed_for_invalid_paired_binding(
     assert monitor._cancel_candidate_pending_orders(
         account_id="paper-1", candidate_version_id=17,
     ) == {"cancelled": 0, "failed": 1}
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"comparison_run_id": 0, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 2**63, "role": "incumbent", "model_version_id": 17},
+        {"comparison_run_id": True, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "unknown", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "incumbent", "model_version_id": False},
+        {"comparison_run_id": 44, "role": "candidate", "model_version_id": "17"},
+    ],
+)
+def test_legacy_pending_cleanup_rejects_invalid_paired_binding_before_order_query(
+    monkeypatch, binding,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    calls = []
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return binding
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement, *args, **kwargs):
+            calls.append(str(statement))
+            if "ml_stock_pool_paired_comparison_accounts" in str(statement):
+                return Result()
+            pytest.fail("invalid binding must be rejected before querying pending orders")
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    assert monitor._cancel_all_pending_account_orders("paper-1") == {
+        "cancelled": 0, "failed": 1,
+    }
+    assert len(calls) == 1
