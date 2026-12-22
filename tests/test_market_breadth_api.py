@@ -199,3 +199,23 @@ def test_breadth_hides_price_limit_counts_when_provider_records_are_ambiguous(br
     assert result["counts"]["limit_up"] is None
     assert result["counts"]["limit_down"] is None
     assert result["coverage"]["price_limit_coverage_complete"] is False
+
+
+def test_breadth_uses_latest_quality_check_after_historical_failure(breadth_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 0),
+    ))
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    assert result["counts"]["unverified"] == 0
+    assert result["counts"]["advancing"] >= 1
