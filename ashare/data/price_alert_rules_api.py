@@ -54,7 +54,7 @@ def build_router(user_dependency) -> APIRouter:
     def create_rule(payload: PriceRuleCreate, user: dict | None = Depends(user_dependency)):
         owner_id = _owner(user)
         code = payload.code.strip().lower()
-        if not (len(code) == 8 and code.startswith(("sh", "sz", "bj")) and code[2:].isdigit()):
+        if not (len(code) == 8 and code.startswith(("sh", "sz", "bj")) and code[2:].isascii() and code[2:].isdigit()):
             raise HTTPException(status_code=422, detail="股票代码须使用 sh/sz/bj 前缀")
         if payload.direction not in {"above", "below"}:
             raise HTTPException(status_code=422, detail="direction 只能为 above 或 below")
