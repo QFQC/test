@@ -36,9 +36,9 @@ def build_router(current_user_dependency):
                 .order_by(DailyBar.trade_date.desc(), DailyBar.id.desc())
                 .first()
             )
-            quality = None
+            quality_rows = []
             if bar is not None:
-                quality = (
+                quality_rows = (
                     session.query(DataQuality)
                     .filter(
                         DataQuality.code == normalized,
@@ -47,8 +47,16 @@ def build_router(current_user_dependency):
                         DataQuality.adjust_type == "none",
                     )
                     .order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
-                    .first()
+                    .all()
                 )
+            quality_passed = bool(quality_rows) and all(
+                row.quality_status == "passed" for row in quality_rows
+            )
+            quality_status = (
+                "passed" if quality_passed else
+                "failed" if any(row.quality_status != "passed" for row in quality_rows) else
+                "missing"
+            )
 
             risks = []
             status = str(stock.listing_status or "unknown").strip().lower()
@@ -62,7 +70,7 @@ def build_router(current_user_dependency):
                 risks.append({"code": "listing_status", "severity": "unknown",
                               "status": "unknown", "source": "stocks.listing_status"})
 
-            if bar is None or quality is None or quality.quality_status != "passed" or bar.quality_status != "passed":
+            if bar is None or not quality_passed or bar.quality_status != "passed":
                 risks.append({"code": "market_data_quality", "severity": "high",
                               "status": "unverified", "source": "daily_bars/data_quality"})
             else:
@@ -93,7 +101,7 @@ def build_router(current_user_dependency):
                 "name": stock.name,
                 "as_of": bar.trade_date.isoformat() if bar is not None else None,
                 "data_source": bar.source if bar is not None else None,
-                "quality_status": quality.quality_status if quality is not None else "missing",
+                "quality_status": quality_status,
                 "risks": risks,
                 "complete": all(item["severity"] not in {"unknown"} for item in risks),
                 "disclaimer": "仅展示系统已持久化且可追溯的信息；unsupported/unknown 不代表不存在风险。",
