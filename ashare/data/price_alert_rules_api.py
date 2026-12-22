@@ -138,17 +138,21 @@ def build_router(user_dependency) -> APIRouter:
     def mark_event_read(event_id: int, user: dict | None = Depends(user_dependency)):
         owner_id = _owner(user)
         with SessionLocal() as session:
-            exists = session.execute(text("""
-                SELECT id FROM stock_price_alert_events
-                WHERE id=:id AND owner_id=:owner
-            """), {"id": event_id, "owner": owner_id}).scalar_one_or_none()
-            if exists is None:
-                raise HTTPException(status_code=404, detail="预警记录不存在")
-            session.execute(text("""
+            updated = session.execute(text("""
                 UPDATE stock_price_alert_events
                 SET is_read=1,read_at=COALESCE(read_at,:now)
                 WHERE id=:id AND owner_id=:owner
             """), {"id": event_id, "owner": owner_id, "now": now_shanghai_naive()})
+            if updated.rowcount == 0:
+                # MySQL may report zero for an already-read row when no values
+                # changed. Distinguish that idempotent case from a missing or
+                # foreign-owned event without trusting a prior read.
+                exists = session.execute(text("""
+                    SELECT id FROM stock_price_alert_events
+                    WHERE id=:id AND owner_id=:owner
+                """), {"id": event_id, "owner": owner_id}).scalar_one_or_none()
+                if exists is None:
+                    raise HTTPException(status_code=404, detail="预警记录不存在")
             session.commit()
         return {"event_id": event_id, "is_read": True}
 
