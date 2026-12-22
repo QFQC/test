@@ -62,6 +62,8 @@ def export_external_inputs(registry, run_id: str, destination: str | os.PathLike
     external = manifest.get("external_csv_inputs") if isinstance(manifest, dict) else None
     if not isinstance(external, dict):
         raise BacktestError("回测任务没有可导出的外部输入清单")
+    if not 1 <= len(external) <= MAX_INPUTS:
+        raise BacktestError("回测外部输入数量无效，拒绝导出")
 
     entries = []
     payloads = {}
