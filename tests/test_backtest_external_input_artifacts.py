@@ -152,12 +152,14 @@ def test_content_addressed_verification_fails_closed_without_no_follow_support(
     assert _matches_content_addressed_file(artifact, len(raw), digest) is False
 
 
-def _write_portable_bundle(path, entries):
+def _write_portable_bundle(path, entries, compression=None):
     import json
     import zipfile
 
+    if compression is None:
+        compression = zipfile.ZIP_DEFLATED
     manifest_entries = []
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(path, "w", compression=compression) as archive:
         for field_name, raw in entries.items():
             digest = hashlib.sha256(raw).hexdigest()
             member = f"inputs/{field_name}/{digest}.csv"
@@ -244,3 +246,21 @@ def test_content_addressed_verification_rejects_invalid_expected_metadata_before
     assert _matches_content_addressed_file(
         artifact, expected_size, digest,
     ) is False
+
+
+def test_portable_bundle_import_rejects_unsupported_compression_before_install(
+    tmp_path,
+):
+    import zipfile
+    from ashare.backtest.portable_inputs import import_external_inputs
+
+    bundle = tmp_path / "bzip2-inputs.zip"
+    _write_portable_bundle(
+        bundle, {"factor_data_path": b"code,date,factor\\n"},
+        compression=zipfile.ZIP_BZIP2,
+    )
+
+    with pytest.raises(BacktestError, match="不支持的压缩算法"):
+        import_external_inputs(bundle, tmp_path / "artifacts")
+
+    assert not (tmp_path / "artifacts" / "external_inputs").exists()
