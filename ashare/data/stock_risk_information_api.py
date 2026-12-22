@@ -325,7 +325,6 @@ def build_router(current_user_dependency):
                     ),
                     "quality_status": item.quality_status,
                     "content_sha256": item.content_sha256,
-                    "collected_at": item.collected_at.isoformat(),
                 } for item in rows],
                 "disclaimer": (
                     "仅返回截至 as_of 已发布且已可用的持久化记录；记录存在或质量状态为 passed "

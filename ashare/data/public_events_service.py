@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import json
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import select
 
@@ -95,6 +95,48 @@ def _prepare(row):
     payload = row.get("payload", {})
     if not isinstance(payload, dict):
         raise ValueError("payload 必须是 JSON 对象")
+    document_url = payload.get("document_url")
+    if document_url is not None:
+        if source != "cninfo_public" or not isinstance(document_url, str):
+            raise ValueError("document_url 仅允许 CNINFO 来源提供")
+        if (
+            any(char.isspace() or ord(char) < 32 for char in document_url)
+            or "\\" in document_url
+        ):
+            raise ValueError("document_url 不能包含空白、控制字符或反斜杠")
+        try:
+            document = urlsplit(document_url)
+            document_host = (document.hostname or "").lower().rstrip(".")
+            document_port = document.port
+        except ValueError as exc:
+            raise ValueError("document_url 主机名或端口无效") from exc
+        if (
+            document.scheme.lower() != "https"
+            or document_host != "static.cninfo.com.cn"
+            or document.username is not None
+            or document.password is not None
+            or document_port not in (None, 443)
+            or document.query
+            or document.fragment
+            or not document.path.lower().endswith(".pdf")
+        ):
+            raise ValueError("document_url 必须是 CNINFO 官方 HTTPS PDF 地址")
+        decoded_path = document.path
+        for _ in range(4):
+            if (
+                "\\" in decoded_path
+                or any(part in {".", ".."} for part in decoded_path.split("/"))
+                or any(ord(char) < 32 for char in decoded_path)
+                or "?" in decoded_path
+                or "#" in decoded_path
+            ):
+                raise ValueError("document_url 包含不安全路径")
+            next_path = unquote(decoded_path)
+            if next_path == decoded_path:
+                break
+            decoded_path = next_path
+        else:
+            raise ValueError("document_url 编码层数异常")
     payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     if len(payload_json.encode("utf-8")) > MAX_PAYLOAD_BYTES:
         raise ValueError("payload 超过 64 KiB 限制")
