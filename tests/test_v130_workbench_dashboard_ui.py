@@ -115,4 +115,5 @@ def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
     assert 'quality_policy!=="explicit_passed_only"' in source
     assert 'multi_chart:{count:' in source
     assert 'renderMultiChartSlots(Array.isArray(multi.slots)?multi.slots:[])' in source
+    assert 'loadAllMultiChartSlots()' in source
     assert '不声称已实现跨图十字光标联动' in source
