@@ -15,6 +15,18 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
         Stock.__table__, DailyBar.__table__, DataQuality.__table__,
         FinancialStatementSnapshot.__table__,
     ])
+    from sqlalchemy import text
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE stock_screener_runs (
+                id CHAR(36) PRIMARY KEY, owner_id VARCHAR(64) NOT NULL,
+                scanned_at DATETIME NOT NULL, source VARCHAR(30) NOT NULL,
+                adjust_type VARCHAR(8) NOT NULL, criteria_json JSON NOT NULL,
+                result_count INTEGER NOT NULL, matched_codes_json JSON NOT NULL,
+                quality_policy VARCHAR(255) NOT NULL,
+                financial_pit_policy VARCHAR(255) NOT NULL
+            )
+        """))
     factory = sessionmaker(bind=engine)
     session = factory()
     trade_date = date(2026, 12, 21)
@@ -79,6 +91,12 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
     assert or_result["condition_logic"] == "or"
     assert result["items"][0]["roe"] == 10
     assert result["items"][0]["fundamental_ann_date"] == "2026-08-20"
+    history = next(item for item in router.routes
+                   if getattr(item, "path", None) == "/api/v1/research/screener/history")
+    history_result = history.endpoint(limit=20, user={"id": "user", "role": "user"})
+    assert len(history_result["items"]) == 2
+    assert history_result["items"][0]["matched_codes"] == ["sh600000"]
+    assert history_result["items"][0]["criteria"]["logic"] == "or"
     engine.dispose()
 
 
