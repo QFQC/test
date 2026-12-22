@@ -424,6 +424,32 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     }
 
 
+def _deduplicate_provider_rows(rows: list[dict]) -> list[dict]:
+    """Collapse repeated page results while rejecting conflicting source identities."""
+    unique = {}
+    for row in rows:
+        identity = row["source_event_id"]
+        existing = unique.get(identity)
+        if existing is None:
+            unique[identity] = row
+            continue
+        comparable_existing = {
+            key: value for key, value in existing.items()
+            if key not in {"available_at", "collected_at"}
+        }
+        comparable_row = {
+            key: value for key, value in row.items()
+            if key not in {"available_at", "collected_at"}
+        }
+        if comparable_existing != comparable_row:
+            raise ValueError("CNINFO 分页返回相同公告 ID 但内容不一致；拒绝猜测或覆盖")
+        # Retain the earliest observation if the same immutable event appears
+        # on more than one page during a single scan.
+        if row["collected_at"] < existing["collected_at"]:
+            unique[identity] = row
+    return list(unique.values())
+
+
 def _preserve_first_seen_availability(rows: list[dict]) -> None:
     """Keep immutable first-observed timestamps for previously ingested events."""
     if not rows:
@@ -556,6 +582,7 @@ def fetch_cninfo_stock_announcements(
             time.sleep(MIN_REQUEST_INTERVAL_SECONDS)
 
     complete_pages = bool(total_pages and total_pages <= max_pages)
+    rows = _deduplicate_provider_rows(rows)
     if persist and rows:
         _preserve_first_seen_availability(rows)
     saved = upsert_public_events(rows) if persist and rows else 0
