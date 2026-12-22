@@ -1,0 +1,75 @@
+from datetime import date, datetime
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, CollectTask
+from ashare.data import workspace_task_alert_summary_api as api
+
+
+@pytest.fixture
+def task_alert_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[CollectTask.__table__])
+    with engine.begin() as conn:
+        conn.execute(text("""
+            CREATE TABLE stock_price_alert_events (
+                id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL, code TEXT NOT NULL,
+                trade_date DATE, observed_price TEXT, target_price TEXT,
+                is_read INTEGER NOT NULL, created_at DATETIME
+            )
+        """))
+        conn.execute(text("""
+            INSERT INTO stock_price_alert_events
+            (id,owner_id,code,trade_date,observed_price,target_price,is_read,created_at)
+            VALUES (1,'u1','sh600000','2026-12-21','10.5','10.0',0,'2026-12-22 09:00:00'),
+                   (2,'u2','sh600001','2026-12-21','9.5','10.0',0,'2026-12-22 09:01:00')
+        """))
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    session = factory()
+    session.add_all([
+        CollectTask(task_type="market_refresh", source="baostock", status="failed",
+                    total_count=10, success_count=8, failed_count=2,
+                    created_at=datetime(2026, 12, 22)),
+        CollectTask(task_type="market_refresh", source="baostock", status="completed",
+                    total_count=10, success_count=10, failed_count=0,
+                    started_at=datetime(2026, 12, 21), finished_at=datetime(2026, 12, 21, 1),
+                    created_at=datetime(2026, 12, 21)),
+        CollectTask(task_type="fundamental", source="tushare", status="running",
+                    total_count=5, success_count=2, failed_count=0,
+                    created_at=datetime(2026, 12, 22)),
+    ])
+    session.commit()
+    session.close()
+    yield engine
+    engine.dispose()
+
+
+def _endpoint():
+    router = api.build_router(lambda: {"id": "u1"})
+    return next(route.endpoint for route in router.routes
+                if route.path == "/api/v1/workspace/task-alert-summary")
+
+
+def test_summary_returns_persisted_task_states_and_owner_alerts(task_alert_store):
+    result = _endpoint()(user={"id": "u1"}, limit=8)
+    assert result["tasks"]["status_counts"]["failed"] == 1
+    assert len(result["tasks"]["failed"]) == 1
+    assert len(result["tasks"]["recent_completed"]) == 1
+    assert result["tasks"]["status_counts"]["running"] == 1
+    assert result["alerts"]["unread_count"] == 1
+    assert [x["code"] for x in result["alerts"]["recent"]] == ["sh600000"]
+    assert "training and backtest" in result["tasks"]["scope"]
+
+
+def test_summary_degrades_explicitly_when_alert_table_is_absent(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[CollectTask.__table__])
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    result = _endpoint()(user={"id": "u1"}, limit=8)
+    assert result["alerts"]["status"] == "unavailable"
+    assert result["alerts"]["unread_count"] is None
+    engine.dispose()
