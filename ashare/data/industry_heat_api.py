@@ -6,7 +6,7 @@ from math import isfinite
 
 from fastapi import APIRouter, Depends
 
-from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
+from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
 
 
 def build_router(current_user_dependency):
@@ -19,7 +19,10 @@ def build_router(current_user_dependency):
         try:
             latest_date = (
                 session.query(DailyBar.trade_date)
-                .filter(DailyBar.adjust_type == "none")
+                .filter(
+                    DailyBar.adjust_type == "none",
+                    DailyBar.trade_date <= now_shanghai_naive().date(),
+                )
                 .order_by(DailyBar.trade_date.desc())
                 .limit(1).scalar()
             )
