@@ -288,3 +288,22 @@ def test_portable_bundle_import_rejects_unknown_manifest_fields_before_install(t
     with pytest.raises(BacktestError, match="清单字段集合无效"):
         import_external_inputs(rewritten, artifact_root)
     assert not (artifact_root / "external_inputs").exists()
+
+
+def test_portable_bundle_import_normalizes_oversized_json_integer_before_install(tmp_path):
+    import zipfile
+    from ashare.backtest.portable_inputs import import_external_inputs
+
+    bundle = tmp_path / "oversized-integer-manifest.zip"
+    with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr(
+            "manifest.json",
+            '{"schema_version":' + ("9" * 5000)
+            + ',"source_run_id":"portable-run-1","inputs":[]}',
+        )
+
+    artifact_root = tmp_path / "artifacts"
+    with pytest.raises(BacktestError, match="损坏或不可读取"):
+        import_external_inputs(bundle, artifact_root)
+
+    assert not (artifact_root / "external_inputs").exists()
