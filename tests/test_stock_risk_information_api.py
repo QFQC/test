@@ -234,3 +234,26 @@ def test_risk_information_fails_closed_for_invalid_market_activity(risk_store, f
     assert by_code["market_data_quality"]["status"] == "unverified"
     assert "st" not in by_code
     assert "suspension" not in by_code
+
+
+@pytest.mark.parametrize("blank_source", ["", "   "])
+def test_risk_information_rejects_blank_provider_source_even_when_quality_passed(
+    risk_store, blank_source,
+):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter_by(code="sh600000").update({
+        DailyBar.source: blank_source,
+    })
+    session.query(DataQuality).filter_by(code="sh600000").update({
+        DataQuality.source: blank_source,
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+
+    assert result["quality_status"] == "passed"
+    assert by_code["market_data_quality"]["status"] == "unverified"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
