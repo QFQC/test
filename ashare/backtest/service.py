@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -27,12 +28,29 @@ def _resolve_config(config, config_path, overrides):
 
 
 def _checkpoint_run_id(path):
+    def reject_duplicate_keys(pairs):
+        payload = {}
+        for key, value in pairs:
+            if key in payload:
+                raise BacktestError("续跑检查点包含重复 JSON 字段")
+            payload[key] = value
+        return payload
+
+    def reject_non_finite(_value):
+        raise BacktestError("续跑检查点包含非有限 JSON 数值")
+
     try:
-        payload = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-        value = payload.get("run_id") if isinstance(payload, dict) else None
-    except (OSError, json.JSONDecodeError) as exc:
+        payload = json.loads(
+            Path(path).expanduser().read_text(encoding="utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_non_finite,
+        )
+    except BacktestError:
+        raise
+    except (OSError, json.JSONDecodeError, RecursionError, TypeError, UnicodeError, ValueError) as exc:
         raise BacktestError(f"无法读取续跑检查点任务标识：{path}") from exc
-    if not isinstance(value, str) or not value.strip():
+    value = payload.get("run_id") if isinstance(payload, dict) else None
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", value):
         raise BacktestError("续跑检查点缺少有效 run_id")
     return value
 
