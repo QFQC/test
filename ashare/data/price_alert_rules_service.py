@@ -24,7 +24,12 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
         for rule in rules:
             evaluated += 1
             bar = session.execute(text("""
-                SELECT b.trade_date,b.close
+                SELECT b.trade_date,b.close,
+                       (SELECT COUNT(*) FROM daily_bars duplicate_bar
+                        WHERE duplicate_bar.code=b.code
+                          AND duplicate_bar.source=b.source
+                          AND duplicate_bar.adjust_type=b.adjust_type
+                          AND duplicate_bar.trade_date=b.trade_date) AS matching_bar_count
                 FROM daily_bars b
                 WHERE b.code=:code AND b.source=:source AND b.adjust_type='none'
                   AND b.trade_date<=:as_of_date
@@ -41,7 +46,9 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                         ORDER BY q2.checked_at DESC,q2.id DESC LIMIT 1))
                 LIMIT 1
             """), {"code": rule["code"], "source": rule["source"], "as_of_date": now.date()}).mappings().one_or_none()
-            if bar is None:
+            if bar is None or bar["matching_bar_count"] != 1:
+                # Duplicate same-source/same-adjustment bars are ambiguous
+                # evidence; never select an arbitrary close for alerting.
                 unavailable.append(rule["id"])
                 continue
             try:
