@@ -292,6 +292,8 @@ def test_rollout_execution_rejects_failed_paper_account_reconciliation():
     ("reconciliation_failed", -1),
     ("stale_pre_promotion_fill_count", -1),
     ("stale_pre_promotion_fill_count", True),
+    ("stale_pre_promotion_pending_count", -1),
+    ("stale_pre_promotion_pending_count", True),
 ])
 def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(field, value):
     counters = {
@@ -303,6 +305,7 @@ def test_rollout_execution_rejects_invalid_monitor_counter_types_and_values(fiel
         "cash_movement_count": 0,
         "reconciliation_failed": 0,
         "stale_pre_promotion_fill_count": 0,
+        "stale_pre_promotion_pending_count": 0,
     }
     counters[field] = value
     healthy, reason = assess_rollout_execution(
