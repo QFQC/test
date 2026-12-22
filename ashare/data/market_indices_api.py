@@ -98,6 +98,9 @@ def build_router(current_user_dependency):
                             bar.close, bar.open, bar.high, bar.low
                         ))
                         and float(bar.volume) >= 0 and float(bar.amount) >= 0
+                        and float(bar.high) >= max(float(bar.open), float(bar.close))
+                        and float(bar.low) <= min(float(bar.open), float(bar.close))
+                        and float(bar.high) >= float(bar.low)
                     )
                 except (TypeError, ValueError, OverflowError):
                     numeric_valid = False
