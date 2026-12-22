@@ -113,8 +113,13 @@ def build_router(user_dependency) -> APIRouter:
                 StockPublicEvent.quality_status,
                 func.count(StockPublicEvent.id).label("record_count"),
                 func.count(func.distinct(StockPublicEvent.code)).label("stock_count"),
+                func.count(func.distinct(StockPublicEvent.source_event_id)).label("source_event_count"),
+                func.min(StockPublicEvent.published_at).label("earliest_published_at"),
                 func.max(StockPublicEvent.published_at).label("latest_published_at"),
+                func.min(StockPublicEvent.available_at).label("earliest_available_at"),
                 func.max(StockPublicEvent.available_at).label("latest_available_at"),
+                func.min(StockPublicEvent.collected_at).label("first_collected_at"),
+                func.max(StockPublicEvent.collected_at).label("last_collected_at"),
             )
             if code:
                 from ashare.data.stock_service import normalize_stock_code
@@ -136,15 +141,31 @@ def build_router(user_dependency) -> APIRouter:
             return {
                 "coverage_status": "unattested",
                 "coverage_complete": False,
-                "note": "记录数量不代表公告或公司行为来源覆盖完整；必须另行验证来源授权、历史覆盖和 PIT。",
+                "coverage_evidence": {
+                    "status": "missing",
+                    "verified_at": None,
+                    "method": None,
+                    "note": "尚无独立的来源授权、证券范围、历史区间和事件类型对账证据；数据库记录数量不能证明覆盖完整。",
+                },
+                "note": "以下仅为已持久化记录的可观测统计，不是来源覆盖率或完整性证明。",
                 "items": [{
                     "source": row.source,
                     "event_type": row.event_type,
                     "quality_status": row.quality_status,
+                    "record_trust_status": (
+                        "unverified_record" if row.quality_status == "unverified"
+                        else "record_quality_passed_coverage_unattested" if row.quality_status == "passed"
+                        else "record_quality_failed"
+                    ),
                     "record_count": row.record_count,
+                    "source_event_count": row.source_event_count,
                     "stock_count": row.stock_count,
+                    "earliest_published_at": _iso(row.earliest_published_at),
                     "latest_published_at": _iso(row.latest_published_at),
+                    "earliest_available_at": _iso(row.earliest_available_at),
                     "latest_available_at": _iso(row.latest_available_at),
+                    "first_collected_at": _iso(row.first_collected_at),
+                    "last_collected_at": _iso(row.last_collected_at),
                 } for row in rows],
             }
         finally:
