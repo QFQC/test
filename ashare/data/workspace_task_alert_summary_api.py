@@ -242,7 +242,7 @@ def build_router(current_user_dependency):
                 "tasks": {
                     "status": "available" if is_admin else "unavailable",
                     "reason": None if is_admin else "admin_role_required",
-                    "scope": "collect_tasks and file-based backtest tasks are admin-only; training tasks are owner-scoped",
+                    "scope": "collect_tasks and backtest tasks are admin-only; training tasks are owner-scoped; training and backtest visibility is role-scoped",
                     "backtests": backtests,
                     "status_counts": status_counts,
                     "failed": [task_payload(task) for task in failed_tasks],
