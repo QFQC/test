@@ -218,3 +218,31 @@ def test_create_price_rule_rejects_unencodable_unicode_source_before_database(mo
         )
     assert error.value.status_code == 422
     assert "无效 Unicode" in error.value.detail
+
+
+@pytest.mark.parametrize("code", ["sh１２３４５６", "sh١٢٣٤٥٦"])
+def test_create_price_rule_rejects_non_ascii_stock_code_before_database(monkeypatch, code):
+    from fastapi import HTTPException
+    from ashare.data import price_alert_rules_api as api
+
+    monkeypatch.setattr(
+        api, "SessionLocal",
+        lambda: pytest.fail("invalid stock code must be rejected before database access"),
+    )
+    router = build_router(lambda: {"id": "owner-a"})
+    endpoint = next(
+        route.endpoint for route in router.routes
+        if route.path == "/api/v1/research/alerts/price-rules"
+        and "POST" in (route.methods or set())
+    )
+
+    with pytest.raises(HTTPException) as error:
+        endpoint(
+            PriceRuleCreate(
+                code=code, direction="above",
+                target_price=Decimal("10"),
+            ),
+            user={"id": "owner-a"},
+        )
+    assert error.value.status_code == 422
+    assert "股票代码" in error.value.detail
