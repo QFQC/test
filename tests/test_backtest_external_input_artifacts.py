@@ -113,3 +113,24 @@ def test_portable_bundle_import_rejects_symlink_without_following_it(tmp_path):
         import_external_inputs(link, tmp_path / "artifacts")
     assert not (tmp_path / "artifacts" / "external_inputs").exists()
 
+
+
+def test_apply_external_inputs_fails_closed_without_no_follow_support(tmp_path, monkeypatch):
+    import os
+    from dataclasses import dataclass
+    from ashare.backtest.portable_inputs import apply_external_inputs_to_config
+
+    raw = b"safe-input"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / f"{digest}.csv"
+    artifact.write_bytes(raw)
+
+    @dataclass
+    class Config:
+        factor_data_path: str | None = None
+
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    with pytest.raises(BacktestError, match="不支持安全打开"):
+        apply_external_inputs_to_config(
+            Config(), {"factor_data_path": str(artifact)},
+        )
