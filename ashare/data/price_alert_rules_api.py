@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -60,6 +61,8 @@ def build_router(user_dependency) -> APIRouter:
         source = payload.source.strip()
         if not source:
             raise HTTPException(status_code=422, detail="source 不能为空")
+        if any(unicodedata.category(char) == "Cc" for char in source):
+            raise HTTPException(status_code=422, detail="source 不能包含控制字符")
         with SessionLocal() as session:
             lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
             owner_exists = session.execute(
