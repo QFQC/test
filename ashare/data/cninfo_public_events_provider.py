@@ -556,7 +556,10 @@ def fetch_cninfo_stock_announcements(
             if not document_url:
                 continue
             try:
-                extracted = extract_cninfo_pdf_text(\n                    document_url, max_pages=pdf_max_pages, title=row[\"title\"],\n                    source_event_id=row[\"source_event_id\"], source_url=row[\"source_url\"],\n                )
+                extracted = extract_cninfo_pdf_text(
+                    document_url, max_pages=pdf_max_pages, title=row["title"],
+                    source_event_id=row["source_event_id"], source_url=row["source_url"],
+                )
                 # Text is returned to the explicit caller only; it is not added
                 # to rows/payload and therefore cannot be persisted by this flow.
                 pdf_extractions.append({
