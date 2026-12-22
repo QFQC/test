@@ -45,6 +45,10 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "chartShowEMA" in response.text
     assert "chartShowMACD" in response.text
     assert "chartShowRSI" in response.text
+    assert " · 开 " in response.text
+    assert " · 高 " in response.text
+    assert " · 低 " in response.text
+    assert " · 收 " in response.text
     assert "EMA(12,26)" in response.text or "EMA12/26" in response.text
     assert "aggregateChartBars" in response.text
     assert "screenLogic" in response.text
