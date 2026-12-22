@@ -254,3 +254,37 @@ def test_watchlist_summary_ignores_future_quality_checks_for_same_bar(
     item = next(row for row in result["items"] if row["code"] == "sh600000")
     assert item["status"] == "available"
     assert item["pct_change"] == 10
+
+
+def test_watchlist_summary_captures_point_in_time_before_database_reads(monkeypatch):
+    from datetime import datetime
+
+    calls = []
+
+    def clock():
+        calls.append("clock")
+        return datetime(2026, 12, 22, 10, 0)
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, statement, params=None):
+            calls.append("database")
+            class Result:
+                def mappings(self):
+                    return self
+                def first(self):
+                    return {"id": 1, "name": "自选"}
+            return Result()
+        def close(self):
+            pass
+
+    monkeypatch.setattr(api, "now_shanghai_naive", clock)
+    monkeypatch.setattr(api, "SessionLocal", Session)
+    with pytest.raises(Exception):
+        _endpoint()(watchlist_id=1, user={"id": "u1"})
+
+    assert calls[0] == "clock"
+    assert calls[1] == "database"
