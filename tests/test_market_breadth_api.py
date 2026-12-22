@@ -110,3 +110,35 @@ def test_breadth_activity_fails_closed_for_invalid_amount(breadth_store):
     assert result["activity"]["status"] == "unavailable"
     assert result["activity"]["amount_total"] is None
     assert result["activity"]["volume_total"] is None
+
+
+
+def test_breadth_does_not_count_missing_pct_with_invalid_preclose_as_unchanged(breadth_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.pct_chg: None,
+        DailyBar.preclose: 0,
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    assert result["counts"]["unverified"] == 1
+    assert result["counts"]["unchanged"] == 0
+    assert result["coverage"]["quality_approved"] == 2
+
+
+def test_breadth_activity_fails_closed_for_non_finite_values(breadth_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.amount: float("inf"),
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    assert result["activity"]["status"] == "unavailable"
+    assert result["activity"]["amount_total"] is None
+    assert result["activity"]["volume_total"] is None
