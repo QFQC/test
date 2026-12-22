@@ -351,4 +351,4 @@
 - `POST /api/v1/models/stock-pool/train` 在执行期间登记 running 任务，成功后写入 succeeded 和可追溯训练摘要；HTTP/运行异常写入 failed 与安全错误代码。原训练仍是同步请求，不宣称具备后台队列或可取消能力。
 - 新增登录态 `GET /api/v1/models/stock-pool/training-tasks?limit=...`，严格按 owner_id 过滤，最多返回 100 条；只返回本人任务，不返回原始请求全文或模型文件路径。
 - 新增 MySQL migration 0033、初始化 DDL 和 ORM parity 覆盖；迁移尚未执行。新增 owner 隔离、持久化和结果脱敏契约测试已编写未执行。
-- Draft PR 待创建；该能力与 PR #628 工作台训练任务面板形成依赖。W-005 仍未完成，回测任务摘要、告警/训练状态集成和浏览器 E2E 仍需验收。
+- Draft PR #629 已创建；PR #628 工作台训练任务面板依赖本 API。W-005 仍未完成，回测任务摘要、告警/训练状态集成和浏览器 E2E 仍需验收。
