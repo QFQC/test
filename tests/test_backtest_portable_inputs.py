@@ -433,3 +433,26 @@ def test_portable_import_rejects_symlink_bundle_path(tmp_path):
         import_external_inputs(alias, tmp_path / "target" / "artifacts")
 
     assert not (tmp_path / "target").exists()
+
+
+def test_portable_export_rejects_excessive_input_count_before_reading_artifacts(tmp_path, monkeypatch):
+    source, run_id, raw = _registry_with_input(tmp_path)
+    record = source.get_run(run_id)
+    digest = hashlib.sha256(raw).hexdigest()
+    external = record["result"]["data_manifest"]["external_csv_inputs"]
+    for index in range(9):
+        external[f"extra_{index}"] = {
+            "artifact_ref": f"external_inputs/{digest}.csv",
+            "sha256": digest,
+            "size_bytes": len(raw),
+        }
+    from ashare.backtest.run_registry import _atomic_json
+    _atomic_json(source._run_path(run_id), record)
+
+    def unexpected_read(*args, **kwargs):
+        raise AssertionError("artifact reads must not start for an oversized manifest")
+
+    monkeypatch.setattr(source, "read_external_input_artifact", unexpected_read)
+    with pytest.raises(BacktestError, match="输入数量无效"):
+        export_external_inputs(source, run_id, tmp_path / "too-many-inputs.zip")
+    assert not (tmp_path / "too-many-inputs.zip").exists()
