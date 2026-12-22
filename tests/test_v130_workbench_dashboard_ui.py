@@ -15,6 +15,8 @@ def test_workbench_dashboard_uses_owner_scoped_watchlist_and_alert_endpoints():
     assert 'id="dashWatchlist"' in TERMINAL_HTML
     assert '"/api/v1/watchlists/"+encodeURIComponent(id)+"/summary"' in TERMINAL_HTML
     assert '"/api/v1/workspace/task-alert-summary?limit=6"' in TERMINAL_HTML
+    assert 'id="dashTrainingTasks"' in TERMINAL_HTML
+    assert '"/api/v1/models/stock-pool/training-tasks?limit=6"' in TERMINAL_HTML
     assert "预警仅查询当前用户" not in TERMINAL_HTML  # API response owns this scope declaration.
     assert "未使用演示数据" in TERMINAL_HTML
 
