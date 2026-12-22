@@ -28,8 +28,8 @@ footer{position:sticky;bottom:0;background:#f4f6fa;padding:12px 0}.condition but
 <div><label>股票池来源</label><select id="poolSource"><option value="context">使用当前回测/策略上下文股票池</option><option value="explicit">使用显式股票代码</option></select></div>
 <div><label>显式股票代码（逗号分隔）</label><input id="codes" placeholder="sh600000,sz000001"></div>
 </div></section>
-<section><h2>入场规则</h2><div class="row"><label>条件组合</label><select id="entryLogic"><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select><button class="secondary" type="button" data-add="entry">添加入场条件</button></div><div id="entryRows"></div></section>
-<section><h2>出场规则</h2><div class="row"><label>条件组合</label><select id="exitLogic"><option value="or">任一满足（OR）</option><option value="and">全部满足（AND）</option></select><button class="secondary" type="button" data-add="exit">添加出场条件</button></div><div id="exitRows"></div></section>
+<section><h2>入场规则</h2><div class="row"><label>条件组合</label><select id="entryLogic"><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select><button class="secondary" type="button" data-add="entry">添加入场条件</button><button class="secondary" type="button" data-add-group="entry">添加嵌套条件组</button></div><div id="entryRows"></div></section>
+<section><h2>出场规则</h2><div class="row"><label>条件组合</label><select id="exitLogic"><option value="or">任一满足（OR）</option><option value="and">全部满足（AND）</option></select><button class="secondary" type="button" data-add="exit">添加出场条件</button><button class="secondary" type="button" data-add-group="exit">添加嵌套条件组</button></div><div id="exitRows"></div></section>
 <section><h2>仓位规则</h2><div class="grid">
 <div><label>仓位方式</label><input value="等权（equal_weight）" disabled></div>
 <div><label>组合最大仓位（0–1）</label><input id="maxPosition" type="number" min="0.01" max="1" step="0.01" value="0.8"></div>
@@ -37,7 +37,7 @@ footer{position:sticky;bottom:0;background:#f4f6fa;padding:12px 0}.condition but
 <div><label>最大持仓股票数</label><input id="maxPositions" type="number" min="1" max="1000" step="1" value="10"></div>
 </div></section>
 <section><h2>风险规则</h2><label class="row"><input id="excludeSt" type="checkbox" checked style="width:auto"> 始终排除 ST 股票（ST 状态缺失时拒绝执行）</label>
-<div class="row"><label>风险条件组合</label><select id="riskLogic"><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select><button class="secondary" type="button" data-add="risk">添加风险条件</button></div><div id="riskRows"></div>
+<div class="row"><label>风险条件组合</label><select id="riskLogic"><option value="and">全部满足（AND）</option><option value="or">任一满足（OR）</option></select><button class="secondary" type="button" data-add="risk">添加风险条件</button><button class="secondary" type="button" data-add-group="risk">添加嵌套条件组</button></div><div id="riskRows"></div>
 <p class="muted">行情和因子按信号日期的 PIT 快照计算；规则字段或数据缺失时失败关闭，不会自动扩大股票池。</p></section>
 <footer><div class="row"><button id="save">保存策略版本</button><button id="reload" class="secondary">重新载入</button></div><p id="message" class="error"></p></footer>
 </main>
@@ -58,7 +58,8 @@ const bar=document.createElement("div");bar.className="row";const logic=document
 function renderNode(section,parent,node,depth){if(node&&node.logic&&Array.isArray(node.conditions)){makeGroup(section,parent,node,depth);return}makeRow(section,parent,node)}
 function countLeaves(node){if(node.dataset.kind==="leaf")return 1;return [...node.querySelector(":scope > [data-role=children]").children].reduce((sum,child)=>sum+countLeaves(child),0)}
 document.body.insertAdjacentHTML("beforeend",'<datalist id="bool-options"><option value="true"><option value="false"></datalist>');
-document.querySelectorAll("[data-add]").forEach(button=>button.addEventListener("click",()=>makeRow(button.dataset.add)));
+document.querySelectorAll("[data-add]").forEach(button=>button.addEventListener("click",()=>makeRow(button.dataset.add,$(button.dataset.add+"Rows"))));
+document.querySelectorAll("[data-add-group]").forEach(button=>button.addEventListener("click",()=>{const root=$(button.dataset.add+"Rows");if(root.children.length>=20){$("message").textContent="每个规则组最多 20 个子节点";return}makeGroup(button.dataset.add,root,null,2)}));
 function readNode(node){if(node.dataset.kind==="group"){const logic=node.querySelector(":scope > .row > [data-role=logic]").value,container=node.querySelector(":scope > [data-role=children]"),children=[...container.children];if(!children.length)throw new Error("规则分组不能为空");if(children.length>20)throw new Error("每个规则组最多 20 个子节点");return {logic,conditions:children.map(readNode)}}const [field,operator,input]=node.children;const spec=fields.find(x=>x[0]===field.value);let value=input.value.trim();if(!value)throw new Error("规则条件值不能为空");if(spec[2]==="number"){value=Number(value);if(!Number.isFinite(value))throw new Error("数值条件必须是有限数字")}else if(spec[2]==="boolean"){if(!["true","false"].includes(value.toLowerCase()))throw new Error("ST 条件值仅支持 true/false");value=value.toLowerCase()==="true"}return {field:field.value,operator:operator.value,value}}
 function readGroup(section){const root=$(section+"Rows"),children=[...root.children];if(!children.length&&section==="risk")return null;if(!children.length)throw new Error("请至少配置一条"+(section==="entry"?"入场":"出场")+"规则");if(children.length>20)throw new Error("每个规则组最多 20 个子节点");const leaves=children.reduce((sum,node)=>sum+countLeaves(node),0);if(leaves>40)throw new Error("规则条件总数不能超过 40");return {logic:$(section+"Logic").value,conditions:children.map(readNode)}}
 function readRules(){const source=$("poolSource").value;const codes=$("codes").value.split(",").map(x=>x.trim()).filter(Boolean);const stock_pool=source==="context"?{source:"context"}:{source:"explicit",codes};
