@@ -17,8 +17,11 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
     }).mappings().one_or_none()
     if version is None:
         raise ModelLifecycleError("模型版本记录不存在")
+    stored_horizon = version["horizon_days"]
+    if (type(stored_horizon) is not int or type(horizon_days) is not int):
+        raise ModelLifecycleError("模型版本预测周期格式无效")
     if (str(version["owner_id"]) != str(owner_id) or version["pool_id"] != pool_id
-            or int(version["horizon_days"]) != horizon_days
+            or stored_horizon != horizon_days
             or version["state"] != expected_state):
         raise ModelLifecycleError("模型账户、股票池或状态校验失败")
     model = load_model_artifact(version["artifact_path"], version["artifact_sha256"])
