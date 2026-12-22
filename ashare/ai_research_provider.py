@@ -19,6 +19,19 @@ class AIResearchProviderError(RuntimeError):
     """Safe, user-displayable provider configuration or request failure."""
 
 
+_BIDI_CONTROLS = frozenset({
+    "\\u202a", "\\u202b", "\\u202d", "\\u202e", "\\u202c",
+    "\\u2066", "\\u2067", "\\u2068", "\\u2069",
+})
+
+
+def _contains_unsafe_prompt_control(value: str) -> bool:
+    return any(
+        unicodedata.category(char) == "Cc" or char in _BIDI_CONTROLS
+        for char in value
+    )
+
+
 class _RejectRedirects(HTTPRedirectHandler):
     """Do not forward provider credentials to a redirected origin."""
 
@@ -95,6 +108,8 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         content = content.strip()
         if not content or len(content) > 12000:
             raise AIResearchProviderError("研究上下文消息长度无效")
+        if _contains_unsafe_prompt_control(content):
+            raise AIResearchProviderError("研究上下文包含非法文本控制字符")
         try:
             content.encode("utf-8")
         except UnicodeEncodeError as exc:
@@ -160,6 +175,8 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
     if not isinstance(content, str) or not content.strip():
         raise AIResearchProviderError("AI 提供方未返回有效研究内容")
     content = content.strip()
+    if _contains_unsafe_prompt_control(content):
+        raise AIResearchProviderError("AI 提供方返回了非法文本控制字符")
     if len(content) > 40000:
         raise AIResearchProviderError("AI 提供方研究内容超过长度限制")
     try:
