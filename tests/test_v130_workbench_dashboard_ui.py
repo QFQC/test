@@ -185,3 +185,10 @@ def test_industry_heat_supports_sorting_and_verified_constituent_research_links(
     assert 'item.constituents||[]' in TERMINAL_HTML
     assert '"/research?code="+encodeURIComponent(stock.code)' in TERMINAL_HTML
     assert 'dashIndustrySort").addEventListener("change",loadDashboardIndustries)' in TERMINAL_HTML
+
+
+def test_dashboard_refresh_preserves_selected_watchlist():
+    source = TERMINAL_HTML
+    loader = source[source.index("async function loadWorkspaceDashboard"):source.index('$("dashIndustrySort").addEventListener')]
+    assert 'const selectedWatchlist=$("dashWatchlist").value' in loader
+    assert 'await loadDashboardWatchlists(selectedWatchlist)' in loader
