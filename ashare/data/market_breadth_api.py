@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func
 
 from ashare.database import (
-    DataQuality, DailyBar, DailyPriceLimit, SessionLocal, Stock,
+    DataQuality, DailyBar, DailyPriceLimit, SessionLocal, Stock, now_shanghai_naive,
 )
 
 
@@ -21,7 +21,10 @@ def build_router(current_user_dependency):
         try:
             latest_date = (
                 session.query(func.max(DailyBar.trade_date))
-                .filter(DailyBar.adjust_type == "none")
+                .filter(
+                    DailyBar.adjust_type == "none",
+                    DailyBar.trade_date <= now_shanghai_naive().date(),
+                )
                 .scalar()
             )
             if latest_date is None:
