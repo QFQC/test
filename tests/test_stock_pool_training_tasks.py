@@ -194,3 +194,33 @@ def test_training_task_stale_flag_rejects_future_heartbeat_clock_skew():
     assert ml_api._stock_pool_training_task_is_stale(
         status="running", heartbeat_at=now + timedelta(seconds=10), now=now,
     ) is False
+
+
+def test_training_task_list_preserves_task_when_snapshots_are_corrupt(monkeypatch):
+    calls = []
+    rows = [{
+        "id": 29, "status": "failed", "source": "baostock",
+        "adjust_type": "qfq", "start_date": date(2025, 1, 1),
+        "end_date": date(2025, 12, 31), "horizon": 5,
+        "stock_pool_id": "b" * 16, "request_json": "{broken",
+        "result_json": "[]", "error_code": "TRAINING_FAILED",
+        "created_at": datetime(2026, 12, 22, 9),
+        "started_at": datetime(2026, 12, 22, 9),
+        "finished_at": datetime(2026, 12, 22, 9, 1),
+        "heartbeat_at": datetime(2026, 12, 22, 9, 1),
+    }]
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    try:
+        response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks?limit=5")
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["id"] == 29
+    assert item["status"] == "failed"
+    assert item["request_integrity"] == "invalid"
+    assert item["stock_count"] == 0
+    assert item["result_integrity"] == "invalid"
+    assert item["result"] is None
