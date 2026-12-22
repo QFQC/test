@@ -158,3 +158,31 @@ def test_workspace_layout_update_serializes_with_owner_default_operations(layout
 
     assert updated["name"] == "updated"
     assert calls == ["owner-a"]
+
+
+def test_workspace_default_changes_advance_layout_versions_idempotently(layout_store):
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+
+    owner = {"id": "owner-a", "role": "user"}
+    endpoints = _endpoints()
+    create = endpoints[("/api/v1/workspace/layouts", "POST")]
+    first = create(WorkspaceLayoutCreate(
+        name="first-default", layout={}, make_default=True,
+    ), user=owner)
+    second = create(WorkspaceLayoutCreate(
+        name="second-default", layout={},
+    ), user=owner)
+    set_default = endpoints[("/api/v1/workspace/layouts/{layout_id}/default", "POST")]
+    get_layout = endpoints[("/api/v1/workspace/layouts/{layout_id}", "GET")]
+
+    changed = set_default(second["id"], user=owner)
+    assert changed["version"] == 2
+    assert get_layout(first["id"], user=owner)["version"] == 2
+
+    repeated = set_default(second["id"], user=owner)
+    assert repeated["version"] == 2
+    assert get_layout(first["id"], user=owner)["version"] == 2
+
+    reset = endpoints[("/api/v1/workspace/layouts/reset", "POST")]
+    assert reset(user=owner)["reset"] is True
+    assert get_layout(second["id"], user=owner)["version"] == 3
