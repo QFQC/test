@@ -264,3 +264,27 @@ def test_portable_bundle_import_rejects_unsupported_compression_before_install(
         import_external_inputs(bundle, tmp_path / "artifacts")
 
     assert not (tmp_path / "artifacts" / "external_inputs").exists()
+
+
+def test_portable_bundle_import_rejects_unknown_manifest_fields_before_install(tmp_path):
+    import json
+    import zipfile
+    from ashare.backtest.portable_inputs import import_external_inputs
+
+    raw = b"code,date,factor\nsh600000,2026-12-21,1.25\n"
+    bundle = tmp_path / "unknown-manifest-field.zip"
+    _write_portable_bundle(bundle, {"factor_data_path": raw})
+    rewritten = tmp_path / "rewritten.zip"
+    with zipfile.ZipFile(bundle, "r") as source, zipfile.ZipFile(rewritten, "w") as target:
+        for item in source.infolist():
+            payload = source.read(item.filename)
+            if item.filename == "manifest.json":
+                manifest = json.loads(payload.decode("utf-8"))
+                manifest["unexpected"] = "ignored-by-old-reader"
+                payload = json.dumps(manifest).encode("utf-8")
+            target.writestr(item.filename, payload)
+
+    artifact_root = tmp_path / "artifacts"
+    with pytest.raises(BacktestError, match="清单字段集合无效"):
+        import_external_inputs(rewritten, artifact_root)
+    assert not (artifact_root / "external_inputs").exists()
