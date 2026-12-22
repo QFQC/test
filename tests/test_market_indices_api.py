@@ -78,3 +78,18 @@ def test_market_indices_does_not_use_adjusted_bars(index_store):
     item = next(row for row in result["items"] if row["code"] == "sz399001")
     assert item["status"] == "unavailable"
     assert item["reason"] == "missing_daily_bar"
+
+
+@pytest.mark.parametrize("preclose", [0, -1, None])
+def test_market_indices_does_not_derive_return_from_nonpositive_or_missing_preclose(index_store, preclose):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter(DailyBar.code == "sh000001").one()
+    bar.preclose = preclose
+    bar.pct_chg = None
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "available"
+    assert item["pct_change"] is None
