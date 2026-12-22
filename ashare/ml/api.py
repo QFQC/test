@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
@@ -80,6 +81,19 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
                   "finished": now_shanghai_naive(), "id": task_id})
             if updated.rowcount != 1:
                 raise RuntimeError("训练任务状态已变化或任务不存在")
+
+def _record_stock_pool_training_failure(task_id: int, error_code: str) -> None:
+    """Best-effort failure audit that never masks the original training exception."""
+    try:
+        _finish_stock_pool_training_task(
+            task_id=task_id, status="failed", error_code=error_code,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "stock_pool_training_task_failure_record_failed",
+            extra={"training_task_id": task_id, "error_code": error_code},
+        )
+
 
 def _heartbeat_stock_pool_training_task(*, task_id: int) -> bool:
     """Refresh liveness evidence for a running synchronous training request."""
@@ -608,13 +622,11 @@ def build_router(
             return response
         except HTTPException as exc:
             if task_id is not None:
-                _finish_stock_pool_training_task(task_id=task_id, status="failed",
-                                                  error_code=f"http_{exc.status_code}")
+                _record_stock_pool_training_failure(task_id, f"http_{exc.status_code}")
             raise
         except Exception as exc:
             if task_id is not None:
-                _finish_stock_pool_training_task(task_id=task_id, status="failed",
-                                                  error_code=type(exc).__name__[:80])
+                _record_stock_pool_training_failure(task_id, type(exc).__name__[:80])
             raise
         finally:
             heartbeat_stop.set()
