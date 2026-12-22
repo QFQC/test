@@ -25,9 +25,10 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, *, close, insert_rowcount=1, direction="above"):
+    def __init__(self, *, close, insert_rowcount=1, direction="above", delivery_receipt=True):
         self.close = close
         self.insert_rowcount = insert_rowcount
+        self.delivery_receipt = delivery_receipt
         self.statements = []
 
     def __enter__(self):
@@ -57,6 +58,9 @@ class _Session:
             return _Result(rowcount=self.insert_rowcount)
         if "SELECT id FROM stock_price_alert_events" in sql:
             return _Result(one=44)
+        if "SELECT id,status FROM stock_price_alert_deliveries" in sql:
+            receipt = {"id": 55, "status": "delivered"} if self.delivery_receipt else None
+            return _Result(one=receipt)
         return _Result(rowcount=1)
 
     def commit(self):
@@ -194,3 +198,17 @@ def test_price_alert_evaluation_fails_closed_on_non_finite_target_price(monkeypa
     assert result["unavailable_rule_ids"] == [7]
     assert result["triggered"] == []
     assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
+
+
+def test_price_alert_does_not_report_triggered_when_delivery_receipt_is_missing(monkeypatch):
+    session = _Session(close=Decimal("11"), delivery_receipt=False)
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["triggered"] == []
+    assert result["unavailable_rule_ids"] == [7]
+    assert any(
+        "SELECT id,status FROM stock_price_alert_deliveries" in sql
+        for sql, _ in session.statements
+    )
