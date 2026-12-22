@@ -79,13 +79,24 @@ def build_router(current_user_dependency):
                     unverified += 1
                     continue
                 try:
+                    open_price = Decimal(str(bar.open))
+                    high_price = Decimal(str(bar.high))
+                    low_price = Decimal(str(bar.low))
                     close = Decimal(str(bar.close))
+                    volume = Decimal(str(bar.volume))
+                    amount = Decimal(str(bar.amount))
                     pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
                     preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
                 except Exception:
                     unverified += 1
                     continue
-                if not close.is_finite() or close <= 0:
+                prices = (open_price, high_price, low_price, close)
+                if (any(not value.is_finite() or value <= 0 for value in prices)
+                        or not volume.is_finite() or volume < 0
+                        or not amount.is_finite() or amount < 0
+                        or high_price < max(open_price, close)
+                        or low_price > min(open_price, close)
+                        or high_price < low_price):
                     unverified += 1
                     continue
                 if pct is None:
