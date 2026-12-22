@@ -301,3 +301,39 @@ def test_ai_context_caps_combined_evidence_to_draft_request_limit():
             user={"id": "owner-a"},
         )
     assert rejected.value.status_code == 422
+
+
+def test_ai_context_uses_latest_quality_check_after_historical_failure(reset_global_test_database):
+    from datetime import date, datetime, timedelta
+    from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
+
+    today = date.today()
+    cutoff = today - timedelta(days=1)
+    observed = datetime.combine(cutoff, datetime.min.time())
+    with SessionLocal() as session, session.begin():
+        session.add(Stock(
+            code="sh600000", name="浦发银行", market="sh", industry="银行",
+            listing_status="listed", source="security_master", updated_at=observed,
+        ))
+        session.add(DailyBar(
+            code="sh600000", trade_date=cutoff, open=10, high=11, low=9,
+            close=10.5, volume=1000, amount=10500, source="trusted_vendor",
+            adjust_type="none", quality_status="passed", collected_at=observed,
+        ))
+        session.add_all([
+            DataQuality(
+                code="sh600000", trade_date=cutoff, source="trusted_vendor",
+                adjust_type="none", quality_status="failed",
+                checked_at=observed + timedelta(hours=1),
+            ),
+            DataQuality(
+                code="sh600000", trade_date=cutoff, source="trusted_vendor",
+                adjust_type="none", quality_status="passed",
+                checked_at=observed + timedelta(hours=2),
+            ),
+        ])
+
+    endpoint = _endpoints()[("/api/v1/research/assistant/context/{code}", "GET")]
+    result = endpoint("sh600000", as_of=cutoff, user={"id": "owner-a"})
+    assert result["status"] == "available"
+    assert any(item["ref_id"].startswith("bar:sh600000:") for item in result["evidence"])
