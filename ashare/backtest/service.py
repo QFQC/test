@@ -40,7 +40,8 @@ def _checkpoint_run_id(path):
 def _run_managed(config, runner, *, config_path=None, output_dir=None,
                  checkpoint_path=None, resume_from=None, checkpoint_every=1,
                  run_id=None, task_store_dir=None, experiment_id=None,
-                 tags=None, notes="", runner_kwargs=None, task_config=None, resume_expected_status=None):
+                 tags=None, notes="", runner_kwargs=None, task_config=None, resume_expected_status=None,
+                 persist_external_inputs=False):
     if os.getenv("STOCK1_DATABASE_AUTO_INIT", "true").strip().lower() in {
         "0", "false", "no", "off"
     }:
@@ -80,10 +81,15 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
             )
 
     try:
+        effective_runner_kwargs = dict(runner_kwargs or {})
+        if persist_external_inputs and registry is not None:
+            effective_runner_kwargs["external_input_artifact_dir"] = (
+                registry.root / "artifacts"
+            )
         result = runner(
             config, checkpoint_path=checkpoint_path, resume_from=resume_from,
             checkpoint_every=checkpoint_every, run_id=resolved_run_id,
-            **(runner_kwargs or {}),
+            **effective_runner_kwargs,
         )
         if output_dir is not None:
             export_result_bundle(result, output_dir)
@@ -129,6 +135,7 @@ def run_backtest_service(config: BacktestConfig | None = None, *, config_path: s
         checkpoint_every=checkpoint_every, run_id=run_id,
         task_store_dir=task_store_dir, experiment_id=experiment_id,
         tags=tags, notes=notes, resume_expected_status=resume_expected_status,
+        persist_external_inputs=True,
     )
 
 
@@ -156,6 +163,7 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
         task_store_dir=task_store_dir, experiment_id=experiment_id,
         tags=tags, notes=notes, resume_expected_status=resume_expected_status,
         runner_kwargs={"multi_strategy_config": multi_strategy_config},
+        persist_external_inputs=True,
         task_config={"backtest": config, "multi_strategy": {
             "allocation_mode": multi_strategy_config.allocation_mode,
             "conflict_policy": multi_strategy_config.conflict_policy,
