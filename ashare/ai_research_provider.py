@@ -169,7 +169,12 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
             parse_constant=reject_nonfinite_constant,
         )
         choices = result["choices"]
-        content = choices[0]["message"]["content"]
+        if not isinstance(choices, list) or len(choices) != 1:
+            raise ValueError("ambiguous completion choices")
+        choice = choices[0]
+        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+            raise ValueError("invalid completion choice")
+        content = choice["message"]["content"]
     except (UnicodeDecodeError, ValueError, TypeError, KeyError, IndexError, RecursionError):
         raise AIResearchProviderError("AI 提供方返回了无效响应") from None
     if not isinstance(content, str) or not content.strip():
