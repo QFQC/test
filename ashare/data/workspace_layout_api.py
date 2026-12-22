@@ -92,7 +92,31 @@ class WorkspaceLayoutUpdate(BaseModel):
 def _decode(row) -> dict:
     result = dict(row)
     raw = result.pop("layout_json")
-    result["layout"] = json.loads(raw) if isinstance(raw, str) else raw
+    try:
+        if not isinstance(raw, str):
+            raise ValueError("stored layout must be JSON text")
+        if len(raw.encode("utf-8")) > 32768:
+            raise ValueError("stored layout exceeds size limit")
+
+        def reject_duplicate_keys(pairs):
+            parsed = {}
+            for key, value in pairs:
+                if key in parsed:
+                    raise ValueError("duplicate JSON key")
+                parsed[key] = value
+            return parsed
+
+        def reject_nonfinite_constant(value):
+            raise ValueError("non-standard JSON numeric constant")
+
+        decoded = json.loads(
+            raw,
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_nonfinite_constant,
+        )
+        result["layout"] = _validate_layout(decoded)
+    except (UnicodeEncodeError, ValueError, TypeError, RecursionError) as exc:
+        raise HTTPException(status_code=500, detail="已保存的工作区布局数据无效") from exc
     result["is_default"] = bool(result["is_default"])
     return result
 
