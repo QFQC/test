@@ -1,6 +1,7 @@
 from datetime import date
 from types import SimpleNamespace
 
+from ashare.backtest.checkpoint import fingerprint_payload
 from ashare.backtest.run_registry import BacktestRunRegistry, summarize_result
 
 
@@ -56,6 +57,7 @@ def test_registry_persists_data_manifest_and_manifest_hash(tmp_path):
         status="completed",
         result={
             "input_fingerprint": "a" * 64,
+            "data_fingerprint": fingerprint_payload(manifest),
             "data_manifest": manifest,
             "trade_count": 12,
         },
@@ -79,3 +81,23 @@ def test_registry_marks_missing_component_manifest_unavailable(tmp_path):
     assert data_version["status"] == "available"
     assert data_version["manifest_status"] == "unavailable"
     assert "逐项输入数据清单" in data_version["manifest_warning"]
+
+
+def test_registry_rejects_mismatched_data_manifest_fingerprint(tmp_path):
+    from ashare.backtest.models import BacktestError
+    import pytest
+
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="run-3", config={"strategy_name": "test"})
+    manifest = {"daily_bars": {"rows": 1, "sha256": "c" * 64}}
+    with pytest.raises(BacktestError, match="数据清单与数据指纹不一致"):
+        registry.update_run(
+            "run-3",
+            status="completed",
+            result={
+                "input_fingerprint": "a" * 64,
+                "data_fingerprint": "f" * 64,
+                "data_manifest": manifest,
+            },
+        )
+    assert registry.get_run("run-3")["status"] == "running"
