@@ -378,7 +378,7 @@ def build_router(user_dependency) -> APIRouter:
                 "id": note_id, "owner": owner, "code": code,
                 "title": report.title.strip(), "body": body,
                 "tags": json.dumps(tags, ensure_ascii=False),
-                "evidence": json.dumps([], ensure_ascii=False), "now": now,
+                "evidence": json.dumps([item.model_dump(mode="json") for item in payload.evidence], ensure_ascii=False, separators=(",", ":")), "now": now,
             })
             session.commit()
         return {
