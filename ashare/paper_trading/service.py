@@ -368,13 +368,24 @@ def _assert_candidate_order_attribution(
     paired_model_version_id: int | None = None,
 ) -> None:
     if paired_comparison_run_id is not None:
+        if (
+            order.model_comparison_run_id != paired_comparison_run_id
+            or order.model_comparison_role != paired_comparison_role
+            or order.model_version_id != paired_model_version_id
+        ):
+            raise ValueError("paired comparison 账户存在结构化归因缺失/不匹配订单，拒绝专用执行")
         expected = f"stock-pool-pair:{paired_comparison_run_id}:{paired_comparison_role}:{paired_model_version_id};"
         if not (order.reason or "").startswith(expected):
-            raise ValueError("paired comparison 账户存在未归因订单，拒绝专用执行")
-    elif rollout_candidate_version_id is not None and not (order.reason or "").startswith(
-        f"stock-pool-model:{rollout_candidate_version_id};"
-    ):
-        raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
+            raise ValueError("paired comparison 订单说明与结构化归因不一致")
+    elif rollout_candidate_version_id is not None:
+        if (
+            order.model_version_id != rollout_candidate_version_id
+            or order.model_comparison_run_id is not None
+            or order.model_comparison_role != "candidate"
+        ):
+            raise ValueError("候选模拟账户存在结构化归因缺失/不匹配订单，拒绝候选执行")
+        if not (order.reason or "").startswith(f"stock-pool-model:{rollout_candidate_version_id};"):
+            raise ValueError("候选模拟账户订单说明与结构化归因不一致")
 
 
 def submit_limit_order(
