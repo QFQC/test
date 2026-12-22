@@ -2,8 +2,10 @@ import json
 from io import BytesIO
 
 import pytest
+from urllib.request import Request
 
 from ashare.ai_research_provider import (
+    _RejectRedirects,
     AIResearchProviderError,
     generate_chat_completion,
     provider_status,
@@ -127,3 +129,25 @@ def test_provider_redirect_response_is_rejected_without_following_location():
             opener=opener,
         )
     assert calls == ["https://ai.example.test/v1/chat/completions"]
+
+
+
+def test_provider_redirect_handler_refuses_redirect_before_credentials_can_be_forwarded():
+    request = Request(
+        "https://ai.example.test/v1/chat/completions",
+        headers={"Authorization": "Bearer test-secret"},
+        method="POST",
+    )
+    handler = _RejectRedirects()
+
+    redirected = handler.redirect_request(
+        request,
+        fp=None,
+        code=302,
+        msg="Found",
+        headers={"Location": "https://attacker.example.test/collect"},
+        newurl="https://attacker.example.test/collect",
+    )
+
+    assert redirected is None
+    assert request.get_header("Authorization") == "Bearer test-secret"
