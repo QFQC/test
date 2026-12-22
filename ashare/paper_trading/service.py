@@ -2142,6 +2142,31 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "ledger_cash_change": str(_money(entry.amount)),
                 })
 
+        # Cash-affecting ledger event types have fixed sign semantics. A
+        # corrupted positive withdrawal (or negative deposit) can otherwise
+        # preserve the account-wide sum while falsifying the transaction history.
+        cash_ledger_entries = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.event_type.in_(
+                ("deposit", "withdrawal", "buy_fill", "sell_fill")
+            ),
+        ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
+        expected_sign = {
+            "deposit": 1,
+            "withdrawal": -1,
+            "buy_fill": -1,
+            "sell_fill": 1,
+        }
+        for entry in cash_ledger_entries:
+            sign = expected_sign.get(entry.event_type)
+            if sign is None or (entry.amount > 0) != (sign > 0):
+                discrepancies.append({
+                    "code": "cash_ledger_event_sign_invalid",
+                    "ledger_entry_id": entry.id,
+                    "event_type": entry.event_type,
+                    "amount": str(entry.amount),
+                })
+
         # Rebuild cash from immutable cash-affecting ledger entries. Reservation
         # events deliberately do not change cash_balance and are excluded.
         cash_ledger_total = session.scalar(select(func.coalesce(
