@@ -38,6 +38,8 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/research/universe?" in response.text
     assert "/api/v1/stocks/" in response.text and "/money-flow?" in response.text
     assert "/api/v1/watchlists" in response.text
+    assert "/api/v1/research/screener?" in response.text
+    assert "PIT 门禁筛选" in response.text
     assert "/api/v1/paper/accounts" in response.text
     assert "模拟入金" in response.text and "模拟出金" in response.text
     assert "演示" not in response.text
