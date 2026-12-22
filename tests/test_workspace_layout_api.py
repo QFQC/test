@@ -218,3 +218,29 @@ def test_workspace_layout_decode_fails_closed_on_corrupt_persisted_json(raw):
         api._decode(row)
 
     assert error.value.status_code == 500
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {"label": "line\nbreak"},
+        {"label": "tab\tvalue"},
+        {"nested": {"value": "c1\u0085control"}},
+        {"bad\u009fkey": "value"},
+    ],
+)
+def test_workspace_layout_rejects_unicode_control_characters(layout):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+
+    with pytest.raises(ValidationError, match="控制字符|字段名无效"):
+        WorkspaceLayoutCreate(name="safe-layout", layout=layout)
+
+
+@pytest.mark.parametrize("name", ["line\nbreak", "tab\tname", "c1\u0085name"])
+def test_workspace_layout_name_rejects_unicode_control_characters(name):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
+
+    with pytest.raises(ValidationError, match="控制字符"):
+        WorkspaceLayoutCreate(name=name, layout={})
