@@ -69,3 +69,13 @@ def test_chart_drawing_tools_are_scoped_to_chart_query_and_saved_in_workspace_la
     assert "drawings:chartDrawings.slice(-100)" in TERMINAL_HTML
     assert 'id="chartDrawingUndo"' in TERMINAL_HTML
     assert 'id="chartDrawingClear"' in TERMINAL_HTML
+
+
+def test_chart_drawing_endpoint_editing_is_available():
+    from pathlib import Path
+
+    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    assert "selectedChartDrawingIndex" in source
+    assert "正在编辑第 " in source
+    assert "拖动可调整位置" in source
+    assert 'item[editingDrawing.xKey]=point.x' in source
