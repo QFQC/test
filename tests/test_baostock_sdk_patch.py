@@ -18,8 +18,9 @@ RECEIVE_LOOP = """                    recv = default_socket.recv(8192)
 
 def _sdk_fixture_source():
     return (
-        "def send_msg():\n"
+        "def send_msg(default_socket):\n"
         "    try:\n"
+        "        receive = b\"\"\n"
         "        while True:\n"
         + RECEIVE_LOOP
         + "\n"
@@ -42,6 +43,29 @@ def test_patch_socketutil_rejects_eof_and_propagates_transport_errors(tmp_path):
     assert "STOCK1_EOF_GUARD" in patched
 
 
+def test_eof_raises_once_instead_of_spinning(tmp_path):
+    path = tmp_path / "socketutil.py"
+    path.write_text(_sdk_fixture_source(), encoding="utf-8")
+    assert patch_socketutil(path) is True
+
+    namespace = {}
+    source = path.read_text(encoding="utf-8")
+    exec(compile(source, str(path), "exec"), namespace)
+
+    class ClosedSocket:
+        calls = 0
+
+        def recv(self, _size):
+            self.calls += 1
+            return b""
+
+    fake_socket = ClosedSocket()
+    with pytest.raises(ConnectionError, match="closed by peer"):
+        namespace["send_msg"](fake_socket)
+
+    assert fake_socket.calls == 1
+
+
 def test_patch_socketutil_is_idempotent(tmp_path):
     path = tmp_path / "socketutil.py"
     path.write_text(_sdk_fixture_source(), encoding="utf-8")
@@ -55,7 +79,7 @@ def test_patch_socketutil_is_idempotent(tmp_path):
 
 def test_patch_socketutil_fails_closed_for_unreviewed_sdk_source(tmp_path):
     path = tmp_path / "socketutil.py"
-    path.write_text("def send_msg():\n    pass\n", encoding="utf-8")
+    path.write_text("def send_msg(default_socket):\n    pass\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="receive loop"):
         patch_socketutil(path)
