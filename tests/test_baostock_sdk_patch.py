@@ -83,3 +83,34 @@ def test_patch_socketutil_fails_closed_for_unreviewed_sdk_source(tmp_path):
 
     with pytest.raises(RuntimeError, match="receive loop"):
         patch_socketutil(path)
+
+def test_transport_oserror_propagates_to_provider_retry_layer(tmp_path):
+    path = tmp_path / "socketutil.py"
+    path.write_text(_sdk_fixture_source(), encoding="utf-8")
+    assert patch_socketutil(path) is True
+
+    namespace = {}
+    source = path.read_text(encoding="utf-8")
+    exec(compile(source, str(path), "exec"), namespace)
+
+    class BrokenSocket:
+        def recv(self, _size):
+            raise TimeoutError("socket timed out")
+
+    with pytest.raises(TimeoutError, match="socket timed out"):
+        namespace["send_msg"](BrokenSocket())
+
+
+def test_patch_socketutil_rejects_partial_marker_state(tmp_path):
+    path = tmp_path / "socketutil.py"
+    source = _sdk_fixture_source().replace(
+        RECEIVE_LOOP,
+        "                    recv = default_socket.recv(8192)\\n"
+        "                    # STOCK1_EOF_GUARD: incomplete manual patch\\n"
+        "                    receive += recv",
+    )
+    path.write_text(source, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="partial or altered"):
+        patch_socketutil(path)
+
