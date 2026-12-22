@@ -131,8 +131,23 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         raise AIResearchProviderError("AI 提供方暂时不可用，请稍后重试") from None
     if len(raw) > 2_000_000:
         raise AIResearchProviderError("AI 提供方响应超过大小限制")
+    def reject_duplicate_keys(pairs):
+        parsed = {}
+        for key, value in pairs:
+            if key in parsed:
+                raise ValueError("duplicate JSON key")
+            parsed[key] = value
+        return parsed
+
+    def reject_nonfinite_constant(value):
+        raise ValueError("non-standard JSON numeric constant")
+
     try:
-        result = json.loads(raw.decode("utf-8"))
+        result = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_nonfinite_constant,
+        )
         choices = result["choices"]
         content = choices[0]["message"]["content"]
     except (UnicodeDecodeError, ValueError, TypeError, KeyError, IndexError, RecursionError):
