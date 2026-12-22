@@ -602,6 +602,34 @@ def build_router(
         }
 
 
+    @router.get("/models/stock-pool/paired-comparisons/{comparison_run_id}/metrics")
+    def stock_pool_paired_comparison_metrics(
+        comparison_run_id: int,
+        through_trade_date: date = Query(...),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """Return paired candidate/incumbent evidence only to its owning account."""
+        if isinstance(comparison_run_id, bool) or comparison_run_id <= 0:
+            raise HTTPException(status_code=422, detail="paired comparison run ID 无效")
+        owner_id = str(user["id"])
+        with SessionLocal() as session:
+            owned = session.execute(text("""
+                SELECT id FROM ml_stock_pool_paired_comparison_runs
+                WHERE id=:run AND owner_id=:owner
+            """), {"run": comparison_run_id, "owner": owner_id}).scalar_one_or_none()
+            if owned is None:
+                raise HTTPException(status_code=404, detail="paired comparison run 不存在")
+            try:
+                from ashare.ml.model_lifecycle_comparison import load_paired_comparison_metrics
+                return load_paired_comparison_metrics(
+                    session,
+                    comparison_run_id=comparison_run_id,
+                    through_trade_date=through_trade_date,
+                    minimum_observations=20,
+                )
+            except ModelLifecycleError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @router.get("/models/stock-pool/lifecycle")
     def stock_pool_lifecycle_status(
         pool_id: str = Query(..., min_length=16, max_length=16),
@@ -658,34 +686,6 @@ def build_router(
             "version": 0,
             "updated_at": None,
         }
-    @router.get("/models/stock-pool/paired-comparisons/{comparison_run_id}/metrics")
-    def stock_pool_paired_comparison_metrics(
-        comparison_run_id: int,
-        through_trade_date: date = Query(...),
-        user: dict = Depends(current_user_dependency),
-    ):
-        """Return paired candidate/incumbent evidence only to its owning account."""
-        if isinstance(comparison_run_id, bool) or comparison_run_id <= 0:
-            raise HTTPException(status_code=422, detail="paired comparison run ID 无效")
-        owner_id = str(user["id"])
-        with SessionLocal() as session:
-            owned = session.execute(text("""
-                SELECT id FROM ml_stock_pool_paired_comparison_runs
-                WHERE id=:run AND owner_id=:owner
-            """), {"run": comparison_run_id, "owner": owner_id}).scalar_one_or_none()
-            if owned is None:
-                raise HTTPException(status_code=404, detail="paired comparison run 不存在")
-            try:
-                from ashare.ml.model_lifecycle_comparison import load_paired_comparison_metrics
-                return load_paired_comparison_metrics(
-                    session,
-                    comparison_run_id=comparison_run_id,
-                    through_trade_date=through_trade_date,
-                    minimum_observations=20,
-                )
-            except ModelLifecycleError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-
         return {
             "pool_id": pool_id,
             "horizon": horizon,
