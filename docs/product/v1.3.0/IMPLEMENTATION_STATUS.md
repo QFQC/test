@@ -314,3 +314,8 @@
 - 新分支 `feature/v130-workspace-task-alert-summary` 新增 `ashare/data/workspace_task_alert_summary_api.py` 与登录态 `GET /api/v1/workspace/task-alert-summary`。
 - 任务状态来自持久化 `collect_tasks`，返回失败、运行中和最近完成任务；当前明确不包含训练/回测任务注册表，避免用采集任务伪装完整任务中心。预警摘要只查询当前用户自己的 `stock_price_alert_events`，并在表不存在时返回明确 unavailable，不泄露其他用户事件。
 - 新增 `tests/test_workspace_task_alert_summary_api.py` 覆盖任务状态、账户隔离预警及事件表缺失状态；测试尚未执行。工作台 UI、训练/回测任务源整合、浏览器 E2E 未完成。未触发 CI，未修改生产环境。
+
+
+### 2026-12-22 训练任务心跳摘要补强
+- PR #627 的工作台训练任务摘要增加 `is_stale`，沿用训练任务 API 的 90 秒心跳阈值；只标记疑似陈旧，不修改持久化 running 状态。
+- 新增正常心跳和超时心跳回归测试，尚未执行。未触发 CI。
