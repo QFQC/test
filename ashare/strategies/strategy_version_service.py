@@ -233,6 +233,12 @@ def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
     clean_name = name.strip() if isinstance(name, str) else ""
     if not clean_name or len(clean_name) > 100:
         raise StrategyVersionError("策略名称长度必须为 1 至 100 个字符")
+    try:
+        clean_name.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise StrategyVersionError("策略名称包含无效 Unicode 字符") from exc
+    if any(ord(char) < 32 or ord(char) == 127 for char in clean_name):
+        raise StrategyVersionError("策略名称不能包含控制字符")
     with SessionLocal() as session:
         # Serialize all name mutations for one owner. The same owner-row lock is
         # used by create_strategy, preventing concurrent create/rename operations
