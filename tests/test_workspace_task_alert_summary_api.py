@@ -104,7 +104,8 @@ def test_summary_hides_global_collection_tasks_from_non_admin_users(task_alert_s
 
 
 
-def test_summary_includes_only_owner_scoped_training_tasks(task_alert_store):
+def test_summary_includes_only_owner_scoped_training_tasks(task_alert_store, monkeypatch):
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 9, 1, 30))
     result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
 
     assert result["training"]["status"] == "available"
@@ -112,3 +113,14 @@ def test_summary_includes_only_owner_scoped_training_tasks(task_alert_store):
     assert len(result["training"]["active"]) == 1
     assert result["training"]["active"][0]["task_id"] == 11
     assert result["training"]["active"][0]["heartbeat_at"] == "2026-12-22T09:01:00"
+    assert result["training"]["active"][0]["is_stale"] is False
+
+
+def test_training_summary_marks_old_heartbeat_stale_without_mutating_status(task_alert_store, monkeypatch):
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 9, 3, 0))
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
+
+    task = result["training"]["active"][0]
+    assert task["status"] == "running"
+    assert task["is_stale"] is True
+    assert task["heartbeat_at"] == "2026-12-22T09:01:00"
