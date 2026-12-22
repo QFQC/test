@@ -420,3 +420,16 @@ def test_portable_export_rejects_directory_destination(tmp_path):
         export_external_inputs(source, run_id, destination)
 
     assert destination.is_dir()
+
+
+def test_portable_import_rejects_symlink_bundle_path(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    export_external_inputs(source, run_id, bundle)
+    alias = tmp_path / "portable-inputs-alias.zip"
+    alias.symlink_to(bundle)
+
+    with pytest.raises(BacktestError, match="符号链接"):
+        import_external_inputs(alias, tmp_path / "target" / "artifacts")
+
+    assert not (tmp_path / "target").exists()
