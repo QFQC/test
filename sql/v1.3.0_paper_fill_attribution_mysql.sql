@@ -117,7 +117,7 @@ PREPARE paper_attr_stmt FROM @ddl; EXECUTE paper_attr_stmt; DEALLOCATE PREPARE p
 
 SET @ddl = (
  SELECT IF(COUNT(*)=0,
-  'ALTER TABLE paper_orders ADD CONSTRAINT ck_paper_order_model_attribution CHECK ((model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id > 0 AND model_comparison_role IN (''candidate'',''incumbent'') AND ((model_comparison_run_id IS NULL AND model_comparison_role=''candidate'') OR model_comparison_run_id > 0)))',
+  'ALTER TABLE paper_orders ADD CONSTRAINT ck_paper_order_model_attribution CHECK ((model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id IS NOT NULL AND model_version_id > 0 AND model_comparison_role IS NOT NULL AND model_comparison_role IN (''candidate'',''incumbent'') AND ((model_comparison_run_id IS NULL AND model_comparison_role=''candidate'') OR (model_comparison_run_id IS NOT NULL AND model_comparison_run_id > 0))))',
   'SELECT 1')
  FROM information_schema.table_constraints
  WHERE constraint_schema=DATABASE() AND table_name='paper_orders'
@@ -127,7 +127,7 @@ PREPARE paper_attr_stmt FROM @ddl; EXECUTE paper_attr_stmt; DEALLOCATE PREPARE p
 
 SET @ddl = (
  SELECT IF(COUNT(*)=0,
-  'ALTER TABLE paper_fills ADD CONSTRAINT ck_paper_fill_model_attribution CHECK ((model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id > 0 AND model_comparison_role IN (''candidate'',''incumbent'') AND ((model_comparison_run_id IS NULL AND model_comparison_role=''candidate'') OR model_comparison_run_id > 0)))',
+  'ALTER TABLE paper_fills ADD CONSTRAINT ck_paper_fill_model_attribution CHECK ((model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id IS NOT NULL AND model_version_id > 0 AND model_comparison_role IS NOT NULL AND model_comparison_role IN (''candidate'',''incumbent'') AND ((model_comparison_run_id IS NULL AND model_comparison_role=''candidate'') OR (model_comparison_run_id IS NOT NULL AND model_comparison_run_id > 0))))',
   'SELECT 1')
  FROM information_schema.table_constraints
  WHERE constraint_schema=DATABASE() AND table_name='paper_fills'
