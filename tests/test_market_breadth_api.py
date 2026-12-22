@@ -319,3 +319,22 @@ def test_breadth_ignores_quality_checks_after_fixed_request_cutoff(breadth_store
     # A future failure must not rewrite what was knowable at request time.
     assert result["counts"]["unverified"] == 0
     assert result["counts"]["advancing"] == 1
+
+
+
+@pytest.mark.parametrize("invalid_status", [2, -1])
+def test_breadth_rejects_unsupported_trading_status_values(breadth_store, invalid_status):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.tradestatus: invalid_status,
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    assert result["counts"]["unverified"] == 1
+    assert result["counts"]["advancing"] == 0
+    assert result["counts"]["suspended"] == 0
+    assert result["coverage"]["quality_approved"] == 2
+    assert result["activity"]["status"] == "unavailable"
