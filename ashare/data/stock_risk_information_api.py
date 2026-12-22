@@ -378,6 +378,7 @@ def build_router(current_user_dependency):
         except (ValueError, RuntimeError, OSError) as exc:
             raise HTTPException(status_code=502, detail="官方公告 PDF 暂时无法解析；未保存文件或提取文本") from exc
         structured = extracted.get("structured_facts") or {}
+        document_retrieved_at = now_shanghai_naive()
         return {
             "code": normalized,
             "event_id": event_id,
@@ -387,6 +388,9 @@ def build_router(current_user_dependency):
             "published_at": event.published_at.isoformat(),
             "available_at": event.available_at.isoformat(),
             "collected_at": event.collected_at.isoformat() if event.collected_at else None,
+            "document_retrieved_at": document_retrieved_at.isoformat(),
+            "historical_document_snapshot_available": False,
+            "pit_fact_eligibility": "not_attested",
             "source_url": source_url,
             "document_url": document_url,
             "document_sha256": extracted.get("document_sha256"),
@@ -398,7 +402,7 @@ def build_router(current_user_dependency):
             "persistence": "memory_only",
             "coverage_status": "unattested",
             "coverage_complete": False,
-            "disclaimer": "本接口仅在用户显式请求时读取官方 PDF 并在内存中提取候选；不保存 PDF/文本，不构成事实核验或来源覆盖证明。",
+            "disclaimer": "本接口仅在用户显式请求时读取当前可访问的官方 PDF 并在内存中提取候选；PDF 可能已被来源更新，当前读取内容不是历史时点文档快照，不可直接作为历史回测/训练 PIT 事实；不保存 PDF/文本，不构成事实核验或来源覆盖证明。",
         }
 
     return router
