@@ -20,6 +20,9 @@ class _Result:
     def one_or_none(self):
         return self._one
 
+    def scalar_one_or_none(self):
+        return self._one
+
 
 class _Session:
     def __init__(self, *, close, insert_rowcount=1, direction="above"):
@@ -52,6 +55,8 @@ class _Session:
             })
         if "INSERT IGNORE INTO stock_price_alert_events" in sql:
             return _Result(rowcount=self.insert_rowcount)
+        if "SELECT id FROM stock_price_alert_events" in sql:
+            return _Result(one=44)
         return _Result(rowcount=1)
 
     def commit(self):
@@ -81,6 +86,17 @@ def test_price_alert_evaluation_does_not_report_duplicate_event_as_new(monkeypat
     assert result["triggered"] == []
     assert result["unavailable_rule_ids"] == []
     assert any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
+    lookup = [(sql, params) for sql, params in session.statements
+              if "SELECT id FROM stock_price_alert_events" in sql]
+    assert len(lookup) == 1
+    assert lookup[0][1] == {
+        "rule": 7, "owner": "user-1", "code": "sh600000",
+        "trade_date": date(2026, 12, 21),
+    }
+    delivery = [(sql, params) for sql, params in session.statements
+                if "INSERT IGNORE INTO stock_price_alert_deliveries" in sql]
+    assert len(delivery) == 1
+    assert delivery[0][1]["event"] == 44
 
 
 
