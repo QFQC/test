@@ -493,3 +493,17 @@ def test_apply_external_inputs_rejects_oversized_artifact_before_reading(tmp_pat
     monkeypatch.setattr(Path, "read_bytes", unexpected_read)
     with pytest.raises(BacktestError, match="单文件大小限制"):
         apply_external_inputs_to_config(config, {"factor_data_path": str(artifact)})
+
+
+def test_portable_artifact_collision_checks_size_before_reading(tmp_path, monkeypatch):
+    from pathlib import Path
+    from ashare.backtest.portable_inputs import _matches_content_addressed_file
+
+    artifact = tmp_path / ("a" * 64 + ".csv")
+    artifact.write_bytes(b"x" * 1024)
+
+    def unexpected_read(_path):
+        raise AssertionError("size mismatch must be rejected before reading")
+
+    monkeypatch.setattr(Path, "read_bytes", unexpected_read)
+    assert _matches_content_addressed_file(artifact, 1, "a" * 64) is False
