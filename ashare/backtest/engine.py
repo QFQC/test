@@ -3,6 +3,8 @@ from math import isfinite
 from copy import copy, deepcopy
 from dataclasses import asdict
 from pathlib import Path
+import os
+import tempfile
 import pandas as pd
 from io import BytesIO
 import hashlib
@@ -55,8 +57,46 @@ _EXTERNAL_CSV_FIELDS = (
 )
 
 
-def _capture_external_csv_inputs(config):
-    """Read every configured external CSV once for a run-wide immutable input set."""
+def _persist_external_input_artifact(artifact_root, raw: bytes, digest: str) -> str:
+    """Persist bytes under a content-addressed name; never overwrite a mismatch."""
+    root = Path(artifact_root).expanduser().resolve()
+    target_dir = root / "external_inputs"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir = target_dir.resolve()
+    if not target_dir.is_relative_to(root):
+        raise BacktestError("回测输入工件目录越界")
+    target = target_dir / f"{digest}.csv"
+    if target.is_symlink():
+        raise BacktestError("回测输入工件不能是符号链接")
+    if target.exists():
+        existing = target.read_bytes()
+        if hashlib.sha256(existing).hexdigest() != digest or len(existing) != len(raw):
+            raise BacktestError("同一 SHA-256 地址下存在不一致的回测输入工件")
+    else:
+        fd, temporary = tempfile.mkstemp(prefix=".input-", suffix=".tmp", dir=str(target_dir))
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Atomic create semantics: an existing content-addressed artifact is
+            # verified on the next read; replacement cannot change its digest.
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                existing = target.read_bytes()
+                if hashlib.sha256(existing).hexdigest() != digest or len(existing) != len(raw):
+                    raise BacktestError("并发写入的回测输入工件校验失败")
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+    return f"external_inputs/{digest}.csv"
+
+
+def _capture_external_csv_inputs(config, artifact_root=None):
+    """Read each external CSV once and optionally retain its exact bytes for replay."""
     snapshots = {}
     manifest = {}
     for field_name in _EXTERNAL_CSV_FIELDS:
@@ -70,11 +110,14 @@ def _capture_external_csv_inputs(config):
             raw = source.read_bytes()
         except OSError as exc:
             raise BacktestError(f"读取回测输入文件 {field_name} 失败：{exc}") from exc
+        digest = hashlib.sha256(raw).hexdigest()
+        item = {"sha256": digest, "size_bytes": len(raw)}
+        if artifact_root is not None:
+            item["artifact_ref"] = _persist_external_input_artifact(
+                artifact_root, raw, digest,
+            )
         snapshots[field_name] = raw
-        manifest[field_name] = {
-            "sha256": hashlib.sha256(raw).hexdigest(),
-            "size_bytes": len(raw),
-        }
+        manifest[field_name] = item
     return snapshots, manifest
 
 
@@ -666,7 +709,8 @@ def _load_factor_data(path, codes, start_date, end_date, strategy_name, *, sourc
 
 
 def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
-                 resume_from=None, checkpoint_every=1, run_id=None):
+                 resume_from=None, checkpoint_every=1, run_id=None,
+                 external_input_artifact_dir=None):
     """
     T日收盘生成信号，下一交易日开盘执行。
     历史行情通过 SQLite mode=ro 读取，不执行 schema 初始化。
@@ -699,7 +743,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
         clear_walk_forward_model_cache()
     history_start = config.start_date - timedelta(days=365 * 5 if uses_ml_stock_pool else 400)
-    external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(config)
+    external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(
+        config, artifact_root=external_input_artifact_dir,
+    )
     from .data_loader import backtest_read_snapshot
 
     # All SQLite-backed inputs are read before releasing the transaction; the
@@ -2064,7 +2110,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
 
 
 def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_path=None,
-                                resume_from=None, checkpoint_every=1, run_id=None):
+                                resume_from=None, checkpoint_every=1, run_id=None,
+                                external_input_artifact_dir=None):
     """Run multiple strategies in one shared cash/position/broker account.
 
     All strategies generate T-close signals; one consolidated order per security
@@ -2077,4 +2124,5 @@ def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_pat
         config, multi_strategy_config=multi_strategy_config,
         checkpoint_path=checkpoint_path, resume_from=resume_from,
         checkpoint_every=checkpoint_every, run_id=run_id,
+        external_input_artifact_dir=external_input_artifact_dir,
     )

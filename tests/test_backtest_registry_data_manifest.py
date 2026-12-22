@@ -155,3 +155,90 @@ def test_registry_rejects_manifest_result_fingerprint_mismatch_on_read(tmp_path)
 
     with pytest.raises(BacktestError, match="与结果数据指纹不一致"):
         registry.get_run("run-5")
+
+
+def test_registry_reads_external_input_artifact_only_after_digest_verification(tmp_path):
+    import hashlib
+    import pytest
+    from ashare.backtest.models import BacktestError
+
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="artifact-run", config={"strategy_name": "test"})
+    raw = b"code,date,factor\\nsh600000,2026-01-01,1.25\\n"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / "artifacts" / "external_inputs" / f"{digest}.csv"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_bytes(raw)
+    manifest = {
+        "external_csv_inputs": {
+            "factor_data_path": {
+                "sha256": digest, "size_bytes": len(raw),
+                "artifact_ref": f"external_inputs/{digest}.csv",
+            }
+        }
+    }
+    registry.update_run("artifact-run", status="completed", result={
+        "data_manifest": manifest,
+        "data_fingerprint": fingerprint_payload(manifest),
+    })
+    actual, metadata = registry.read_external_input_artifact(
+        "artifact-run", "factor_data_path",
+    )
+    assert actual == raw
+    assert metadata["sha256"] == digest
+
+    artifact.write_bytes(b"tampered")
+    with pytest.raises(BacktestError, match="SHA-256 校验失败"):
+        registry.read_external_input_artifact("artifact-run", "factor_data_path")
+
+
+def test_registry_rejects_external_input_artifact_path_traversal(tmp_path):
+    import pytest
+    from ashare.backtest.models import BacktestError
+
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="artifact-run-2", config={"strategy_name": "test"})
+    manifest = {
+        "external_csv_inputs": {
+            "factor_data_path": {
+                "sha256": "a" * 64, "size_bytes": 1,
+                "artifact_ref": "../../outside.csv",
+            }
+        }
+    }
+    registry.update_run("artifact-run-2", status="completed", result={
+        "data_manifest": manifest,
+        "data_fingerprint": fingerprint_payload(manifest),
+    })
+    with pytest.raises(BacktestError, match="引用无效"):
+        registry.read_external_input_artifact("artifact-run-2", "factor_data_path")
+
+
+def test_registry_rejects_non_regular_external_input_artifact(tmp_path):
+    import hashlib
+    import pytest
+    from ashare.backtest.models import BacktestError
+
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="artifact-non-file", config={"strategy_name": "test"})
+    raw = b"code,date,factor\\nsh600000,2026-01-01,1.25\\n"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / "artifacts" / "external_inputs" / f"{digest}.csv"
+    artifact.mkdir(parents=True)
+    manifest = {
+        "external_csv_inputs": {
+            "factor_data_path": {
+                "sha256": digest, "size_bytes": len(raw),
+                "artifact_ref": f"external_inputs/{digest}.csv",
+            }
+        }
+    }
+    registry.update_run("artifact-non-file", status="completed", result={
+        "data_manifest": manifest,
+        "data_fingerprint": fingerprint_payload(manifest),
+    })
+
+    with pytest.raises(BacktestError, match="类型或大小"):
+        registry.read_external_input_artifact(
+            "artifact-non-file", "factor_data_path",
+        )

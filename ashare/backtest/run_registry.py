@@ -333,6 +333,46 @@ class BacktestRunRegistry:
                     raise BacktestError("回测数据清单与结果数据指纹不一致，拒绝读取")
         return record
 
+    def read_external_input_artifact(self, run_id: str, field_name: str) -> tuple[bytes, dict]:
+        """Load one retained CSV only after validating its manifest and content hash."""
+        allowed_fields = {
+            "factor_data_path", "security_status_path", "corporate_actions_path",
+            "delisting_settlements_path", "security_reorganizations_path",
+            "historical_price_limits_path", "historical_limit_rules_path",
+            "industry_data_path", "historical_fee_schedule_path",
+        }
+        if field_name not in allowed_fields:
+            raise BacktestError("不支持的回测外部输入字段")
+        record = self.get_run(run_id)
+        result = record.get("result")
+        data_manifest = result.get("data_manifest") if isinstance(result, dict) else None
+        external = data_manifest.get("external_csv_inputs") if isinstance(data_manifest, dict) else None
+        item = external.get(field_name) if isinstance(external, dict) else None
+        if not isinstance(item, dict):
+            raise BacktestError("该回测任务没有保存此项外部输入工件")
+        digest = item.get("sha256")
+        size = item.get("size_bytes")
+        artifact_ref = item.get("artifact_ref")
+        if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or isinstance(size, bool) or not isinstance(size, int) or size < 0
+                or artifact_ref != f"external_inputs/{digest}.csv"):
+            raise BacktestError("回测外部输入工件引用无效，拒绝读取")
+        artifact_root = (self.root / "artifacts").resolve()
+        target = artifact_root / artifact_ref
+        if target.is_symlink() or not target.resolve().is_relative_to(artifact_root):
+            raise BacktestError("回测外部输入工件路径越界")
+        # Only regular files are valid artifacts. In particular, do not open a
+        # FIFO/device supplied in place of the content-addressed CSV.
+        try:
+            if not target.is_file() or target.stat().st_size != size:
+                raise BacktestError("回测外部输入工件类型或大小与清单不一致")
+            raw = target.read_bytes()
+        except OSError as exc:
+            raise BacktestError("回测外部输入工件缺失或不可读取") from exc
+        if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+            raise BacktestError("回测外部输入工件 SHA-256 校验失败")
+        return raw, {"field_name": field_name, "sha256": digest, "size_bytes": size}
+
     @_registry_locked("run", "run_id")
     def update_run(self, run_id: str, *, status: str | None = None,
                    result: Mapping[str, Any] | None = None, error: str | None = None,
