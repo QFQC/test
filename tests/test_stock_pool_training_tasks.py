@@ -365,3 +365,20 @@ def test_training_task_terminal_update_rejects_non_string_status_before_database
         ml_api._finish_stock_pool_training_task(
             task_id=1, status=["failed"],
         )
+
+
+def test_training_task_success_rejects_invalid_unicode_snapshot_before_database_write(monkeypatch):
+    monkeypatch.setattr(
+        ml_api, "SessionLocal",
+        lambda: pytest.fail("invalid snapshot must be rejected before database access"),
+    )
+    with pytest.raises(ValueError, match="无效 Unicode"):
+        ml_api._finish_stock_pool_training_task(
+            task_id=1,
+            status="succeeded",
+            result={
+                "model_version": "v1", "stock_pool_id": "a" * 16,
+                "artifact_sha256": "b" * 64, "sample_counts": {"train": 10},
+                "validation_metrics": {"note": "\ud800"},
+            },
+        )
