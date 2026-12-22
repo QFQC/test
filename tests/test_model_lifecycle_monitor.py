@@ -1659,3 +1659,26 @@ def test_rollout_execution_rejection_rate_uses_exact_quarter_boundary(
     assert healthy is expected_healthy
     if not expected_healthy:
         assert "拒绝率" in reason
+
+@pytest.mark.parametrize(
+    "value",
+    [None, True, -1, 1.5, "3", 2**63],
+)
+def test_rollout_execution_counter_parser_rejects_noncanonical_values(value):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    row = {key: 0 for key in monitor._ROLLOUT_COUNTER_FIELDS}
+    row["order_count"] = value
+
+    with pytest.raises(ValueError, match="invalid persisted rollout execution counter"):
+        monitor._rollout_execution_counters(row)
+
+
+def test_rollout_execution_counter_parser_accepts_bigint_boundary():
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    row = {key: 0 for key in monitor._ROLLOUT_COUNTER_FIELDS}
+    row["order_count"] = 2**63 - 1
+
+    assert monitor._rollout_execution_counters(row)["order_count"] == 2**63 - 1
+
