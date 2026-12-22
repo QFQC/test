@@ -24,23 +24,31 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
         for rule in rules:
             evaluated += 1
             bar = session.execute(text("""
-                SELECT b.trade_date,b.close
+                SELECT b.trade_date,b.close,
+                       (SELECT COUNT(*) FROM daily_bars duplicate_bar
+                        WHERE duplicate_bar.code=b.code
+                          AND duplicate_bar.source=b.source
+                          AND duplicate_bar.adjust_type=b.adjust_type
+                          AND duplicate_bar.trade_date=b.trade_date) AS matching_bar_count
                 FROM daily_bars b
                 WHERE b.code=:code AND b.source=:source AND b.adjust_type='none'
+                  AND b.trade_date<=:as_of_date
                   AND b.trade_date=(SELECT MAX(x.trade_date) FROM daily_bars x
                     WHERE x.code=b.code AND x.source=b.source
-                      AND x.adjust_type=b.adjust_type)
+                      AND x.adjust_type=b.adjust_type AND x.trade_date<=:as_of_date)
                   AND EXISTS (SELECT 1 FROM data_quality q
                     WHERE q.code=b.code AND q.trade_date=b.trade_date
                       AND q.source=b.source AND q.adjust_type=b.adjust_type
-                      AND q.quality_status='passed')
-                  AND NOT EXISTS (SELECT 1 FROM data_quality q
-                    WHERE q.code=b.code AND q.trade_date=b.trade_date
-                      AND q.source=b.source AND q.adjust_type=b.adjust_type
-                      AND q.quality_status<>'passed')
+                      AND q.quality_status='passed'
+                      AND q.id=(SELECT q2.id FROM data_quality q2
+                        WHERE q2.code=b.code AND q2.trade_date=b.trade_date
+                          AND q2.source=b.source AND q2.adjust_type=b.adjust_type
+                        ORDER BY q2.checked_at DESC,q2.id DESC LIMIT 1))
                 LIMIT 1
-            """), {"code": rule["code"], "source": rule["source"]}).mappings().one_or_none()
-            if bar is None:
+            """), {"code": rule["code"], "source": rule["source"], "as_of_date": now.date()}).mappings().one_or_none()
+            if bar is None or bar["matching_bar_count"] != 1:
+                # Duplicate same-source/same-adjustment bars are ambiguous
+                # evidence; never select an arbitrary close for alerting.
                 unavailable.append(rule["id"])
                 continue
             try:
@@ -53,14 +61,24 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                     or not target.is_finite() or target <= 0):
                 unavailable.append(rule["id"])
                 continue
-            hit = close >= target if rule["direction"] == "above" else close <= target
-            session.execute(text("""
+            direction = rule.get("direction") if hasattr(rule, "get") else rule["direction"]
+            if direction not in {"above", "below"}:
+                unavailable.append(rule["id"])
+                continue
+            hit = close >= target if direction == "above" else close <= target
+            updated = session.execute(text("""
                 UPDATE stock_price_alert_rules
                 SET last_evaluated_date=:trade_date,updated_at=:now
-                WHERE id=:id AND owner_id=:owner
+                WHERE id=:id AND owner_id=:owner AND is_active=1
+                  AND code=:code AND direction=:direction
+                  AND target_price=:target AND source=:source
             """), {"trade_date": bar["trade_date"], "now": now,
-                   "id": rule["id"], "owner": rule["owner_id"]})
-            if not hit:
+                   "id": rule["id"], "owner": rule["owner_id"],
+                   "code": rule["code"], "direction": direction,
+                   "target": rule["target_price"], "source": rule["source"]})
+            # A rule may be disabled or removed after the initial SELECT.
+            # Never emit an event from that stale in-memory snapshot.
+            if updated.rowcount != 1 or not hit:
                 continue
             result = session.execute(text("""
                 INSERT IGNORE INTO stock_price_alert_events

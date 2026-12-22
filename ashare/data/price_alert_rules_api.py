@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,13 +54,19 @@ def build_router(user_dependency) -> APIRouter:
     def create_rule(payload: PriceRuleCreate, user: dict | None = Depends(user_dependency)):
         owner_id = _owner(user)
         code = payload.code.strip().lower()
-        if not (len(code) == 8 and code.startswith(("sh", "sz", "bj")) and code[2:].isdigit()):
+        if not (len(code) == 8 and code.startswith(("sh", "sz", "bj")) and code[2:].isascii() and code[2:].isdigit()):
             raise HTTPException(status_code=422, detail="股票代码须使用 sh/sz/bj 前缀")
         if payload.direction not in {"above", "below"}:
             raise HTTPException(status_code=422, detail="direction 只能为 above 或 below")
         source = payload.source.strip()
         if not source:
             raise HTTPException(status_code=422, detail="source 不能为空")
+        if any(unicodedata.category(char) == "Cc" for char in source):
+            raise HTTPException(status_code=422, detail="source 不能包含控制字符")
+        try:
+            source.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise HTTPException(status_code=422, detail="source 包含无效 Unicode 字符") from exc
         with SessionLocal() as session:
             lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
             owner_exists = session.execute(
@@ -138,17 +145,21 @@ def build_router(user_dependency) -> APIRouter:
     def mark_event_read(event_id: int, user: dict | None = Depends(user_dependency)):
         owner_id = _owner(user)
         with SessionLocal() as session:
-            exists = session.execute(text("""
-                SELECT id FROM stock_price_alert_events
-                WHERE id=:id AND owner_id=:owner
-            """), {"id": event_id, "owner": owner_id}).scalar_one_or_none()
-            if exists is None:
-                raise HTTPException(status_code=404, detail="预警记录不存在")
-            session.execute(text("""
+            updated = session.execute(text("""
                 UPDATE stock_price_alert_events
                 SET is_read=1,read_at=COALESCE(read_at,:now)
                 WHERE id=:id AND owner_id=:owner
             """), {"id": event_id, "owner": owner_id, "now": now_shanghai_naive()})
+            if updated.rowcount == 0:
+                # MySQL may report zero for an already-read row when no values
+                # changed. Distinguish that idempotent case from a missing or
+                # foreign-owned event without trusting a prior read.
+                exists = session.execute(text("""
+                    SELECT id FROM stock_price_alert_events
+                    WHERE id=:id AND owner_id=:owner
+                """), {"id": event_id, "owner": owner_id}).scalar_one_or_none()
+                if exists is None:
+                    raise HTTPException(status_code=404, detail="预警记录不存在")
             session.commit()
         return {"event_id": event_id, "is_read": True}
 
