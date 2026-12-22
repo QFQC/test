@@ -94,3 +94,18 @@ def test_price_alert_evaluation_fails_closed_on_invalid_persisted_direction(monk
     assert result["unavailable_rule_ids"] == [7]
     assert result["triggered"] == []
     assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
+
+
+def test_price_alert_evaluation_excludes_future_dated_market_bars(monkeypatch):
+    from datetime import datetime
+
+    session = _Session(close=Decimal("11"))
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+    monkeypatch.setattr(service, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 9, 30))
+
+    service.evaluate_price_alert_rules(owner_id="user-1")
+
+    bar_sql, params = next((sql, params) for sql, params in session.statements if "SELECT b.trade_date,b.close" in sql)
+    assert "b.trade_date<=:as_of_date" in bar_sql
+    assert "x.trade_date<=:as_of_date" in bar_sql
+    assert params["as_of_date"] == date(2026, 12, 22)
