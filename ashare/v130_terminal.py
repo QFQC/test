@@ -40,7 +40,7 @@ button:disabled{opacity:.4;cursor:not-allowed}.notice{padding:12px;border:1px so
 <main><section id="workspace"><div class="eyebrow">MARKET OVERVIEW / 01</div><h1>研究工作台</h1><div class="muted">股票范围仅展示系统股票主数据；行情只展示存在明确质量通过记录的最新未复权日线。缺失行情不会用演示值填充。</div>
 <div class="card"><strong>全市场股票总览</strong><div class="toolbar">
 <input id="q" class="field" placeholder="股票代码或简称"><select id="market" class="field"><option value="">全部市场</option><option value="sh">沪市</option><option value="sz">深市</option><option value="bj">北交所</option></select>
-<input id="industry" class="field" placeholder="行业包含"><select id="trading" class="field"><option value="">全部交易状态</option><option value="trading">交易中</option><option value="suspended">停牌</option><option value="unknown">未知/缺失</option></select>
+<input id="industry" class="field" placeholder="行业包含"><select id="tradingStatus" class="field"><option value="">全部交易状态</option><option value="trading">交易中</option><option value="suspended">停牌</option><option value="unknown">未知/缺失</option></select>
 <select id="sort" class="field"><option value="code:asc">代码升序</option><option value="name:asc">名称升序</option><option value="price:desc">价格降序</option><option value="pct_chg:desc">涨跌幅降序</option><option value="amount:desc">成交额降序</option><option value="trade_date:desc">行情日期降序</option></select>
 <button class="action" id="search">查询</button><button class="action" id="reset">清空</button></div>
 <div class="muted" id="summary" aria-live="polite">正在加载股票范围…</div><div style="overflow:auto;margin-top:8px"><table><thead><tr><th>代码</th><th>股票简称</th><th>市场</th><th>行业</th><th class="num">最新价</th><th class="num">涨跌幅</th><th class="num">成交额</th><th>交易状态</th><th>行情日期 / 质量</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -54,7 +54,7 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 async function load(){
  const [sort_by,sort_order]=$("sort").value.split(":");
  const params=new URLSearchParams({page:String(page),page_size:String(pageSize),sort_by,sort_order});
- for(const [key,id] of [["q","q"],["market","market"],["industry","industry"],["trading_status","trading"]])if($(id).value.trim())params.set(key,$(id).value.trim());
+ for(const [key,id] of [["q","q"],["market","market"],["industry","industry"],["trading_status","tradingStatus"]])if($(id).value.trim())params.set(key,$(id).value.trim());
  $("summary").textContent="正在读取真实股票主数据与质量通过的行情…";
  try{
   const response=await fetch("/api/v1/research/universe?"+params.toString(),{credentials:"same-origin"});
