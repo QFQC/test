@@ -166,3 +166,12 @@ def test_watchlist_groups_can_be_renamed_and_deleted_through_owner_scoped_api():
     assert 'method:"PUT",body:JSON.stringify({name:name.trim()})' in TERMINAL_HTML
     assert 'method:"DELETE"' in TERMINAL_HTML
     assert '确定删除自选列表' in TERMINAL_HTML
+
+
+def test_watchlist_sorting_and_column_visibility_controls_are_wired():
+    assert 'id="watchlistSort"' in TERMINAL_HTML
+    assert 'id="watchlistShowName"' in TERMINAL_HTML
+    assert 'id="watchlistShowAdded"' in TERMINAL_HTML
+    assert 'function applyWatchlistColumnVisibility()' in TERMINAL_HTML
+    assert 'sort==="name-asc"' in TERMINAL_HTML
+    assert 'sort==="added-desc"' in TERMINAL_HTML
