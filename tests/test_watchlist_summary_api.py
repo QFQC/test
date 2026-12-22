@@ -84,3 +84,36 @@ def test_watchlist_summary_is_owner_scoped(watchlist_store):
     with pytest.raises(HTTPException) as exc:
         _endpoint()(watchlist_id=2, user={"id": "u1"})
     assert exc.value.status_code == 404
+
+
+
+def test_watchlist_summary_rejects_multiple_sources_for_latest_date(watchlist_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 21), open=10, high=12,
+        low=9, close=12, volume=100, amount=1000, preclose=10, pct_chg=20,
+        source="other-provider", adjust_type="none", quality_status="passed",
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "ambiguous_market_sources"
+    assert "close" not in item
+
+
+def test_watchlist_summary_rejects_infinite_pct_change(watchlist_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.pct_chg: float("inf"),
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_pct_change"
+    assert "close" not in item
