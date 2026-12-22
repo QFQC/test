@@ -15,7 +15,7 @@ import os
 import re
 import time
 from urllib.parse import unquote, urlencode, urlsplit
-from urllib.request import Request, build_opener, HTTPCookieProcessor
+from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPRedirectHandler
 from http.cookiejar import CookieJar
 from zoneinfo import ZoneInfo
 
@@ -156,6 +156,16 @@ def _validate_cninfo_pdf_url(value: str, *, label: str = "CNINFO PDF 地址") ->
         decoded_path = next_path
     else:
         raise ValueError(f"{label}编码层数异常")
+
+
+class _CNINFOPDFRedirectHandler(HTTPRedirectHandler):
+    """Validate every redirect target before urllib performs the next request."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            _validate_cninfo_pdf_url(redirected.full_url, label="CNINFO PDF 重定向地址")
+        return redirected
 
 
 def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
@@ -333,7 +343,7 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     _validate_cninfo_pdf_url(document_url, label="待解析 PDF 地址")
     if type(max_pages) is not int or not 1 <= max_pages <= MAX_PDF_PAGES:
         raise ValueError("PDF 最大解析页数必须在 1 至 30 之间")
-    opener = _opener()
+    opener = build_opener(HTTPCookieProcessor(CookieJar()), _CNINFOPDFRedirectHandler())
     request = Request(
         document_url,
         headers={"User-Agent": USER_AGENT, "Referer": SEARCH_PAGE, "Accept": "application/pdf"},
