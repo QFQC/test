@@ -1,4 +1,7 @@
 from datetime import date, datetime
+from pathlib import Path
+
+from ashare.database import Base, MYSQL_REQUIRED_MIGRATION_VERSIONS, PROJECT_ROOT
 
 from fastapi.testclient import TestClient
 
@@ -128,3 +131,15 @@ def test_training_task_completion_is_terminal_and_stores_only_result_evidence(mo
     assert params["status"] == "succeeded"
     assert '"artifact_sha256"' in params["result"]
     assert "model_file" not in params["result"]
+
+
+def test_training_task_mysql_migration_matches_bootstrap_and_registry():
+    migration = (PROJECT_ROOT / "sql" / "v1.3.0_stock_pool_training_tasks_mysql.sql").read_text(encoding="utf-8")
+    bootstrap = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+    assert "stock_pool_training_tasks" in Base.metadata.tables
+    assert "0033_v1_3_0_stock_pool_training_tasks" in MYSQL_REQUIRED_MIGRATION_VERSIONS
+    assert "CREATE TABLE IF NOT EXISTS stock_pool_training_tasks" in migration
+    assert "CREATE TABLE IF NOT EXISTS stock_pool_training_tasks" in bootstrap
+    for column in ("owner_id", "request_json", "result_json", "error_code", "finished_at"):
+        assert column in migration
+        assert column in bootstrap
