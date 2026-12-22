@@ -155,6 +155,9 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
 
     assert len(result["items"]) == 1
     assert result["items"][0]["trade_date"] == trade_day.isoformat()
+    assert result["items"][0]["cash"] == "10000"
+    assert result["items"][0]["market_value"] == "0"
+    assert result["items"][0]["nav"] == "10000"
     assert result["reconstruction"] == "paper_ledger_and_fills_with_quality_approved_daily_bars"
     assert calls[0]["account_id"] == account_id
     assert calls[0]["trade_date"] == trade_day
