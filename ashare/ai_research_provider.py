@@ -35,10 +35,12 @@ def _provider_config(environ=None) -> dict:
     try:
         parsed = urlsplit(base_url)
         hostname = parsed.hostname
+        parsed_port = parsed.port
     except ValueError as exc:
         raise AIResearchProviderError("AI 提供方地址格式无效") from exc
     local_http = parsed.scheme == "http" and hostname in {"localhost", "127.0.0.1", "::1"}
-    if (parsed.scheme != "https" and not local_http) or not parsed.netloc:
+    if (not hostname or (parsed_port is not None and not 1 <= parsed_port <= 65535)
+            or (parsed.scheme != "https" and not local_http) or not parsed.netloc):
         raise AIResearchProviderError("AI 提供方地址必须使用 HTTPS（本机回环地址可使用 HTTP）")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise AIResearchProviderError("AI 提供方地址格式无效")
