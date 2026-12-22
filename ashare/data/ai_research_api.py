@@ -216,7 +216,10 @@ def build_router(user_dependency) -> APIRouter:
             "ref_id": f"stock:{normalized_code}",
             "label": f"{stock['name']} 股票主数据",
             "source": stock["source"] or "stocks",
-            "observed_at": json_value(stock["updated_at"]),
+            # Stock master timestamps may be absent in imported legacy rows.
+            # Preserve that uncertainty explicitly instead of emitting null into
+            # the evidence contract (which requires a non-empty provenance field).
+            "observed_at": json_value(stock["updated_at"]) or "not_recorded",
             "content": json.dumps({
                 key: json_value(stock[key]) for key in
                 ("code","name","market","industry","listing_status","source","updated_at")
