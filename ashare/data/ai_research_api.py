@@ -178,13 +178,14 @@ def build_router(user_dependency) -> APIRouter:
                     SELECT 1 FROM data_quality q
                     WHERE q.code=b.code AND q.trade_date=b.trade_date
                       AND q.source=b.source AND q.adjust_type=b.adjust_type
+                      AND q.id = (
+                        SELECT q2.id FROM data_quality q2
+                        WHERE q2.code=b.code AND q2.trade_date=b.trade_date
+                          AND q2.source=b.source AND q2.adjust_type=b.adjust_type
+                        ORDER BY q2.checked_at DESC, q2.id DESC
+                        LIMIT 1
+                      )
                       AND q.quality_status='passed'
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM data_quality q
-                    WHERE q.code=b.code AND q.trade_date=b.trade_date
-                      AND q.source=b.source AND q.adjust_type=b.adjust_type
-                      AND q.quality_status<>'passed'
                   )
                 ORDER BY b.trade_date DESC,b.collected_at DESC,b.id DESC
                 LIMIT :limit
