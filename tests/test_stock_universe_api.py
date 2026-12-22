@@ -43,6 +43,9 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/paper/accounts" in response.text
     assert "/api/v1/models/stock-pool/lifecycle?" in response.text
     assert "/api/v1/backtests/runs?" in response.text
+    assert "新建历史回测" in response.text
+    assert "backtestExecute" in response.text
+    assert "/api/v1/backtests/runs\",{method:\"POST\"" in response.text
     assert "/api/v1/research/data-center/sources" in response.text
     assert "/api/v1/research/data-center/quality" in response.text
     assert "/api/v1/research/data-center/tasks" in response.text
