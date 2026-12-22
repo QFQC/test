@@ -183,7 +183,7 @@ def refresh_stock_money_flow(code: str, start_date: date, end_date: date, *, pro
     return {
         "code": _normalize_code(code),
         "source": source.source,
-        "provider_metric": "Tushare Pro moneyflow amount fields; units follow provider documentation",
+        "provider_metric": "Tushare Pro moneyflow: buy/sell tier amount and net_mf_amount use CNY 10,000 units; net_mf_amount is the provider's L2 active-order net value, not the sum of tier differences",
         "requested_period": [start_date.isoformat(), end_date.isoformat()],
         "fetched": len(rows),
         "saved": saved,

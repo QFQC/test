@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select, text
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
-from ashare.database import DailyBar, DataQuality, SessionLocal, Stock, engine, now_shanghai_naive
+from ashare.database import DailyBar, DataQuality, SessionLocal, Stock, TradeCalendar, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
 from ashare.ml.stock_pool_pipeline import (
@@ -366,6 +366,34 @@ def _normalize_stock_code(value: str) -> str:
     return normalize_stock_code(code)
 
 
+INDICATOR_PARAMETER_CONTRACT = {
+    "ma": {"periods": [5, 10, 20, 60], "formula": "rolling arithmetic mean; min_periods=period"},
+    "ema": {"periods": [5, 10, 20, 60], "formula": "exponential weighted mean; span=period; adjust=False"},
+    "macd": {"fast": 12, "slow": 26, "signal": 9, "formula": "DIF=EMA(fast)-EMA(slow); DEA=EMA(DIF,signal); histogram=2*(DIF-DEA)"},
+    "rsi": {"periods": [6, 12, 24], "formula": "Wilder smoothing; flat series=50; gain-only=100"},
+    "cci": {"period": 20, "constant": 0.015, "formula": "typical price deviation divided by constant times mean absolute deviation"},
+    "kdj": {"period": 9, "k_period": 3, "d_period": 3, "formula": "rolling RSV; K/D use recursive 1/3 smoothing; J=3K-2D"},
+    "bollinger": {"period": 20, "num_std": 2.0, "std_ddof": 0, "formula": "rolling mean +/- num_std population standard deviations"},
+    "atr": {"period": 14, "formula": "true range with Wilder smoothing"},
+    "volume": {"periods": [5, 10, 20], "formula": "rolling arithmetic mean; min_periods=period"},
+    "volume_ratio": {"period": 5, "formula": "current volume / rolling average including current bar"},
+    "obv": {"formula": "cumulative volume signed by close-to-close direction"},
+}
+INDICATOR_OUTPUT_UNITS = {
+    "ma_*": "CNY/share",
+    "ema_*": "CNY/share",
+    "macd_dif/macd_dea/macd": "CNY/share",
+    "rsi_*": "index points (0-100)",
+    "cci_*": "index points",
+    "kdj_rsv/kdj_k/kdj_d/kdj_j": "index points",
+    "boll_upper/boll_middle/boll_lower": "CNY/share",
+    "boll_width/boll_percent_b": "ratio",
+    "atr": "CNY/share",
+    "volume_ma_*": "shares",
+    "volume_ratio_*": "ratio",
+    "obv": "cumulative shares",
+}
+
 def build_router(
     require_api_key: Callable,
     require_user_or_api_key: Callable | None = None,
@@ -395,6 +423,8 @@ def build_router(
             {"name": "volume_ratio", "label": "量比（简化历史口径）", "default_periods": [5], "meaning": "当前成交量与最近 5 个交易日均量的比值。"},
             {"name": "obv", "label": "能量潮", "default_periods": [], "meaning": "按涨跌方向累积成交量，观察量价趋势。"},
         ]
+        for item in guide:
+            item["parameters"] = INDICATOR_PARAMETER_CONTRACT.get(item["name"], {})
         return {"items": list_indicators(), "guide": guide}
 
     @router.get("/stocks/{code}/indicators")
@@ -444,6 +474,16 @@ def build_router(
                 .order_by(DailyBar.trade_date.desc())
                 .limit(limit)
             ).mappings().all()
+            today = now_shanghai_naive().date()
+            calendar_today = session.query(TradeCalendar).filter(
+                TradeCalendar.market == "CN",
+                TradeCalendar.trade_date == today,
+            ).one_or_none()
+            expected_latest_trade_date = session.query(TradeCalendar.trade_date).filter(
+                TradeCalendar.market == "CN",
+                TradeCalendar.is_open == 1,
+                TradeCalendar.trade_date <= today,
+            ).order_by(TradeCalendar.trade_date.desc()).limit(1).scalar()
         finally:
             session.close()
         if not rows:
@@ -457,6 +497,35 @@ def build_router(
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         latest = calculated.iloc[-1].to_dict()
+        latest_trade_date = pd.to_datetime(latest["trade_date"]).date()
+        if calendar_today is None or expected_latest_trade_date is None:
+            freshness_status = "unknown"
+        elif latest_trade_date == expected_latest_trade_date:
+            freshness_status = "current"
+        elif latest_trade_date < expected_latest_trade_date:
+            freshness_status = "stale"
+        else:
+            freshness_status = "calendar_conflict"
+        source_units = {
+            "price": "CNY/share",
+            "volume": "shares",
+            "amount": "CNY",
+            "turnover": "%",
+            "pct_chg": "%",
+            "valuation_multiples": "multiple (x)",
+        } if source == "baostock" else {
+            "price": None, "volume": None, "amount": None,
+            "turnover": None, "pct_chg": None, "valuation_multiples": None,
+        }
+        adjustment_semantics = {
+            "qfq": "前复权（BaoStock adjustflag=2）",
+            "hfq": "后复权（BaoStock adjustflag=1）",
+            "none": "不复权（BaoStock adjustflag=3）",
+        }[adjust_type] if source == "baostock" else {
+            "qfq": "前复权；供应商标志映射未独立核实",
+            "hfq": "后复权；供应商标志映射未独立核实",
+            "none": "不复权；供应商标志映射未独立核实",
+        }[adjust_type]
         metadata_fields = {
             "code", "trade_date", "source", "adjust_type", "quality_status",
             "open", "high", "low", "close", "volume", "amount", "turn", "pct_chg",
@@ -468,6 +537,27 @@ def build_router(
             "source": source,
             "adjust_type": adjust_type,
             "quality_status": "passed",
+            "field_units": source_units,
+            "adjustment_semantics": adjustment_semantics,
+            "freshness": {
+                "status": freshness_status,
+                "latest_persisted_trade_date": latest_trade_date.isoformat(),
+                "expected_latest_trade_date": (
+                    expected_latest_trade_date.isoformat()
+                    if expected_latest_trade_date is not None else None
+                ),
+                "calendar_record_date": (
+                    calendar_today.trade_date.isoformat() if calendar_today else None
+                ),
+                "calendar_source": calendar_today.source if calendar_today else None,
+                "calendar_updated_at": (
+                    calendar_today.updated_at.isoformat()
+                    if calendar_today and calendar_today.updated_at else None
+                ),
+                "note": "仅在交易日历存在当日记录时比较最新质量通过行情；缺少当日交易日历时新鲜度为 unknown，不按自然日猜测。",
+            },
+            "indicator_parameters": INDICATOR_PARAMETER_CONTRACT,
+            "indicator_output_units": INDICATOR_OUTPUT_UNITS,
             "collected_at": (
                 latest["collected_at"].isoformat()
                 if latest.get("collected_at") is not None else None
