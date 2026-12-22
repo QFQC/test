@@ -149,3 +149,47 @@ def test_watchlist_summary_latest_failed_quality_check_still_fails_closed(watchl
     item = next(row for row in result["items"] if row["code"] == "sh600000")
     assert item["status"] == "unverified"
     assert item["reason"] == "quality_missing_or_failed"
+
+
+def test_watchlist_summary_excludes_future_dated_bars(watchlist_store, monkeypatch):
+    monkeypatch.setattr(
+        api, "now_shanghai_naive",
+        lambda: datetime(2026, 12, 22, 12, 0, 0),
+    )
+    session = api.SessionLocal()
+    session.execute(text(
+        "INSERT INTO user_watchlist_stocks(id,watchlist_id,stock_code) VALUES (4,1,'sh600003')"
+    ))
+    session.add(Stock(
+        code="sh600003", name="Future only", market="SH",
+        industry="银行", listing_status="listed",
+    ))
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 23), open=10, high=12,
+        low=9, close=12, volume=100, amount=1200, preclose=10, pct_chg=20,
+        source="baostock", adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 23), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 24),
+    ))
+    session.add(DailyBar(
+        code="sh600003", trade_date=date(2026, 12, 23), open=10, high=12,
+        low=9, close=12, volume=100, amount=1200, preclose=10, pct_chg=20,
+        source="baostock", adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh600003", trade_date=date(2026, 12, 23), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 24),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    by_code = {item["code"]: item for item in result["items"]}
+    assert by_code["sh600000"]["trade_date"] == "2026-12-21"
+    assert by_code["sh600000"]["pct_change"] == 10
+    assert by_code["sh600003"]["status"] == "missing"
+    assert by_code["sh600003"]["reason"] == "missing_unadjusted_bar"
