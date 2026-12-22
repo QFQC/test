@@ -46,6 +46,7 @@ def test_workspace_layout_crud_default_reset_and_owner_isolation(layout_store):
         layout={"charts": [{"code": "sh600000"}]}), user=owner)
     items = endpoints[("/api/v1/workspace/layouts", "GET")](user=owner)["items"]
     assert items[0]["id"] == first["id"]
+    assert endpoints[("/api/v1/workspace/layouts", "GET")](user={"id": "owner-b"})["items"] == []
     update = endpoints[("/api/v1/workspace/layouts/{layout_id}", "PUT")]
     changed = update(first["id"], WorkspaceLayoutUpdate(
         name="研究工作台新版", layout={"panels": ["chart"]}, expected_version=1), user=owner)
@@ -77,6 +78,12 @@ def test_workspace_layout_validates_size_depth_and_duplicate_name(layout_store):
     from ashare.data.workspace_layout_api import WorkspaceLayoutCreate
     with pytest.raises(ValidationError):
         WorkspaceLayoutCreate(name="bad", layout={"value": float("nan")})
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="bad", layout={"payload": "x" * 33000})
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="bad", layout={"__proto__": {"polluted": True}})
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutCreate(name="bad", layout={"items": list(range(201))})
     nested = {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": 1}}}}}}}}}
     with pytest.raises(ValidationError):
         WorkspaceLayoutCreate(name="bad", layout=nested)
