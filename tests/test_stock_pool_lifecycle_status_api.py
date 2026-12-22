@@ -310,3 +310,48 @@ def test_paired_comparison_metrics_requires_valid_date_and_positive_run_id():
     assert missing_date.status_code == 422
     assert malformed_date.status_code == 422
 
+def test_list_paired_comparison_runs_is_scoped_to_signed_in_owner(monkeypatch):
+    rows = [{
+        "id": 31,
+        "candidate_version_id": 12,
+        "incumbent_version_id": 11,
+        "common_start_date": date(2026, 12, 1),
+        "status": "running",
+        "created_at": "2026-12-01T09:00:00",
+        "updated_at": "2026-12-22T09:00:00",
+    }]
+    calls = []
+
+    class Result:
+        def mappings(self):
+            return self
+        def all(self):
+            return rows
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def execute(self, statement, params):
+            calls.append((str(statement), params))
+            return Result()
+
+    monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-list"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/models/stock-pool/paired-comparisons",
+            params={"pool_id": "a" * 16, "horizon": 5, "limit": 10},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web._current_user, None)
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["id"] == 31
+    assert calls[0][1] == {
+        "owner": "owner-list", "pool": "a" * 16,
+        "horizon": 5, "limit": 10,
+    }
+    assert "owner_id=:owner" in calls[0][0]
+
