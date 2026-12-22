@@ -43,3 +43,15 @@ def test_screener_visual_tree_enforces_server_shape_limits_before_submission():
     assert "每个条件组必须包含 1 至 20 个子节点" in TERMINAL_HTML
     assert "条件总数不能超过 40 条" in TERMINAL_HTML
     assert 'if(!["and","or"].includes(node.logic))' in TERMINAL_HTML
+
+
+def test_screener_visual_builder_validates_leaf_shape_and_field_operator_pair():
+    assert 'Object.keys(node).sort().join(",")!=="field,operator,value"' in TERMINAL_HTML
+    assert 'if(!Object.prototype.hasOwnProperty.call(screenFieldLabels,node.field))' in TERMINAL_HTML
+    assert 'if(!allowed.includes(node.operator))' in TERMINAL_HTML
+    assert 'node.field==="market"&&!["sh","sz","bj"].includes(value)' in TERMINAL_HTML
+
+
+def test_screener_visual_builder_rejects_malformed_group_shape():
+    assert 'Object.keys(node).sort().join(",")!=="conditions,logic"' in TERMINAL_HTML
+    assert '||!Array.isArray(node.conditions)' in TERMINAL_HTML
