@@ -1548,3 +1548,49 @@ def test_candidate_pending_cleanup_without_candidate_is_noop(monkeypatch):
     assert monitor._cancel_candidate_pending_orders(
         account_id=None, candidate_version_id=None,
     ) == {"cancelled": 0, "failed": 0}
+
+
+@pytest.mark.parametrize("candidate_version_id", [True, 0, -1, 2**63, "17", 17.0])
+def test_candidate_pending_cleanup_rejects_invalid_candidate_identity_before_database_access(
+    monkeypatch, candidate_version_id,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    monkeypatch.setattr(
+        monitor, "SessionLocal",
+        lambda: pytest.fail("invalid candidate identity must not query orders"),
+    )
+    assert monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=candidate_version_id,
+    ) == {"cancelled": 0, "failed": 1}
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"comparison_run_id": 0, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 2**63, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": True, "role": "candidate", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "incumbent", "model_version_id": 17},
+        {"comparison_run_id": 44, "role": "candidate", "model_version_id": True},
+        {"comparison_run_id": 44, "role": "candidate", "model_version_id": 18},
+    ],
+)
+def test_candidate_pending_cleanup_fails_closed_for_invalid_paired_binding(
+    monkeypatch, binding,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self): return self
+        def one_or_none(self): return binding
+
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, *args, **kwargs): return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    assert monitor._cancel_candidate_pending_orders(
+        account_id="paper-1", candidate_version_id=17,
+    ) == {"cancelled": 0, "failed": 1}
