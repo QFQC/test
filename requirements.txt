@@ -4,6 +4,7 @@ numpy>=2.1,<3.0
 pandas>=2.2,<4.0
 PyYAML>=6.0,<7.0
 SQLAlchemy>=2.0,<3.0
+pypdf>=5.0,<7.0
 
 # Read-only HTTP API and dashboard
 fastapi>=0.115,<0.120

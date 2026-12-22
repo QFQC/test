@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import argparse
 from datetime import date, datetime
+from io import BytesIO
 import json
 import os
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor
 from http.cookiejar import CookieJar
 from zoneinfo import ZoneInfo
@@ -109,6 +110,91 @@ def _event_type(title: str) -> str:
     return "announcement"
 
 
+MAX_PDF_BYTES = 12 * 1024 * 1024
+MAX_PDF_PAGES = 30
+MAX_EXTRACTED_CHARS = 120000
+
+
+def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES) -> dict:
+    """Extract bounded text from an official CNINFO PDF entirely in memory.
+
+    The original PDF is never written to disk or persisted in the database.
+    Extraction is explicitly invoked and does not change event verification.
+    """
+    parsed = urlsplit(document_url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "static.cninfo.com.cn"
+        or parsed.username
+        or parsed.password
+        or not parsed.path.lower().endswith(".pdf")
+    ):
+        raise ValueError("只允许解析 static.cninfo.com.cn 官方 HTTPS PDF")
+    if type(max_pages) is not int or not 1 <= max_pages <= MAX_PDF_PAGES:
+        raise ValueError("PDF 最大解析页数必须在 1 至 30 之间")
+    opener = _opener()
+    request = Request(
+        document_url,
+        headers={"User-Agent": USER_AGENT, "Referer": SEARCH_PAGE, "Accept": "application/pdf"},
+    )
+    with opener.open(request, timeout=30) as response:
+        final_url = urlsplit(response.geturl())
+        if final_url.scheme != "https" or final_url.hostname != "static.cninfo.com.cn":
+            raise ValueError("CNINFO PDF 重定向到了非官方域名；拒绝读取")
+        content_type = (response.headers.get("Content-Type") or "").lower()
+        if "pdf" not in content_type and not document_url.lower().endswith(".pdf"):
+            raise ValueError("官方响应未声明 PDF 内容类型")
+        declared_length = response.headers.get("Content-Length")
+        if declared_length:
+            try:
+                if int(declared_length) > MAX_PDF_BYTES:
+                    raise ValueError("CNINFO PDF 超过 12 MiB 内存解析限制")
+            except ValueError as exc:
+                if "超过" in str(exc):
+                    raise
+                raise ValueError("CNINFO PDF Content-Length 无效") from exc
+        raw = response.read(MAX_PDF_BYTES + 1)
+    if len(raw) > MAX_PDF_BYTES:
+        raise ValueError("CNINFO PDF 超过 12 MiB 内存解析限制")
+    if not raw.startswith(b"%PDF-"):
+        raise ValueError("CNINFO 返回内容不是有效 PDF 文件头")
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise RuntimeError("缺少 pypdf 依赖；请安装 requirements.txt 中的 PDF 解析依赖") from exc
+    try:
+        reader = PdfReader(BytesIO(raw), strict=False)
+        if reader.is_encrypted:
+            raise ValueError("加密 PDF 不自动尝试破解或提取")
+        total_pages = len(reader.pages)
+        selected_pages = min(total_pages, max_pages)
+        chunks = []
+        remaining = MAX_EXTRACTED_CHARS
+        for index in range(selected_pages):
+            page_text = reader.pages[index].extract_text() or ""
+            page_text = page_text[:remaining]
+            chunks.append(page_text)
+            remaining -= len(page_text)
+            if remaining <= 0:
+                break
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("CNINFO PDF 文本解析失败；不执行 OCR 或伪造内容") from exc
+    text = "\n\n".join(chunks)
+    return {
+        "document_url": document_url,
+        "page_count": total_pages,
+        "pages_extracted": selected_pages,
+        "text_characters": len(text),
+        "text_truncated": total_pages > selected_pages or len(text) >= MAX_EXTRACTED_CHARS,
+        "ocr_performed": False,
+        "persistence": "memory_only",
+        "text": text,
+        "note": "仅提取 PDF 内嵌文本；扫描图片型 PDF 不执行 OCR。原 PDF 与提取文本均未写入数据库或本地文件；内容仍需人工/独立证据核验。",
+    }
+
+
 def fetch_cninfo_stock_announcements(
     code: str,
     start_date: date,
@@ -117,6 +203,8 @@ def fetch_cninfo_stock_announcements(
     page_size: int = MAX_PAGE_SIZE,
     max_pages: int = MAX_PAGES,
     persist: bool = True,
+    extract_pdf_text: bool = False,
+    pdf_max_pages: int = MAX_PDF_PAGES,
 ) -> dict:
     """Fetch one security's public CNINFO announcements and persist provenance."""
     normalized = normalize_stock_code(code)
@@ -213,6 +301,29 @@ def fetch_cninfo_stock_announcements(
 
     complete_pages = bool(total_pages and total_pages <= max_pages)
     saved = upsert_public_events(rows) if persist and rows else 0
+    pdf_extractions = []
+    if extract_pdf_text:
+        for row in rows:
+            document_url = row.get("payload", {}).get("document_url")
+            if not document_url:
+                continue
+            try:
+                extracted = extract_cninfo_pdf_text(document_url, max_pages=pdf_max_pages)
+                # Text is returned to the explicit caller only; it is not added
+                # to rows/payload and therefore cannot be persisted by this flow.
+                pdf_extractions.append({
+                    "source_event_id": row["source_event_id"],
+                    "title": row["title"],
+                    **extracted,
+                })
+            except (ValueError, RuntimeError, OSError) as exc:
+                pdf_extractions.append({
+                    "source_event_id": row["source_event_id"],
+                    "title": row["title"],
+                    "document_url": document_url,
+                    "error": str(exc),
+                    "persistence": "none",
+                })
     return {
         "source": SOURCE,
         "code": normalized,
@@ -224,7 +335,8 @@ def fetch_cninfo_stock_announcements(
         "page_scan_complete": complete_pages,
         "coverage_status": "unattested",
         "coverage_complete": False,
-        "note": "接口分页扫描完成不等于官方公告覆盖完整；历史 available_at 不回填，事件质量保持 unverified。",
+        "pdf_extractions": pdf_extractions,
+        "note": "接口分页扫描完成不等于官方公告覆盖完整；历史 available_at 不回填，事件质量保持 unverified。PDF 解析仅在显式参数开启时执行，文本只在内存中处理并返回调用者，不持久化；扫描图片 PDF 不执行 OCR。",
     }
 
 
@@ -234,10 +346,14 @@ def main():
     parser.add_argument("--start-date", required=True, help="YYYY-MM-DD")
     parser.add_argument("--end-date", required=True, help="YYYY-MM-DD")
     parser.add_argument("--max-pages", type=int, default=MAX_PAGES)
+    parser.add_argument("--extract-pdf-text", action="store_true", help="显式提取官方 PDF 内嵌文本；仅内存处理，不落地")
+    parser.add_argument("--pdf-max-pages", type=int, default=MAX_PDF_PAGES, help="每份 PDF 最多解析页数，1 至 30")
     args = parser.parse_args()
     result = fetch_cninfo_stock_announcements(
         args.code, date.fromisoformat(args.start_date), date.fromisoformat(args.end_date),
         max_pages=args.max_pages,
+        extract_pdf_text=args.extract_pdf_text,
+        pdf_max_pages=args.pdf_max_pages,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
