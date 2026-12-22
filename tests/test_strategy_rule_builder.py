@@ -133,3 +133,10 @@ def test_existing_non_exit_holdings_consume_max_position_slots():
     result = build_rule_strategy_result(context, rules)
     assert result.selected_codes == []
     assert not any(item.action == "buy" for item in result.signals)
+
+
+def test_rule_composer_rejects_owned_positions_outside_current_strategy_pool():
+    context = _context()
+    context.metadata["positions"] = [{"code": "sh600009", "quantity": 100}]
+    with pytest.raises(ValueError, match="持仓超出本次股票池"):
+        build_rule_strategy_result(context, _rules())
