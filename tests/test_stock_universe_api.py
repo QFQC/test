@@ -71,6 +71,8 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/backtests/runs?" in response.text
     assert "新建历史回测" in response.text
     assert "backtestExecute" in response.text
+    assert "/trade-preview?artifact_name=" in response.text
+    assert "trade_previews" in response.text
     assert "backtestSavedStrategy" in response.text
     assert "backtestBenchmark" in response.text
     assert "backtestSignalAdjust" in response.text
