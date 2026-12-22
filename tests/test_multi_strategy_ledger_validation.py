@@ -1235,3 +1235,25 @@ def test_restore_accepts_legacy_ledger_checkpoint_without_settled_dividend_event
 
     assert restored.settled_dividend_events == {}
     assert restored.export_state()["cash_by_strategy"] == legacy["cash_by_strategy"]
+
+
+def test_positions_for_strategy_returns_only_owned_sleeve_positions():
+    ledger = StrategySleeveLedger(2000, {"alpha": 1, "beta": 1})
+    ledger.register_buy_fill(
+        "sh600000", 100, 1000, {"alpha": 1}, date(2025, 1, 2)
+    )
+    ledger.register_buy_fill(
+        "sh600001", 100, 1000, {"beta": 1}, date(2025, 1, 2)
+    )
+    assert ledger.positions_for_strategy("alpha") == [{
+        "code": "sh600000", "quantity": 100, "sellable_quantity": 0,
+    }]
+    assert ledger.positions_for_strategy("beta") == [{
+        "code": "sh600001", "quantity": 100, "sellable_quantity": 0,
+    }]
+
+
+def test_positions_for_strategy_rejects_unknown_sleeve():
+    ledger = StrategySleeveLedger(1000, {"alpha": 1})
+    with pytest.raises(BacktestError):
+        ledger.positions_for_strategy("unknown")
