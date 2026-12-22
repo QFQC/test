@@ -9,7 +9,7 @@ from ashare.database import SessionLocal, now_shanghai_naive
 
 
 def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
-    """Evaluate active rules for one owner, or all owners for the scheduler."""
+    """Evaluate active rules and persist an in-app delivery receipt atomically."""
     evaluated = 0
     triggered = []
     unavailable = []
@@ -23,6 +23,9 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
         """), {"owner": owner_id}).mappings().all()
         for rule in rules:
             evaluated += 1
+            if rule["direction"] not in {"above", "below"}:
+                unavailable.append(rule["id"])
+                continue
             bar = session.execute(text("""
                 SELECT b.trade_date,b.close
                 FROM daily_bars b
@@ -53,13 +56,13 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                     or not target.is_finite() or target <= 0):
                 unavailable.append(rule["id"])
                 continue
-            hit = close >= target if rule["direction"] == "above" else close <= target
             session.execute(text("""
                 UPDATE stock_price_alert_rules
                 SET last_evaluated_date=:trade_date,updated_at=:now
-                WHERE id=:id AND owner_id=:owner
+                WHERE id=:id AND owner_id=:owner AND is_active=1
             """), {"trade_date": bar["trade_date"], "now": now,
                    "id": rule["id"], "owner": rule["owner_id"]})
+            hit = close >= target if rule["direction"] == "above" else close <= target
             if not hit:
                 continue
             result = session.execute(text("""
@@ -69,13 +72,29 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
             """), {"rule": rule["id"], "owner": rule["owner_id"],
                    "code": rule["code"], "trade_date": bar["trade_date"],
                    "observed": str(close), "target": str(target), "now": now})
-            if result.rowcount == 1:
-                triggered.append({
-                    "rule_id": rule["id"], "owner_id": rule["owner_id"],
-                    "code": rule["code"], "trade_date": bar["trade_date"].isoformat(),
-                    "observed_price": str(close), "target_price": str(target),
-                    "direction": rule["direction"],
-                })
+            if result.rowcount != 1:
+                continue
+            event_id = result.lastrowid
+            if event_id is None:
+                event_id = session.execute(text("""
+                    SELECT id FROM stock_price_alert_events
+                    WHERE rule_id=:rule AND trade_date=:trade_date
+                """), {"rule": rule["id"], "trade_date": bar["trade_date"]}).scalar_one()
+            # The inbox event itself is the in-app notification. Persist its receipt
+            # in the same transaction; no external channel is claimed or attempted.
+            session.execute(text("""
+                INSERT IGNORE INTO stock_price_alert_deliveries
+                    (event_id,owner_id,channel,status,attempt_count,delivered_at,created_at,updated_at)
+                VALUES (:event,:owner,'in_app','delivered',1,:now,:now,:now)
+            """), {"event": event_id, "owner": rule["owner_id"], "now": now})
+            triggered.append({
+                "event_id": event_id, "rule_id": rule["id"],
+                "owner_id": rule["owner_id"], "code": rule["code"],
+                "trade_date": bar["trade_date"].isoformat(),
+                "observed_price": str(close), "target_price": str(target),
+                "direction": rule["direction"], "delivery_channel": "in_app",
+                "delivery_status": "delivered",
+            })
         session.commit()
     return {
         "triggered": triggered,
