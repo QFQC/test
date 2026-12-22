@@ -84,3 +84,39 @@ def test_industry_heat_does_not_mix_adjusted_bars(industry_store):
     session.close()
     result = _endpoint()(user={"id": "reader"}, limit=30)
     assert all(row["industry"] != "未知行业" for row in result["items"])
+
+
+
+def test_industry_heat_excludes_security_with_multiple_provider_bars(industry_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 21), open=10, high=12,
+        low=9, close=11, volume=100, amount=1000, preclose=10,
+        pct_chg=10, source="other-provider", adjust_type="none",
+        quality_status="passed",
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["average_pct_change"] == pytest.approx(-1.0)
+    assert result["coverage"]["unverified_or_unclassified"] == 1
+
+
+def test_industry_heat_excludes_non_finite_price_change(industry_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.pct_chg: float("nan"),
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["average_pct_change"] == pytest.approx(-1.0)
+    assert result["coverage"]["unverified_or_unclassified"] == 1
