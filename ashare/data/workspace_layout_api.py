@@ -1,6 +1,7 @@
 """Owner-scoped, versioned workspace layout persistence for V1.3.0."""
 from __future__ import annotations
 import json
+import unicodedata
 import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -35,7 +36,8 @@ def _validate_layout(value: dict) -> dict:
             if len(node) > 100:
                 raise ValueError("单个布局对象最多包含 100 个字段")
             for key, child in node.items():
-                if not isinstance(key, str) or key in {"__proto__", "prototype", "constructor"}:
+                if (not isinstance(key, str) or key in {"__proto__", "prototype", "constructor"}
+                        or any(unicodedata.category(char) == "Cc" for char in key)):
                     raise ValueError("布局字段名无效")
                 inspect_node(child, depth + 1)
         elif isinstance(node, list):
@@ -43,7 +45,10 @@ def _validate_layout(value: dict) -> dict:
                 raise ValueError("布局数组最多包含 200 项")
             for child in node:
                 inspect_node(child, depth + 1)
-        elif node is not None and not isinstance(node, (str, int, float, bool)):
+        elif isinstance(node, str):
+            if any(unicodedata.category(char) == "Cc" for char in node):
+                raise ValueError("布局文本不能包含控制字符")
+        elif node is not None and not isinstance(node, (int, float, bool)):
             raise ValueError("布局包含不支持的数据类型")
     inspect_node(value)
     return value
@@ -60,6 +65,8 @@ class WorkspaceLayoutCreate(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("布局名称不能为空")
+        if any(unicodedata.category(char) == "Cc" for char in value):
+            raise ValueError("布局名称不能包含控制字符")
         return value
     @field_validator("layout")
     @classmethod
