@@ -37,3 +37,62 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert response.text.count('data-page="') == 13
     assert "/api/v1/research/universe?" in response.text
     assert "演示" not in response.text
+
+
+def test_stock_universe_returns_only_explicitly_passed_latest_unadjusted_bars(monkeypatch):
+    from datetime import date
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from ashare.database import Base, DataQuality, DailyBar, Stock
+    import ashare.data.stock_universe_api as universe_api
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__,
+    ])
+    factory = sessionmaker(bind=engine)
+    session = factory()
+    trade_date = date(2026, 12, 21)
+    try:
+        session.add_all([
+            Stock(code="sh600000", name="浦发银行", market="sh", industry="银行",
+                  listing_status="listed"),
+            Stock(code="sz000001", name="平安银行", market="sz", industry="银行",
+                  listing_status="listed"),
+        ])
+        session.add_all([
+            DailyBar(code="sh600000", trade_date=trade_date, open=10, high=11,
+                     low=9, close=10.5, volume=100, amount=1000,
+                     tradestatus=1, pct_chg=2, source="baostock",
+                     adjust_type="none"),
+            DailyBar(code="sz000001", trade_date=trade_date, open=10, high=11,
+                     low=9, close=10.5, volume=100, amount=1000,
+                     tradestatus=1, pct_chg=2, source="baostock",
+                     adjust_type="none"),
+        ])
+        session.add_all([
+            DataQuality(code="sh600000", trade_date=trade_date, source="baostock",
+                        adjust_type="none", quality_status="passed",
+                        checks_json="{}", issues_json="[]"),
+            DataQuality(code="sz000001", trade_date=trade_date, source="baostock",
+                        adjust_type="none", quality_status="pending",
+                        checks_json="{}", issues_json="[]"),
+        ])
+        session.commit()
+    finally:
+        session.close()
+
+    monkeypatch.setattr(universe_api, "SessionLocal", factory)
+    router = universe_api.build_router(lambda: {"id": "test-user", "role": "user"})
+    route = next(item for item in router.routes
+                 if getattr(item, "path", None) == "/api/v1/research/universe")
+    result = route.endpoint(
+        q=None, market=None, industry=None, listing_status="listed",
+        trading_status=None, source="baostock", page=1, page_size=50,
+        sort_by="code", sort_order="asc",
+    )
+    assert result["total"] == 1
+    assert [item["code"] for item in result["items"]] == ["sh600000"]
+    assert result["items"][0]["quality_status"] == "passed"
+    engine.dispose()
