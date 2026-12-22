@@ -86,7 +86,15 @@ def list_user_strategies(owner_id: str) -> list[dict]:
             WHERE d.owner_id=:owner
             ORDER BY d.is_archived,d.updated_at DESC,d.id
         """), {"owner": str(owner_id)}).mappings().all()
-    return [dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = dict(row)
+        if item.get("version_number") is not None:
+            item["params"] = _decode_and_verify_version(
+                item.pop("params_json"), item.get("config_sha256"),
+            )
+        items.append(item)
+    return items
 
 
 def create_strategy(owner_id: str, *, name: str, strategy_key: str,
