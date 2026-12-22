@@ -108,6 +108,8 @@ def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
     assert 'id="multiChartWorkspace"' in source
     assert 'id="multiChartCount"' in source
     assert 'id="multiChartSync"' in source
+    assert 'data-period' in source
+    assert 'data-adjust' in source
     assert 'function readMultiChartSlots()' in source
     assert 'function loadMultiChartSlot(card)' in source
     assert 'quality_policy!=="explicit_passed_only"' in source
