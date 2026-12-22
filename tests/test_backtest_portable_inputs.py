@@ -345,3 +345,35 @@ def test_portable_import_rolls_back_new_links_when_later_install_fails(tmp_path,
     assert not (installed_dir / f"{first_digest}.csv").exists()
     assert not (installed_dir / f"{second_digest}.csv").exists()
     assert list(installed_dir.iterdir()) == []
+
+
+def test_apply_external_inputs_rejects_content_changed_after_import(tmp_path):
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    original = b"verified factor input"
+    digest = hashlib.sha256(original).hexdigest()
+    artifact = tmp_path / f"{digest}.csv"
+    artifact.write_bytes(b"tampered after import")
+
+    with pytest.raises(BacktestError, match="摘要校验失败"):
+        apply_external_inputs_to_config(config, {"factor_data_path": str(artifact)})
+
+
+def test_apply_external_inputs_rejects_symlink_artifact(tmp_path):
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    raw = b"verified factor input"
+    digest = hashlib.sha256(raw).hexdigest()
+    source = tmp_path / "source.csv"
+    source.write_bytes(raw)
+    link = tmp_path / f"{digest}.csv"
+    link.symlink_to(source)
+
+    with pytest.raises(BacktestError, match="普通文件"):
+        apply_external_inputs_to_config(config, {"factor_data_path": str(link)})
