@@ -12,10 +12,10 @@ import json
 import unicodedata
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from ashare.database import (
     DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent,
-    StockPublicEventDocumentObservation, now_shanghai_naive,
+    StockPublicEventDocumentObservation, StockPublicEventCandidateReview, now_shanghai_naive,
 )
 from ashare.data.stock_service import normalize_stock_code
 from ashare.data.cninfo_public_events_provider import extract_cninfo_pdf_text
@@ -503,6 +503,184 @@ def build_router(current_user_dependency):
             "coverage_complete": False,
             "disclaimer": "本接口仅在用户显式请求时读取当前可访问的官方 PDF 并在内存中提取候选；仅持久化 URL、SHA-256、时间和解析元数据，不保存 PDF/全文/候选。哈希历史只能检测后续获取内容是否变化，不能重建旧文档或证明历史事实；当前读取内容不是历史时点文档快照，不可直接作为历史回测/训练 PIT 事实，也不构成事实核验或来源覆盖证明。",
         }
+
+    @router.post("/api/v1/stocks/{code}/public-events/{event_id}/candidate-reviews", tags=["research"])
+    def create_public_event_candidate_review(
+        code: str,
+        event_id: str,
+        observation_id: str = Body(..., embed=True, min_length=36, max_length=36),
+        document_sha256: str = Body(..., embed=True, min_length=64, max_length=64),
+        candidate_fingerprint_sha256: str = Body(..., embed=True, min_length=64, max_length=64),
+        field_name: str = Body(..., embed=True, min_length=1, max_length=64),
+        decision: str = Body(..., embed=True),
+        reason_code: str = Body(..., embed=True),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """Append an operator attestation for an exact observed candidate fingerprint."""
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        if any(
+            not isinstance(value, str) or len(value) != 64
+            or any(char not in "0123456789abcdef" for char in value)
+            for value in (document_sha256, candidate_fingerprint_sha256)
+        ):
+            raise HTTPException(status_code=422, detail="文档或候选 SHA-256 格式无效")
+        allowed_fields = {
+            "record_date", "ex_dividend_date", "payment_date",
+            "implementation_date", "new_shares_listing_date",
+            "cash_dividend_per_10_shares", "cash_dividend_per_share",
+            "bonus_shares_per_10_shares", "capitalization_shares_per_10_shares",
+            "rights_shares_per_10_shares", "rights_issue_price_per_share",
+        }
+        allowed_decisions = {"confirmed_in_document", "rejected_in_document", "ambiguous"}
+        allowed_reasons = {
+            "source_text_supports_candidate", "source_text_contradicts_candidate",
+            "insufficient_context", "conflicting_source_text", "document_truncated",
+            "document_has_no_embedded_text", "other_manual_reason",
+        }
+        if field_name not in allowed_fields:
+            raise HTTPException(status_code=422, detail="不支持的公司行为字段")
+        if decision not in allowed_decisions or reason_code not in allowed_reasons:
+            raise HTTPException(status_code=422, detail="人工核验结论或原因代码无效")
+        reviewer_id = str(user["id"])
+        if not reviewer_id or len(reviewer_id) > 64:
+            raise HTTPException(status_code=401, detail="当前用户身份无效")
+        session = SessionLocal()
+        review_id = str(uuid.uuid4())
+        reviewed_at = now_shanghai_naive()
+        try:
+            event = session.query(StockPublicEvent).filter(
+                StockPublicEvent.id == event_id,
+                StockPublicEvent.code == normalized,
+                StockPublicEvent.source == "cninfo_public",
+            ).one_or_none()
+            if event is None:
+                raise HTTPException(status_code=404, detail="CNINFO 公告记录不存在")
+            observation = session.query(StockPublicEventDocumentObservation).filter(
+                StockPublicEventDocumentObservation.id == observation_id,
+                StockPublicEventDocumentObservation.event_id == event_id,
+                StockPublicEventDocumentObservation.code == normalized,
+                StockPublicEventDocumentObservation.source == "cninfo_public",
+                StockPublicEventDocumentObservation.document_sha256 == document_sha256,
+            ).one_or_none()
+            if observation is None:
+                raise HTTPException(status_code=409, detail="文档观察不存在或 SHA-256 不匹配")
+            session.add(StockPublicEventCandidateReview(
+                id=review_id,
+                event_id=event_id,
+                observation_id=observation_id,
+                code=normalized,
+                source="cninfo_public",
+                source_event_id=event.source_event_id,
+                document_sha256=document_sha256,
+                candidate_fingerprint_sha256=candidate_fingerprint_sha256,
+                field_name=field_name,
+                decision=decision,
+                reason_code=reason_code,
+                reviewer_user_id=reviewer_id,
+                reviewed_at=reviewed_at,
+            ))
+            session.commit()
+            return {
+                "id": review_id,
+                "event_id": event_id,
+                "observation_id": observation_id,
+                "document_sha256": document_sha256,
+                "candidate_fingerprint_sha256": candidate_fingerprint_sha256,
+                "field_name": field_name,
+                "decision": decision,
+                "reason_code": reason_code,
+                "reviewer_user_id": reviewer_id,
+                "reviewed_at": reviewed_at.isoformat(),
+                "review_record_status": "persisted_operator_attestation",
+                "fact_verification_status": "human_review_recorded_not_system_verified",
+                "pit_fact_eligibility": "not_eligible",
+                "pit_eligibility_reasons": [
+                    "historical_document_snapshot_missing",
+                    "source_coverage_unattested",
+                ],
+                "note": "本记录仅表示登录用户对指定文档摘要和候选指纹作出的人工意见；不保存候选值/引文，不修改公告质量状态，不自动建立已核验事实，也不解除 PIT 限制。",
+            }
+        except HTTPException:
+            session.rollback()
+            raise
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    @router.get("/api/v1/stocks/{code}/public-events/{event_id}/candidate-reviews", tags=["research"])
+    def list_public_event_candidate_reviews(
+        code: str,
+        event_id: str,
+        candidate_fingerprint_sha256: str | None = Query(default=None, min_length=64, max_length=64),
+        offset: int = Query(default=0, ge=0, le=1000000),
+        limit: int = Query(default=50, ge=1, le=100),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """List append-only human review attestations without exposing candidate content."""
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        if candidate_fingerprint_sha256 is not None and (
+            any(char not in "0123456789abcdef" for char in candidate_fingerprint_sha256)
+        ):
+            raise HTTPException(status_code=422, detail="候选 SHA-256 格式无效")
+        session = SessionLocal()
+        try:
+            event = session.query(StockPublicEvent).filter(
+                StockPublicEvent.id == event_id,
+                StockPublicEvent.code == normalized,
+                StockPublicEvent.source == "cninfo_public",
+            ).one_or_none()
+            if event is None:
+                raise HTTPException(status_code=404, detail="CNINFO 公告记录不存在")
+            query = session.query(StockPublicEventCandidateReview).filter(
+                StockPublicEventCandidateReview.event_id == event_id,
+                StockPublicEventCandidateReview.code == normalized,
+            )
+            if candidate_fingerprint_sha256 is not None:
+                query = query.filter(
+                    StockPublicEventCandidateReview.candidate_fingerprint_sha256
+                    == candidate_fingerprint_sha256
+                )
+            total = query.count()
+            rows = query.order_by(
+                StockPublicEventCandidateReview.reviewed_at.desc(),
+                StockPublicEventCandidateReview.id.desc(),
+            ).offset(offset).limit(limit).all()
+            return {
+                "code": normalized,
+                "event_id": event_id,
+                "total_reviews": total,
+                "offset": offset,
+                "limit": limit,
+                "next_offset": offset + len(rows) if offset + len(rows) < total else None,
+                "fact_verification_status": "human_review_records_only_not_system_verified",
+                "pit_fact_eligibility": "not_eligible",
+                "reviews": [{
+                    "id": row.id,
+                    "observation_id": row.observation_id,
+                    "document_sha256": row.document_sha256,
+                    "candidate_fingerprint_sha256": row.candidate_fingerprint_sha256,
+                    "field_name": row.field_name,
+                    "decision": row.decision,
+                    "reason_code": row.reason_code,
+                    "reviewer_user_id": row.reviewer_user_id,
+                    "reviewed_at": row.reviewed_at.isoformat(),
+                } for row in rows],
+                "note": "这里只展示追加式人工意见记录，不保存候选值/引文，不将人工意见自动升级为已核验事实；当前文档缺少历史快照，来源覆盖仍未证明。",
+            }
+        finally:
+            session.close()
 
     @router.get("/api/v1/stocks/{code}/public-events/{event_id}/document-observations", tags=["research"])
     def get_public_event_document_observations(

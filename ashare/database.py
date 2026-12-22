@@ -478,6 +478,36 @@ class StockPublicEventDocumentObservation(Base):
     )
 
 
+class StockPublicEventCandidateReview(Base):
+    """Append-only operator attestation keyed to a metadata-only document observation."""
+    __tablename__ = "stock_public_event_candidate_reviews"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False
+    )
+    observation_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_event_document_observations.id", ondelete="RESTRICT"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_fingerprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason_code: Mapped[str] = mapped_column(String(48), nullable=False)
+    reviewer_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("decision IN ('confirmed_in_document','rejected_in_document','ambiguous')", name="ck_public_event_candidate_review_decision"),
+        CheckConstraint("source = 'cninfo_public'", name="ck_public_event_candidate_review_source"),
+        Index("idx_public_event_candidate_reviews_event_time", "event_id", "reviewed_at"),
+        Index("idx_public_event_candidate_reviews_fingerprint", "candidate_fingerprint_sha256", "reviewed_at"),
+    )
+
+
 class StockPublicEventScan(Base):
     """Durable, non-attesting manifest of an explicitly requested source scan."""
     __tablename__ = "stock_public_event_scans"
@@ -964,6 +994,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0036_v1_3_0_public_event_security_identity",
     "0037_v1_3_0_public_event_scan_manifests",
     "0038_v1_3_0_public_event_document_observations",
+    "0039_v1_3_0_public_event_candidate_reviews",
 })
 
 
@@ -1000,6 +1031,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "stock_research_notes",
                 "stock_public_event_scans",
                 "stock_public_event_document_observations",
+                "stock_public_event_candidate_reviews",
                 "stock_screener_runs", "stock_screener_run_results", "stock_public_events",
             })
         missing = sorted(required_tables - table_names)
