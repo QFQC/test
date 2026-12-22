@@ -783,6 +783,64 @@ def create_user_watchlist(payload: WatchlistCreateRequest, user: dict = Depends(
         session.close()
 
 
+@app.put("/api/v1/watchlists/{watchlist_id}", tags=["watchlists"])
+def rename_user_watchlist(
+    watchlist_id: int,
+    payload: WatchlistCreateRequest,
+    user: dict = Depends(_current_user),
+):
+    from sqlalchemy.exc import IntegrityError
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="自选列表名称不能为空")
+    session = SessionLocal()
+    try:
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        session.execute(text("""
+            UPDATE user_watchlists SET name=:name WHERE id=:id AND user_id=:user_id
+        """), {"name": name, "id": watchlist_id, "user_id": user["id"]})
+        session.commit()
+        return {"id": watchlist_id, "name": name, "status": "renamed"}
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="自选股列表名称已存在") from exc
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+@app.delete("/api/v1/watchlists/{watchlist_id}", tags=["watchlists"])
+def delete_user_watchlist(watchlist_id: int, user: dict = Depends(_current_user)):
+    session = SessionLocal()
+    try:
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        session.execute(text(
+            "DELETE FROM user_watchlist_stocks WHERE watchlist_id=:id"
+        ), {"id": watchlist_id})
+        session.execute(text(
+            "DELETE FROM user_watchlists WHERE id=:id AND user_id=:user_id"
+        ), {"id": watchlist_id, "user_id": user["id"]})
+        session.commit()
+        return {"id": watchlist_id, "status": "deleted"}
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 @app.get("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])
 def list_user_watchlist_stocks(watchlist_id: int, user: dict = Depends(_current_user)):
     session = SessionLocal()
