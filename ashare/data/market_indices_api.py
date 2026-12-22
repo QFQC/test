@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy import and_
 
-from ashare.database import DataQuality, DailyBar, SessionLocal
+from ashare.database import DataQuality, DailyBar, SessionLocal, now_shanghai_naive
 
 
 # Explicitly scoped benchmark universe; no fuzzy code/name matching.
@@ -29,6 +29,7 @@ def build_router(current_user_dependency):
                     .filter(
                         DailyBar.code == code,
                         DailyBar.adjust_type == "none",
+                        DailyBar.trade_date <= now_shanghai_naive().date(),
                     )
                     .order_by(DailyBar.trade_date.desc())
                     .limit(1).scalar()
