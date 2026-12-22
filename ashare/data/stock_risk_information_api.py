@@ -54,7 +54,11 @@ def build_router(current_user_dependency):
     router = APIRouter()
 
     @router.get("/api/v1/stocks/{code}/risk-information", tags=["research"])
-    def get_stock_risk_information(code: str, user: dict = Depends(current_user_dependency)):
+    def get_stock_risk_information(
+        code: str,
+        as_of: datetime | None = Query(default=None),
+        user: dict = Depends(current_user_dependency),
+    ):
         if not user or not user.get("id"):
             raise HTTPException(status_code=401, detail="请先登录")
         try:
@@ -62,7 +66,11 @@ def build_router(current_user_dependency):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
 
-        request_as_of = now_shanghai_naive()
+        request_as_of = as_of or now_shanghai_naive()
+        if request_as_of.tzinfo is not None:
+            raise HTTPException(status_code=422, detail="as_of 必须使用无时区的上海本地时间")
+        if request_as_of > now_shanghai_naive():
+            raise HTTPException(status_code=422, detail="as_of 不得晚于当前时间")
         as_of_date = request_as_of.date()
         session = SessionLocal()
         try:
@@ -206,7 +214,10 @@ def build_router(current_user_dependency):
             return {
                 "code": stock.code,
                 "name": stock.name,
-                "as_of": latest_bar_date[0].isoformat() if latest_bar_date is not None else None,
+                "as_of": request_as_of.isoformat(),
+                "latest_market_trade_date": (
+                    latest_bar_date[0].isoformat() if latest_bar_date is not None else None
+                ),
                 "data_source": bar.source if bar is not None else None,
                 "quality_status": quality_status,
                 "risks": risks,
