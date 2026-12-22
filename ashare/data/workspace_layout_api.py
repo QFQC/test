@@ -16,6 +16,16 @@ def _owner(user: dict | None) -> str:
     return str(user["id"])
 
 
+_BIDI_CONTROLS = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+
+
+def _has_unsafe_text_control(value: str) -> bool:
+    return any(
+        unicodedata.category(char) == "Cc" or unicodedata.bidirectional(char) in _BIDI_CONTROLS
+        for char in value
+    )
+
+
 def _validate_layout(value: dict) -> dict:
     if not isinstance(value, dict):
         raise ValueError("布局必须是 JSON 对象")
@@ -37,7 +47,7 @@ def _validate_layout(value: dict) -> dict:
                 raise ValueError("单个布局对象最多包含 100 个字段")
             for key, child in node.items():
                 if (not isinstance(key, str) or key in {"__proto__", "prototype", "constructor"}
-                        or any(unicodedata.category(char) == "Cc" for char in key)):
+                        or _has_unsafe_text_control(key)):
                     raise ValueError("布局字段名无效")
                 inspect_node(child, depth + 1)
         elif isinstance(node, list):
@@ -46,7 +56,7 @@ def _validate_layout(value: dict) -> dict:
             for child in node:
                 inspect_node(child, depth + 1)
         elif isinstance(node, str):
-            if any(unicodedata.category(char) == "Cc" for char in node):
+            if _has_unsafe_text_control(node):
                 raise ValueError("布局文本不能包含控制字符")
         elif node is not None and not isinstance(node, (int, float, bool)):
             raise ValueError("布局包含不支持的数据类型")
@@ -65,7 +75,7 @@ class WorkspaceLayoutCreate(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("布局名称不能为空")
-        if any(unicodedata.category(char) == "Cc" for char in value):
+        if _has_unsafe_text_control(value):
             raise ValueError("布局名称不能包含控制字符")
         return value
     @field_validator("layout")
