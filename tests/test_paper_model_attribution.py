@@ -13,6 +13,7 @@ from ashare.database import (
 )
 from ashare.paper_trading.service import (
     _assert_candidate_order_attribution,
+    _order_attribution_matches,
     create_account,
     list_fills,
     reconcile_paper_account,
@@ -207,3 +208,28 @@ def test_reconcile_fails_closed_on_fill_model_attribution_mismatch(reset_global_
     assert "fill_order_identity_mismatch" in {
         item["code"] for item in report["discrepancies"]
     }
+
+
+
+def test_paper_order_idempotency_requires_exact_structured_model_attribution():
+    order = SimpleNamespace(
+        model_version_id=42,
+        model_comparison_run_id=9,
+        model_comparison_role="candidate",
+    )
+    assert _order_attribution_matches(
+        order, model_version_id=42, comparison_run_id=9,
+        comparison_role="candidate",
+    )
+    assert not _order_attribution_matches(
+        order, model_version_id=43, comparison_run_id=9,
+        comparison_role="candidate",
+    )
+    assert not _order_attribution_matches(
+        order, model_version_id=42, comparison_run_id=9,
+        comparison_role="incumbent",
+    )
+    assert not _order_attribution_matches(
+        order, model_version_id=42, comparison_run_id=None,
+        comparison_role="candidate",
+    )
