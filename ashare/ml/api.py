@@ -74,8 +74,14 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
             or not isinstance(pool_id, str) or not re.fullmatch(r"[a-f0-9]{16}", pool_id)
             or not isinstance(artifact_digest, str)
             or not re.fullmatch(r"[a-f0-9]{64}", artifact_digest)
-            or result.get("sample_counts") is None
             or not isinstance(result.get("sample_counts"), dict)
+            or not result.get("sample_counts")
+            or any(
+                not isinstance(name, str) or not name.strip()
+                or isinstance(count, bool) or not isinstance(count, int)
+                or count <= 0 or count > 2**63 - 1
+                for name, count in result.get("sample_counts", {}).items()
+            )
         ):
             raise ValueError("训练成功结果缺少有效模型身份、样本统计或工件摘要")
     if status == "failed" and result is not None:
