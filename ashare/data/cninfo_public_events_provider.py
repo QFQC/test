@@ -576,9 +576,13 @@ def fetch_cninfo_stock_announcements(
                 raise ValueError("CNINFO 公告发布时间超出请求日期范围")
             announcement_day = published_at.date().isoformat()
             detail_url = (
-                "https://www.cninfo.com.cn/new/disclosure/detail"
-                f"?stockCode={stock_code}&announcementId={announcement_id}"
-                f"&orgId={org_id}&announcementTime={announcement_day}"
+                "https://www.cninfo.com.cn/new/disclosure/detail?"
+                + urlencode({
+                    "stockCode": stock_code,
+                    "announcementId": announcement_id,
+                    "orgId": org_id,
+                    "announcementTime": announcement_day,
+                })
             )
             adjunct = str(item.get("adjunctUrl") or "").strip().lstrip("/")
             document_url = STATIC_BASE + adjunct if adjunct else None
@@ -593,7 +597,7 @@ def fetch_cninfo_stock_announcements(
                 "source_event_id": announcement_id,
                 "code": normalized,
                 "event_type": _event_type(title),
-                "title": title[:300],
+                "title": title,
                 "published_at": published_at,
                 # This is the actual first-observed time of this response, not a
                 # reconstructed historical availability timestamp.
@@ -603,10 +607,10 @@ def fetch_cninfo_stock_announcements(
                 "source_url": detail_url,
                 "payload": {
                     "document_url": document_url,
-                    "issuer_name": str(item.get("secName") or "")[:100],
+                    "issuer_name": str(item.get("secName") or ""),
                     "issuer_org_id": org_id,
                     "announcement_time_raw": str(item.get("announcementTime") or ""),
-                    "adjunct_type": str(item.get("adjunctType") or "")[:40],
+                    "adjunct_type": str(item.get("adjunctType") or ""),
                     "provider": "CNINFO public web disclosure query",
                 },
             })
