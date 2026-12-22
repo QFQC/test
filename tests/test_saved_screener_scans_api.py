@@ -78,10 +78,17 @@ def test_saved_screener_scans_reject_invalid_payloads_and_cross_owner_access(sav
     with pytest.raises(HTTPException) as unknown:
         create(SavedScanPayload(name="bad", criteria={"sql": "DROP TABLE"}), user={"id": "owner-a"})
     assert unknown.value.status_code == 422
+    with pytest.raises(HTTPException) as invalid_logic:
+        create(SavedScanPayload(name="bad logic", criteria={"logic": "xor"}),
+               user={"id": "owner-a"})
+    assert invalid_logic.value.status_code == 422
+    with pytest.raises(HTTPException) as invalid_range:
+        create(SavedScanPayload(name="bad range", criteria={"min_price": 20, "max_price": 10}),
+               user={"id": "owner-a"})
+    assert invalid_range.value.status_code == 422
 
     created = create(SavedScanPayload(name="private", criteria={}), user={"id": "owner-a"})
     get_list = endpoints[("/api/v1/research/screener/saved", "GET")]
-    assert get_list(user=None)["items"] == [] if False else True
     delete = endpoints[("/api/v1/research/screener/saved/{scan_id}", "DELETE")]
     with pytest.raises(HTTPException) as forbidden:
         delete(created["id"], user={"id": "owner-b"})
