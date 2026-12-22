@@ -1639,3 +1639,23 @@ def test_legacy_pending_cleanup_rejects_invalid_paired_binding_before_order_quer
         "cancelled": 0, "failed": 1,
     }
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "rejected_count,expected_healthy",
+    [(2, True), (3, False)],
+)
+def test_rollout_execution_rejection_rate_uses_exact_quarter_boundary(
+    rejected_count, expected_healthy,
+):
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=12,
+        rejected_count=rejected_count,
+        fill_count=12 - rejected_count,
+        invalid_fee_count=0,
+    )
+
+    assert healthy is expected_healthy
+    if not expected_healthy:
+        assert "拒绝率" in reason
