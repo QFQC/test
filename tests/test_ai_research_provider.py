@@ -259,3 +259,23 @@ def test_provider_omits_usage_counters_outside_safe_integer_range(usage_value):
         "completion_tokens": 20,
         "total_tokens": 30,
     }
+
+
+def test_provider_rejects_invalid_unicode_context_before_network_call():
+    with pytest.raises(AIResearchProviderError, match="无效 Unicode"):
+        generate_chat_completion(
+            [{"role": "user", "content": "\ud800"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: pytest.fail("network must not be called"),
+        )
+
+
+def test_provider_rejects_invalid_unicode_completion_content():
+    payload = b'{"choices":[{"message":{"content":"\\ud800"}}]}'
+
+    with pytest.raises(AIResearchProviderError, match="无效响应"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
