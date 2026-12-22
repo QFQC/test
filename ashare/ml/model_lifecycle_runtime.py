@@ -31,6 +31,8 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
             or version["state"] != expected_state):
         raise ModelLifecycleError("模型账户、股票池或状态校验失败")
     model = load_model_artifact(version["artifact_path"], version["artifact_sha256"])
+    if not isinstance(model, dict):
+        raise ModelLifecycleError("模型工件内容格式无效")
     if (str(model.get("owner_id")) != str(owner_id)
             or model.get("stock_pool_id") != pool_id
             or model.get("artifact_version") != version["model_version"]
