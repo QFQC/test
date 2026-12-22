@@ -193,6 +193,9 @@ def _order_dict(order: PaperOrder) -> dict:
         "reserved_amount": str(order.reserved_amount),
         "reason": order.reason,
         "reject_reason": order.reject_reason,
+        "model_version_id": order.model_version_id,
+        "model_comparison_run_id": order.model_comparison_run_id,
+        "model_comparison_role": order.model_comparison_role,
         "version": order.version,
         "created_at": order.created_at.isoformat(),
         "updated_at": order.updated_at.isoformat(),
@@ -544,6 +547,18 @@ def submit_limit_order(
                 cumulative_fees=Decimal("0"),
                 reserved_amount=reserve,
                 reason=reason.strip(),
+                model_version_id=(
+                    paired_model_version_id if paired_context
+                    else rollout_candidate_version_id
+                ),
+                model_comparison_run_id=(
+                    paired_comparison_run_id if paired_context else None
+                ),
+                model_comparison_role=(
+                    paired_comparison_role if paired_context
+                    else "candidate" if rollout_candidate_version_id is not None
+                    else None
+                ),
                 version=1,
                 created_at=now,
                 updated_at=now,
@@ -610,6 +625,9 @@ def list_fills(account_id: str, order_id: str | None = None, limit: int = 100) -
             "slippage": str(item.slippage),
             "net_cash_change": str(item.net_cash_change),
             "market_snapshot_id": item.market_snapshot_id,
+            "model_version_id": item.model_version_id,
+            "model_comparison_run_id": item.model_comparison_run_id,
+            "model_comparison_role": item.model_comparison_role,
             "created_at": item.created_at.isoformat(),
         } for item in rows]
 
@@ -1589,7 +1607,11 @@ def execute_paper_orders_for_day(
                     gross_amount=gross, commission=commission, stamp_duty=stamp,
                     transfer_fee=transfer, slippage=slippage,
                     net_cash_change=_money(cash_change),
-                    market_snapshot_id=snapshot_id, created_at=now,
+                    market_snapshot_id=snapshot_id,
+                    model_version_id=order.model_version_id,
+                    model_comparison_run_id=order.model_comparison_run_id,
+                    model_comparison_role=order.model_comparison_role,
+                    created_at=now,
                 ))
                 session.add(PaperLedgerEntry(
                     id=str(uuid4()), account_id=account.id,
