@@ -153,6 +153,11 @@ def build_router(user_dependency) -> APIRouter:
         if (isinstance(financial_limit, bool) or not isinstance(financial_limit, int)
                 or not 1 <= financial_limit <= 20):
             raise HTTPException(status_code=422, detail="财务证据条数必须在 1 至 20 之间")
+        if market_bar_limit + financial_limit > 19:
+            raise HTTPException(
+                status_code=422,
+                detail="行情与财务证据总数不能超过 19 条（另含 1 条股票主数据）",
+            )
 
         with SessionLocal() as session:
             stock = session.execute(text("""
