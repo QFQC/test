@@ -62,6 +62,12 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "新建历史回测" in response.text
     assert "backtestExecute" in response.text
     assert "backtestSavedStrategy" in response.text
+    assert "backtestBenchmark" in response.text
+    assert "backtestSignalAdjust" in response.text
+    assert "backtestExecutionAdjust" in response.text
+    assert "backtestCommissionRate" in response.text
+    assert "backtestStampDuty" in response.text
+    assert "backtestSlippage" in response.text
     assert "strategy_definition_id" in response.text
     assert "个人策略编辑与版本管理" in response.text
     assert "/api/v1/strategies" in response.text
