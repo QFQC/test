@@ -59,13 +59,15 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                 unavailable.append(rule["id"])
                 continue
             hit = close >= target if direction == "above" else close <= target
-            session.execute(text("""
+            updated = session.execute(text("""
                 UPDATE stock_price_alert_rules
                 SET last_evaluated_date=:trade_date,updated_at=:now
-                WHERE id=:id AND owner_id=:owner
+                WHERE id=:id AND owner_id=:owner AND is_active=1
             """), {"trade_date": bar["trade_date"], "now": now,
                    "id": rule["id"], "owner": rule["owner_id"]})
-            if not hit:
+            # A rule may be disabled or removed after the initial SELECT.
+            # Never emit an event from that stale in-memory snapshot.
+            if updated.rowcount != 1 or not hit:
                 continue
             result = session.execute(text("""
                 INSERT IGNORE INTO stock_price_alert_events
