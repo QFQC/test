@@ -453,3 +453,9 @@
 - API 返回本次 observation ID、是否持久化、上一次文档哈希及哈希是否变化；首次观察时变化状态为 null。写入失败时明确返回未持久化，不把内存候选伪装成已留档。
 - 不持久化 PDF 字节、全文、页文本、证据引用或结构化事实候选。历史哈希只能检测后续重新获取的内容变化，不能重建历史 PDF，也不证明 PIT 事实；`historical_document_snapshot_available=false` 与 `pit_fact_eligibility=not_attested` 保持不变。
 - 新增 MySQL migration `0038_v1_3_0_public_event_document_observations` 和必需表/版本注册；迁移未应用，未执行测试或 CI。
+
+
+### M06 CNINFO PDF 观察历史查询 API（2026-12-23）
+- 新增登录态 `GET /api/v1/stocks/{code}/public-events/{event_id}/document-observations`，分页返回该公告的历史 PDF SHA-256、获取/解析时间、页数、提取状态和解析器 schema 版本。
+- 观察历史仅含元数据，不提供 PDF/全文/候选恢复能力；明确 `historical_document_snapshot_available=false`、`pit_fact_eligibility=not_attested`。
+- 观察写入前将前次哈希复制为标量，避免事务提交后 ORM 对象过期/Session 关闭导致读取历史摘要失败。

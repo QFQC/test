@@ -385,7 +385,7 @@ def build_router(current_user_dependency):
         document_parse_completed_at = now_shanghai_naive()
         document_retrieved_at = datetime.fromisoformat(extracted["document_fetched_at"])
         observation_id = str(uuid.uuid4())
-        previous_observation = None
+        previous_document_sha256 = None
         observation_persisted = False
         observation_session = SessionLocal()
         try:
@@ -397,6 +397,10 @@ def build_router(current_user_dependency):
                 StockPublicEventDocumentObservation.document_retrieved_at.desc(),
                 StockPublicEventDocumentObservation.id.desc(),
             ).first()
+            previous_document_sha256 = (
+                previous_observation.document_sha256
+                if previous_observation is not None else None
+            )
             observation_session.add(StockPublicEventDocumentObservation(
                 id=observation_id,
                 event_id=event_id,
@@ -421,9 +425,6 @@ def build_router(current_user_dependency):
             observation_session.rollback()
         finally:
             observation_session.close()
-        previous_document_sha256 = (
-            previous_observation.document_sha256 if previous_observation is not None else None
-        )
         document_changed_since_previous_observation = (
             None if previous_document_sha256 is None
             else previous_document_sha256 != extracted["document_sha256"]
@@ -463,5 +464,71 @@ def build_router(current_user_dependency):
             "coverage_complete": False,
             "disclaimer": "本接口仅在用户显式请求时读取当前可访问的官方 PDF 并在内存中提取候选；仅持久化 URL、SHA-256、时间和解析元数据，不保存 PDF/全文/候选。哈希历史只能检测后续获取内容是否变化，不能重建旧文档或证明历史事实；当前读取内容不是历史时点文档快照，不可直接作为历史回测/训练 PIT 事实，也不构成事实核验或来源覆盖证明。",
         }
+
+    @router.get("/api/v1/stocks/{code}/public-events/{event_id}/document-observations", tags=["research"])
+    def get_public_event_document_observations(
+        code: str,
+        event_id: str,
+        offset: int = Query(default=0, ge=0, le=1000000),
+        limit: int = Query(default=50, ge=1, le=100),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """List metadata-only observations of explicitly retrieved official documents."""
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        session = SessionLocal()
+        try:
+            event = session.query(StockPublicEvent).filter(
+                StockPublicEvent.id == event_id,
+                StockPublicEvent.code == normalized,
+            ).one_or_none()
+            if event is None:
+                raise HTTPException(status_code=404, detail="公告记录不存在")
+            query = session.query(StockPublicEventDocumentObservation).filter(
+                StockPublicEventDocumentObservation.event_id == event_id,
+                StockPublicEventDocumentObservation.code == normalized,
+            )
+            total = query.count()
+            rows = query.order_by(
+                StockPublicEventDocumentObservation.document_retrieved_at.desc(),
+                StockPublicEventDocumentObservation.id.desc(),
+            ).offset(offset).limit(limit).all()
+            return {
+                "code": normalized,
+                "event_id": event_id,
+                "source": event.source,
+                "source_event_id": event.source_event_id,
+                "total_observations": total,
+                "offset": offset,
+                "limit": limit,
+                "next_offset": offset + len(rows) if offset + len(rows) < total else None,
+                "historical_document_snapshot_available": False,
+                "pit_fact_eligibility": "not_attested",
+                "observations": [{
+                    "id": row.id,
+                    "document_url": row.document_url,
+                    "document_sha256": row.document_sha256,
+                    "document_retrieved_at": row.document_retrieved_at.isoformat(),
+                    "parse_completed_at": row.parse_completed_at.isoformat(),
+                    "page_count": row.page_count,
+                    "pages_extracted": row.pages_extracted,
+                    "max_pages": row.max_pages,
+                    "text_characters": row.text_characters,
+                    "text_extraction_status": row.text_extraction_status,
+                    "extractor": row.extractor,
+                    "extractor_evidence_schema": row.extractor_evidence_schema,
+                    "created_at": row.created_at.isoformat(),
+                } for row in rows],
+                "disclaimer": (
+                    "这里只保存并展示文档获取元数据与 SHA-256；不保存 PDF/全文/候选，"
+                    "哈希不能重建历史文档，也不能单独证明历史 PIT 事实。"
+                ),
+            }
+        finally:
+            session.close()
 
     return router
