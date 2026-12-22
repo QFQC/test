@@ -42,7 +42,7 @@ def normalize_condition_tree(tree: Any) -> str:
                 raise HTTPException(status_code=422, detail="筛选条件分组最多嵌套 4 层")
             logic = node["logic"]
             children = node["conditions"]
-            if logic not in {"and", "or"}:
+            if not isinstance(logic, str) or logic not in {"and", "or"}:
                 raise HTTPException(status_code=422, detail="分组逻辑仅支持 and/or")
             if not isinstance(children, list) or not 1 <= len(children) <= MAX_GROUP_CHILDREN:
                 raise HTTPException(status_code=422, detail="每个条件组必须包含 1 至 20 个子条件")
@@ -53,13 +53,24 @@ def normalize_condition_tree(tree: Any) -> str:
         if count > MAX_CONDITIONS:
             raise HTTPException(status_code=422, detail="筛选条件总数不能超过 40")
         field, operator, value = node["field"], node["operator"], node["value"]
-        if field not in FIELD_OPERATORS:
+        if not isinstance(field, str) or field not in FIELD_OPERATORS:
             raise HTTPException(status_code=422, detail="存在不支持的筛选字段")
-        if operator not in FIELD_OPERATORS[field]:
+        if not isinstance(operator, str) or operator not in FIELD_OPERATORS[field]:
             raise HTTPException(status_code=422, detail=f"{field} 不支持操作符 {operator}")
         if field in NUMERIC_FIELDS:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须是有限数值")
+            numeric_bounds = {
+                "close": (0, 10000000), "pct_chg": (-100, 1000),
+                "turn": (0, 1000), "pe_ttm": (0, 1000000),
+                "pb_mrq": (0, 1000000), "roe": (-1000, 1000),
+                "revenue_growth": (-10000, 100000),
+                "profit_growth": (-10000, 100000),
+                "debt_to_assets": (0, 1000),
+            }
+            minimum, maximum = numeric_bounds[field]
+            if not minimum <= value <= maximum or (field == "close" and value == 0):
+                raise HTTPException(status_code=422, detail=f"{field} 条件值超出允许范围")
         else:
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > 50:
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须为 1 至 50 个字符")
