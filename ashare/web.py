@@ -1006,6 +1006,10 @@ from ashare.data.data_center_api import build_router as build_data_center_router
 
 app.include_router(build_data_center_router(require_user_or_api_key))
 
+from ashare.data.price_alert_rules_api import build_router as build_price_alert_rules_router
+
+app.include_router(build_price_alert_rules_router(require_user_or_api_key))
+
 
 def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
     """Require an authenticated owner before a backtest can load a private pool model."""
