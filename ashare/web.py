@@ -3674,6 +3674,10 @@ el("connect").addEventListener("click",refresh);el("searchStocks").addEventListe
 </script></body></html>"""
 
 
+from ashare.data.workspace_layout_api import build_router as build_workspace_layout_router
+app.include_router(build_workspace_layout_router(require_user_or_api_key))
+
+
 if __name__ == "__main__":
     import uvicorn
 

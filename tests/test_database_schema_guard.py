@@ -74,6 +74,7 @@ def test_mysql_schema_guard_requires_every_v120_v121_migration():
         "0027_v1_3_0_saved_screener_scans",
         "0028_v1_3_0_screener_run_history",
         "0029_v1_3_0_screener_result_snapshots",
+        "0032_v1_3_0_workspace_layouts",
     }
 
 

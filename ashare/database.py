@@ -814,6 +814,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0028_v1_3_0_screener_run_history",
     "0029_v1_3_0_screener_result_snapshots",
     "0030_v1_3_0_price_alert_delivery_receipts",
+    "0032_v1_3_0_workspace_layouts",
 })
 
 
@@ -845,7 +846,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "ml_stock_pool_paired_comparison_runs",
                 "ml_stock_pool_paired_comparison_accounts",
                 "ml_stock_pool_paired_comparison_nav",
-                "stock_price_alert_rules", "stock_price_alert_events", "stock_price_alert_deliveries",
+                "stock_price_alert_rules", "stock_price_alert_events", "stock_price_alert_deliveries", "stock_workspace_layouts",
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
                 "stock_screener_runs", "stock_screener_run_results",
