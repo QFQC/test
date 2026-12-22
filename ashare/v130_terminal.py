@@ -182,7 +182,9 @@ async function loadDashboardTasksAlerts(){
  }catch(error){tasks.innerHTML=dashEmpty(error.message);training.innerHTML=dashEmpty(error.message);alerts.innerHTML=dashEmpty(error.message);$("dashTaskScope").textContent="摘要接口暂不可用；未使用演示数据。"}
 }
 async function loadWorkspaceDashboard(){
- await Promise.all([loadDashboardIndices(),loadDashboardBreadth(),loadDashboardIndustries(),loadDashboardTasksAlerts()]);
+ // Each dashboard panel owns its own empty/error state. A rejected panel must
+ // not prevent the independent watchlist panel from refreshing.
+ await Promise.allSettled([loadDashboardIndices(),loadDashboardBreadth(),loadDashboardIndustries(),loadDashboardTasksAlerts()]);
  const selectedWatchlist=$("dashWatchlist").value;
  await loadDashboardWatchlists(selectedWatchlist);
 }
