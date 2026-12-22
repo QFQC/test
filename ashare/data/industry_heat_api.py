@@ -15,13 +15,14 @@ def build_router(current_user_dependency):
     @router.get("/api/v1/market/industry-heat", tags=["market"])
     def industry_heat(user: dict = Depends(current_user_dependency), limit: int = 30):
         limit = max(1, min(int(limit), 100))
+        request_as_of = now_shanghai_naive()
         session = SessionLocal()
         try:
             latest_date = (
                 session.query(DailyBar.trade_date)
                 .filter(
                     DailyBar.adjust_type == "none",
-                    DailyBar.trade_date <= now_shanghai_naive().date(),
+                    DailyBar.trade_date <= request_as_of.date(),
                 )
                 .order_by(DailyBar.trade_date.desc())
                 .limit(1).scalar()
@@ -64,6 +65,7 @@ def build_router(current_user_dependency):
                     DataQuality.trade_date == latest_date,
                     DataQuality.source == bar.source,
                     DataQuality.adjust_type == "none",
+                    DataQuality.checked_at <= request_as_of,
                 ).order_by(
                     DataQuality.checked_at.desc(), DataQuality.id.desc(),
                 ).first()
