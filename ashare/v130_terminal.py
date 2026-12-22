@@ -699,7 +699,8 @@ async function loadResearchIndicators(){
   const freshness=data.freshness||{};
   const freshnessLabel=freshness.status==="current"?"与已同步交易日历一致":freshness.status==="stale"?"落后于已同步的最近交易日":freshness.status==="calendar_conflict"?"交易日历与行情日期冲突":"交易日历覆盖不足，无法判定";
   const params=Object.entries(data.indicator_parameters||{}).map(([name,value])=>name+"("+Object.entries(value).filter(([key])=>key!=="formula").map(([key,val])=>key+"="+(Array.isArray(val)?val.join("/"):val)).join(",")+")").join("；");
-  $("researchIndicatorMeta").textContent="股票："+code+" · 计算区间："+(data.history_start_date||"—")+" 至 "+(data.history_end_date||data.trade_date||"—")+" · 使用 "+(data.history_rows??"—")+" 条质量通过行情 · 来源："+(data.source||"未知")+" · 复权："+(data.adjustment_semantics||data.adjust_type||"未知")+" · 新鲜度："+freshnessLabel+"（最近行情 "+(freshness.latest_persisted_trade_date||"—")+" / 预期交易日 "+(freshness.expected_latest_trade_date||"—")+"） · 指标参数："+params;
+  const outputUnits=Object.entries(data.indicator_output_units||{}).map(([key,value])=>key+"="+value).join("；");
+  $("researchIndicatorMeta").textContent="股票："+code+" · 计算区间："+(data.history_start_date||"—")+" 至 "+(data.history_end_date||data.trade_date||"—")+" · 使用 "+(data.history_rows??"—")+" 条质量通过行情 · 来源："+(data.source||"未知")+" · 复权："+(data.adjustment_semantics||data.adjust_type||"未知")+" · 新鲜度："+freshnessLabel+"（最近行情 "+(freshness.latest_persisted_trade_date||"—")+" / 预期交易日 "+(freshness.expected_latest_trade_date||"—")+"） · 指标参数："+params+" · 输出单位："+outputUnits;
   const units=data.field_units||{};
   $("researchValuationMeta").textContent="行情日期："+(data.trade_date||"—")+" · 来源："+(data.source||"未知")+" · 价格："+(units.price||"单位未核实")+" · 成交量："+(units.volume||"单位未核实")+" · 成交额："+(units.amount||"单位未核实")+" · 换手率："+(units.turnover||"单位未核实")+" · 采集时间："+(data.collected_at||"来源未提供")+" · 质量："+(data.quality_status||"unknown");
   $("researchMessage").textContent="技术指标及估值快照查询完成。";
@@ -725,7 +726,7 @@ async function loadResearchFundamentals(){
    $("researchFundamentalRows").innerHTML='<tr><td colspan="2" class="empty">暂无数据，不以估算值补齐。</td></tr>';
    $("researchMessage").textContent=data.note||"暂无已采集财务数据。";return;
   }
-  const labels={roe:"ROE (%)",debt_to_assets:"资产负债率 (%)",revenue_growth:"营业收入同比 (%)",profit_growth:"归母净利润同比 (%)",gross_margin:"毛利率 (%)",current_ratio:"流动比率",quick_ratio:"速动比率",operating_cashflow_to_revenue:"经营现金流/营收",eps:"每股收益",bps:"每股净资产",total_revenue:"营业总收入（供应商原始单位）",net_profit_parent:"归母净利润（供应商原始单位）",total_assets:"总资产（供应商原始单位）",total_liabilities:"总负债（供应商原始单位）"};
+  const labels={roe:"ROE",debt_to_assets:"资产负债率",revenue_growth:"营业收入同比",profit_growth:"归母净利润同比",gross_margin:"毛利率",current_ratio:"流动比率",quick_ratio:"速动比率",operating_cashflow_to_revenue:"经营现金流/营收",eps:"每股收益",bps:"每股净资产",total_revenue:"营业总收入",net_profit_parent:"归母净利润",total_assets:"总资产",total_liabilities:"总负债"};
   $("researchFundamentalMeta").textContent="PIT 截止日期："+(data.as_of_date||"—")+" · 报告期："+data.items.report_period+" · 公告日期："+data.items.ann_date+" · 采集时间："+(data.items.collected_at||"来源未提供")+" · 来源："+data.source+" · 可用时间规则："+(data.availability_rule||"announcement_date_strictly_before_as_of_date")+" · 公告时间粒度："+(data.availability_granularity||"date_only")+"；"+(data.field_unit_note||"财务字段单位按来源契约展示");
   const units=data.field_units||{};
   $("researchFundamentalRows").innerHTML=Object.entries(labels).map(([key,label])=>'<tr><td>'+label+'（'+(units[key]||"单位未核实")+'）</td><td class="num">'+esc(data.items[key]??"—")+'</td></tr>').join("");
