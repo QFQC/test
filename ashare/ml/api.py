@@ -602,6 +602,28 @@ def build_router(
         }
 
 
+    @router.get("/models/stock-pool/paired-comparisons")
+    def list_stock_pool_paired_comparisons(
+        pool_id: str = Query(..., min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=20, ge=1, le=100),
+        user: dict = Depends(current_user_dependency),
+    ):
+        if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+            raise HTTPException(status_code=422, detail="股票池模型标识无效")
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT id,candidate_version_id,incumbent_version_id,
+                       common_start_date,status,created_at,updated_at
+                FROM ml_stock_pool_paired_comparison_runs
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                ORDER BY id DESC LIMIT :limit
+            """), {
+                "owner": str(user["id"]), "pool": pool_id,
+                "horizon": horizon, "limit": limit,
+            }).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
     @router.get("/models/stock-pool/paired-comparisons/{comparison_run_id}/metrics")
     def stock_pool_paired_comparison_metrics(
         comparison_run_id: int,
