@@ -1353,6 +1353,27 @@ def execute_paper_orders_for_day(
             raise ValueError(
                 "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
             )
+        # Expiration runs before the per-account watermark claim below. Check
+        # the existing watermark first so a historical replay cannot expire
+        # pending orders before the later atomic claim rejects the replay.
+        latest_execution_date_query = select(func.max(PaperAccount.last_execution_date))
+        if account_id is not None:
+            latest_execution_date_query = latest_execution_date_query.where(
+                PaperAccount.id == account_id
+            )
+        else:
+            latest_execution_date_query = latest_execution_date_query.where(
+                PaperAccount.status == "active"
+            )
+            if shadow_accounts:
+                latest_execution_date_query = latest_execution_date_query.where(
+                    PaperAccount.id.not_in(shadow_accounts)
+                )
+        latest_execution_date = session.scalar(latest_execution_date_query)
+        if latest_execution_date is not None and trade_date < latest_execution_date:
+            raise ValueError(
+                "模拟成交日期必须单调递增；账户执行水位已推进，拒绝在过期前处理历史日期"
+            )
 
     expiry_result = expire_paper_orders_for_day(
         trade_date, account_id=account_id,
