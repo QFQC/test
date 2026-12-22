@@ -47,6 +47,27 @@ def _validate_config(strategy_key: str, params: Any) -> tuple[dict, str, str]:
     return strategy.params, canonical, digest
 
 
+def _decode_and_verify_version(params_json: Any, expected_digest: str) -> dict:
+    """Decode an immutable snapshot and reject any content/hash mismatch."""
+    try:
+        params = json.loads(params_json) if isinstance(params_json, str) else params_json
+    except (TypeError, ValueError) as exc:
+        raise StrategyVersionError("策略版本参数快照损坏，拒绝使用") from exc
+    if not isinstance(params, dict):
+        raise StrategyVersionError("策略版本参数快照格式无效，拒绝使用")
+    try:
+        canonical = json.dumps(
+            params, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise StrategyVersionError("策略版本参数快照不可规范化，拒绝使用") from exc
+    actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if not isinstance(expected_digest, str) or actual_digest != expected_digest:
+        raise StrategyVersionError("策略版本 SHA-256 校验失败，拒绝使用")
+    return params
+
+
 def list_templates() -> list[dict]:
     return _registry().list_strategies()
 
@@ -132,7 +153,7 @@ def get_version(owner_id: str, strategy_id: str, version_number: int | None = No
         raise StrategyVersionError("策略或版本不存在")
     result = dict(row)
     raw = result.pop("params_json")
-    result["params"] = json.loads(raw) if isinstance(raw, str) else raw
+    result["params"] = _decode_and_verify_version(raw, result.get("config_sha256"))
     return result
 
 
@@ -181,9 +202,10 @@ def list_versions(owner_id: str, strategy_id: str) -> list[dict]:
         """), {"id": strategy_id, "owner": str(owner_id)}).mappings().all()
     if not rows:
         raise StrategyVersionError("策略或版本不存在")
-    return [{**dict(row), "params": json.loads(row["params_json"])
-             if isinstance(row["params_json"], str) else row["params_json"]}
-            for row in rows]
+    return [{
+        **dict(row),
+        "params": _decode_and_verify_version(row["params_json"], row["config_sha256"]),
+    } for row in rows]
 
 
 def rename_strategy(owner_id: str, strategy_id: str, name: str) -> dict:
