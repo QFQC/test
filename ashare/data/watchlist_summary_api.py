@@ -143,7 +143,15 @@ def build_router(current_user_dependency):
                                       "trade_date": bar.trade_date.isoformat(),
                                       "reason": "missing_valid_preclose"})
                         continue
-                    pct = (close / preclose - 1) * Decimal("100")
+                    try:
+                        pct = (close / preclose - 1) * Decimal("100")
+                    except ArithmeticError:
+                        counts["unverified"] += 1
+                        items.append({"code": code, "name": row["name"],
+                                      "status": "unverified",
+                                      "trade_date": bar.trade_date.isoformat(),
+                                      "reason": "invalid_pct_change"})
+                        continue
                 pct_value = _finite_float(pct) if pct.is_finite() else None
                 if pct_value is None:
                     counts["unverified"] += 1
