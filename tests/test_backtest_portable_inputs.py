@@ -456,3 +456,18 @@ def test_portable_export_rejects_excessive_input_count_before_reading_artifacts(
     with pytest.raises(BacktestError, match="输入数量无效"):
         export_external_inputs(source, run_id, tmp_path / "too-many-inputs.zip")
     assert not (tmp_path / "too-many-inputs.zip").exists()
+
+
+def test_apply_external_inputs_rejects_non_csv_content_addressed_file(tmp_path):
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    raw = b"verified factor input"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / f"{digest}.txt"
+    artifact.write_bytes(raw)
+
+    with pytest.raises(BacktestError, match="内容摘要"):
+        apply_external_inputs_to_config(config, {"factor_data_path": str(artifact)})
