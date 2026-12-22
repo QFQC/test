@@ -120,14 +120,17 @@ def test_watchlist_bulk_operation_rejects_other_users_list(monkeypatch):
 import pytest
 
 
-def _list_endpoint(path):
-    return next(route.endpoint for route in web.app.routes if route.path == path)
+def _list_endpoint(path, method):
+    return next(
+        route.endpoint for route in web.app.routes
+        if route.path == path and method in route.methods
+    )
 
 
 def test_watchlist_rename_is_owner_scoped(monkeypatch):
     engine, factory = _store(monkeypatch)
     try:
-        endpoint = _list_endpoint("/api/v1/watchlists/{watchlist_id}")
+        endpoint = _list_endpoint("/api/v1/watchlists/{watchlist_id}", "PUT")
         payload = web.WatchlistCreateRequest(name="  新名称  ")
         result = endpoint(watchlist_id=1, payload=payload, user={"id": "u1"})
         assert result["name"] == "新名称"
@@ -147,7 +150,7 @@ def test_watchlist_rename_is_owner_scoped(monkeypatch):
 def test_watchlist_delete_removes_only_owned_list_and_members(monkeypatch):
     engine, factory = _store(monkeypatch)
     try:
-        endpoint = _list_endpoint("/api/v1/watchlists/{watchlist_id}")
+        endpoint = _list_endpoint("/api/v1/watchlists/{watchlist_id}", "DELETE")
         result = endpoint(watchlist_id=1, user={"id": "u1"})
         assert result["status"] == "deleted"
         session = factory()
