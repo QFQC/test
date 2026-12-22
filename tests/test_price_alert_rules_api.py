@@ -191,3 +191,30 @@ def test_create_price_rule_rejects_unicode_control_characters_in_source_before_d
         )
     assert error.value.status_code == 422
     assert "控制字符" in error.value.detail
+
+
+def test_create_price_rule_rejects_unencodable_unicode_source_before_database(monkeypatch):
+    from fastapi import HTTPException
+    from ashare.data import price_alert_rules_api as api
+
+    monkeypatch.setattr(
+        api, "SessionLocal",
+        lambda: pytest.fail("invalid Unicode source must be rejected before database access"),
+    )
+    router = build_router(lambda: {"id": "owner-a"})
+    endpoint = next(
+        route.endpoint for route in router.routes
+        if route.path == "/api/v1/research/alerts/price-rules"
+        and "POST" in (route.methods or set())
+    )
+
+    with pytest.raises(HTTPException) as error:
+        endpoint(
+            PriceRuleCreate(
+                code="sh600000", direction="above",
+                target_price=Decimal("10"), source="\ud800",
+            ),
+            user={"id": "owner-a"},
+        )
+    assert error.value.status_code == 422
+    assert "无效 Unicode" in error.value.detail
