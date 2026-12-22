@@ -21,6 +21,22 @@ def task_alert_store(monkeypatch):
             )
         """))
         conn.execute(text("""
+            CREATE TABLE stock_pool_training_tasks (
+                id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL, status TEXT NOT NULL,
+                source TEXT NOT NULL, stock_pool_id TEXT NOT NULL,
+                start_date DATE NOT NULL, end_date DATE NOT NULL,
+                created_at DATETIME, started_at DATETIME, finished_at DATETIME,
+                heartbeat_at DATETIME, error_code TEXT
+            )
+        """))
+        conn.execute(text("""
+            INSERT INTO stock_pool_training_tasks
+            (id,owner_id,status,source,stock_pool_id,start_date,end_date,created_at,started_at,heartbeat_at,error_code)
+            VALUES
+            (11,'u1','running','baostock','pool-a','2026-12-01','2026-12-21','2026-12-22 09:00:00','2026-12-22 09:00:00','2026-12-22 09:01:00',NULL),
+            (12,'u2','failed','baostock','pool-b','2026-12-01','2026-12-21','2026-12-22 09:02:00','2026-12-22 09:02:00','2026-12-22 09:02:00','TRAINING_FAILED')
+        """))
+        conn.execute(text("""
             INSERT INTO stock_price_alert_events
             (id,owner_id,code,trade_date,observed_price,target_price,is_read,created_at)
             VALUES (1,'u1','sh600000','2026-12-21','10.5','10.0',0,'2026-12-22 09:00:00'),
@@ -85,3 +101,14 @@ def test_summary_hides_global_collection_tasks_from_non_admin_users(task_alert_s
     assert result["tasks"]["failed"] == []
     assert result["alerts"]["status"] == "available"
     assert result["alerts"]["unread_count"] == 1
+
+
+
+def test_summary_includes_only_owner_scoped_training_tasks(task_alert_store):
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=8)
+
+    assert result["training"]["status"] == "available"
+    assert result["training"]["status_counts"] == {"running": 1}
+    assert len(result["training"]["active"]) == 1
+    assert result["training"]["active"][0]["task_id"] == 11
+    assert result["training"]["active"][0]["heartbeat_at"] == "2026-12-22T09:01:00"
