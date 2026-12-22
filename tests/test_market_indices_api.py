@@ -247,3 +247,18 @@ def test_market_indices_rejects_overflowed_derived_pct_change(index_store):
     assert item["status"] == "unverified"
     assert item["reason"] == "invalid_numeric_market_data"
     assert "pct_change" not in item
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (True, False),
+        (False, False),
+        (float("inf"), False),
+        (float("nan"), False),
+        (0, True),
+        (12.5, True),
+    ],
+)
+def test_market_index_numeric_validator_rejects_boolean_and_non_finite_values(value, expected):
+    assert api._finite_market_number(value) is expected
