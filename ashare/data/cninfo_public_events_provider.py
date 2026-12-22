@@ -126,9 +126,9 @@ def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
     Values are deliberately returned verbatim and never persisted.
     """
     patterns = (
-        ("date", re.compile(r"20\\d{2}年\\d{1,2}月\\d{1,2}日|20\\d{2}[-/.年]\\d{1,2}[-/.月]\\d{1,2}日?")),
-        ("amount_or_share_count", re.compile(r"(?<![\\d])\\d[\\d,，]*(?:\\.\\d+)?\\s*(?:亿元|万元|元|亿股|万股|股)")),
-        ("percentage", re.compile(r"(?<![\\d])\\d+(?:\\.\\d+)?\\s*[%％]")),
+        ("date", re.compile(r"20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}日?")),
+        ("amount_or_share_count", re.compile(r"(?<![\d])\d[\d,，]*(?:\.\d+)?\s*(?:亿元|万元|元|亿股|万股|股)")),
+        ("percentage", re.compile(r"(?<![\d])\d+(?:\.\d+)?\s*[%％]")),
     )
     candidates = []
     seen = set()
