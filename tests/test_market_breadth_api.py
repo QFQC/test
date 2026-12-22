@@ -142,3 +142,21 @@ def test_breadth_activity_fails_closed_for_non_finite_values(breadth_store):
     assert result["activity"]["status"] == "unavailable"
     assert result["activity"]["amount_total"] is None
     assert result["activity"]["volume_total"] is None
+
+
+
+def test_breadth_marks_listed_securities_without_daily_bars_unverified_and_disables_activity(breadth_store):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600002").delete()
+    session.query(DataQuality).filter(DataQuality.code == "sh600002").delete()
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    assert result["coverage"]["listed_universe"] == 3
+    assert result["coverage"]["bars_on_date"] == 2
+    assert result["coverage"]["missing_bars"] == 1
+    assert result["counts"]["unverified"] == 1
+    assert result["activity"]["status"] == "unavailable"
+    assert result["activity"]["amount_total"] is None
