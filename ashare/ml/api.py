@@ -65,6 +65,19 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
         raise ValueError("训练任务终态无效")
     if status == "succeeded" and not isinstance(result, dict):
         raise ValueError("训练成功必须持久化结果快照")
+    if status == "succeeded":
+        model_version = result.get("model_version")
+        pool_id = result.get("stock_pool_id")
+        artifact_digest = result.get("artifact_sha256")
+        if (
+            not isinstance(model_version, str) or not model_version.strip()
+            or not isinstance(pool_id, str) or not re.fullmatch(r"[a-f0-9]{16}", pool_id)
+            or not isinstance(artifact_digest, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", artifact_digest)
+            or result.get("sample_counts") is None
+            or not isinstance(result.get("sample_counts"), dict)
+        ):
+            raise ValueError("训练成功结果缺少有效模型身份、样本统计或工件摘要")
     if status == "failed" and result is not None:
         raise ValueError("训练失败不得持久化成功结果快照")
     if status == "failed" and (
