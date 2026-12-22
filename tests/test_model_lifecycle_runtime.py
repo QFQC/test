@@ -225,3 +225,20 @@ def test_champion_artifact_rejects_invalid_deployment_parameters(monkeypatch, de
         load_champion_model(
             session, owner_id="account-1", pool_id=pool_id, horizon_days=5,
         )
+
+
+def test_champion_version_rejects_malformed_persisted_horizon():
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 7, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": "5", "model_version": "v1",
+            "artifact_path": "/tmp/model.json", "artifact_sha256": "a" * 64,
+            "state": "champion",
+        }),
+    ]
+    with pytest.raises(ModelLifecycleError, match="预测周期格式无效"):
+        load_champion_model(
+            session, owner_id="account-1", pool_id="0123456789abcdef", horizon_days=5,
+        )
