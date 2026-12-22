@@ -81,6 +81,10 @@ def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None =
     if heartbeat_at is None:
         return True
     current = now or now_shanghai_naive()
+    # Mixed naive/aware timestamps are invalid liveness evidence. Treat the
+    # heartbeat as stale instead of letting a timezone mismatch break the API.
+    if (current.tzinfo is None) != (heartbeat_at.tzinfo is None):
+        return True
     age_seconds = (current - heartbeat_at).total_seconds()
     # A timestamp materially ahead of the API clock is invalid liveness evidence.
     return age_seconds > 90 or age_seconds < -30
