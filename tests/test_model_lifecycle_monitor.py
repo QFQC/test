@@ -1380,3 +1380,21 @@ def test_execution_assessment_accepts_zero_pre_promotion_pending_orders():
 
     assert healthy is True
     assert reason == "模拟执行完整性检查通过"
+
+
+@pytest.mark.parametrize("horizon_days", [True, False, 0, -1, 61, 1.5, "5", None])
+def test_rollout_account_binding_rejects_invalid_horizon_before_database_access(
+    monkeypatch, horizon_days,
+):
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    def unexpected_session():
+        raise AssertionError("invalid horizon must be rejected before database access")
+
+    monkeypatch.setattr(monitor, "SessionLocal", unexpected_session)
+    with pytest.raises(ValueError, match="identity is invalid"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=horizon_days, account_id="paper-1",
+        )
+
