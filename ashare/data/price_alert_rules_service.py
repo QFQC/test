@@ -20,6 +20,7 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
             FROM stock_price_alert_rules
             WHERE is_active=1 AND (:owner IS NULL OR owner_id=:owner)
             ORDER BY id
+            FOR UPDATE
         """), {"owner": owner_id}).mappings().all()
         for rule in rules:
             evaluated += 1
@@ -56,16 +57,12 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                     or not target.is_finite() or target <= 0):
                 unavailable.append(rule["id"])
                 continue
-            active_update = session.execute(text("""
+            session.execute(text("""
                 UPDATE stock_price_alert_rules
                 SET last_evaluated_date=:trade_date,updated_at=:now
                 WHERE id=:id AND owner_id=:owner AND is_active=1
             """), {"trade_date": bar["trade_date"], "now": now,
                    "id": rule["id"], "owner": rule["owner_id"]})
-            # The rule may have been disabled or removed after the initial read.
-            # Do not emit an event unless the guarded active-row update still matches.
-            if active_update.rowcount != 1:
-                continue
             hit = close >= target if rule["direction"] == "above" else close <= target
             if not hit:
                 continue
