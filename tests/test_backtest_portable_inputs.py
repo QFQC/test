@@ -539,3 +539,41 @@ def test_apply_external_inputs_opens_artifact_without_following_symlinks(tmp_pat
     assert applied.factor_data_path == str(artifact)
     assert "flags" in observed
 
+def test_service_can_export_import_and_prepare_portable_backtest_config(tmp_path):
+    from ashare.backtest.service import (
+        export_backtest_external_inputs,
+        import_backtest_external_inputs,
+        prepare_backtest_config_from_portable_inputs,
+    )
+
+    source, run_id, raw = _registry_with_input(tmp_path)
+    bundle = tmp_path / "service-portable-inputs.zip"
+    exported = export_backtest_external_inputs(
+        run_id, bundle, task_store_dir=source.root,
+    )
+    assert exported["source_run_id"] == run_id
+    assert exported["input_count"] == 1
+
+    artifact_root = tmp_path / "replay-artifacts"
+    imported = import_backtest_external_inputs(bundle, artifact_root)
+    assert imported["factor_data_path"].endswith(".csv")
+    assert open(imported["factor_data_path"], "rb").read() == raw
+
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    replay_config = prepare_backtest_config_from_portable_inputs(
+        config, bundle, artifact_root,
+    )
+    assert replay_config.factor_data_path == imported["factor_data_path"]
+    assert config.factor_data_path is None
+
+
+def test_service_export_requires_configured_registry(tmp_path):
+    from ashare.backtest.service import export_backtest_external_inputs
+
+    with pytest.raises(BacktestError, match="未配置回测任务注册目录"):
+        export_backtest_external_inputs("portable-run-001", tmp_path / "bundle.zip")
+
