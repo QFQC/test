@@ -172,7 +172,7 @@ def test_reconcile_fails_closed_on_fill_model_attribution_mismatch(reset_global_
             account_id=account_id,
             order_id=order_id,
             idempotency_key="fill-attribution-2",
-            code="sh600000",
+            code="sz000001",
             side="buy",
             trade_date=date(2026, 12, 22),
             quantity=100,
@@ -202,5 +202,8 @@ def test_reconcile_fails_closed_on_fill_model_attribution_mismatch(reset_global_
     report = reconcile_paper_account(account_id)
     assert report is not None
     assert "fill_model_attribution_mismatch" in {
+        item["code"] for item in report["discrepancies"]
+    }
+    assert "fill_order_identity_mismatch" in {
         item["code"] for item in report["discrepancies"]
     }
