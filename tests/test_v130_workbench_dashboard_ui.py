@@ -208,3 +208,12 @@ def test_dashboard_refresh_keeps_watchlist_refresh_independent_of_panel_rejectio
     assert "await Promise.allSettled(" in loader
     assert 'await loadDashboardWatchlists(selectedWatchlist)' in loader
 
+
+
+def test_dashboard_refresh_ignores_stale_completion_before_watchlist_reload():
+    source = TERMINAL_HTML
+    loader = source[source.index("let workspaceDashboardRefreshVersion"):source.index('$("dashIndustrySort").addEventListener')]
+    assert "const refreshVersion=++workspaceDashboardRefreshVersion" in loader
+    assert "if(refreshVersion!==workspaceDashboardRefreshVersion)return" in loader
+    assert loader.index("await Promise.allSettled(") < loader.index("if(refreshVersion!==workspaceDashboardRefreshVersion)return")
+    assert loader.index("if(refreshVersion!==workspaceDashboardRefreshVersion)return") < loader.index('const selectedWatchlist=$("dashWatchlist").value')
