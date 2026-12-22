@@ -1,0 +1,89 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, DataQuality, DailyBar, DailyPriceLimit, Stock
+from ashare.data import market_breadth_api as api
+
+
+@pytest.fixture
+def breadth_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__,
+        DailyPriceLimit.__table__,
+    ])
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    session = factory()
+    session.add_all([
+        Stock(code="sh600000", name="A", market="SH", listing_status="listed"),
+        Stock(code="sh600001", name="B", market="SH", listing_status="listed"),
+        Stock(code="sh600002", name="C", market="SH", listing_status="listed"),
+    ])
+    for code, close, pct, status in [
+        ("sh600000", 11.0, 1.0, 1),
+        ("sh600001", 9.0, -1.0, 1),
+        ("sh600002", 10.0, 0.0, 1),
+    ]:
+        session.add(DailyBar(
+            code=code, trade_date=date(2026, 12, 21), open=10, high=11,
+            low=9, close=close, volume=100, amount=1000, preclose=10,
+            pct_chg=pct, tradestatus=status, source="baostock",
+            adjust_type="none", quality_status="passed",
+        ))
+        session.add(DataQuality(
+            code=code, trade_date=date(2026, 12, 21), source="baostock",
+            adjust_type="none", quality_status="passed",
+            checked_at=datetime(2026, 12, 22),
+        ))
+    session.add_all([
+        DailyPriceLimit(code="sh600000", trade_date=date(2026, 12, 21),
+                        source="exchange-a", upper_limit=Decimal("11"),
+                        lower_limit=Decimal("9"), security_status="active"),
+        DailyPriceLimit(code="sh600001", trade_date=date(2026, 12, 21),
+                        source="exchange-a", upper_limit=Decimal("11"),
+                        lower_limit=Decimal("9"), security_status="active"),
+    ])
+    session.commit()
+    session.close()
+    yield engine
+    engine.dispose()
+
+
+def _endpoint():
+    router = api.build_router(lambda: {"id": "reader"})
+    return next(route.endpoint for route in router.routes
+                if route.path == "/api/v1/market/breadth")
+
+
+def test_breadth_counts_advances_declines_and_unchanged(breadth_store):
+    result = _endpoint()(user={"id": "reader"})
+    assert result["trade_date"] == "2026-12-21"
+    assert result["counts"]["advancing"] == 1
+    assert result["counts"]["declining"] == 1
+    assert result["counts"]["unchanged"] == 1
+    assert result["coverage"]["quality_approved"] == 3
+
+
+def test_breadth_fails_closed_for_any_failed_quality_record(breadth_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 1),
+    ))
+    session.commit()
+    session.close()
+    result = _endpoint()(user={"id": "reader"})
+    assert result["counts"]["unverified"] == 1
+    assert result["counts"]["advancing"] == 0
+
+
+def test_breadth_does_not_infer_price_limits_without_unique_record(breadth_store):
+    result = _endpoint()(user={"id": "reader"})
+    assert result["counts"]["limit_up"] == 1
+    assert result["counts"]["limit_down"] == 1
