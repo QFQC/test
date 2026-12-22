@@ -26,7 +26,10 @@ from ashare.ml.model_lifecycle_nav import (
 
 def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, account_id: str) -> None:
     """Bind a dedicated paper account to one immutable candidate version."""
-    if not owner_id or len(pool_id) != 16 or not account_id or horizon_days <= 0:
+    if (not isinstance(owner_id, str) or not owner_id.strip()
+            or not isinstance(pool_id, str) or len(pool_id) != 16
+            or not isinstance(account_id, str) or not account_id.strip()
+            or type(horizon_days) is not int or not 1 <= horizon_days <= 60):
         raise ValueError("rollout/account identity is invalid")
     with SessionLocal() as session, session.begin():
         owned = session.execute(text("""
