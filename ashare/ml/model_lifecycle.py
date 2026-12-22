@@ -153,16 +153,19 @@ def _lifecycle(session: Session, owner_id: str, pool_id: str, horizon_days: int)
 def _assert_rollback_postconditions(
     session: Session, *, owner_id: str, pool_id: str, horizon_days: int,
     expected_state: str, expected_champion_version_id: int | None,
+    expected_previous_version_id: int | None = None,
 ) -> None:
-    """Verify the committed-intent rollback target and that its artifact is loadable."""
+    """Verify rollback pointers and that the restored artifact is loadable."""
     row = session.execute(text("""
-        SELECT champion_version_id,candidate_version_id,rollout_state
+        SELECT champion_version_id,previous_version_id,candidate_version_id,rollout_state
         FROM ml_stock_pool_model_lifecycle
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
     """), {"owner": str(owner_id), "pool": pool_id,
            "horizon": horizon_days}).mappings().one_or_none()
     if (row is None or row["rollout_state"] != expected_state
             or row["candidate_version_id"] is not None
+            or (int(row["previous_version_id"]) if row["previous_version_id"] is not None else None)
+            != expected_previous_version_id
             or (int(row["champion_version_id"]) if row["champion_version_id"] is not None else None)
             != expected_champion_version_id):
         raise ModelLifecycleError("回滚后生命周期状态校验失败")
@@ -508,6 +511,11 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
             expected_state=current["rollout_state"],
             expected_champion_version_id=restored,
+            expected_previous_version_id=(
+                snapshot.get("previous_version_preserved")
+                if isinstance(snapshot, Mapping) and "incumbent_preserved" in snapshot
+                else None
+            ),
         )
         return {"state":current["rollout_state"], "champion_version_id":restored,
                 "idempotent_replay":True}
@@ -542,6 +550,11 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
             session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
             expected_state=state["rollout_state"],
             expected_champion_version_id=restored,
+            expected_previous_version_id=(
+                snapshot.get("previous_version_preserved")
+                if isinstance(snapshot, Mapping) and "incumbent_preserved" in snapshot
+                else None
+            ),
         )
         return {"state": state["rollout_state"], "champion_version_id": restored,
                 "idempotent_replay": True}
@@ -607,6 +620,7 @@ def rollback_champion(session: Session, *, owner_id: str, pool_id: str, horizon_
         _assert_rollback_postconditions(
             session, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days,
             expected_state=preserved_state, expected_champion_version_id=old,
+            expected_previous_version_id=new,
         )
         return {"state": preserved_state, "champion_version_id": old}
 
