@@ -139,7 +139,7 @@
 #### 显式公司行为候选读取 API（2026-12-23）
 - 新增登录态 `GET /api/v1/stocks/{code}/public-events/{event_id}/corporate-action-facts`，用户显式请求时按证券与公告 ID 读取已持久化 CNINFO 公告，并对受限页数的官方 PDF 执行内存文本解析和结构化候选标准化。
 - 响应返回公告来源身份、发布时间/首次可用/采集时间、官方 URL、PDF SHA-256、解析页数、候选证据及 unverified 状态；不保存 PDF、全文或候选结果，不改变事件质量状态。
-- 仅允许 `cninfo` 来源和 `static.cninfo.com.cn` 附件；不支持的来源/无附件明确返回错误。请求失败不产生伪造候选；来源覆盖仍 unattested。
+- 仅允许 `cninfo_public` 来源和 `static.cninfo.com.cn` 附件；不支持的来源/无附件明确返回错误。请求失败不产生伪造候选；来源覆盖仍 unattested。
 - 本项为显式按需解析 API，不创建后台调度、不自动抓取、不写入 MySQL；未执行测试、真实 PDF 联调或 CI。
 
 #### 公司行为候选标准化增量（2026-12-23）
