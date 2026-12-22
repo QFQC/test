@@ -291,3 +291,9 @@
 - 新分支 `feature/v130-industry-heat` 新增 `ashare/data/industry_heat_api.py` 与登录态 `GET /api/v1/market/industry-heat`，在 `ashare/web.py` 注册路由。
 - 行业分类优先使用 `Stock.industry`，为空时回退 `industry_classification`；仅使用最新持久化不复权行情且所有匹配 DataQuality 记录通过的明确上市证券。输出成员数、上涨/下跌/平盘数量、成员等权平均涨跌幅及上涨比例。
 - 概念板块数据未确认存在可靠持久化来源，因此明确不虚构概念热度；成员等权结果不冒充官方行业指数。新增 `tests/test_industry_heat_api.py`，测试尚未执行；UI/E2E 未完成。未触发 CI，未修改生产环境。
+
+
+### 2026-12-22 行业热度缺失成分行情披露
+- PR #625 将已上市但缺少最新交易日不复权日线的证券计入 unverified_or_unclassified，并新增 coverage.missing_bars。
+- 行业均值仍只对已验证成员计算，但明确披露上市成分覆盖缺口，避免误读为完整行业覆盖。
+- 新增缺失成分行情回归测试，尚未执行。
