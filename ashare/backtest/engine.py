@@ -2110,7 +2110,8 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
 
 
 def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_path=None,
-                                resume_from=None, checkpoint_every=1, run_id=None):
+                                resume_from=None, checkpoint_every=1, run_id=None,
+                                external_input_artifact_dir=None):
     """Run multiple strategies in one shared cash/position/broker account.
 
     All strategies generate T-close signals; one consolidated order per security
@@ -2123,4 +2124,5 @@ def run_multi_strategy_backtest(config, multi_strategy_config, *, checkpoint_pat
         config, multi_strategy_config=multi_strategy_config,
         checkpoint_path=checkpoint_path, resume_from=resume_from,
         checkpoint_every=checkpoint_every, run_id=run_id,
+        external_input_artifact_dir=external_input_artifact_dir,
     )
