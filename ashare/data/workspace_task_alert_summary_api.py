@@ -16,7 +16,9 @@ def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None =
     if heartbeat_at is None:
         return True
     current = now or now_shanghai_naive()
-    return (current - heartbeat_at).total_seconds() > 90
+    age_seconds = (current - heartbeat_at).total_seconds()
+    # A timestamp materially ahead of the API clock is invalid liveness evidence.
+    return age_seconds > 90 or age_seconds < -30
 
 
 def build_router(current_user_dependency):
