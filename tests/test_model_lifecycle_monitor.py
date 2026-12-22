@@ -1345,3 +1345,35 @@ def test_monitor_missing_candidate_rollback_is_scoped_to_empty_candidate_snapsho
     assert result["rolled_back"] == 0
     assert rollback.call_args.kwargs["expected_candidate_version_id"] == -1
     assert session.commits == 1
+
+
+def test_execution_assessment_fails_closed_when_pre_promotion_orders_remain_pending():
+    from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
+
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=3,
+        rejected_count=0,
+        fill_count=1,
+        invalid_fee_count=0,
+        stale_pre_promotion_pending_count=1,
+    )
+
+    assert healthy is False
+    assert reason == "晋级前候选挂单未能全部撤销"
+
+
+def test_execution_assessment_accepts_zero_pre_promotion_pending_orders():
+    from ashare.ml.model_lifecycle_monitor import assess_rollout_execution
+
+    healthy, reason = assess_rollout_execution(
+        account_status="active",
+        order_count=3,
+        rejected_count=0,
+        fill_count=1,
+        invalid_fee_count=0,
+        stale_pre_promotion_pending_count=0,
+    )
+
+    assert healthy is True
+    assert reason == "模拟执行完整性检查通过"
