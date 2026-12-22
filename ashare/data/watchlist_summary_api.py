@@ -1,6 +1,8 @@
 """Owner-scoped watchlist summary using only quality-approved persisted bars."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 
@@ -35,17 +37,30 @@ def build_router(current_user_dependency):
             dates = []
             for row in rows:
                 code = row["code"]
-                bar = (
-                    session.query(DailyBar)
+                latest_date = (
+                    session.query(DailyBar.trade_date)
                     .filter(DailyBar.code == code, DailyBar.adjust_type == "none")
-                    .order_by(DailyBar.trade_date.desc(), DailyBar.id.desc())
-                    .first()
+                    .order_by(DailyBar.trade_date.desc())
+                    .limit(1).scalar()
                 )
-                if bar is None:
+                if latest_date is None:
                     counts["missing"] += 1
                     items.append({"code": code, "name": row["name"],
                                   "status": "missing", "reason": "missing_unadjusted_bar"})
                     continue
+                latest_rows = session.query(DailyBar).filter(
+                    DailyBar.code == code,
+                    DailyBar.trade_date == latest_date,
+                    DailyBar.adjust_type == "none",
+                ).all()
+                if len(latest_rows) != 1:
+                    counts["unverified"] += 1
+                    items.append({"code": code, "name": row["name"],
+                                  "status": "unverified",
+                                  "trade_date": latest_date.isoformat(),
+                                  "reason": "ambiguous_market_sources"})
+                    continue
+                bar = latest_rows[0]
                 quality_rows = session.query(DataQuality).filter(
                     DataQuality.code == code,
                     DataQuality.trade_date == bar.trade_date,
@@ -60,28 +75,48 @@ def build_router(current_user_dependency):
                                   "trade_date": bar.trade_date.isoformat(),
                                   "reason": "quality_missing_or_failed"})
                     continue
-                pct = bar.pct_chg
+                try:
+                    close = Decimal(str(bar.close))
+                    pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
+                    preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
+                except Exception:
+                    close, pct, preclose = Decimal("NaN"), None, None
+                if not close.is_finite() or close <= 0:
+                    counts["unverified"] += 1
+                    items.append({"code": code, "name": row["name"],
+                                  "status": "unverified",
+                                  "trade_date": bar.trade_date.isoformat(),
+                                  "reason": "invalid_close"})
+                    continue
                 if pct is None:
-                    if bar.preclose is None or bar.preclose <= 0:
+                    if preclose is None or not preclose.is_finite() or preclose <= 0:
                         counts["unverified"] += 1
                         items.append({"code": code, "name": row["name"],
                                       "status": "unverified",
                                       "trade_date": bar.trade_date.isoformat(),
                                       "reason": "missing_valid_preclose"})
                         continue
-                    pct = (bar.close / bar.preclose - 1.0) * 100.0
+                    pct = (close / preclose - 1) * Decimal("100")
+                if not pct.is_finite():
+                    counts["unverified"] += 1
+                    items.append({"code": code, "name": row["name"],
+                                  "status": "unverified",
+                                  "trade_date": bar.trade_date.isoformat(),
+                                  "reason": "invalid_pct_change"})
+                    continue
+                pct_value = float(pct)
                 counts["available"] += 1
                 dates.append(bar.trade_date)
-                if pct > 0:
+                if pct_value > 0:
                     counts["advancing"] += 1
-                elif pct < 0:
+                elif pct_value < 0:
                     counts["declining"] += 1
                 else:
                     counts["unchanged"] += 1
                 items.append({
                     "code": code, "name": row["name"], "status": "available",
                     "trade_date": bar.trade_date.isoformat(), "source": bar.source,
-                    "close": bar.close, "pct_change": pct,
+                    "close": float(close), "pct_change": pct_value,
                 })
 
             return {
