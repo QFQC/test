@@ -185,3 +185,13 @@ def test_risk_information_fails_closed_for_invalid_ohlc_even_when_quality_passed
     assert by_code["market_data_quality"]["status"] == "unverified"
     assert "st" not in by_code
     assert "suspension" not in by_code
+
+
+@pytest.mark.parametrize("value", [True, False, "1", "0", 1.0, None, 2, -1])
+def test_risk_information_binary_flags_reject_noncanonical_values(value):
+    assert api._binary_flag(value) is None
+
+
+@pytest.mark.parametrize("value", [0, 1])
+def test_risk_information_binary_flags_accept_exact_integer_values(value):
+    assert api._binary_flag(value) == value
