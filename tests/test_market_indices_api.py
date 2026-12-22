@@ -171,3 +171,25 @@ def test_market_indices_excludes_future_dated_bars_from_latest_snapshot(index_st
     assert item["status"] == "available"
     assert item["trade_date"] == "2026-12-21"
     assert item["close"] == 3910
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("high", 3899),
+        ("low", 3911),
+        ("open", 3921),
+        ("close", 3921),
+    ],
+)
+def test_market_indices_rejects_inconsistent_ohlc_ranges(index_store, field, value):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh000001").one()
+    setattr(bar, field, value)
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_numeric_market_data"
