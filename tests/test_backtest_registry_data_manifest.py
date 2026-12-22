@@ -101,3 +101,57 @@ def test_registry_rejects_mismatched_data_manifest_fingerprint(tmp_path):
             },
         )
     assert registry.get_run("run-3")["status"] == "running"
+
+
+def test_registry_rejects_tampered_persisted_data_manifest(tmp_path):
+    import json
+    import pytest
+    from ashare.backtest.models import BacktestError
+
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="run-4", config={"strategy_name": "test"})
+    manifest = {"daily_bars": {"rows": 10, "sha256": "c" * 64}}
+    registry.update_run(
+        "run-4",
+        status="completed",
+        result={
+            "input_fingerprint": "a" * 64,
+            "data_fingerprint": fingerprint_payload(manifest),
+            "data_manifest": manifest,
+        },
+    )
+
+    path = registry._run_path("run-4")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["versions"]["data"]["manifest"]["daily_bars"]["rows"] = 11
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(BacktestError, match="SHA-256 校验失败"):
+        registry.get_run("run-4")
+
+
+def test_registry_rejects_manifest_result_fingerprint_mismatch_on_read(tmp_path):
+    import json
+    import pytest
+    from ashare.backtest.models import BacktestError
+
+    registry = BacktestRunRegistry(tmp_path)
+    registry.create_run(run_id="run-5", config={"strategy_name": "test"})
+    manifest = {"daily_bars": {"rows": 10, "sha256": "c" * 64}}
+    registry.update_run(
+        "run-5",
+        status="completed",
+        result={
+            "input_fingerprint": "a" * 64,
+            "data_fingerprint": fingerprint_payload(manifest),
+            "data_manifest": manifest,
+        },
+    )
+
+    path = registry._run_path("run-5")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    record["result"]["data_fingerprint"] = "f" * 64
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(BacktestError, match="与结果数据指纹不一致"):
+        registry.get_run("run-5")
