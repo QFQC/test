@@ -83,10 +83,28 @@ def test_breadth_fails_closed_for_any_failed_quality_record(breadth_store):
     assert result["counts"]["advancing"] == 0
 
 
-def test_breadth_does_not_infer_price_limits_without_unique_record(breadth_store):
+def test_breadth_hides_price_limit_counts_when_any_approved_security_lacks_evidence(breadth_store):
     result = _endpoint()(user={"id": "reader"})
+    assert result["counts"]["limit_up"] is None
+    assert result["counts"]["limit_down"] is None
+    assert result["coverage"]["price_limit_verified"] == 2
+    assert result["coverage"]["price_limit_coverage_complete"] is False
+
+
+def test_breadth_reports_price_limit_counts_only_with_complete_unique_evidence(breadth_store):
+    session = api.SessionLocal()
+    session.add(DailyPriceLimit(
+        code="sh600002", trade_date=date(2026, 12, 21), source="exchange-a",
+        upper_limit=Decimal("11"), lower_limit=Decimal("9"), security_status="active",
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
     assert result["counts"]["limit_up"] == 1
     assert result["counts"]["limit_down"] == 1
+    assert result["coverage"]["price_limit_coverage_complete"] is True
 
 
 
@@ -160,3 +178,24 @@ def test_breadth_marks_listed_securities_without_daily_bars_unverified_and_disab
     assert result["counts"]["unverified"] == 1
     assert result["activity"]["status"] == "unavailable"
     assert result["activity"]["amount_total"] is None
+
+
+
+def test_breadth_hides_price_limit_counts_when_provider_records_are_ambiguous(breadth_store):
+    session = api.SessionLocal()
+    session.add(DailyPriceLimit(
+        code="sh600000", trade_date=date(2026, 12, 21), source="exchange-b",
+        upper_limit=Decimal("12"), lower_limit=Decimal("8"), security_status="active",
+    ))
+    session.add(DailyPriceLimit(
+        code="sh600002", trade_date=date(2026, 12, 21), source="exchange-a",
+        upper_limit=Decimal("11"), lower_limit=Decimal("9"), security_status="active",
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+
+    assert result["counts"]["limit_up"] is None
+    assert result["counts"]["limit_down"] is None
+    assert result["coverage"]["price_limit_coverage_complete"] is False
