@@ -86,23 +86,39 @@ def build_router(current_user_dependency):
                 if bar.tradestatus == 0:
                     counts["suspended"] += 1
                     continue
-                pct = bar.pct_chg
+                try:
+                    close = Decimal(str(bar.close))
+                    pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
+                    preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
+                except Exception:
+                    counts["unverified"] += 1
+                    continue
+                if not close.is_finite() or close <= 0:
+                    counts["unverified"] += 1
+                    continue
                 if pct is None:
-                    if bar.preclose is None or bar.preclose <= 0:
+                    if preclose is None or not preclose.is_finite() or preclose <= 0:
                         counts["unverified"] += 1
                         continue
-                    pct = (bar.close / bar.preclose - 1.0) * 100.0
+                    pct = (close / preclose - 1) * Decimal("100")
+                if not pct.is_finite():
+                    counts["unverified"] += 1
+                    continue
                 approved += 1
                 # Aggregate only the same quality-approved, listed, active cohort.
                 activity_sources.add(bar.source)
-                amount = Decimal(str(bar.amount))
-                volume = Decimal(str(bar.volume))
-                if amount < 0 or volume < 0:
+                try:
+                    amount = Decimal(str(bar.amount))
+                    volume = Decimal(str(bar.volume))
+                except Exception:
                     activity_complete = False
                 else:
-                    activity_approved += 1
-                    total_amount += amount
-                    total_volume += volume
+                    if not amount.is_finite() or not volume.is_finite() or amount < 0 or volume < 0:
+                        activity_complete = False
+                    else:
+                        activity_approved += 1
+                        total_amount += amount
+                        total_volume += volume
                 if pct > 0:
                     counts["advancing"] += 1
                 elif pct < 0:
@@ -120,11 +136,18 @@ def build_router(current_user_dependency):
                 if len(limits) != 1:
                     continue
                 limit = limits[0]
+                try:
+                    upper_limit = Decimal(str(limit.upper_limit))
+                    lower_limit = Decimal(str(limit.lower_limit))
+                except Exception:
+                    continue
+                if (not upper_limit.is_finite() or not lower_limit.is_finite()
+                        or upper_limit <= 0 or lower_limit <= 0 or upper_limit < lower_limit):
+                    continue
                 limit_verified += 1
-                close = Decimal(str(bar.close))
-                if close >= limit.upper_limit:
+                if close >= upper_limit:
                     limit_up += 1
-                if close <= limit.lower_limit:
+                if close <= lower_limit:
                     limit_down += 1
 
             return {
