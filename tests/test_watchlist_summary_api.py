@@ -288,3 +288,22 @@ def test_watchlist_summary_captures_point_in_time_before_database_reads(monkeypa
 
     assert calls[0] == "clock"
     assert calls[1] == "database"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("volume", -1), ("amount", -1), ("volume", float("inf")), ("amount", float("nan"))],
+)
+def test_watchlist_summary_rejects_invalid_market_activity(watchlist_store, field, value):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh600000").one()
+    setattr(bar, field, value)
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_market_activity"
+    assert "close" not in item
