@@ -307,7 +307,31 @@ class BacktestRunRegistry:
             _atomic_json(path, record)
 
     def get_run(self, run_id: str) -> dict:
-        return _read_json(self._run_path(run_id))
+        record = _read_json(self._run_path(run_id))
+        versions = record.get("versions")
+        data_version = versions.get("data") if isinstance(versions, dict) else None
+        if isinstance(data_version, dict) and "manifest" in data_version:
+            manifest = data_version.get("manifest")
+            expected_digest = data_version.get("manifest_sha256")
+            if not isinstance(manifest, Mapping):
+                raise BacktestError("回测数据清单格式无效，拒绝读取可复现记录")
+            # Records created before manifest hashing remain readable, but a
+            # present digest is authoritative and must never be silently ignored.
+            if expected_digest is not None:
+                actual_digest = fingerprint_payload(manifest)
+                if not isinstance(expected_digest, str) or actual_digest != expected_digest:
+                    raise BacktestError("回测数据清单 SHA-256 校验失败，记录可能已被篡改")
+                result = record.get("result")
+                recorded_data_fingerprint = (
+                    result.get("data_fingerprint") if isinstance(result, dict) else None
+                )
+                if (
+                    isinstance(recorded_data_fingerprint, str)
+                    and recorded_data_fingerprint
+                    and recorded_data_fingerprint != actual_digest
+                ):
+                    raise BacktestError("回测数据清单与结果数据指纹不一致，拒绝读取")
+        return record
 
     @_registry_locked("run", "run_id")
     def update_run(self, run_id: str, *, status: str | None = None,
