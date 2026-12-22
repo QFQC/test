@@ -1490,10 +1490,15 @@ def daily_bars(
             source=source,
             adjust_type=adjust_type,
             as_dataframe=False,
+            exclude_failed_quality=True,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"code": code, "count": len(rows), "items": rows}
+    return {
+        "code": code, "count": len(rows), "items": rows,
+        "quality_policy": "explicit_passed_only",
+        "source": source, "adjust_type": adjust_type,
+    }
 
 
 @app.post(
