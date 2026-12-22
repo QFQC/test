@@ -2308,6 +2308,12 @@ def paper_account_nav_history_api(
     from ashare.ml.model_lifecycle import ModelLifecycleError
 
     with SessionLocal() as session:
+        account_created_at = session.execute(text("""
+            SELECT created_at FROM paper_accounts WHERE id=:account_id
+        """), {"account_id": account_id}).scalar_one_or_none()
+        if account_created_at is None:
+            raise HTTPException(status_code=404, detail="Paper account not found.")
+        effective_start_date = max(start_date, account_created_at.date())
         trade_dates = session.execute(text("""
             SELECT trade_date
             FROM trade_calendar
@@ -2316,7 +2322,7 @@ def paper_account_nav_history_api(
             ORDER BY trade_date
             LIMIT :fetch_limit
         """), {
-            "start_date": start_date,
+            "start_date": effective_start_date,
             "end_date": end_date,
             "fetch_limit": limit + 1,
         }).scalars().all()
