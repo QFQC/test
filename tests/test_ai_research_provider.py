@@ -54,6 +54,7 @@ def test_provider_fails_closed_when_not_configured():
     "http://remote.example.test/v1",
     "https://user:pass@ai.example.test/v1",
     "https://ai.example.test/v1?token=secret",
+    "https://[malformed-ipv6/v1",
 ])
 def test_provider_rejects_unsafe_endpoint(url):
     env = {**CONFIG, "AI_RESEARCH_API_BASE_URL": url}
