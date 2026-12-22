@@ -6,6 +6,7 @@ installing it into a content-addressed artifact store.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -286,7 +287,7 @@ def _matches_content_addressed_file(path: Path, expected_size: int, digest: str)
                 digest_state.update(chunk)
         return total == expected_size and digest_state.hexdigest() == digest
     except OSError as exc:
-        if getattr(exc, "errno", None) in {getattr(os, "ELOOP", 40)}:
+        if exc.errno == errno.ELOOP:
             return False
         raise BacktestError("目标环境已有外部输入工件无法读取") from exc
     finally:
