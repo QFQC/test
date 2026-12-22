@@ -102,7 +102,7 @@ function applyWorkspaceLayout(layout){
  $("flowCode").value=flow.code||"";$("flowPeriod").value=String(flow.period||"20");const multi=value.multi_chart||{};if($("multiChartCount"))$("multiChartCount").value=multi.count==="4"?"4":"2";renderMultiChartSlots(Array.isArray(multi.slots)?multi.slots:[]);
  const page=value.active_page||"workspace",button=document.querySelector('nav button[data-page="'+page+'"]');
  if(button)button.click();
- if(page==="charts"&&chart.code&&chart.start&&chart.end)loadCandlestickChart();
+ if(page==="charts"&&chart.code&&chart.start&&chart.end)loadCandlestickChart();if(Array.isArray(multi.slots)&&multi.slots.some(slot=>slot&&slot.code))loadAllMultiChartSlots();
 }
 async function loadWorkspaceLayouts(restoreDefault=true){
  try{const data=await watchApi("/api/v1/workspace/layouts");const select=$("workspaceLayoutSelect");select.replaceChildren();const empty=document.createElement("option");empty.value="";empty.textContent="选择布局…";select.append(empty);
