@@ -285,3 +285,10 @@
 - `dev-1.3.0/docs/product/v1.3.0/README.md` 与 PR #605 均记录：13 页原型和信息架构已批准，PR #605 已合并 main，原型门禁通过。
 - 但当前 `main/docs/product/v1.3.0/README.md` 的阶段文字仍写“产品原型重新评审/原型确认前不启动生产功能开发”，与 PR #605 合并事实及 dev README 冲突，属于 main 侧文档未同步，不应据此把原型审批重新置为未通过。
 - 本轮不直接改写 main；待最终集成时统一修正文档并保留 PR #605 的审批依据。功能开发仍必须遵守 README 中其余未完成的验收、审查、CI 和发布门禁。
+
+
+### 市场广度 W-002 并行开发增量（2026-12-22）
+- 分支 `feature/v130-market-breadth` 新增 `ashare/data/market_breadth_api.py` 与登录态 `GET /api/v1/market/breadth`，并注册至 `ashare/web.py`。
+- 统计口径：最新持久化不复权交易日；仅明确 `listing_status=listed` 股票；涨跌幅优先使用持久化 `pct_chg`，缺失时仅在 `preclose>0` 时由 close/preclose 计算；质量证据必须存在且全部通过；明确停牌单独计数。
+- 涨跌停依赖同日唯一且状态为 active 的 DailyPriceLimit 记录，不从证券代码、板块或价格波动推断限制价；缺少/多源歧义时不计入价格限制覆盖。
+- 新增 `tests/test_market_breadth_api.py` 覆盖涨跌平统计、混合质量记录失败关闭、涨跌停证据。测试未执行；终端 UI 和浏览器 E2E 未完成；未触发 CI，未修改生产环境。
