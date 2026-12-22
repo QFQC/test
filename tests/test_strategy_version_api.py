@@ -175,3 +175,15 @@ def test_strategy_archive_locks_owner_before_mutation(monkeypatch):
     assert "FOR UPDATE" in statements[0]
     assert "app_users" in statements[0]
     assert "UPDATE stock_strategy_definitions" in statements[1]
+
+
+@pytest.mark.parametrize("name", ["invalid\ud800name", "line\nfeed", "tab\tname", "delete\x7fname"])
+def test_strategy_rename_rejects_invalid_unicode_and_control_characters_before_database(
+    name, monkeypatch,
+):
+    monkeypatch.setattr(
+        service, "SessionLocal",
+        lambda: pytest.fail("invalid strategy name must be rejected before database access"),
+    )
+    with pytest.raises(service.StrategyVersionError):
+        service.rename_strategy("owner-a", "strategy-a", name)
