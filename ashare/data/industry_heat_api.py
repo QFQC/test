@@ -103,11 +103,19 @@ def build_router(current_user_dependency):
                     if preclose is None or not preclose.is_finite() or preclose <= 0:
                         unverified += 1
                         continue
-                    pct = (close / preclose - 1) * Decimal("100")
+                    try:
+                        pct = (close / preclose - 1) * Decimal("100")
+                    except ArithmeticError:
+                        unverified += 1
+                        continue
                 if not pct.is_finite():
                     unverified += 1
                     continue
-                pct_value = float(pct)
+                try:
+                    pct_value = float(pct)
+                except (OverflowError, TypeError, ValueError):
+                    unverified += 1
+                    continue
                 if not isfinite(pct_value):
                     unverified += 1
                     continue
