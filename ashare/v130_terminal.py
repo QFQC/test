@@ -543,33 +543,73 @@ async function loadScreenHistoryDetail(runId){
 $("screenHistoryLoad").addEventListener("click",async()=>{try{const data=await watchApi("/api/v1/research/screener/history?limit=50");const items=data.items||[];$("screenHistory").innerHTML=items.length?'<table><thead><tr><th>扫描时间</th><th>命中数</th><th>数据源/复权</th><th>条件逻辑</th><th>命中代码快照</th><th>操作</th></tr></thead><tbody>'+items.map(item=>'<tr><td>'+esc(item.scanned_at)+'</td><td>'+esc(item.result_count)+'</td><td>'+esc(item.source)+' / '+esc(item.adjust_type)+'</td><td>'+esc((item.criteria||{}).logic||"and")+'</td><td>'+esc((item.matched_codes||[]).join(", "))+'</td><td><button class="action" data-screen-history-id="'+esc(item.id)+'">查看结果</button></td></tr>').join("")+'</tbody></table>':'暂无扫描历史';$("screenHistoryDetail").hidden=true;$("screenHistory").querySelectorAll("[data-screen-history-id]").forEach(button=>button.addEventListener("click",()=>loadScreenHistoryDetail(button.getAttribute("data-screen-history-id"))))}catch(error){$("screenHistory").textContent="读取扫描历史失败："+error.message}});
 $("screenRun").addEventListener("click",async()=>{let criteria;try{criteria=currentScreenerCriteria()}catch(error){$("screenSummary").textContent="嵌套条件 JSON 格式错误："+error.message;return}const params=new URLSearchParams(Object.entries(criteria).map(([key,value])=>[key,key==="condition_groups"?JSON.stringify(value):String(value)]));const fields=[["market","screenMarket"],["industry","screenIndustry"],["min_price","screenMinPrice"],["max_price","screenMaxPrice"],["min_pct_chg","screenMinPct"],["max_pct_chg","screenMaxPct"],["min_roe","screenMinRoe"],["min_revenue_growth","screenMinRevenue"],["min_profit_growth","screenMinProfit"],["max_debt_ratio","screenMaxDebt"]];$("screenSummary").textContent="正在执行质量与 PIT 门禁筛选…";try{const response=await fetch("/api/v1/research/screener?"+params.toString(),{credentials:"same-origin"});const data=await response.json();if(!response.ok)throw new Error(data.detail||"筛选失败");$("screenSummary").textContent="命中 "+data.items.length+" 只 · "+data.source+"/"+data.adjust_type+" · "+data.quality_policy+" · "+data.financial_pit_policy+" · 组合："+(data.condition_logic||"and").toUpperCase();$("screenRows").innerHTML=data.items.length?data.items.map(x=>'<tr><td>'+esc(x.code)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.market)+' / '+esc(x.industry||"—")+'</td><td>'+esc(x.trade_date)+'</td><td class="num">'+fmt(x.close)+'</td><td class="num">'+fmt(x.pct_chg)+'%</td><td class="num">'+fmt(x.pe_ttm)+' / '+fmt(x.pb_mrq)+'</td><td class="num">'+fmt(x.roe)+'</td><td class="num">'+fmt(x.revenue_growth)+' / '+fmt(x.profit_growth)+'</td><td class="num">'+fmt(x.debt_to_assets)+'</td><td><span class="tag">质量通过</span></td></tr>').join(""):'<tr><td colspan="11" class="empty">没有符合条件且通过质量审计的股票。</td></tr>'}catch(error){$("screenSummary").textContent=error.message;$("screenRows").innerHTML='<tr><td colspan="11" class="empty">筛选失败，请检查参数后重试。</td></tr>'}});
 let editingResearchNoteId=null;
+function resetResearchNoteEditor(){
+ editingResearchNoteId=null;
+ $("researchNoteTitle").value="";$("researchNoteBody").value="";
+ $("researchNoteTags").value="";$("researchNoteEvidence").value="";
+ $("researchNoteCancel").hidden=true;$("researchNoteSave").textContent="保存笔记";
+}
 async function loadResearchNotes(){
  const code=$("researchCode").value.trim();if(!code){$("researchNotesMessage").textContent="请先填写股票代码。";return}
+ $("researchNotesMessage").textContent="正在加载本人研究笔记…";
+ const list=$("researchNotesList");list.replaceChildren();
  try{
   const data=await watchApi("/api/v1/research/notes?code="+encodeURIComponent(code));
-  const list=$("researchNotesList");list.replaceChildren();
   if(!data.items.length){$("researchNotesMessage").textContent="当前股票暂无研究笔记。";return}
   for(const note of data.items){
    const card=document.createElement("article");card.className="card";
    const heading=document.createElement("strong");heading.textContent=note.title;card.appendChild(heading);
-   const meta=document.createElement("div");meta.className="muted";meta.textContent=(note.tags||[]).join(" · ")+" · 更新于 "+note.updated_at;card.appendChild(meta);
+   const meta=document.createElement("div");meta.className="muted";
+   meta.textContent=(note.tags||[]).join(" · ")+" · 创建于 "+(note.created_at||"未知")+" · 更新于 "+(note.updated_at||"未知");card.appendChild(meta);
    const body=document.createElement("p");body.style.whiteSpace="pre-wrap";body.textContent=note.body;card.appendChild(body);
-   const evidence=document.createElement("div");evidence.className="muted";evidence.textContent="证据："+(note.evidence||[]).map(item=>item.label+" <"+item.url+">").join("；")||"无";card.appendChild(evidence);
-   const actions=document.createElement("div"),edit=document.createElement("button"),archive=document.createElement("button");edit.type="button";edit.className="action";edit.textContent="编辑";edit.addEventListener("click",()=>{editingResearchNoteId=note.id;$("researchNoteTitle").value=note.title;$("researchNoteBody").value=note.body;$("researchNoteTags").value=(note.tags||[]).join(",");$("researchNoteEvidence").value=(note.evidence||[]).map(item=>item.url).join("\n");$("researchNoteCancel").hidden=false;$("researchNoteSave").textContent="保存修改";$("researchNotesMessage").textContent="正在编辑笔记 "+note.id});actions.appendChild(edit);archive.type="button";archive.className="action";archive.textContent="归档笔记";archive.addEventListener("click",async()=>{try{await watchApi("/api/v1/research/notes/"+encodeURIComponent(note.id),{method:"DELETE"});await loadResearchNotes()}catch(error){$("researchNotesMessage").textContent=error.message}});actions.appendChild(archive);card.appendChild(actions);list.appendChild(card);
+   const evidence=document.createElement("div");evidence.className="grid";evidence.style.display="grid";evidence.style.gap="5px";
+   const evidenceTitle=document.createElement("strong");evidenceTitle.textContent="证据引用（用户提供，未独立核验）";evidence.appendChild(evidenceTitle);
+   if(Array.isArray(note.evidence)&&note.evidence.length){
+    for(const item of note.evidence){
+     const row=document.createElement("div");row.className="muted";
+     const parsed=(()=>{try{return new URL(item.url)}catch(_){return null}})();
+     if(parsed&&["http:","https:"].includes(parsed.protocol)){
+      const link=document.createElement("a");link.href=parsed.href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=item.label||parsed.href;row.appendChild(link);
+     }else{const invalid=document.createElement("span");invalid.textContent=(item.label||"无效证据链接")+"（链接格式无效）";row.appendChild(invalid)}
+     const detail=document.createElement("span");detail.textContent=" · 来源："+(item.source||"未注明")+(item.observed_at?" · 观察时间："+item.observed_at:"");row.appendChild(detail);
+     evidence.appendChild(row);
+    }
+   }else{const empty=document.createElement("span");empty.className="muted";empty.textContent="暂无证据链接。";evidence.appendChild(empty)}
+   card.appendChild(evidence);
+   const actions=document.createElement("div"),edit=document.createElement("button"),archive=document.createElement("button");
+   edit.type="button";edit.className="action";edit.textContent="编辑";
+   edit.addEventListener("click",()=>{
+    editingResearchNoteId=note.id;$("researchNoteTitle").value=note.title;$("researchNoteBody").value=note.body;
+    $("researchNoteTags").value=(note.tags||[]).join(",");
+    $("researchNoteEvidence").value=(note.evidence||[]).map(item=>item.url).join("\n");
+    $("researchNoteCancel").hidden=false;$("researchNoteSave").textContent="保存修改";
+    $("researchNotesMessage").textContent="正在编辑笔记 "+note.id;
+   });actions.appendChild(edit);
+   archive.type="button";archive.className="action";archive.textContent="归档笔记";
+   archive.addEventListener("click",async()=>{
+    archive.disabled=true;
+    try{
+     await watchApi("/api/v1/research/notes/"+encodeURIComponent(note.id),{method:"DELETE"});
+     if(editingResearchNoteId===note.id)resetResearchNoteEditor();
+     await loadResearchNotes();
+    }catch(error){archive.disabled=false;$("researchNotesMessage").textContent=error.message}
+   });actions.appendChild(archive);card.appendChild(actions);list.appendChild(card);
   }
-  $("researchNotesMessage").textContent="已加载 "+data.items.length+" 条本人研究笔记。";
- }catch(error){$("researchNotesMessage").textContent=error.message}
+  $("researchNotesMessage").textContent="已加载 "+data.items.length+" 条本人研究笔记；证据链接可直接打开，用户提供的证据未被标记为独立核验。";
+ }catch(error){$("researchNotesMessage").textContent="研究笔记加载失败："+error.message}
 }
 async function saveResearchNote(){
  const code=$("researchCode").value.trim(),title=$("researchNoteTitle").value.trim(),body=$("researchNoteBody").value;
  if(!code||!title||!body.trim()){$("researchNotesMessage").textContent="请填写股票代码、标题和正文。";return}
  const evidence=$("researchNoteEvidence").value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean).map(url=>({label:url,url,source:"user_reference"}));
+ const saveButton=$("researchNoteSave");saveButton.disabled=true;
  try{
   const payload={code,title,body,tags:$("researchNoteTags").value.split(",").map(x=>x.trim()).filter(Boolean),evidence};
   const result=editingResearchNoteId?await watchApi("/api/v1/research/notes/"+encodeURIComponent(editingResearchNoteId),{method:"PATCH",body:JSON.stringify({title,body,tags:payload.tags,evidence})}):await watchApi("/api/v1/research/notes",{method:"POST",body:JSON.stringify(payload)});
-  editingResearchNoteId=null;$("researchNoteTitle").value="";$("researchNoteBody").value="";$("researchNoteTags").value="";$("researchNoteEvidence").value="";$("researchNoteCancel").hidden=true;$("researchNoteSave").textContent="保存笔记";
+  resetResearchNoteEditor();
   $("researchNotesMessage").textContent="笔记已保存："+result.id;await loadResearchNotes();
- }catch(error){$("researchNotesMessage").textContent=error.message}
+ }catch(error){$("researchNotesMessage").textContent="笔记保存失败："+error.message}
+ finally{saveButton.disabled=false}
 }
 
 async function loadResearchPublicEvents(){
@@ -642,7 +682,7 @@ async function loadResearchRiskInformation(){
 async function loadResearchIndicators(){const code=$("researchCode").value.trim();if(!code){$("researchMessage").textContent="请填写股票代码。";return}try{$("researchMessage").textContent="正在计算技术指标…";const data=await watchApi("/api/v1/stocks/"+encodeURIComponent(code)+"/indicators");const entries=Object.entries(data.indicators||{});$("researchIndicatorRows").innerHTML=entries.length?entries.map(([name,value])=>'<tr><td>'+esc(name)+'</td><td class="num">'+esc(value??"—")+'</td></tr>').join(""):'<tr><td colspan="2" class="empty">暂无指标数据</td></tr>';$("researchMessage").textContent="技术指标查询完成。"}catch(error){$("researchIndicatorRows").innerHTML='<tr><td colspan="2" class="empty">'+esc(error.message)+'</td></tr>';$("researchMessage").textContent="技术指标查询失败。"}}
 async function loadResearchFundamentals(){const code=$("researchCode").value.trim();if(!code){$("researchMessage").textContent="请填写股票代码。";return}try{$("researchMessage").textContent="正在读取已采集财务快照…";const data=await watchApi("/api/v1/stocks/"+encodeURIComponent(code)+"/fundamentals");if(!data.available){$("researchFundamentalMeta").textContent="当前没有已采集财务快照。";$("researchFundamentalRows").innerHTML='<tr><td colspan="2" class="empty">暂无数据，不以估算值补齐。</td></tr>';$("researchMessage").textContent=data.note||"暂无已采集财务数据。";return}const labels={roe:"ROE (%)",debt_to_assets:"资产负债率 (%)",revenue_growth:"营业收入同比 (%)",profit_growth:"归母净利润同比 (%)",gross_margin:"毛利率 (%)",current_ratio:"流动比率",quick_ratio:"速动比率",operating_cashflow_to_revenue:"经营现金流/营收",eps:"每股收益",bps:"每股净资产",total_revenue:"营业总收入",net_profit_parent:"归母净利润",total_assets:"总资产",total_liabilities:"总负债"};$("researchFundamentalMeta").textContent="报告期："+data.items.report_period+" · 公告日期："+data.items.ann_date+" · 来源："+data.source;$("researchFundamentalRows").innerHTML=Object.entries(labels).map(([key,label])=>'<tr><td>'+label+'</td><td class="num">'+esc(data.items[key]??"—")+'</td></tr>').join("");$("researchMessage").textContent=data.note||"财务快照查询完成。"}catch(error){$("researchFundamentalRows").innerHTML='<tr><td colspan="2" class="empty">'+esc(error.message)+'</td></tr>';$("researchMessage").textContent="财务查询失败。"}}
 $("researchNotesLoad").addEventListener("click",loadResearchNotes);\n$("researchNoteSave").addEventListener("click",saveResearchNote);
-$("researchNoteCancel").addEventListener("click",()=>{editingResearchNoteId=null;$("researchNoteTitle").value="";$("researchNoteBody").value="";$("researchNoteTags").value="";$("researchNoteEvidence").value="";$("researchNoteCancel").hidden=true;$("researchNoteSave").textContent="保存笔记";$("researchNotesMessage").textContent="已取消编辑。"});\n$("researchEventsLoad").addEventListener("click",loadResearchPublicEvents);
+$("researchNoteCancel").addEventListener("click",()=>{resetResearchNoteEditor();$("researchNotesMessage").textContent="已取消编辑。"});\n$("researchEventsLoad").addEventListener("click",loadResearchPublicEvents);
 $("researchRiskLoad").addEventListener("click",loadResearchRiskInformation);
 $("researchIndicators").addEventListener("click",loadResearchIndicators);
 $("researchFundamentals").addEventListener("click",loadResearchFundamentals);
