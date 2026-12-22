@@ -24,21 +24,40 @@ def build_router(current_user_dependency):
         try:
             items = []
             for code, name, english_name in INDEX_UNIVERSE:
-                bar = (
-                    session.query(DailyBar)
+                latest_index_date = (
+                    session.query(DailyBar.trade_date)
                     .filter(
                         DailyBar.code == code,
                         DailyBar.adjust_type == "none",
                     )
-                    .order_by(DailyBar.trade_date.desc(), DailyBar.id.desc())
-                    .first()
+                    .order_by(DailyBar.trade_date.desc())
+                    .limit(1).scalar()
                 )
-                if bar is None:
+                if latest_index_date is None:
                     items.append({
                         "code": code, "name": name, "english_name": english_name,
                         "status": "unavailable", "reason": "missing_daily_bar",
                     })
                     continue
+
+                same_day_bars = (
+                    session.query(DailyBar)
+                    .filter(
+                        DailyBar.code == code,
+                        DailyBar.adjust_type == "none",
+                        DailyBar.trade_date == latest_index_date,
+                    )
+                    .order_by(DailyBar.id.desc())
+                    .all()
+                )
+                if len(same_day_bars) != 1:
+                    items.append({
+                        "code": code, "name": name, "english_name": english_name,
+                        "status": "unverified", "trade_date": latest_index_date.isoformat(),
+                        "reason": "ambiguous_same_day_provider_bars",
+                    })
+                    continue
+                bar = same_day_bars[0]
 
                 quality_rows = (
                     session.query(DataQuality)
@@ -65,15 +84,42 @@ def build_router(current_user_dependency):
                     })
                     continue
 
+                from math import isfinite
+                numeric_values = (bar.close, bar.open, bar.high, bar.low, bar.volume, bar.amount)
+                try:
+                    numeric_valid = all(
+                        value is not None and isfinite(float(value))
+                        for value in numeric_values
+                    )
+                    numeric_valid = (
+                        numeric_valid
+                        and all(float(value) > 0 for value in (
+                            bar.close, bar.open, bar.high, bar.low
+                        ))
+                        and float(bar.volume) >= 0 and float(bar.amount) >= 0
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    numeric_valid = False
                 pct_change = bar.pct_chg
-                if (
-                    pct_change is None
-                    and bar.preclose is not None
-                    and bar.preclose > 0
-                    and bar.close is not None
-                    and bar.close > 0
-                ):
-                    pct_change = (bar.close / bar.preclose - 1.0) * 100.0
+                if pct_change is not None:
+                    try:
+                        if not isfinite(float(pct_change)):
+                            numeric_valid = False
+                    except (TypeError, ValueError, OverflowError):
+                        numeric_valid = False
+                if pct_change is None and numeric_valid:
+                    try:
+                        if bar.preclose is not None and isfinite(float(bar.preclose)) and bar.preclose > 0:
+                            pct_change = (bar.close / bar.preclose - 1.0) * 100.0
+                    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+                        pct_change = None
+                if not numeric_valid:
+                    items.append({
+                        "code": code, "name": name, "english_name": english_name,
+                        "status": "unverified", "trade_date": bar.trade_date.isoformat(),
+                        "source": bar.source, "reason": "invalid_numeric_market_data",
+                    })
+                    continue
                 items.append({
                     "code": code, "name": name, "english_name": english_name,
                     "status": "available", "trade_date": bar.trade_date.isoformat(),
