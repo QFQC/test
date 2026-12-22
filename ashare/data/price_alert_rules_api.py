@@ -85,12 +85,12 @@ def build_router(user_dependency) -> APIRouter:
         owner_id = _owner(user)
         with SessionLocal() as session:
             result = session.execute(text("""
-                DELETE FROM stock_price_alert_rules WHERE id=:id AND owner_id=:owner
-            """), {"id": rule_id, "owner": owner_id})
+                UPDATE stock_price_alert_rules SET is_active=0,updated_at=:now WHERE id=:id AND owner_id=:owner
+            """), {"id": rule_id, "owner": owner_id, "now": now_shanghai_naive()})
             session.commit()
             if result.rowcount != 1:
                 raise HTTPException(status_code=404, detail="预警规则不存在")
-        return {"deleted": True, "rule_id": rule_id}
+        return {"deleted": True, "disabled": True, "rule_id": rule_id}
 
     @router.post("/evaluate")
     def evaluate_rules(user: dict | None = Depends(user_dependency)):
@@ -160,9 +160,12 @@ def build_router(user_dependency) -> APIRouter:
             raise HTTPException(status_code=422, detail="limit 必须在 1 至 500 之间")
         with SessionLocal() as session:
             rows = session.execute(text("""
-                SELECT id,rule_id,code,trade_date,observed_price,target_price,created_at
-                FROM stock_price_alert_events WHERE owner_id=:owner
-                ORDER BY created_at DESC,id DESC LIMIT :limit
+                SELECT e.id,e.rule_id,e.code,e.trade_date,e.observed_price,e.target_price,
+                       e.created_at,r.direction
+                FROM stock_price_alert_events e
+                JOIN stock_price_alert_rules r ON r.id=e.rule_id
+                WHERE e.owner_id=:owner
+                ORDER BY e.created_at DESC,e.id DESC LIMIT :limit
             """), {"owner": owner_id, "limit": limit}).mappings().all()
         return {"items": [dict(row) for row in rows]}
 
