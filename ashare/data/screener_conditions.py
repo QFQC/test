@@ -90,7 +90,11 @@ def normalize_condition_tree(tree: Any) -> str:
     normalized = visit(tree, 1)
     encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True,
                          separators=(",", ":"), allow_nan=False)
-    if len(encoded.encode("utf-8")) > 16384:
+    try:
+        encoded_size = len(encoded.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="筛选条件包含无效 Unicode 字符") from exc
+    if encoded_size > 16384:
         raise HTTPException(status_code=422, detail="嵌套筛选条件不能超过 16 KB")
     return encoded
 
