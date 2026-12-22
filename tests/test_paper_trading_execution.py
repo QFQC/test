@@ -244,7 +244,15 @@ def test_paper_buy_execution_commits_fill_cash_ledger_and_t1_position_atomically
 
     account = create_account("paper-execution-buy", "100000")
     account_id = account["account_id"]
-    submit_limit_order(account_id, "buy-001", "sh600000", "buy", 500, "10.00")
+    submitted = submit_limit_order(account_id, "buy-001", "sh600000", "buy", 500, "10.00")
+    # Exercise the real execution path with immutable model attribution already
+    # persisted on the order; every generated fill must inherit the exact tuple.
+    from ashare.database import PaperOrder, SessionLocal
+    with SessionLocal() as session, session.begin():
+        order = session.get(PaperOrder, submitted["order_id"])
+        order.model_version_id = 42
+        order.model_comparison_run_id = 9
+        order.model_comparison_role = "candidate"
     day = date(2026, 12, 20)
     _seed_paper_execution_market(day)
 
@@ -256,7 +264,11 @@ def test_paper_buy_execution_commits_fill_cash_ledger_and_t1_position_atomically
     order = get_order(result["orders"][0]["order_id"])
     assert order["filled_quantity"] == 500
     assert order["status"] == "filled"
-    assert len(list_fills(account_id)) == 1
+    fills = list_fills(account_id)
+    assert len(fills) == 1
+    assert fills[0]["model_version_id"] == 42
+    assert fills[0]["model_comparison_run_id"] == 9
+    assert fills[0]["model_comparison_role"] == "candidate"
     assert Decimal(get_account(account_id)["reserved_cash"]) == Decimal("0")
     position = list_positions(account_id)[0]
     assert position["quantity"] == 500
