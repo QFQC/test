@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from typing import Any
 
 import pandas as pd
@@ -71,6 +72,8 @@ def _normalize_tree(tree: Any) -> dict:
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > 80:
                 raise ValueError(f"{field} 条件值必须为 1 至 80 个字符")
             value = value.strip()
+            if any(unicodedata.category(char) == "Cc" for char in value):
+                raise ValueError(f"{field} 条件值不能包含控制字符")
         elif field in BOOLEAN_FIELDS:
             if not isinstance(value, bool):
                 raise ValueError("is_st 条件值必须是布尔值")
