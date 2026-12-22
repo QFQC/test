@@ -134,3 +134,15 @@ def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
     assert 'renderMultiChartSlots(Array.isArray(multi.slots)?multi.slots:[])' in source
     assert 'loadAllMultiChartSlots()' in source
     assert '跨图十字光标按交易日期联动' in source
+
+
+
+def test_chart_drawing_refresh_uses_reprojected_date_price_geometry_for_every_shape():
+    source = TERMINAL_HTML
+    refresh = source[source.index("function refreshChartDrawings"):source.index("function setChartDrawingTool")]
+    assert "const {x1,y1,x2,y2}=chartDrawingGeometry(d,chartDrawingRows)" in refresh
+    assert "yy=y1+(y2-y1)*level" in refresh
+    assert 'el.setAttribute("x",Math.min(x1,x2))' in refresh
+    assert 'el.setAttribute("y1",y1)' in refresh
+    assert "Math.min(d.x1,d.x2)" not in refresh
+    assert "Math.min(d.y1,d.y2)" not in refresh
