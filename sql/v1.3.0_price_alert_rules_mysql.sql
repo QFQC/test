@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS stock_price_alert_events (
     trade_date DATE NOT NULL,
     observed_price DECIMAL(20,4) NOT NULL,
     target_price DECIMAL(20,4) NOT NULL,
+    is_read TINYINT(1) NOT NULL DEFAULT 0,
+    read_at DATETIME NULL,
     created_at DATETIME NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_price_alert_event_once (rule_id,trade_date),
