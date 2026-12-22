@@ -161,3 +161,25 @@ def test_portable_import_rejects_malformed_manifest_types(tmp_path):
                     archive.writestr(name, payload)
         with pytest.raises(BacktestError):
             import_external_inputs(malformed, tmp_path / f"target-{index}")
+
+
+
+def test_portable_import_rejects_duplicate_json_manifest_keys(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    export_external_inputs(source, run_id, bundle)
+    with zipfile.ZipFile(bundle, "r") as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+    raw_manifest = entries["manifest.json"].decode("utf-8")
+    assert '"schema_version":1,' in raw_manifest
+    entries["manifest.json"] = raw_manifest.replace(
+        '"schema_version":1,',
+        '"schema_version":1,"schema_version":1,',
+        1,
+    ).encode("utf-8")
+    malformed = tmp_path / "duplicate-keys.zip"
+    with zipfile.ZipFile(malformed, "w") as archive:
+        for name, payload in entries.items():
+            archive.writestr(name, payload)
+    with pytest.raises(BacktestError, match="重复字段"):
+        import_external_inputs(malformed, tmp_path / "target")
