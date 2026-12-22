@@ -87,6 +87,12 @@ class WorkspaceLayoutUpdate(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("布局名称不能为空")
+        if any(unicodedata.category(char) == "Cc" for char in value):
+            raise ValueError("布局名称不能包含控制字符")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("布局名称包含无效 Unicode 字符") from exc
         return value
     @field_validator("layout")
     @classmethod
