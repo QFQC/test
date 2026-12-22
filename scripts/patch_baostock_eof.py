@@ -35,9 +35,17 @@ def patch_socketutil(path: Path) -> bool:
     source = path.read_text(encoding="utf-8")
 
     if "STOCK1_EOF_GUARD" in source:
-        if "except OSError:" not in source:
+        # Idempotence is safe only when both reviewed edits are fully present.
+        # A marker alone is insufficient: reject partial/manual modifications.
+        if (
+            source.count(_PATCHED_RECEIVE_LOOP) != 1
+            or source.count(_PROPAGATED_TRANSPORT_ERRORS) != 1
+            or _RECEIVE_LOOP in source
+            or _SWALLOWED_TRANSPORT_ERRORS in source
+        ):
             raise RuntimeError(
-                f"{path}: partial BaoStock EOF patch detected; refusing to continue"
+                f"{path}: partial or altered BaoStock EOF patch detected; "
+                "refusing to continue"
             )
         return False
 
