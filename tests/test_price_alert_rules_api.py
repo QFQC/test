@@ -137,4 +137,5 @@ def test_delivery_receipt_list_is_owner_scoped_and_bounded(monkeypatch):
 
     assert result["items"][0]["channel"] == "in_app"
     assert session.params == {"owner": "owner-a", "limit": 20}
+    assert "JOIN stock_price_alert_events e ON e.id=d.event_id AND e.owner_id=d.owner_id" in session.sql
     assert "WHERE d.owner_id=:owner" in session.sql
