@@ -83,3 +83,13 @@ def test_nested_condition_tree_rejects_excessive_depth_and_size():
     }
     with pytest.raises(HTTPException, match="1 至 20"):
         normalize_condition_tree(too_many)
+
+
+def test_nested_condition_tree_rejects_integer_too_large_for_finite_float_conversion():
+    tree = {"field": "close", "operator": "gte", "value": 10 ** 10000}
+
+    with pytest.raises(HTTPException) as error:
+        normalize_condition_tree(tree)
+
+    assert error.value.status_code == 422
+    assert "有限数值" in error.value.detail
