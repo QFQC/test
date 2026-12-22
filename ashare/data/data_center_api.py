@@ -232,6 +232,83 @@ def build_router(user_dependency) -> APIRouter:
         finally:
             session.close()
 
+    @router.get("/public-event-scans/{scan_id}/comparisons")
+    def compare_public_event_scans(
+        scan_id: str,
+        limit: int = Query(default=50, ge=1, le=200),
+    ):
+        """Compare overlapping observations without asserting source coverage."""
+        from fastapi import HTTPException
+
+        session = SessionLocal()
+        try:
+            baseline = session.get(StockPublicEventScan, scan_id)
+            if baseline is None:
+                raise HTTPException(status_code=404, detail="公告扫描清单不存在")
+            candidates = session.query(StockPublicEventScan).filter(
+                StockPublicEventScan.id != baseline.id,
+                StockPublicEventScan.source == baseline.source,
+                StockPublicEventScan.code == baseline.code,
+                StockPublicEventScan.requested_start_date <= baseline.requested_end_date,
+                StockPublicEventScan.requested_end_date >= baseline.requested_start_date,
+            ).order_by(
+                StockPublicEventScan.started_at.desc(),
+                StockPublicEventScan.id.desc(),
+            ).limit(limit).all()
+            comparisons = []
+            for candidate in candidates:
+                overlap_start = max(
+                    baseline.requested_start_date, candidate.requested_start_date
+                )
+                overlap_end = min(
+                    baseline.requested_end_date, candidate.requested_end_date
+                )
+                same_scope = (
+                    baseline.query_scope_sha256 == candidate.query_scope_sha256
+                )
+                same_response = (
+                    baseline.page_response_sha256 == candidate.page_response_sha256
+                )
+                comparisons.append({
+                    "scan_id": candidate.id,
+                    "requested_period": [
+                        candidate.requested_start_date.isoformat(),
+                        candidate.requested_end_date.isoformat(),
+                    ],
+                    "overlap_period": [
+                        overlap_start.isoformat(),
+                        overlap_end.isoformat(),
+                    ],
+                    "overlap_days_inclusive": (overlap_end - overlap_start).days + 1,
+                    "started_at": _iso(candidate.started_at),
+                    "page_scan_status": candidate.page_scan_status,
+                    "failure_stage": candidate.failure_stage,
+                    "failure_type": candidate.failure_type,
+                    "reported_total_pages": candidate.reported_total_pages,
+                    "pages_scanned": candidate.pages_scanned,
+                    "fetched_count": candidate.fetched_count,
+                    "saved_count": candidate.saved_count,
+                    "same_query_scope": same_scope,
+                    "same_page_response_digest": same_response,
+                    "observation_comparison": (
+                        "same_scope_same_digest" if same_scope and same_response
+                        else "same_scope_changed_digest" if same_scope
+                        else "overlapping_scope_different_definition"
+                    ),
+                })
+            return {
+                "baseline_scan_id": baseline.id,
+                "code": baseline.code,
+                "coverage_status": "unattested",
+                "coverage_complete": False,
+                "comparison_count": len(comparisons),
+                "limit": limit,
+                "comparisons": comparisons,
+                "note": "重叠扫描仅用于比较查询范围、分页状态和响应摘要是否变化；摘要相同不证明公告无遗漏，摘要不同也不单独证明来源数据错误。",
+            }
+        finally:
+            session.close()
+
     @router.get("/quality")
     def quality_summary(
         source: str | None = Query(default=None, max_length=30),
