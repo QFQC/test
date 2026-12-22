@@ -2201,13 +2201,20 @@ def apply_cash_movement(
     """Atomically deposit or withdraw simulation cash with idempotent ledgering."""
     if not isinstance(client_transaction_id, str) or not client_transaction_id.strip() or len(client_transaction_id.strip()) > 128:
         raise ValueError("client_transaction_id 必须为 1 至 128 个字符")
+    client_transaction_id = client_transaction_id.strip()
+    try:
+        client_transaction_id.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("client_transaction_id 包含无效 Unicode 字符") from exc
+    if any(ord(char) < 32 or ord(char) == 127 for char in client_transaction_id):
+        raise ValueError("client_transaction_id 不能包含控制字符")
     if event_type not in ("deposit", "withdrawal"):
         raise ValueError("event_type 仅支持 deposit/withdrawal")
     value = _money(amount)
     if value <= 0 or value > Decimal("9999999999999999.9999"):
         raise ValueError("金额必须为允许范围内的正数")
     signed_amount = value if event_type == "deposit" else -value
-    digest = sha256(f"{account_id}:{client_transaction_id.strip()}".encode("utf-8")).hexdigest()
+    digest = sha256(f"{account_id}:{client_transaction_id}".encode("utf-8")).hexdigest()
     idempotency_key = f"cash:{digest}"
     now = now_shanghai_naive()
 
@@ -2224,7 +2231,7 @@ def apply_cash_movement(
                     raise LookupError("模拟账户不存在")
                 return {
                     "account_id": account_id,
-                    "transaction_id": client_transaction_id.strip(),
+                    "transaction_id": client_transaction_id,
                     "event_type": event_type,
                     "amount": str(value),
                     "cash_balance": str(account.cash_balance),
@@ -2281,7 +2288,7 @@ def apply_cash_movement(
                 account_id=account_id,
                 idempotency_key=idempotency_key,
                 event_type=event_type,
-                reference_id=client_transaction_id.strip(),
+                reference_id=client_transaction_id,
                 amount=signed_amount,
                 balance_after=new_balance,
                 created_at=now,
