@@ -1,0 +1,72 @@
+from datetime import date, datetime
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, DataQuality, DailyBar, Stock
+from ashare.data import stock_risk_information_api as api
+
+
+@pytest.fixture
+def risk_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__
+    ])
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    session = factory()
+    session.add(Stock(code="sh600000", name="浦发银行", market="sh",
+                      listing_status="active"))
+    session.add(DailyBar(code="sh600000", trade_date=date(2026, 12, 21),
+                         open=10, high=10, low=9, close=9.5, volume=100,
+                         amount=950, source="baostock", adjust_type="none",
+                         quality_status="passed", is_st=1, tradestatus=0))
+    session.add(DataQuality(code="sh600000", trade_date=date(2026, 12, 21),
+                            source="baostock", adjust_type="none",
+                            quality_status="passed", checked_at=datetime(2026, 12, 22)))
+    session.commit()
+    session.close()
+    yield engine
+    engine.dispose()
+
+
+def _endpoint():
+    router = api.build_router(lambda: {"id": "owner-a", "role": "user"})
+    return next(route.endpoint for route in router.routes
+                if route.path == "/api/v1/stocks/{code}/risk-information")
+
+
+def test_risk_information_uses_quality_approved_persisted_evidence(risk_store):
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    assert result["code"] == "sh600000"
+    assert result["as_of"] == "2026-12-21"
+    assert result["complete"] is False  # major abnormal-event source is unsupported
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert by_code["st"]["status"] == "present"
+    assert by_code["suspension"]["status"] == "present"
+    assert by_code["major_abnormal_events"]["status"] == "unsupported"
+
+
+def test_risk_information_fails_closed_when_quality_is_missing(risk_store):
+    session = api.SessionLocal()
+    session.query(DataQuality).delete()
+    session.commit()
+    session.close()
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert by_code["market_data_quality"]["status"] == "unverified"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
+
+
+def test_risk_information_requires_auth_and_known_stock(risk_store):
+    endpoint = _endpoint()
+    with pytest.raises(HTTPException) as unauthenticated:
+        endpoint("sh600000", user={})
+    assert unauthenticated.value.status_code == 401
+    with pytest.raises(HTTPException) as missing:
+        endpoint("sh600001", user={"id": "owner-a"})
+    assert missing.value.status_code == 404
