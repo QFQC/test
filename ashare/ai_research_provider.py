@@ -160,6 +160,8 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
     if not isinstance(content, str) or not content.strip():
         raise AIResearchProviderError("AI 提供方未返回有效研究内容")
     content = content.strip()
+    if len(content) > 40000:
+        raise AIResearchProviderError("AI 提供方研究内容超过长度限制")
     try:
         content.encode("utf-8")
     except UnicodeEncodeError:
