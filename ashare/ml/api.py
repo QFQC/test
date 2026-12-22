@@ -28,6 +28,60 @@ from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.model_lifecycle_runtime import load_champion_model
 
 
+def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]) -> int:
+    request = {
+        "codes": list(codes), "watchlist_id": payload.watchlist_id,
+        "start_date": payload.start_date.isoformat(), "end_date": payload.end_date.isoformat(),
+        "horizon": payload.horizon, "source": payload.source,
+        "adjust_type": payload.adjust_type, "minimum_samples": payload.minimum_samples,
+    }
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        with session.begin():
+            inserted = session.execute(text("""
+                INSERT INTO stock_pool_training_tasks
+                  (owner_id,status,source,adjust_type,start_date,end_date,horizon,
+                   stock_pool_id,request_json,created_at,started_at)
+                VALUES (:owner,'running',:source,:adjust,:start,:end,:horizon,
+                        :pool,:request,:created,:started)
+            """), {
+                "owner": str(owner_id), "source": payload.source, "adjust": payload.adjust_type,
+                "start": payload.start_date, "end": payload.end_date, "horizon": payload.horizon,
+                "pool": stock_pool_id(codes, owner_id),
+                "request": json.dumps(request, ensure_ascii=False, separators=(",", ":")),
+                "created": now, "started": now,
+            })
+            task_id = inserted.lastrowid
+            if task_id is None:
+                raise RuntimeError("训练任务登记未返回主键")
+    return int(task_id)
+
+
+def _finish_stock_pool_training_task(*, task_id: int, status: str,
+                                     result: dict | None = None,
+                                     error_code: str | None = None) -> None:
+    if status not in {"succeeded", "failed"}:
+        raise ValueError("训练任务终态无效")
+    result_json = None
+    if result is not None:
+        keys = ("model_version", "stock_pool_id", "horizon", "train_period",
+                "validation_period", "test_period", "sample_counts",
+                "validation_metrics", "test_metrics", "artifact_sha256",
+                "immutable_artifact_version")
+        result_json = json.dumps({key: result[key] for key in keys if key in result},
+                                 ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    with SessionLocal() as session:
+        with session.begin():
+            updated = session.execute(text("""
+                UPDATE stock_pool_training_tasks
+                SET status=:status,result_json=:result,error_code=:error,finished_at=:finished
+                WHERE id=:id AND status='running'
+            """), {"status": status, "result": result_json, "error": error_code,
+                  "finished": now_shanghai_naive(), "id": task_id})
+            if updated.rowcount != 1:
+                raise RuntimeError("训练任务状态已变化或任务不存在")
+
+
 _MODEL_TRAIN_LOCK = threading.Lock()
 _MODEL_OPTIMIZE_LOCK = threading.Lock()
 
@@ -460,15 +514,16 @@ def build_router(
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
             raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
+        task_id = None
         try:
+            task_id = _create_stock_pool_training_task(owner_id=str(user["id"]), payload=payload, codes=codes)
             bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type, codes)
             if bars.empty:
                 raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
             try:
                 model = train_stock_pool_model(
                     bars, codes, horizon=payload.horizon,
-                    minimum_samples=payload.minimum_samples,
-                    owner_id=str(user["id"]),
+                    minimum_samples=payload.minimum_samples, owner_id=str(user["id"]),
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -483,9 +538,6 @@ def build_router(
             except ModelLifecycleError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             model["artifact_version"] = artifact_version
-            # Keep the pre-lifecycle file for installations that have not yet
-            # promoted a version. Once a lifecycle row exists, inference reads
-            # only the immutable, hash-verified champion artifact.
             artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
             path = _stock_pool_model_path(model["stock_pool_id"], payload.horizon)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -499,25 +551,61 @@ def build_router(
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
-            return {
-                "model_version": model["model_version"],
-                "stock_pool": model["stock_pool"],
-                "stock_pool_id": model["stock_pool_id"],
-                "horizon": model["horizon"],
-                "trained_at": model["trained_at"],
-                "train_period": model["train_period"],
-                "validation_period": model["validation_period"],
-                "test_period": model["test_period"],
-                "sample_counts": model["sample_counts"],
-                "validation_metrics": model["validation_metrics"],
-                "test_metrics": model["test_metrics"],
-                "model_file": path.name,
-                "immutable_artifact_version": artifact_version,
-                "artifact_sha256": artifact_sha,
-                "probability_note": model["probability_note"],
+            response = {
+                "model_version": model["model_version"], "stock_pool": model["stock_pool"],
+                "stock_pool_id": model["stock_pool_id"], "horizon": model["horizon"],
+                "trained_at": model["trained_at"], "train_period": model["train_period"],
+                "validation_period": model["validation_period"], "test_period": model["test_period"],
+                "sample_counts": model["sample_counts"], "validation_metrics": model["validation_metrics"],
+                "test_metrics": model["test_metrics"], "model_file": path.name,
+                "immutable_artifact_version": artifact_version, "artifact_sha256": artifact_sha,
+                "probability_note": model["probability_note"], "training_task_id": task_id,
             }
+            _finish_stock_pool_training_task(task_id=task_id, status="succeeded", result=response)
+            return response
+        except HTTPException as exc:
+            if task_id is not None:
+                _finish_stock_pool_training_task(task_id=task_id, status="failed",
+                                                  error_code=f"http_{exc.status_code}")
+            raise
+        except Exception as exc:
+            if task_id is not None:
+                _finish_stock_pool_training_task(task_id=task_id, status="failed",
+                                                  error_code=type(exc).__name__[:80])
+            raise
         finally:
             _MODEL_TRAIN_LOCK.release()
+
+    @router.get("/models/stock-pool/training-tasks")
+    def list_stock_pool_training_tasks(
+        limit: int = Query(default=20, ge=1, le=100),
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="训练任务列表必须使用登录账户")
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT id,status,source,adjust_type,start_date,end_date,horizon,
+                       stock_pool_id,request_json,result_json,error_code,created_at,started_at,finished_at
+                FROM stock_pool_training_tasks WHERE owner_id=:owner
+                ORDER BY created_at DESC,id DESC LIMIT :limit
+            """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
+        items = []
+        for row in rows:
+            request = json.loads(row["request_json"])
+            result = json.loads(row["result_json"]) if row["result_json"] else None
+            items.append({
+                "id": row["id"], "status": row["status"], "source": row["source"],
+                "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
+                "end_date": row["end_date"].isoformat(), "horizon": row["horizon"],
+                "stock_pool_id": row["stock_pool_id"], "stock_count": len(request.get("codes") or []),
+                "result": result, "error_code": row["error_code"],
+                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                "started_at": row["started_at"].isoformat() if row["started_at"] else None,
+                "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
+            })
+        return {"items": items, "count": len(items), "limit": limit}
+
 
     @router.get("/predictions/stock-pool")
     def stock_pool_predictions(
