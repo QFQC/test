@@ -2,11 +2,21 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import math
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
+
+
+def _finite_float(value: Decimal) -> float | None:
+    """Convert persisted numeric values without leaking overflow/Infinity to JSON."""
+    try:
+        converted = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return converted if math.isfinite(converted) else None
 
 
 def build_router(current_user_dependency):
@@ -88,7 +98,8 @@ def build_router(current_user_dependency):
                     preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
                 except Exception:
                     close, pct, preclose = Decimal("NaN"), None, None
-                if not close.is_finite() or close <= 0:
+                close_value = _finite_float(close) if close.is_finite() and close > 0 else None
+                if close_value is None:
                     counts["unverified"] += 1
                     items.append({"code": code, "name": row["name"],
                                   "status": "unverified",
@@ -104,14 +115,14 @@ def build_router(current_user_dependency):
                                       "reason": "missing_valid_preclose"})
                         continue
                     pct = (close / preclose - 1) * Decimal("100")
-                if not pct.is_finite():
+                pct_value = _finite_float(pct) if pct.is_finite() else None
+                if pct_value is None:
                     counts["unverified"] += 1
                     items.append({"code": code, "name": row["name"],
                                   "status": "unverified",
                                   "trade_date": bar.trade_date.isoformat(),
                                   "reason": "invalid_pct_change"})
                     continue
-                pct_value = float(pct)
                 counts["available"] += 1
                 dates.append(bar.trade_date)
                 if pct_value > 0:
@@ -123,7 +134,7 @@ def build_router(current_user_dependency):
                 items.append({
                     "code": code, "name": row["name"], "status": "available",
                     "trade_date": bar.trade_date.isoformat(), "source": bar.source,
-                    "close": float(close), "pct_change": pct_value,
+                    "close": close_value, "pct_change": pct_value,
                 })
 
             return {
