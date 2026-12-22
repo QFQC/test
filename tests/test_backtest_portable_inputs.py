@@ -1,6 +1,7 @@
 import hashlib
 import json
 import zipfile
+import zlib
 from datetime import date
 
 import pytest
@@ -377,3 +378,20 @@ def test_apply_external_inputs_rejects_symlink_artifact(tmp_path):
 
     with pytest.raises(BacktestError, match="普通文件"):
         apply_external_inputs_to_config(config, {"factor_data_path": str(link)})
+
+
+def test_portable_import_normalizes_decompression_errors(tmp_path, monkeypatch):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    export_external_inputs(source, run_id, bundle)
+
+    real_read = zipfile.ZipFile.read
+
+    def fail_payload_read(archive, name, *args, **kwargs):
+        if name != "manifest.json":
+            raise zlib.error("invalid compressed data")
+        return real_read(archive, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", fail_payload_read)
+    with pytest.raises(BacktestError, match="归档损坏或不可读取"):
+        import_external_inputs(bundle, tmp_path / "target")
