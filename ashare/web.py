@@ -870,9 +870,10 @@ def add_user_watchlist_stock(watchlist_id: int, payload: WatchlistStockRequest, 
         raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
     session = SessionLocal()
     try:
-        owned = session.execute(text("""
-            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
-        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
         if owned is None:
             raise HTTPException(status_code=404, detail="自选股列表不存在")
         exists = session.execute(text("SELECT code FROM stocks WHERE code=:code"), {"code": code}).scalar_one_or_none()
@@ -899,9 +900,10 @@ def remove_user_watchlist_stock(watchlist_id: int, code: str, user: dict = Depen
         raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
     session = SessionLocal()
     try:
-        owned = session.execute(text("""
-            SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id
-        """), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        lock_clause = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock_clause
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
         if owned is None:
             raise HTTPException(status_code=404, detail="自选股列表不存在")
         result = session.execute(text("""
