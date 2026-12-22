@@ -106,6 +106,8 @@ def build_router(user_dependency) -> APIRouter:
         code = payload.code.strip().lower()
         if not (len(code) == 8 and code.startswith(("sh", "sz", "bj")) and code[2:].isdigit()):
             raise HTTPException(status_code=422, detail="股票代码格式无效")
+        if not payload.title.strip() or not payload.body.strip():
+            raise HTTPException(status_code=422, detail="标题和正文不能仅包含空白字符")
         note_id = str(uuid.uuid4())
         now = now_shanghai_naive()
         tags = _normalize_tags(payload.tags)
@@ -159,11 +161,15 @@ def build_router(user_dependency) -> APIRouter:
             if changes["title"] is None:
                 raise HTTPException(status_code=422, detail="标题不能为 null")
             values["title"] = changes["title"].strip()
+            if not values["title"]:
+                raise HTTPException(status_code=422, detail="标题不能仅包含空白字符")
             assignments.append("title=:title")
         if "body" in changes:
             if changes["body"] is None:
                 raise HTTPException(status_code=422, detail="正文不能为 null")
             values["body"] = changes["body"]
+            if not values["body"].strip():
+                raise HTTPException(status_code=422, detail="正文不能仅包含空白字符")
             assignments.append("body=:body")
         if "tags" in changes:
             if changes["tags"] is None:
