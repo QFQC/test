@@ -32,8 +32,12 @@ def _provider_config(environ=None) -> dict:
     model = str(env.get("AI_RESEARCH_MODEL", "")).strip()
     if not base_url or not api_key or not model:
         raise AIResearchProviderError("AI 研究服务尚未配置，请联系管理员完成提供方设置")
-    parsed = urlsplit(base_url)
-    local_http = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    try:
+        parsed = urlsplit(base_url)
+        hostname = parsed.hostname
+    except ValueError as exc:
+        raise AIResearchProviderError("AI 提供方地址格式无效") from exc
+    local_http = parsed.scheme == "http" and hostname in {"localhost", "127.0.0.1", "::1"}
     if (parsed.scheme != "https" and not local_http) or not parsed.netloc:
         raise AIResearchProviderError("AI 提供方地址必须使用 HTTPS（本机回环地址可使用 HTTP）")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
