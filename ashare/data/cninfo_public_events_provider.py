@@ -241,8 +241,11 @@ def _normalize_corporate_action_fact(field_name: str, raw_value: str) -> dict:
     if field_name in date_fields:
         candidate = raw_value.strip().replace("年", "-").replace("月", "-").replace("日", "").replace("/", "-").replace(".", "-")
         try:
-            normalized = date.fromisoformat(candidate).isoformat()
-        except ValueError:
+            parts = candidate.split("-")
+            if len(parts) != 3:
+                raise ValueError("invalid date candidate")
+            normalized = date(*(int(part) for part in parts)).isoformat()
+        except (TypeError, ValueError):
             return {"normalized_value": None, "unit": "date", "basis": None, "normalization_status": "invalid_date_candidate"}
         return {"normalized_value": normalized, "unit": "date", "basis": None, "normalization_status": "normalized_unverified"}
     unit, basis = units.get(field_name, (None, None))
