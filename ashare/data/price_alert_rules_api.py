@@ -66,6 +66,12 @@ def build_router(user_dependency) -> APIRouter:
             ).scalar_one_or_none()
             if exists is None:
                 raise HTTPException(status_code=404, detail="股票不在系统股票主数据中")
+            active_count = session.execute(text("""
+                SELECT COUNT(*) FROM stock_price_alert_rules
+                WHERE owner_id=:owner AND is_active=1
+            """), {"owner": owner_id}).scalar_one()
+            if active_count >= 200:
+                raise HTTPException(status_code=409, detail="每个账户最多创建 200 条启用中的价格预警规则")
             result = session.execute(text("""
                 INSERT INTO stock_price_alert_rules
                     (owner_id,code,direction,target_price,source,is_active,created_at,updated_at)
