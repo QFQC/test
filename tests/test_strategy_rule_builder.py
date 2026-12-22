@@ -156,3 +156,10 @@ def test_rule_composer_treats_infinite_numeric_evidence_as_missing(field):
 
     result = build_rule_strategy_result(context, _rules())
     assert "sh600001" not in result.selected_codes
+
+
+def test_rule_composer_rejects_malformed_codes_in_market_snapshot():
+    context = _context()
+    context.market_data.loc[context.market_data.index[0], "code"] = "not-a-security"
+    with pytest.raises(ValueError, match="无效证券代码"):
+        build_rule_strategy_result(context, _rules())
