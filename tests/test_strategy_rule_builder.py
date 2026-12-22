@@ -120,3 +120,16 @@ def test_rule_composer_rejects_unknown_boolean_st_value():
     context.market_data.loc[context.market_data["code"] == "sh600001", "is_st"] = "unknown"
     result = build_rule_strategy_result(context, _rules())
     assert "sh600001" not in result.selected_codes
+
+
+def test_existing_non_exit_holdings_consume_max_position_slots():
+    context = _context()
+    context.metadata["positions"] = [{"code": "sh600000", "quantity": 100}]
+    rules = _rules()
+    rules["exit"] = {"logic": "and", "conditions": [
+        {"field": "pct_chg", "operator": "lt", "value": -10},
+    ]}
+    rules["position"]["max_positions"] = 1
+    result = build_rule_strategy_result(context, rules)
+    assert result.selected_codes == []
+    assert not any(item.action == "buy" for item in result.signals)
