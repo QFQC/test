@@ -20,6 +20,7 @@ def build_router(current_user_dependency):
 
     @router.get("/api/v1/market/indices", tags=["market"])
     def market_indices(user: dict = Depends(current_user_dependency)):
+        as_of_date = now_shanghai_naive().date()
         session = SessionLocal()
         try:
             items = []
@@ -29,7 +30,7 @@ def build_router(current_user_dependency):
                     .filter(
                         DailyBar.code == code,
                         DailyBar.adjust_type == "none",
-                        DailyBar.trade_date <= now_shanghai_naive().date(),
+                        DailyBar.trade_date <= as_of_date,
                     )
                     .order_by(DailyBar.trade_date.desc())
                     .limit(1).scalar()
