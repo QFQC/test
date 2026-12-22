@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import zipfile
+import zlib
 from dataclasses import fields, is_dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Mapping
@@ -187,7 +188,7 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                 raise BacktestError("回测外部输入归档包含未声明文件")
     except BacktestError:
         raise
-    except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+    except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError, EOFError, zlib.error, NotImplementedError) as exc:
         raise BacktestError("回测外部输入归档损坏或不可读取") from exc
 
     # Preflight every destination before installing any new object. A corrupt
