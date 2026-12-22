@@ -128,7 +128,7 @@ async function loadDashboardWatchlistSummary(){
  $("dashWatchlistItems").innerHTML="";
  try{const data=await dashboardApi("/api/v1/watchlists/"+encodeURIComponent(id)+"/summary"),s=data.summary||{};
  target.innerHTML=[dashStat("关注股票",s.total),dashStat("行情可用",s.available),dashStat("覆盖率",s.coverage_ratio==null?"—":(s.coverage_ratio*100).toFixed(1)+"%"),dashStat("上涨",s.advancing),dashStat("下跌",s.declining),dashStat("缺失 / 未验证",(s.missing??0)+" / "+(s.unverified??0))].join("");
- $("dashWatchlistItems").innerHTML=(data.items||[]).slice(0,5).map(item=>'<div class="dashboard-row"><span>'+esc(item.name||item.code)+' <span class="muted">'+esc(item.code)+'</span></span><span>'+esc(item.status==="available"?(item.pct_chg==null?"—":fmt(item.pct_chg)+"%"):item.status)+'</span></div>').join("")||dashEmpty("列表暂无股票");
+ $("dashWatchlistItems").innerHTML=(data.items||[]).slice(0,5).map(item=>'<div class="dashboard-row"><span>'+esc(item.name||item.code)+' <span class="muted">'+esc(item.code)+'</span></span><span>'+esc(item.status==="available"?(item.pct_change==null?"—":fmt(item.pct_change)+"%"):item.status)+'</span></div>').join("")||dashEmpty("列表暂无股票");
  }catch(error){target.innerHTML=dashEmpty(error.message)}
 }
 async function loadDashboardTasksAlerts(){
