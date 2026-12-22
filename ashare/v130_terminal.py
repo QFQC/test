@@ -334,10 +334,54 @@ async function loadMultiChartSlot(card){
   const data=await response.json();if(!response.ok)throw Error(data.detail||"K 线查询失败");
   if(data.quality_policy!=="explicit_passed_only")throw Error("服务端未确认行情质量门禁，拒绝绘图");
   const dailyRows=data.items||[];if(!dailyRows.length)throw Error("该标的在当前范围内没有质量通过的真实行情");
-  const rows=aggregateChartBars(dailyRows,period);target.innerHTML=renderCandlesticks(rows);
+  const rows=aggregateChartBars(dailyRows,period);target.innerHTML=renderCandlesticks(rows);bindMultiChartLinking(card,rows);
   summary.textContent=code+" · "+data.source+"/"+data.adjust_type+" · "+rows.length+" 根"+({daily:"日",weekly:"周",monthly:"月"}[period])+" K · "+rows[0].trade_date+" 至 "+rows[rows.length-1].trade_date+" · 质量通过";
   status.textContent="已加载";
  }catch(error){status.textContent="不可用";summary.textContent=error.message;target.textContent="未展示数据；质量或接口异常时失败关闭。"}
+}
+let multiChartZoomScale=1,multiChartZoomCenter=.5,multiChartLinkBusy=false;
+function applyMultiChartZoom(scale,center){
+ multiChartZoomScale=Math.max(1,Math.min(8,scale));multiChartZoomCenter=Math.max(0,Math.min(1,center));
+ document.querySelectorAll("[data-multi-chart-slot] svg").forEach(svg=>{
+  const width=1100/multiChartZoomScale,height=700/multiChartZoomScale;
+  const x=Math.max(0,Math.min(1100-width,multiChartZoomCenter*1100-width/2));
+  const y=(700-height)/2;
+  svg.setAttribute("viewBox",[x,y,width,height].join(" "));
+ });
+}
+function bindMultiChartLinking(card,rows){
+ const svg=card.querySelector("[data-chart] svg");if(!svg)return;
+ const vertical=svg.querySelector("#chartCrosshairV"),horizontal=svg.querySelector("#chartCrosshairH");
+ const localPoint=event=>{const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;return point.matrixTransform(svg.getScreenCTM().inverse())};
+ const publishDate=date=>{
+  if(multiChartLinkBusy)return;multiChartLinkBusy=true;
+  try{document.querySelectorAll("[data-multi-chart-slot]").forEach(other=>{
+   const otherSvg=other.querySelector("[data-chart] svg");if(!otherSvg)return;
+   const line=otherSvg.querySelector("#chartCrosshairV"),otherRows=other.__chartRows||[];
+   if(!line||!otherRows.length)return;
+   let index=otherRows.findIndex(row=>row.trade_date===date);
+   if(index<0){let best=Infinity;otherRows.forEach((row,i)=>{const distance=Math.abs(Date.parse(row.trade_date)-Date.parse(date));if(distance<best){best=distance;index=i}})}
+   if(index<0)return;
+   const x=66+(index+.5)*(1100-66-18)/otherRows.length;
+   line.setAttribute("x1",x);line.setAttribute("x2",x);line.style.display="";
+  })}finally{multiChartLinkBusy=false}
+ };
+ card.__chartRows=rows;
+ svg.addEventListener("pointermove",event=>{
+  const point=localPoint(event),index=Math.max(0,Math.min(rows.length-1,Math.floor((point.x-66)/((1100-66-18)/rows.length))));
+  if(rows[index])publishDate(rows[index].trade_date);
+  if(vertical&&rows[index]){const x=66+(index+.5)*(1100-66-18)/rows.length;vertical.setAttribute("x1",x);vertical.setAttribute("x2",x);vertical.style.display=""}
+  if(horizontal){horizontal.style.display="none"}
+ });
+ svg.addEventListener("pointerleave",()=>{
+  document.querySelectorAll("[data-multi-chart-slot] svg #chartCrosshairV").forEach(line=>line.style.display="none");
+ });
+ svg.addEventListener("wheel",event=>{
+  event.preventDefault();const point=localPoint(event),view=(svg.getAttribute("viewBox")||"0 0 1100 700").split(/\\s+/).map(Number);
+  const normalized=Math.max(0,Math.min(1,point.x/1100));
+  const current=1100/view[2],factor=event.deltaY<0?1.15:1/1.15;
+  applyMultiChartZoom(current*factor,normalized);
+ },{passive:false});
 }
 function loadAllMultiChartSlots(){document.querySelectorAll("[data-multi-chart-slot]").forEach(card=>{if(card.querySelector("[data-code]").value.trim())loadMultiChartSlot(card)})}
 $("multiChartCount").addEventListener("change",()=>{const previous=readMultiChartSlots();renderMultiChartSlots(previous);});
