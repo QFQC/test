@@ -135,3 +135,29 @@ def test_apply_external_inputs_rejects_missing_or_unknown_paths(tmp_path):
         apply_external_inputs_to_config(config, {"factor_data_path": str(tmp_path / "missing.csv")})
     with pytest.raises(BacktestError):
         apply_external_inputs_to_config(config, {"not_a_config_field": str(tmp_path / "x")})
+
+
+
+def test_portable_import_rejects_malformed_manifest_types(tmp_path):
+    source, run_id, _ = _registry_with_input(tmp_path)
+    bundle = tmp_path / "portable-inputs.zip"
+    export_external_inputs(source, run_id, bundle)
+    with zipfile.ZipFile(bundle, "r") as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+
+    mutations = [
+        lambda manifest: manifest.update({"schema_version": True}),
+        lambda manifest: manifest["inputs"][0].update({"field_name": []}),
+        lambda manifest: manifest["inputs"][0].update({"member": []}),
+    ]
+    for index, mutate in enumerate(mutations):
+        manifest = json.loads(entries["manifest.json"])
+        mutate(manifest)
+        malformed = tmp_path / f"malformed-{index}.zip"
+        with zipfile.ZipFile(malformed, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(manifest))
+            for name, payload in entries.items():
+                if name != "manifest.json":
+                    archive.writestr(name, payload)
+        with pytest.raises(BacktestError):
+            import_external_inputs(malformed, tmp_path / f"target-{index}")
