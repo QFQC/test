@@ -95,6 +95,7 @@ def build_router(user_dependency) -> APIRouter:
                     "large": "20 万元至 100 万元",
                     "extra_large": ">= 100 万元",
                 },
+                "tier_net_semantics": "页面分档买卖差额为本系统按对应档位 buy_amount - sell_amount 派生；Tushare 未将其定义为供应商原生分档净流入字段。",
                 "metric_semantics": "分档买卖金额按主动买卖单成交额统计；供应商 net_mf_amount 是基于 L2 主动买卖单计算的净流入额，不能用各档买入额减卖出额简单求和替代。",
                 "net_to_gross_ratio_semantics": "本接口派生值：供应商 net_mf_amount / 各档买入与卖出金额总和；不是净流入占股票成交额比例，不是供应商原生字段。",
                 "provider_documentation_url": "https://tushare.pro/document/2?doc_id=170",

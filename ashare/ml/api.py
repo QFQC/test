@@ -734,6 +734,25 @@ def build_router(
         if cutoff > today:
             raise HTTPException(status_code=422, detail="财务 PIT 查询日期不能晚于当前日期")
         snapshot = get_fundamental_snapshot(normalized, cutoff)
+        field_units = None
+        field_unit_note = "财务金额字段单位未由当前来源契约明确证明；保持供应商原值，不做单位换算。"
+        if snapshot:
+            field_units = {
+                "roe": "%" if snapshot["source"] == "baostock_financial" else "供应商原始数值尺度，未统一",
+                "debt_to_assets": "%" if snapshot["source"] == "baostock_financial" else "供应商原始数值尺度，未统一",
+                "revenue_growth": "%" if snapshot["source"] == "baostock_financial" else "供应商原始数值尺度，未统一",
+                "profit_growth": "%" if snapshot["source"] == "baostock_financial" else "供应商原始数值尺度，未统一",
+                "gross_margin": "%" if snapshot["source"] == "baostock_financial" else "供应商原始数值尺度，未统一",
+                "current_ratio": "无量纲比率",
+                "quick_ratio": "无量纲比率",
+                "operating_cashflow_to_revenue": "比率值；数值尺度未统一",
+                "eps": "元/股",
+                "bps": "元/股" if snapshot["source"] == "tushare_fina_indicator" else "未提供",
+                "total_revenue": "金额单位未核实",
+                "net_profit_parent": "金额单位未核实",
+                "total_assets": "金额单位未核实" if snapshot["source"] == "tushare_fina_indicator" else "未提供",
+                "total_liabilities": "金额单位未核实" if snapshot["source"] == "tushare_fina_indicator" else "未提供",
+            }
         return {
             "code": normalized,
             "as_of_date": cutoff.isoformat(),
@@ -741,6 +760,8 @@ def build_router(
             "availability_granularity": "date_only",
             "available": snapshot is not None,
             "source": snapshot["source"] if snapshot else None,
+            "field_units": field_units,
+            "field_unit_note": field_unit_note,
             "items": snapshot,
             "note": "仅使用公告日期严格早于查询日期的财报数据；公告只有日期没有时分，因此排除查询截止日当天公告。采集时间是系统实际入库时间，不等同于公告可用时间；缺失字段保持 null，不推算或填充。",
         }
