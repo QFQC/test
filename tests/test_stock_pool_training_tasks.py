@@ -173,3 +173,14 @@ def test_training_task_mysql_migration_matches_bootstrap_and_registry():
     for column in ("owner_id", "request_json", "result_json", "error_code", "finished_at", "heartbeat_at"):
         assert column in migration
         assert column in bootstrap
+
+
+
+def test_training_task_failure_audit_does_not_mask_original_exception(monkeypatch):
+    def fail_audit(**_kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(ml_api, "_finish_stock_pool_training_task", fail_audit)
+    # The request handler keeps propagating its original training error while
+    # the helper emits a protected diagnostic for the failed audit write.
+    assert ml_api._record_stock_pool_training_failure(23, "ValueError") is None
