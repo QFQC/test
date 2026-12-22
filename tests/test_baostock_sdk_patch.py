@@ -6,8 +6,8 @@ import pytest
 
 _PATCHER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "patch_baostock_eof.py"
 _SPEC = importlib.util.spec_from_file_location("patch_baostock_eof", _PATCHER_PATH)
-_PATCHER = importlib.util.module_from_spec(_SPEC)
 assert _SPEC is not None and _SPEC.loader is not None
+_PATCHER = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_PATCHER)
 patch_socketutil = _PATCHER.patch_socketutil
 
@@ -84,7 +84,8 @@ def test_patch_socketutil_fails_closed_for_unreviewed_sdk_source(tmp_path):
     with pytest.raises(RuntimeError, match="receive loop"):
         patch_socketutil(path)
 
-def test_transport_oserror_propagates_to_provider_retry_layer(tmp_path):
+
+def test_transport_oserror_propagates_from_sdk(tmp_path):
     path = tmp_path / "socketutil.py"
     path.write_text(_sdk_fixture_source(), encoding="utf-8")
     assert patch_socketutil(path) is True
@@ -105,8 +106,8 @@ def test_patch_socketutil_rejects_partial_marker_state(tmp_path):
     path = tmp_path / "socketutil.py"
     source = _sdk_fixture_source().replace(
         RECEIVE_LOOP,
-        "                    recv = default_socket.recv(8192)\\n"
-        "                    # STOCK1_EOF_GUARD: incomplete manual patch\\n"
+        "                    recv = default_socket.recv(8192)\n"
+        "                    # STOCK1_EOF_GUARD: incomplete manual patch\n"
         "                    receive += recv",
     )
     path.write_text(source, encoding="utf-8")
