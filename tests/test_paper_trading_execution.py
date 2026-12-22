@@ -388,6 +388,26 @@ def test_paper_account_reconciliation_reports_clean_account_and_detects_reserve_
     )
 
 
+def test_paper_account_reconciliation_detects_cash_ledger_running_balance_drift():
+    from ashare.database import PaperLedgerEntry, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-ledger-balance-reconcile", "100000")["account_id"]
+    with SessionLocal() as session:
+        with session.begin():
+            entry = session.query(PaperLedgerEntry).filter_by(
+                account_id=account_id, event_type="deposit"
+            ).one()
+            entry.balance_after = Decimal("99999.0000")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "cash_ledger_running_balance_mismatch"
+        for item in report["discrepancies"]
+    )
+
+
 def test_paper_account_reconciliation_detects_position_quantity_drift():
     from ashare.database import PaperPosition, SessionLocal
     from ashare.paper_trading.service import create_account, reconcile_paper_account
