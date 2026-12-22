@@ -158,3 +158,11 @@ def test_watchlist_bulk_management_uses_atomic_owner_scoped_api():
     assert 'operation:"add",codes' in TERMINAL_HTML
     assert 'operation:"remove",codes' in TERMINAL_HTML
     assert 'codes.length>100' in TERMINAL_HTML
+
+
+def test_watchlist_groups_can_be_renamed_and_deleted_through_owner_scoped_api():
+    assert 'id="watchlistRename"' in TERMINAL_HTML
+    assert 'id="watchlistDelete"' in TERMINAL_HTML
+    assert 'method:"PUT",body:JSON.stringify({name:name.trim()})' in TERMINAL_HTML
+    assert 'method:"DELETE"' in TERMINAL_HTML
+    assert '确定删除自选列表' in TERMINAL_HTML
