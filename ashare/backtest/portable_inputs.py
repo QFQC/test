@@ -134,8 +134,14 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                 raise BacktestError("回测外部输入归档解压大小超过限制")
             manifest_raw = archive.read("manifest.json")
             manifest = json.loads(manifest_raw.decode("utf-8"))
-            if not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
-                raise BacktestError("回测外部输入归档版本不受支持")
+            if (
+                not isinstance(manifest, dict)
+                or type(manifest.get("schema_version")) is not int
+                or manifest.get("schema_version") != SCHEMA_VERSION
+                or not isinstance(manifest.get("source_run_id"), str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", manifest["source_run_id"])
+            ):
+                raise BacktestError("回测外部输入归档版本或来源任务标识无效")
             entries = manifest.get("inputs")
             if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_INPUTS:
                 raise BacktestError("回测外部输入归档清单数量无效")
@@ -146,8 +152,10 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                     raise BacktestError("回测外部输入归档清单格式无效")
                 field_name, member = item["field_name"], item["member"]
                 digest, size = item["sha256"], item["size_bytes"]
-                if field_name not in _ALLOWED_FIELDS or field_name in verified:
+                if not isinstance(field_name, str) or field_name not in _ALLOWED_FIELDS or field_name in verified:
                     raise BacktestError("回测外部输入归档字段重复或不受支持")
+                if not isinstance(member, str):
+                    raise BacktestError("回测外部输入归档成员名称无效")
                 if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
                     raise BacktestError("回测外部输入归档摘要格式无效")
                 if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_INPUT_BYTES:
