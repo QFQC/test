@@ -151,3 +151,27 @@ def test_provider_redirect_handler_refuses_redirect_before_credentials_can_be_fo
 
     assert redirected is None
     assert request.get_header("Authorization") == "Bearer test-secret"
+
+
+def test_provider_rejects_response_larger_than_two_megabytes():
+    class OversizedResponse(FakeResponse):
+        def read(self, size=-1):
+            assert size == 2_000_001
+            return b"x" * size
+
+    with pytest.raises(AIResearchProviderError, match="响应超过大小限制"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: OversizedResponse(b""),
+        )
+
+
+@pytest.mark.parametrize("payload", [b"not-json", b"[]", b'{"choices":[]}'])
+def test_provider_rejects_malformed_completion_envelopes(payload):
+    with pytest.raises(AIResearchProviderError, match="无效响应"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
