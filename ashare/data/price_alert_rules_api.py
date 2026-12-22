@@ -98,63 +98,8 @@ def build_router(user_dependency) -> APIRouter:
     @router.post("/evaluate")
     def evaluate_rules(user: dict | None = Depends(user_dependency)):
         owner_id = _owner(user)
-        now = now_shanghai_naive()
-        with SessionLocal() as session:
-            rules = session.execute(text("""
-                SELECT id,code,direction,target_price,source
-                FROM stock_price_alert_rules
-                WHERE owner_id=:owner AND is_active=1
-                ORDER BY id
-            """), {"owner": owner_id}).mappings().all()
-            triggered = []
-            unavailable = []
-            for rule in rules:
-                bar = session.execute(text("""
-                    SELECT b.trade_date,b.close
-                    FROM daily_bars b
-                    WHERE b.code=:code AND b.source=:source AND b.adjust_type='none'
-                      AND b.trade_date=(SELECT MAX(x.trade_date) FROM daily_bars x
-                        WHERE x.code=b.code AND x.source=b.source
-                          AND x.adjust_type=b.adjust_type)
-                      AND EXISTS (SELECT 1 FROM data_quality q
-                        WHERE q.code=b.code AND q.trade_date=b.trade_date
-                          AND q.source=b.source AND q.adjust_type=b.adjust_type
-                          AND q.quality_status='passed')
-                      AND NOT EXISTS (SELECT 1 FROM data_quality q
-                        WHERE q.code=b.code AND q.trade_date=b.trade_date
-                          AND q.source=b.source AND q.adjust_type=b.adjust_type
-                          AND q.quality_status<>'passed')
-                    LIMIT 1
-                """), {"code": rule["code"], "source": rule["source"]}).mappings().one_or_none()
-                if bar is None:
-                    unavailable.append(rule["id"])
-                    continue
-                close = Decimal(str(bar["close"]))
-                target = Decimal(str(rule["target_price"]))
-                hit = close >= target if rule["direction"] == "above" else close <= target
-                session.execute(text("""
-                    UPDATE stock_price_alert_rules
-                    SET last_evaluated_date=:trade_date,updated_at=:now
-                    WHERE id=:id AND owner_id=:owner
-                """), {"trade_date": bar["trade_date"], "now": now,
-                       "id": rule["id"], "owner": owner_id})
-                if not hit:
-                    continue
-                result = session.execute(text("""
-                    INSERT IGNORE INTO stock_price_alert_events
-                        (rule_id,owner_id,code,trade_date,observed_price,target_price,created_at)
-                    VALUES (:rule,:owner,:code,:trade_date,:observed,:target,:now)
-                """), {"rule": rule["id"], "owner": owner_id, "code": rule["code"],
-                       "trade_date": bar["trade_date"], "observed": str(close),
-                       "target": str(target), "now": now})
-                if result.rowcount == 1:
-                    triggered.append({"rule_id": rule["id"], "code": rule["code"],
-                                      "trade_date": bar["trade_date"].isoformat(),
-                                      "observed_price": str(close), "target_price": str(target),
-                                      "direction": rule["direction"]})
-            session.commit()
-        return {"triggered": triggered, "unavailable_rule_ids": unavailable,
-                "evaluated_rules": len(rules), "evaluated_at": now.isoformat()}
+        from ashare.data.price_alert_rules_service import evaluate_price_alert_rules
+        return evaluate_price_alert_rules(owner_id=owner_id)
 
     @router.get("/events")
     def list_events(limit: int = 100, user: dict | None = Depends(user_dependency)):
