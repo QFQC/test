@@ -53,10 +53,13 @@ def build_router(user_dependency) -> APIRouter:
     def create_rule(payload: PriceRuleCreate, user: dict | None = Depends(user_dependency)):
         owner_id = _owner(user)
         code = payload.code.strip().lower()
-        if not (code.startswith(("sh", "sz", "bj")) and code[2:].isdigit()):
+        if not (len(code) == 8 and code.startswith(("sh", "sz", "bj")) and code[2:].isdigit()):
             raise HTTPException(status_code=422, detail="股票代码须使用 sh/sz/bj 前缀")
         if payload.direction not in {"above", "below"}:
             raise HTTPException(status_code=422, detail="direction 只能为 above 或 below")
+        source = payload.source.strip()
+        if not source:
+            raise HTTPException(status_code=422, detail="source 不能为空")
         with SessionLocal() as session:
             exists = session.execute(
                 text("SELECT code FROM stocks WHERE code=:code"), {"code": code}
@@ -69,7 +72,7 @@ def build_router(user_dependency) -> APIRouter:
                 VALUES (:owner,:code,:direction,:price,:source,1,:now,:now)
             """), {
                 "owner": owner_id, "code": code, "direction": payload.direction,
-                "price": str(payload.target_price), "source": payload.source,
+                "price": str(payload.target_price), "source": source,
                 "now": now_shanghai_naive(),
             })
             session.commit()
