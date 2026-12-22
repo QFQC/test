@@ -184,3 +184,13 @@ def test_training_task_failure_audit_does_not_mask_original_exception(monkeypatc
     # The request handler keeps propagating its original training error while
     # the helper emits a protected diagnostic for the failed audit write.
     assert ml_api._record_stock_pool_training_failure(23, "ValueError") is None
+
+
+def test_training_task_stale_flag_rejects_future_heartbeat_clock_skew():
+    now = datetime(2026, 12, 22, 10, 0)
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=now + timedelta(seconds=31), now=now,
+    ) is True
+    assert ml_api._stock_pool_training_task_is_stale(
+        status="running", heartbeat_at=now + timedelta(seconds=10), now=now,
+    ) is False
