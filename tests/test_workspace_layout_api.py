@@ -244,3 +244,12 @@ def test_workspace_layout_name_rejects_unicode_control_characters(name):
 
     with pytest.raises(ValidationError, match="控制字符"):
         WorkspaceLayoutCreate(name=name, layout={})
+
+
+@pytest.mark.parametrize("name", ["line\nbreak", "tab\tname", "c1\u0085name", "\ud800"])
+def test_workspace_layout_update_rejects_control_or_unencodable_names(name):
+    from pydantic import ValidationError
+    from ashare.data.workspace_layout_api import WorkspaceLayoutUpdate
+
+    with pytest.raises(ValidationError):
+        WorkspaceLayoutUpdate(name=name, expected_version=1)
