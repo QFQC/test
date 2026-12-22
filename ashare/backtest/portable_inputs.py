@@ -36,6 +36,15 @@ _ALLOWED_FIELDS = frozenset({
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _strict_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise BacktestError("回测外部输入归档 JSON 包含重复字段")
+        result[key] = value
+    return result
+
+
 def _safe_member(name: str) -> bool:
     if not isinstance(name, str) or not name or "\\" in name or name.startswith("/"):
         return False
@@ -133,7 +142,7 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
             if sum(item.file_size for item in infos) > MAX_BUNDLE_BYTES:
                 raise BacktestError("回测外部输入归档解压大小超过限制")
             manifest_raw = archive.read("manifest.json")
-            manifest = json.loads(manifest_raw.decode("utf-8"))
+            manifest = json.loads(manifest_raw.decode("utf-8"), object_pairs_hook=_strict_json_object)
             if (
                 not isinstance(manifest, dict)
                 or type(manifest.get("schema_version")) is not int
