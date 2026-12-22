@@ -61,6 +61,13 @@ def build_router(user_dependency) -> APIRouter:
         if not source:
             raise HTTPException(status_code=422, detail="source 不能为空")
         with SessionLocal() as session:
+            lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+            owner_exists = session.execute(
+                text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+                {"owner": owner_id},
+            ).scalar_one_or_none()
+            if owner_exists is None:
+                raise HTTPException(status_code=401, detail="登录账户不存在或已失效")
             exists = session.execute(
                 text("SELECT code FROM stocks WHERE code=:code"), {"code": code}
             ).scalar_one_or_none()
