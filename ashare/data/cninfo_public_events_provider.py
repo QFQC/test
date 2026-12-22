@@ -200,8 +200,8 @@ STRUCTURED_FACT_PATTERNS = (
     ("payment_date", re.compile(r"(?:现金红利发放日|红利发放日|派息日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
     ("implementation_date", re.compile(r"(?:实施日期|实施日|生效日期|生效日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
     ("new_shares_listing_date", re.compile(r"(?:新增股份上市日|新增股份上市日期|上市流通日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
-    ("cash_dividend_per_10_shares", re.compile(r"每\s*10\s*股.{0,24}?(?:派发|派送|派发现金红利|现金分红)\s*(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
-    ("cash_dividend_per_share", re.compile(r"每股.{0,16}?(?:派发|派送|现金红利)\s*(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
+    ("cash_dividend_per_10_shares", re.compile(r"每\s*10\s*股.{0,24}?(?:派发|派送|现金分红|派息).{0,12}?(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
+    ("cash_dividend_per_share", re.compile(r"每股.{0,24}?(?:派发|派送|现金红利|派息).{0,12}?(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
     ("bonus_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?送(?:红股)?\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
     ("capitalization_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?转增\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
     ("rights_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?配售\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
@@ -302,7 +302,12 @@ def extract_cninfo_structured_facts(
         "document_url": document_url,
         "title_event_type_candidate": event_type,
         "event_type_candidates": classification_candidates,
-        "event_type_conflict": len(unique_event_types) > 1,
+        "event_type_multiple_candidates": len(unique_event_types) > 1,
+        "event_type_classification_status": (
+            "multiple_candidate_types_review" if len(unique_event_types) > 1
+            else "single_candidate_type" if unique_event_types
+            else "unclassified"
+        ),
         "structured_fact_status": status,
         "fact_candidates": facts,
         "fact_candidate_count": len(facts),
