@@ -256,3 +256,26 @@ def test_lifecycle_loader_rejects_invalid_horizon_before_database_access(horizon
         )
 
     session.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("artifact", [None, [], "not-an-object", 7])
+def test_lifecycle_loader_rejects_non_object_model_artifact(monkeypatch, artifact):
+    import ashare.ml.model_lifecycle_runtime as runtime
+
+    session = Mock()
+    session.execute.side_effect = [
+        _Result({"champion_version_id": 9, "rollout_state": "active"}),
+        _Result({
+            "owner_id": "account-1", "pool_id": "0123456789abcdef",
+            "horizon_days": 5, "model_version": "model-v1",
+            "artifact_path": "/models/champion.json", "artifact_sha256": "b" * 64,
+            "state": "champion",
+        }),
+    ]
+    monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value=artifact))
+
+    with pytest.raises(ModelLifecycleError, match="工件内容格式无效"):
+        load_champion_model(
+            session, owner_id="account-1",
+            pool_id="0123456789abcdef", horizon_days=5,
+        )
