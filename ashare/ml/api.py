@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select, text
 
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
-from ashare.database import DailyBar, SessionLocal, Stock, engine, now_shanghai_naive
+from ashare.database import DailyBar, DataQuality, SessionLocal, Stock, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
 from ashare.ml.probability_model import predict_candidates, train_probability_model
 from ashare.ml.stock_pool_pipeline import (
@@ -410,17 +410,36 @@ def build_router(
             raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
         session = SessionLocal()
         try:
+            passed_quality = session.query(DataQuality.id).filter(
+                DataQuality.code == DailyBar.code,
+                DataQuality.trade_date == DailyBar.trade_date,
+                DataQuality.source == DailyBar.source,
+                DataQuality.adjust_type == DailyBar.adjust_type,
+                DataQuality.quality_status == "passed",
+            ).exists()
+            non_passing_quality = session.query(DataQuality.id).filter(
+                DataQuality.code == DailyBar.code,
+                DataQuality.trade_date == DailyBar.trade_date,
+                DataQuality.source == DailyBar.source,
+                DataQuality.adjust_type == DailyBar.adjust_type,
+                DataQuality.quality_status != "passed",
+            ).exists()
             rows = session.execute(
                 select(
                     DailyBar.code, DailyBar.trade_date, DailyBar.open, DailyBar.high,
-                    DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.turn,
-                    DailyBar.pe_ttm, DailyBar.pb_mrq,
+                    DailyBar.low, DailyBar.close, DailyBar.volume, DailyBar.amount,
+                    DailyBar.turn, DailyBar.pct_chg, DailyBar.pe_ttm, DailyBar.pb_mrq,
+                    DailyBar.ps_ttm, DailyBar.pcf_ncf_ttm, DailyBar.is_st,
+                    DailyBar.source, DailyBar.adjust_type, DailyBar.collected_at,
+                    DailyBar.quality_status,
                 )
                 .where(
                     DailyBar.code == code,
                     DailyBar.source == source,
                     DailyBar.adjust_type == adjust_type,
                     or_(DailyBar.tradestatus.is_(None), DailyBar.tradestatus != 0),
+                    passed_quality,
+                    ~non_passing_quality,
                 )
                 .order_by(DailyBar.trade_date.desc())
                 .limit(limit)
@@ -428,21 +447,45 @@ def build_router(
         finally:
             session.close()
         if not rows:
-            raise HTTPException(status_code=404, detail="没有找到该股票的行情数据")
+            raise HTTPException(
+                status_code=404,
+                detail="没有找到该股票质量审计明确通过的行情数据；不会使用未核验行情计算指标",
+            )
         frame = pd.DataFrame([dict(row) for row in reversed(rows)])
         try:
             calculated = calculate_indicators(frame)
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         latest = calculated.iloc[-1].to_dict()
+        metadata_fields = {
+            "code", "trade_date", "source", "adjust_type", "quality_status",
+            "open", "high", "low", "close", "volume", "amount", "turn", "pct_chg",
+            "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st", "collected_at",
+        }
         return {
             "code": code,
             "trade_date": str(latest["trade_date"]),
+            "source": source,
+            "adjust_type": adjust_type,
+            "quality_status": "passed",
+            "collected_at": (
+                latest["collected_at"].isoformat()
+                if latest.get("collected_at") is not None else None
+            ),
+            "history_start_date": str(calculated.iloc[0]["trade_date"]),
+            "history_end_date": str(calculated.iloc[-1]["trade_date"]),
+            "history_rows": int(len(calculated)),
+            "market_snapshot": {
+                key: (None if pd.isna(latest.get(key)) else latest.get(key))
+                for key in (
+                    "close", "pct_chg", "volume", "amount", "turn",
+                    "pe_ttm", "pb_mrq", "ps_ttm", "pcf_ncf_ttm", "is_st",
+                )
+            },
             "indicators": {
                 key: (None if pd.isna(value) else float(value))
                 for key, value in latest.items()
-                if key not in {"code", "trade_date", "source", "adjust_type", "quality_status"}
-                and isinstance(value, (int, float))
+                if key not in metadata_fields and isinstance(value, (int, float))
             },
             "history": calculated.tail(120).replace({float("nan"): None}).to_dict(orient="records"),
         }

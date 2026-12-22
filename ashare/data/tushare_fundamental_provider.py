@@ -240,5 +240,6 @@ def get_fundamental_snapshot(code: str, as_of_date: date, *, source: str | None 
             "report_period": row.report_period.isoformat(),
             "ann_date": row.ann_date.isoformat(),
             "source": row.source,
+            "collected_at": row.collected_at.isoformat() if row.collected_at else None,
             **{name: getattr(row, name) for name in FIELD_MAP},
         }
