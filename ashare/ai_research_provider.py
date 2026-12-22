@@ -46,6 +46,10 @@ def _provider_config(environ=None) -> dict:
         raise AIResearchProviderError("AI 提供方地址格式无效")
     if len(model) > 160 or len(api_key) > 4096:
         raise AIResearchProviderError("AI 提供方配置超出允许长度")
+    # These values are copied into an HTTP header and JSON payload. Reject
+    # control characters up front rather than relying on urllib's later errors.
+    if any(ord(char) < 32 or ord(char) == 127 for char in api_key + model):
+        raise AIResearchProviderError("AI 提供方凭据或模型名称包含非法控制字符")
     try:
         timeout = int(env.get("AI_RESEARCH_TIMEOUT_SECONDS", "30"))
     except (TypeError, ValueError) as exc:
