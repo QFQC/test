@@ -56,13 +56,22 @@ def build_router(current_user_dependency):
                 .order_by(DailyBar.code.asc(), DailyBar.id.desc())
                 .all()
             )
-            latest_by_code = {}
+            bars_by_code = {}
             for bar in bars:
-                latest_by_code.setdefault(bar.code, bar)
-
-            missing_bar_count = max(0, len(listed_codes) - len(latest_by_code))
+                bars_by_code.setdefault(bar.code, []).append(bar)
+            # Do not select a provider row by insertion order when multiple
+            # same-day unadjusted bars exist for one security.
+            latest_by_code = {
+                code: rows[0] for code, rows in bars_by_code.items()
+                if len(rows) == 1
+            }
+            ambiguous_bar_count = sum(
+                1 for rows in bars_by_code.values() if len(rows) != 1
+            )
+            missing_bar_count = max(0, len(listed_codes) - len(bars_by_code))
             counts = {"advancing": 0, "declining": 0, "unchanged": 0,
-                      "suspended": 0, "unverified": missing_bar_count}
+                      "suspended": 0,
+                      "unverified": missing_bar_count + ambiguous_bar_count}
             approved = 0
             activity_approved = 0
             total_amount = Decimal("0")
@@ -166,8 +175,9 @@ def build_router(current_user_dependency):
                 },
                 "coverage": {
                     "listed_universe": len(listed_codes),
-                    "bars_on_date": len(latest_by_code),
+                    "bars_on_date": len(bars_by_code),
                     "missing_bars": missing_bar_count,
+                    "ambiguous_bars": ambiguous_bar_count,
                     "quality_approved": approved,
                     "price_limit_verified": limit_verified,
                     "price_limit_coverage_complete": approved > 0 and limit_verified == approved,
