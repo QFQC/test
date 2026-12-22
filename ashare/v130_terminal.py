@@ -181,10 +181,15 @@ async function loadDashboardTasksAlerts(){
   $("dashTaskScope").textContent=(t.scope||data.note||"")+" · 回测注册表："+(backtestData.error?"查询失败":backtestData.configured===false?"未配置":(backtestData.items||[]).length+" 条可见记录")+" · 训练任务："+(trainingData.error?"查询失败":(trainingData.items||[]).length+" 条本人记录")+" · 未读预警："+(a.unread_count==null?"不可用":a.unread_count);
  }catch(error){tasks.innerHTML=dashEmpty(error.message);training.innerHTML=dashEmpty(error.message);alerts.innerHTML=dashEmpty(error.message);$("dashTaskScope").textContent="摘要接口暂不可用；未使用演示数据。"}
 }
+let workspaceDashboardRefreshVersion=0;
 async function loadWorkspaceDashboard(){
+ const refreshVersion=++workspaceDashboardRefreshVersion;
  // Each dashboard panel owns its own empty/error state. A rejected panel must
  // not prevent the independent watchlist panel from refreshing.
  await Promise.allSettled([loadDashboardIndices(),loadDashboardBreadth(),loadDashboardIndustries(),loadDashboardTasksAlerts()]);
+ // A newer refresh owns the final watchlist request; stale completions must
+ // not overwrite the latest dashboard selection.
+ if(refreshVersion!==workspaceDashboardRefreshVersion)return;
  const selectedWatchlist=$("dashWatchlist").value;
  await loadDashboardWatchlists(selectedWatchlist);
 }
