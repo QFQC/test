@@ -262,6 +262,9 @@ def test_breadth_excludes_security_with_multiple_same_day_provider_bars(breadth_
     assert result["activity"]["status"] == "unavailable"
     assert result["activity"]["amount_total"] is None
     assert result["activity"]["volume_total"] is None
+    assert result["activity"]["status"] == "unavailable"
+    assert result["activity"]["amount_total"] is None
+    assert result["activity"]["volume_total"] is None
 
 
 def test_breadth_activity_fails_closed_when_decimal_aggregate_overflows(breadth_store):
