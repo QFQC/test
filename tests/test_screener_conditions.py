@@ -125,3 +125,14 @@ def test_nested_condition_tree_rejects_c1_unicode_control_characters(value):
 
     assert error.value.status_code == 422
     assert "控制字符" in error.value.detail
+
+
+@pytest.mark.parametrize("value", ["bank\\u202e偽装", "bank\\u2066hidden\\u2069"])
+def test_nested_condition_tree_rejects_bidirectional_text_controls(value):
+    tree = {"field": "industry", "operator": "contains", "value": value}
+
+    with pytest.raises(HTTPException) as error:
+        normalize_condition_tree(tree)
+
+    assert error.value.status_code == 422
+    assert "双向文本控制符" in error.value.detail
