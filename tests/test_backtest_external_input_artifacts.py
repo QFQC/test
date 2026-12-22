@@ -215,3 +215,32 @@ def test_portable_bundle_preflights_all_existing_objects_before_installing(
 
     first_digest = hashlib.sha256(first_raw).hexdigest()
     assert not (artifact_dir / f"{first_digest}.csv").exists()
+
+
+@pytest.mark.parametrize(
+    "expected_size,digest",
+    [
+        (True, "a" * 64),
+        (-1, "a" * 64),
+        (MAX_INPUT_BYTES + 1, "a" * 64),
+        (1.5, "a" * 64),
+        (1, "not-a-digest"),
+        (1, None),
+    ],
+)
+def test_content_addressed_verification_rejects_invalid_expected_metadata_before_open(
+    tmp_path, monkeypatch, expected_size, digest,
+):
+    import os
+    from ashare.backtest.portable_inputs import MAX_INPUT_BYTES, _matches_content_addressed_file
+
+    artifact = tmp_path / "artifact.csv"
+    artifact.write_bytes(b"x")
+
+    def unexpected_open(*_args, **_kwargs):
+        raise AssertionError("invalid metadata must be rejected before opening the path")
+
+    monkeypatch.setattr(os, "open", unexpected_open)
+    assert _matches_content_addressed_file(
+        artifact, expected_size, digest,
+    ) is False
