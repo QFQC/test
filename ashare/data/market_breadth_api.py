@@ -17,13 +17,14 @@ def build_router(current_user_dependency):
 
     @router.get("/api/v1/market/breadth", tags=["market"])
     def market_breadth(user: dict = Depends(current_user_dependency)):
+        as_of_date = now_shanghai_naive().date()
         session = SessionLocal()
         try:
             latest_date = (
                 session.query(func.max(DailyBar.trade_date))
                 .filter(
                     DailyBar.adjust_type == "none",
-                    DailyBar.trade_date <= now_shanghai_naive().date(),
+                    DailyBar.trade_date <= as_of_date,
                 )
                 .scalar()
             )
