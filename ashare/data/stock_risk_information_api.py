@@ -22,7 +22,8 @@ def build_router(current_user_dependency):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
 
-        as_of_date = now_shanghai_naive().date()
+        request_as_of = now_shanghai_naive()
+        as_of_date = request_as_of.date()
         session = SessionLocal()
         try:
             stock = session.query(Stock).filter(Stock.code == normalized).one_or_none()
@@ -63,6 +64,7 @@ def build_router(current_user_dependency):
                         DataQuality.trade_date == bar.trade_date,
                         DataQuality.source == bar.source,
                         DataQuality.adjust_type == "none",
+                        DataQuality.checked_at <= request_as_of,
                     )
                     .order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
                     .first()
