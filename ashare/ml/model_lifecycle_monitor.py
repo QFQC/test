@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -46,10 +46,16 @@ def bind_rollout_account(*, owner_id: str, pool_id: str, horizon_days: int, acco
             raise ValueError("灰度模拟账户必须处于 active 状态")
         if owned["last_execution_date"] is not None:
             raise ValueError("灰度模拟账户必须是从未执行过的全新账户")
-        initial_cash = Decimal(str(owned["initial_cash"]))
-        cash_balance = Decimal(str(owned["cash_balance"]))
-        reserved_cash = Decimal(str(owned["reserved_cash"]))
-        if initial_cash <= 0 or cash_balance != initial_cash or reserved_cash != 0:
+        try:
+            initial_cash = Decimal(str(owned["initial_cash"]))
+            cash_balance = Decimal(str(owned["cash_balance"]))
+            reserved_cash = Decimal(str(owned["reserved_cash"]))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("灰度模拟账户现金或预留资金状态无效") from exc
+        if (not initial_cash.is_finite() or not cash_balance.is_finite()
+                or not reserved_cash.is_finite()
+                or initial_cash <= 0 or cash_balance != initial_cash
+                or reserved_cash != 0):
             raise ValueError("灰度模拟账户现金或预留资金状态不干净")
         lifecycle = session.execute(text("""
             SELECT candidate_version_id,champion_version_id,rollout_started_at
