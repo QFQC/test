@@ -46,6 +46,7 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/research/data-center/sources" in response.text
     assert "/api/v1/research/data-center/quality" in response.text
     assert "/api/v1/research/data-center/tasks" in response.text
+    assert "/api/v1/research/data-center/coverage" in response.text
     assert "/api/v1/auth/me" in response.text
     assert "/api/v1/auth/change-password" in response.text
     assert "AI 对话、引用溯源" in response.text
@@ -126,6 +127,7 @@ def test_data_center_router_requires_authenticated_dependency():
         "/api/v1/research/data-center/sources",
         "/api/v1/research/data-center/tasks",
         "/api/v1/research/data-center/quality",
+        "/api/v1/research/data-center/coverage",
     }
     assert all("GET" in item.methods for item in router.routes)
 
@@ -137,5 +139,6 @@ def test_data_center_endpoints_require_authentication(monkeypatch):
         "/api/v1/research/data-center/sources",
         "/api/v1/research/data-center/tasks",
         "/api/v1/research/data-center/quality",
+        "/api/v1/research/data-center/coverage",
     ):
         assert client.get(path).status_code == 401
