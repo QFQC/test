@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from math import isfinite
 
 from fastapi import APIRouter, Depends
 
@@ -90,13 +91,26 @@ def build_router(current_user_dependency):
                     unverified += 1
                     continue
                 pct_value = float(pct)
+                if not isfinite(pct_value):
+                    unverified += 1
+                    continue
                 group = groups.setdefault(sector, {
                     "industry": sector, "source_field": "industry" if industry else "industry_classification",
                     "advancing": 0, "declining": 0, "unchanged": 0,
                     "members": 0, "sum_pct_change": 0.0,
                 })
+                if group.get("invalid"):
+                    unverified += 1
+                    continue
+                next_sum = group["sum_pct_change"] + pct_value
+                if not isfinite(next_sum):
+                    group["invalid"] = True
+                    unverified += group["members"] + 1
+                    group["members"] = 0
+                    group["sum_pct_change"] = 0.0
+                    continue
                 group["members"] += 1
-                group["sum_pct_change"] += pct_value
+                group["sum_pct_change"] = next_sum
                 if pct_value > 0:
                     group["advancing"] += 1
                 elif pct_value < 0:
@@ -107,6 +121,8 @@ def build_router(current_user_dependency):
             items = []
             for group in groups.values():
                 members = group["members"]
+                if not members or group.get("invalid"):
+                    continue
                 items.append({
                     "industry": group["industry"],
                     "source_field": group["source_field"],
