@@ -132,3 +132,26 @@ def test_training_summary_marks_future_heartbeat_as_invalid_liveness(task_alert_
     task = result["training"]["active"][0]
     assert task["status"] == "running"
     assert task["is_stale"] is True
+
+
+def test_training_summary_limits_each_status_independently(task_alert_store):
+    with task_alert_store.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO stock_pool_training_tasks
+            (id,owner_id,status,source,stock_pool_id,start_date,end_date,created_at,started_at,heartbeat_at,error_code)
+            VALUES (30,'u1','failed','baostock','pool-f','2026-12-01','2026-12-21',
+                    '2026-12-01 09:00:00','2026-12-01 09:00:00','2026-12-01 09:00:00','TRAINING_FAILED')
+        """))
+        for task_id in range(40, 45):
+            conn.execute(text("""
+                INSERT INTO stock_pool_training_tasks
+                (id,owner_id,status,source,stock_pool_id,start_date,end_date,created_at,started_at,heartbeat_at)
+                VALUES (:id,'u1','running','baostock','pool-r','2026-12-01','2026-12-21',
+                        '2026-12-22 09:00:00','2026-12-22 09:00:00','2026-12-22 09:00:00')
+            """), {"id": task_id})
+
+    result = _endpoint()(user={"id": "u1", "role": "user"}, limit=1)
+
+    assert [item["task_id"] for item in result["training"]["failed"]] == [30]
+    assert len(result["training"]["active"]) == 1
+    assert result["training"]["active"][0]["task_id"] == 44
