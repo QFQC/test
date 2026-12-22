@@ -19,7 +19,9 @@ from zoneinfo import ZoneInfo
 
 from ashare.data.public_events_service import upsert_public_events
 from ashare.data.stock_service import normalize_stock_code
-from ashare.database import now_shanghai_naive
+from sqlalchemy import select
+
+from ashare.database import SessionLocal, StockPublicEvent, now_shanghai_naive
 
 SEARCH_PAGE = "https://www.cninfo.com.cn/new/commonUrl/pageOfSearch?url=disclosure/list/search"
 TOP_SEARCH = "https://www.cninfo.com.cn/new/information/topSearch/query"
@@ -195,6 +197,28 @@ def extract_cninfo_pdf_text(document_url: str, *, max_pages: int = MAX_PDF_PAGES
     }
 
 
+def _preserve_first_seen_availability(rows: list[dict]) -> None:
+    """Keep immutable first-observed timestamps for previously ingested events."""
+    if not rows:
+        return
+    identities = [row["source_event_id"] for row in rows]
+    session = SessionLocal()
+    try:
+        existing = session.scalars(
+            select(StockPublicEvent).where(
+                StockPublicEvent.source == SOURCE,
+                StockPublicEvent.source_event_id.in_(identities),
+            )
+        ).all()
+        first_seen = {item.source_event_id: item.available_at for item in existing}
+        for row in rows:
+            original = first_seen.get(row["source_event_id"])
+            if original is not None:
+                row["available_at"] = original
+    finally:
+        session.close()
+
+
 def fetch_cninfo_stock_announcements(
     code: str,
     start_date: date,
@@ -300,6 +324,8 @@ def fetch_cninfo_stock_announcements(
             time.sleep(MIN_REQUEST_INTERVAL_SECONDS)
 
     complete_pages = bool(total_pages and total_pages <= max_pages)
+    if persist and rows:
+        _preserve_first_seen_availability(rows)
     saved = upsert_public_events(rows) if persist and rows else 0
     pdf_extractions = []
     if extract_pdf_text:
