@@ -207,13 +207,20 @@ def build_router(user_dependency) -> APIRouter:
             ), {"id": layout_id, "owner": owner}).scalar_one_or_none()
             if exists is None:
                 raise HTTPException(status_code=404, detail="工作区布局不存在")
-            session.execute(text(
-                "UPDATE stock_workspace_layouts SET is_default=0 WHERE owner_id=:owner"
-            ), {"owner": owner})
+            now = now_shanghai_naive()
+            # Default-state changes are versioned too, so clients holding an
+            # older layout snapshot can detect that the persisted layout state
+            # changed. Avoid incrementing versions on an idempotent repeat.
             session.execute(text("""
-                UPDATE stock_workspace_layouts SET is_default=1,updated_at=:now
-                WHERE id=:id AND owner_id=:owner
-            """), {"id": layout_id, "owner": owner, "now": now_shanghai_naive()})
+                UPDATE stock_workspace_layouts
+                SET is_default=0,version=version+1,updated_at=:now
+                WHERE owner_id=:owner AND id<>:id AND is_default=1
+            """), {"owner": owner, "id": layout_id, "now": now})
+            session.execute(text("""
+                UPDATE stock_workspace_layouts
+                SET is_default=1,version=version+1,updated_at=:now
+                WHERE id=:id AND owner_id=:owner AND is_default=0
+            """), {"id": layout_id, "owner": owner, "now": now})
             session.commit()
             row = session.execute(text("""
                 SELECT id,name,layout_json,is_default,version,created_at,updated_at
@@ -242,9 +249,11 @@ def build_router(user_dependency) -> APIRouter:
         owner = _owner(user)
         with SessionLocal() as session:
             _lock_owner(session, owner)
-            session.execute(text(
-                "UPDATE stock_workspace_layouts SET is_default=0 WHERE owner_id=:owner"
-            ), {"owner": owner})
+            session.execute(text("""
+                UPDATE stock_workspace_layouts
+                SET is_default=0,version=version+1,updated_at=:now
+                WHERE owner_id=:owner AND is_default=1
+            """), {"owner": owner, "now": now_shanghai_naive()})
             session.commit()
         return {"reset": True, "default_layout": {}}
     return router
