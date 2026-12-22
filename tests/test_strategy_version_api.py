@@ -142,3 +142,36 @@ def test_strategy_rename_locks_owner_before_case_insensitive_duplicate_check(mon
     assert "FOR UPDATE" in statements[0]
     assert "app_users" in statements[0]
     assert "LOWER(name)=LOWER(:name)" in statements[1]
+
+
+def test_strategy_archive_locks_owner_before_mutation(monkeypatch):
+    statements = []
+
+    class Result:
+        rowcount = 1
+        def __init__(self, value=None): self.value = value
+        def scalar_one_or_none(self): return self.value
+
+    class Dialect:
+        name = "mysql"
+
+    class Bind:
+        dialect = Dialect()
+
+    class Session:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def get_bind(self): return Bind()
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            statements.append(sql)
+            return Result("owner-a") if "SELECT id FROM app_users" in sql else Result()
+        def commit(self): pass
+
+    monkeypatch.setattr(service, "SessionLocal", Session)
+    result = service.archive_strategy("owner-a", "strategy-a")
+
+    assert result == {"id": "strategy-a", "is_archived": True}
+    assert "FOR UPDATE" in statements[0]
+    assert "app_users" in statements[0]
+    assert "UPDATE stock_strategy_definitions" in statements[1]
