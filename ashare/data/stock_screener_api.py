@@ -12,6 +12,11 @@ from sqlalchemy import and_, func, or_, text
 from ashare.database import DataQuality, DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, now_shanghai_naive
 
 
+class SavedScanCopyPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+
+
 class SavedScanPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=100)
@@ -177,6 +182,44 @@ def build_router(user_dependency) -> APIRouter:
             session.commit()
         return {"id": scan_id, "name": name, "criteria": json.loads(criteria_json),
                 "updated_at": now}
+
+    @router.post("/screener/saved/{scan_id}/copy", status_code=201)
+    def copy_saved_scan(scan_id: str, payload: SavedScanCopyPayload, user=Depends(user_dependency)):
+        owner = _scan_owner(user)
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="复制后的方案名称不能为空")
+        scan_id_new = str(uuid.uuid4())
+        now = now_shanghai_naive()
+        with SessionLocal() as session:
+            lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+            source = session.execute(text("""
+                SELECT criteria_json FROM stock_saved_scans
+                WHERE id=:id AND owner_id=:owner
+            """ + lock_suffix), {"id": scan_id, "owner": owner}).scalar_one_or_none()
+            if source is None:
+                raise HTTPException(status_code=404, detail="保存的选股方案不存在")
+            count = session.execute(text("""
+                SELECT COUNT(*) FROM stock_saved_scans WHERE owner_id=:owner
+            """), {"owner": owner}).scalar_one()
+            if int(count) >= 100:
+                raise HTTPException(status_code=409, detail="每个账户最多保存 100 个选股方案")
+            duplicate = session.execute(text("""
+                SELECT id FROM stock_saved_scans
+                WHERE owner_id=:owner AND LOWER(name)=LOWER(:name)
+            """), {"owner": owner, "name": name}).scalar_one_or_none()
+            if duplicate is not None:
+                raise HTTPException(status_code=409, detail="同一账户下方案名称已存在")
+            session.execute(text("""
+                INSERT INTO stock_saved_scans
+                  (id,owner_id,name,criteria_json,created_at,updated_at)
+                VALUES (:id,:owner,:name,:criteria,:now,:now)
+            """), {"id": scan_id_new, "owner": owner, "name": name,
+                   "criteria": source, "now": now})
+            session.commit()
+        criteria = json.loads(source) if isinstance(source, str) else source
+        return {"id": scan_id_new, "name": name, "criteria": criteria,
+                "created_at": now, "updated_at": now}
 
     @router.delete("/screener/saved/{scan_id}")
     def delete_saved_scan(scan_id: str, user=Depends(user_dependency)):
