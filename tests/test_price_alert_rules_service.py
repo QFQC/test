@@ -1,0 +1,81 @@
+from datetime import date
+from decimal import Decimal
+
+from ashare.data import price_alert_rules_service as service
+
+
+class _Result:
+    def __init__(self, *, rows=None, rowcount=0, one=None):
+        self._rows = rows or []
+        self.rowcount = rowcount
+        self._one = one
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+    def one_or_none(self):
+        return self._one
+
+
+class _Session:
+    def __init__(self, *, close, insert_rowcount=1):
+        self.close = close
+        self.insert_rowcount = insert_rowcount
+        self.statements = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.statements.append((sql, params or {}))
+        if "SELECT id,owner_id,code,direction,target_price,source" in sql:
+            return _Result(rows=[{
+                "id": 7,
+                "owner_id": "user-1",
+                "code": "sh600000",
+                "direction": "above",
+                "target_price": Decimal("10"),
+                "source": "baostock",
+            }])
+        if "SELECT b.trade_date,b.close" in sql:
+            return _Result(one={
+                "trade_date": date(2026, 12, 21),
+                "close": self.close,
+            })
+        if "INSERT IGNORE INTO stock_price_alert_events" in sql:
+            return _Result(rowcount=self.insert_rowcount)
+        return _Result(rowcount=1)
+
+    def commit(self):
+        return None
+
+
+def test_price_alert_evaluation_fails_closed_on_invalid_market_price(monkeypatch):
+    session = _Session(close=Decimal("NaN"))
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["evaluated_rules"] == 1
+    assert result["unavailable_rule_ids"] == [7]
+    assert result["triggered"] == []
+    assert not any("INSERT IGNORE" in sql for sql, _ in session.statements)
+
+
+def test_price_alert_evaluation_does_not_report_duplicate_event_as_new(monkeypatch):
+    session = _Session(close=Decimal("11"), insert_rowcount=0)
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["evaluated_rules"] == 1
+    assert result["triggered"] == []
+    assert result["unavailable_rule_ids"] == []
+    assert any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
