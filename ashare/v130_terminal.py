@@ -214,7 +214,7 @@ async function loadResearchNotes(){
 async function saveResearchNote(){
  const code=$("researchCode").value.trim(),title=$("researchNoteTitle").value.trim(),body=$("researchNoteBody").value;
  if(!code||!title||!body.trim()){$("researchNotesMessage").textContent="请填写股票代码、标题和正文。";return}
- const evidence=$("researchNoteEvidence").value.split(/\\r?\\n/).map(value=>value.trim()).filter(Boolean).map(url=>({label:url,url,source:"user_reference"}));
+ const evidence=$("researchNoteEvidence").value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean).map(url=>({label:url,url,source:"user_reference"}));
  try{
   const result=await watchApi("/api/v1/research/notes",{method:"POST",body:JSON.stringify({code,title,body,tags:$("researchNoteTags").value.split(",").map(x=>x.trim()).filter(Boolean),evidence})});
   $("researchNoteTitle").value="";$("researchNoteBody").value="";$("researchNoteTags").value="";$("researchNoteEvidence").value="";
