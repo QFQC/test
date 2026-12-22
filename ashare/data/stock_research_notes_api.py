@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date, datetime
+import unicodedata
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -25,12 +27,37 @@ class EvidenceReference(BaseModel):
         normalized = value.strip()
         if not normalized:
             raise ValueError("证据标签不能为空")
+        if any(unicodedata.category(char) == "Cc" for char in normalized):
+            raise ValueError("证据标签不能包含控制字符")
         return normalized
 
     @field_validator("source")
     @classmethod
     def normalize_source(cls, value: str) -> str:
-        return value.strip()
+        normalized = value.strip()
+        if any(unicodedata.category(char) == "Cc" for char in normalized):
+            raise ValueError("证据来源不能包含控制字符")
+        return normalized
+
+    @field_validator("observed_at")
+    @classmethod
+    def validate_observed_at(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            return None
+        if any(unicodedata.category(char) == "Cc" for char in normalized):
+            raise ValueError("证据观察时间不能包含控制字符")
+        try:
+            if len(normalized) == 10:
+                date.fromisoformat(normalized)
+            else:
+                candidate = normalized[:-1] + "+00:00" if normalized.endswith("Z") else normalized
+                datetime.fromisoformat(candidate)
+        except ValueError as exc:
+            raise ValueError("证据观察时间必须是 ISO 8601 日期或日期时间") from exc
+        return normalized
 
     @field_validator("url")
     @classmethod
@@ -88,8 +115,13 @@ def _normalize_tags(tags: list[str]) -> list[str]:
     normalized = []
     for tag in tags:
         value = tag.strip()
-        if not value or len(value) > 30:
-            raise HTTPException(status_code=422, detail="标签不能为空且不能超过 30 个字符")
+        if not value or len(value) > 30 or any(
+            unicodedata.category(char) == "Cc" for char in value
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="标签不能为空、不能超过 30 个字符且不能包含控制字符",
+            )
         if value not in normalized:
             normalized.append(value)
     return normalized
