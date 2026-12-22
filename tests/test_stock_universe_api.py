@@ -43,6 +43,8 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "chartAdjust" in response.text
     assert "chartPeriod" in response.text
     assert "aggregateChartBars" in response.text
+    assert "screenLogic" in response.text
+    assert "满足任一条件（OR）" in response.text
     assert '"weekly"' in response.text and '"monthly"' in response.text
     assert "quality_policy" in response.text
     assert "/api/v1/market/daily-bars?" in response.text
