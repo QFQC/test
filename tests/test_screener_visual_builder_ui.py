@@ -63,3 +63,12 @@ def test_screener_visual_builder_exposes_clear_condition_tree_action():
     assert 'id="screenClearVisual">清空条件树</button>' in source
     assert '$("screenClearVisual").addEventListener("click"' in source
     assert '可视化条件树已清空；其他筛选项保持不变。' in source
+
+
+def test_screener_visual_conditions_can_be_reordered_without_changing_their_values():
+    assert 'moveUp.textContent="上移"' in TERMINAL_HTML
+    assert 'moveDown.textContent="下移"' in TERMINAL_HTML
+    assert 'group.conditions.splice(current-1,0,node)' in TERMINAL_HTML
+    assert 'group.conditions.splice(current+1,0,node)' in TERMINAL_HTML
+    assert 'moveUp.disabled=index<=0' in TERMINAL_HTML
+    assert 'moveDown.disabled=index<0||index>=group.conditions.length-1' in TERMINAL_HTML
