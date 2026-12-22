@@ -106,7 +106,9 @@ def build_router(current_user_dependency):
                 try:
                     numeric_valid = (
                         all(_finite_market_number(value) for value in numeric_values)
-                        and (bar.preclose is None or _finite_market_number(bar.preclose))
+                        and (bar.preclose is None or (
+                            _finite_market_number(bar.preclose) and float(bar.preclose) > 0
+                        ))
                     )
                     numeric_valid = (
                         numeric_valid
