@@ -1,0 +1,20 @@
+from pathlib import Path
+
+
+def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
+    source = (Path(__file__).resolve().parents[1] / "ashare" / "v130_terminal.py").read_text(
+        encoding="utf-8"
+    )
+    for element_id in (
+        "workspaceLayoutName", "workspaceLayoutSelect", "workspaceLayoutJson",
+        "workspaceLayoutSave", "workspaceLayoutUpdate", "workspaceLayoutRestore",
+        "workspaceLayoutDefault", "workspaceLayoutDelete", "workspaceLayoutReset",
+    ):
+        assert f'id="{element_id}"' in source
+    assert '"/api/v1/workspace/layouts"' in source
+    assert '"/api/v1/workspace/layouts/"+encodeURIComponent(item.id)' in source
+    assert '"/api/v1/workspace/layouts/"+encodeURIComponent(item.id)+"/default"' in source
+    assert '"/api/v1/workspace/layouts/reset"' in source
+    assert "expected_version:item.version" in source
+    assert "applyWorkspaceLayout(item.layout)" in source
+    assert "if(showSettings){loadSettingsAccount();loadWorkspaceLayouts()}" in source
