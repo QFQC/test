@@ -257,3 +257,19 @@ def test_risk_information_rejects_blank_provider_source_even_when_quality_passed
     assert by_code["market_data_quality"]["status"] == "unverified"
     assert "st" not in by_code
     assert "suspension" not in by_code
+
+
+@pytest.mark.parametrize("invalid_source", ["bad\\x00source", "provider\\u202eevil"])
+def test_risk_information_rejects_controlled_or_bidi_provider_source(risk_store, invalid_source):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter_by(code="sh600000").update({DailyBar.source: invalid_source})
+    session.query(DataQuality).filter_by(code="sh600000").update({DataQuality.source: invalid_source})
+    session.commit()
+    session.close()
+
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert result["quality_status"] == "invalid"
+    assert by_code["market_data_quality"]["status"] == "unverified"
+    assert "st" not in by_code
+    assert "suspension" not in by_code
