@@ -130,26 +130,21 @@ def build_router(user_dependency) -> APIRouter:
                 conditions.append(Stock.market == market)
             if industry:
                 conditions.append(Stock.industry.like(f"%{industry.strip()}%"))
-            if min_price is not None:
-                conditions.append(DailyBar.close >= min_price)
-            if max_price is not None:
-                conditions.append(DailyBar.close <= max_price)
-            if min_pct_chg is not None:
-                conditions.append(DailyBar.pct_chg >= min_pct_chg)
-            if max_pct_chg is not None:
-                conditions.append(DailyBar.pct_chg <= max_pct_chg)
-            if min_turnover is not None:
-                conditions.append(DailyBar.turn >= min_turnover)
-            if max_turnover is not None:
-                conditions.append(DailyBar.turn <= max_turnover)
-            if min_pe is not None:
-                conditions.append(DailyBar.pe_ttm >= min_pe)
-            if max_pe is not None:
-                conditions.append(DailyBar.pe_ttm <= max_pe)
-            if min_pb is not None:
-                conditions.append(DailyBar.pb_mrq >= min_pb)
-            if max_pb is not None:
-                conditions.append(DailyBar.pb_mrq <= max_pb)
+            for column, lower, upper in (
+                (DailyBar.close, min_price, max_price),
+                (DailyBar.pct_chg, min_pct_chg, max_pct_chg),
+                (DailyBar.turn, min_turnover, max_turnover),
+                (DailyBar.pe_ttm, min_pe, max_pe),
+                (DailyBar.pb_mrq, min_pb, max_pb),
+            ):
+                bounds = []
+                if lower is not None:
+                    bounds.append(column >= lower)
+                if upper is not None:
+                    bounds.append(column <= upper)
+                if bounds:
+                    # A single metric range remains conjunctive under OR mode.
+                    conditions.append(and_(*bounds))
             if min_roe is not None:
                 conditions.append(financial.c.roe >= min_roe)
             if min_revenue_growth is not None:
