@@ -92,23 +92,30 @@ function aggregateChartBars(rows,period){
  return [...groups.values()].sort((a,b)=>a.trade_date.localeCompare(b.trade_date));
 }
 function renderCandlesticks(rows){
- const width=1100,height=520,left=66,right=18,top=22,priceBottom=350,volumeTop=380,volumeBottom=470;
- const highs=rows.map(x=>Number(x.high)),lows=rows.map(x=>Number(x.low)),volumes=rows.map(x=>Number(x.volume||0));
- const closes=rows.map(x=>Number(x.close));
+ const width=1100,height=700,left=66,right=18,top=22,priceBottom=300,volumeTop=330,volumeBottom=400,macdTop=435,macdBottom=525,rsiTop=555,rsiBottom=645;
+ const highs=rows.map(x=>Number(x.high)),lows=rows.map(x=>Number(x.low)),volumes=rows.map(x=>Number(x.volume||0)),closes=rows.map(x=>Number(x.close));
  if(rows.some((x,i)=>![x.open,x.high,x.low,x.close].every(v=>Number.isFinite(Number(v))&&Number(v)>0)||highs[i]<Math.max(Number(x.open),Number(x.close))||lows[i]>Math.min(Number(x.open),Number(x.close))||highs[i]<lows[i]||!Number.isFinite(volumes[i])||volumes[i]<0))throw Error("行情包含无效 OHLC 或成交量，已拒绝绘图");
+ const showMA=$("chartShowMA").checked,showEMA=$("chartShowEMA").checked,showMACD=$("chartShowMACD").checked,showRSI=$("chartShowRSI").checked;
  const min=Math.min(...lows),max=Math.max(...highs),span=max-min||Math.max(max*0.01,0.01),vmax=Math.max(1,...volumes);
  const xStep=(width-left-right)/rows.length,candleW=Math.max(2,Math.min(9,xStep*.62));
- const y=v=>priceBottom-(v-min)/span*(priceBottom-top);
- const vy=v=>volumeBottom-v/vmax*(volumeBottom-volumeTop);
+ const xAt=i=>left+(i+.5)*xStep,y=v=>priceBottom-(v-min)/span*(priceBottom-top),vy=v=>volumeBottom-v/vmax*(volumeBottom-volumeTop);
+ const ema=(values,period)=>{const out=[],alpha=2/(period+1);let current=null;values.forEach(value=>{current=current===null?value:value*alpha+current*(1-alpha);out.push(current)});return out};
+ const ema12=ema(closes,12),ema26=ema(closes,26),macd=ema12.map((v,i)=>v-ema26[i]),signal=ema(macd,9),hist=macd.map((v,i)=>v-signal[i]);
+ const rsi=Array(rows.length).fill(null);
+ if(rows.length>14){let gains=0,losses=0;for(let i=1;i<=14;i++){const delta=closes[i]-closes[i-1];gains+=Math.max(delta,0);losses+=Math.max(-delta,0)}let avgGain=gains/14,avgLoss=losses/14;rsi[14]=avgLoss===0?100:100-100/(1+avgGain/avgLoss);for(let i=15;i<rows.length;i++){const delta=closes[i]-closes[i-1];avgGain=(avgGain*13+Math.max(delta,0))/14;avgLoss=(avgLoss*13+Math.max(-delta,0))/14;rsi[i]=avgLoss===0?100:100-100/(1+avgGain/avgLoss)}}
  let svg='<svg viewBox="0 0 '+width+' '+height+'" style="width:100%;min-width:720px;height:auto" xmlns="http://www.w3.org/2000/svg">';
  for(let i=0;i<=4;i++){const value=min+span*i/4,yy=y(value);svg+='<line x1="'+left+'" y1="'+yy+'" x2="'+(width-right)+'" y2="'+yy+'" stroke="#34445a" stroke-width="1"/><text x="'+(left-8)+'" y="'+(yy+4)+'" fill="#9aabc0" text-anchor="end" font-size="12">'+value.toFixed(2)+'</text>'}
  svg+='<line x1="'+left+'" y1="'+volumeTop+'" x2="'+(width-right)+'" y2="'+volumeTop+'" stroke="#53647b"/>';
- rows.forEach((row,i)=>{const x=left+(i+.5)*xStep,open=Number(row.open),close=Number(row.close),up=close>=open,color=up?"#e65353":"#25a879";svg+='<line x1="'+x+'" y1="'+y(Number(row.high))+'" x2="'+x+'" y2="'+y(Number(row.low))+'" stroke="'+color+'" stroke-width="1.4"/>';const bodyTop=Math.min(y(open),y(close)),bodyHeight=Math.max(1.2,Math.abs(y(open)-y(close)));svg+='<rect x="'+(x-candleW/2)+'" y="'+bodyTop+'" width="'+candleW+'" height="'+bodyHeight+'" fill="'+(up?color:"none")+'" stroke="'+color+'" stroke-width="1.2"/>';const volY=vy(volumes[i]);svg+='<rect x="'+(x-candleW/2)+'" y="'+volY+'" width="'+candleW+'" height="'+(volumeBottom-volY)+'" fill="'+color+'" opacity=".65"/>'});
- const moving=(period)=>rows.map((row,i)=>{if(i+1<period)return null;const avg=closes.slice(i-period+1,i+1).reduce((a,b)=>a+b,0)/period;return (left+(i+.5)*xStep)+","+y(avg)}).filter(Boolean);
- for(const [period,color] of [[5,"#f3c969"],[10,"#69b8ef"],[20,"#c18be8"]]){const points=moving(period);if(points.length>1)svg+='<polyline points="'+points.join(" ")+'" fill="none" stroke="'+color+'" stroke-width="1.8"/>'}
+ rows.forEach((row,i)=>{const x=xAt(i),open=Number(row.open),close=Number(row.close),up=close>=open,color=up?"#e65353":"#25a879";svg+='<line x1="'+x+'" y1="'+y(Number(row.high))+'" x2="'+x+'" y2="'+y(Number(row.low))+'" stroke="'+color+'" stroke-width="1.4"/>';const bodyTop=Math.min(y(open),y(close)),bodyHeight=Math.max(1.2,Math.abs(y(open)-y(close)));svg+='<rect x="'+(x-candleW/2)+'" y="'+bodyTop+'" width="'+candleW+'" height="'+bodyHeight+'" fill="'+(up?color:"none")+'" stroke="'+color+'" stroke-width="1.2"/>';const volY=vy(volumes[i]);svg+='<rect x="'+(x-candleW/2)+'" y="'+volY+'" width="'+candleW+'" height="'+(volumeBottom-volY)+'" fill="'+color+'" opacity=".65"/>'});
+ const moving=period=>rows.map((row,i)=>{if(i+1<period)return null;const avg=closes.slice(i-period+1,i+1).reduce((a,b)=>a+b,0)/period;return xAt(i)+","+y(avg)}).filter(Boolean);
+ if(showMA){for(const [period,color] of [[5,"#f3c969"],[10,"#69b8ef"],[20,"#c18be8"]]){const points=moving(period);if(points.length>1)svg+='<polyline points="'+points.join(" ")+'" fill="none" stroke="'+color+'" stroke-width="1.8"/>'}}
+ if(showEMA){for(const [values,color] of [[ema12,"#ff9f43"],[ema26,"#b7e36b"]]){const points=values.map((v,i)=>xAt(i)+","+y(v));if(points.length>1)svg+='<polyline points="'+points.join(" ")+'" fill="none" stroke="'+color+'" stroke-width="1.5" stroke-dasharray="5 3"/>'}}
+ svg+='<text x="'+left+'" y="320" fill="#9aabc0" font-size="12">成交量</text>';
+ if(showMACD&&rows.length>26){const values=macd.concat(signal,hist),lo=Math.min(0,...values),hi=Math.max(0,...values),range=hi-lo||1,my=v=>macdBottom-(v-lo)/range*(macdBottom-macdTop),zero=my(0);svg+='<line x1="'+left+'" y1="'+zero+'" x2="'+(width-right)+'" y2="'+zero+'" stroke="#53647b"/>';hist.forEach((v,i)=>{const x=xAt(i),yy=my(v);svg+='<rect x="'+(x-candleW/2)+'" y="'+Math.min(yy,zero)+'" width="'+candleW+'" height="'+Math.max(1,Math.abs(zero-yy))+'" fill="'+(v>=0?"#e65353":"#25a879")+'" opacity=".7"/>'});for(const [values,color] of [[macd,"#69b8ef"],[signal,"#f3c969"]])svg+='<polyline points="'+values.map((v,i)=>xAt(i)+","+my(v)).join(" ")+'" fill="none" stroke="'+color+'" stroke-width="1.6"/>';svg+='<text x="'+left+'" y="428" fill="#9aabc0" font-size="12">MACD(12,26,9)</text>'}
+ if(showRSI&&rows.length>14){const ry=v=>rsiBottom-v/100*(rsiBottom-rsiTop);for(const level of [30,70])svg+='<line x1="'+left+'" y1="'+ry(level)+'" x2="'+(width-right)+'" y2="'+ry(level)+'" stroke="#53647b" stroke-dasharray="4 3"/>';const points=rsi.map((v,i)=>v===null?null:xAt(i)+","+ry(v)).filter(Boolean);if(points.length>1)svg+='<polyline points="'+points.join(" ")+'" fill="none" stroke="#c18be8" stroke-width="1.8"/>';svg+='<text x="'+left+'" y="548" fill="#9aabc0" font-size="12">RSI(14)</text>'}
  const ticks=Array.from(new Set([0,Math.floor((rows.length-1)/4),Math.floor((rows.length-1)/2),Math.floor((rows.length-1)*3/4),rows.length-1]));
- ticks.forEach(i=>{const x=left+(i+.5)*xStep;svg+='<text x="'+x+'" y="495" fill="#9aabc0" text-anchor="middle" font-size="12">'+esc(rows[i].trade_date)+'</text>'});
- svg+='<text x="'+left+'" y="365" fill="#9aabc0" font-size="12">成交量</text></svg><div class="muted">价格范围 '+min.toFixed(2)+'–'+max.toFixed(2)+' · 成交量为供应商原始记录 · <span style="color:#f3c969">MA5</span> / <span style="color:#69b8ef">MA10</span> / <span style="color:#c18be8">MA20</span></div>';
+ ticks.forEach(i=>{const x=xAt(i);svg+='<text x="'+x+'" y="675" fill="#9aabc0" text-anchor="middle" font-size="12">'+esc(rows[i].trade_date)+'</text>'});
+ svg+='</svg><div class="muted">价格范围 '+min.toFixed(2)+'–'+max.toFixed(2)+' · 成交量为供应商原始记录 · 指标仅按当前可用历史收盘价计算。'+(showMA?" MA5/10/20":"")+(showEMA?" EMA12/26":"")+(showMACD?" MACD(12,26,9)":"")+(showRSI?" RSI14":"")+'</div>';
  return svg;
 }
 async function loadCandlestickChart(){
