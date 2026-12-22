@@ -134,3 +134,19 @@ def test_apply_external_inputs_fails_closed_without_no_follow_support(tmp_path, 
         apply_external_inputs_to_config(
             Config(), {"factor_data_path": str(artifact)},
         )
+
+
+def test_content_addressed_verification_fails_closed_without_no_follow_support(
+    tmp_path, monkeypatch,
+):
+    import os
+    from ashare.backtest.portable_inputs import _matches_content_addressed_file
+
+    raw = b"immutable-input"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / f"{digest}.csv"
+    artifact.write_bytes(raw)
+
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+
+    assert _matches_content_addressed_file(artifact, len(raw), digest) is False
