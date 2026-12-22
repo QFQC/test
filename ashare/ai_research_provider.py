@@ -20,8 +20,8 @@ class AIResearchProviderError(RuntimeError):
 
 
 _BIDI_CONTROLS = frozenset({
-    "\\u202a", "\\u202b", "\\u202d", "\\u202e", "\\u202c",
-    "\\u2066", "\\u2067", "\\u2068", "\\u2069",
+    "\u202a", "\u202b", "\u202d", "\u202e", "\u202c",
+    "\u2066", "\u2067", "\u2068", "\u2069",
 })
 
 
