@@ -202,3 +202,19 @@ def test_watchlist_summary_numeric_conversion_rejects_float_overflow_and_infinit
     assert api._finite_float(Decimal("1e10000")) is None
     assert api._finite_float(Decimal("Infinity")) is None
     assert api._finite_float(Decimal("NaN")) is None
+
+
+def test_watchlist_summary_uses_one_point_in_time_cutoff_per_request(
+    watchlist_store, monkeypatch,
+):
+    calls = []
+
+    def clock():
+        calls.append(len(calls))
+        return datetime(2026, 12, 22, 23, 59) if len(calls) == 0 else datetime(2026, 12, 23, 0, 1)
+
+    monkeypatch.setattr(api, "now_shanghai_naive", clock)
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+
+    assert result["summary"]["latest_trade_date"] == "2026-12-21"
+    assert len(calls) == 1
