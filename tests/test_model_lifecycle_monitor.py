@@ -1674,6 +1674,21 @@ def test_rollout_execution_counter_parser_rejects_noncanonical_values(value):
         monitor._rollout_execution_counters(row)
 
 
+@pytest.mark.parametrize("value", [None, True, -1, 1.5, "20", 2**63])
+def test_strict_rollout_count_rejects_noncanonical_values(value):
+    from ashare.ml.model_lifecycle_monitor import _strict_rollout_count
+
+    with pytest.raises(ValueError, match="invalid persisted rollout execution counter"):
+        _strict_rollout_count(value, "nav_count")
+
+
+def test_strict_rollout_count_accepts_zero_and_bigint_boundary():
+    from ashare.ml.model_lifecycle_monitor import _strict_rollout_count
+
+    assert _strict_rollout_count(0, "nav_count") == 0
+    assert _strict_rollout_count(2**63 - 1, "nav_count") == 2**63 - 1
+
+
 def test_rollout_execution_counter_parser_accepts_bigint_boundary():
     from ashare.ml import model_lifecycle_monitor as monitor
 
