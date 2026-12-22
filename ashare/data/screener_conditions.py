@@ -83,6 +83,8 @@ def normalize_condition_tree(tree: Any) -> str:
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > 50:
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须为 1 至 50 个字符")
             value = value.strip()
+            if any(ord(char) < 32 or ord(char) == 127 for char in value):
+                raise HTTPException(status_code=422, detail=f"{field} 条件值不能包含控制字符")
             if field == "market" and value not in {"sh", "sz", "bj"}:
                 raise HTTPException(status_code=422, detail="market 仅支持 sh/sz/bj")
         return {"field": field, "operator": operator, "value": value}
