@@ -244,7 +244,15 @@ def test_paper_buy_execution_commits_fill_cash_ledger_and_t1_position_atomically
 
     account = create_account("paper-execution-buy", "100000")
     account_id = account["account_id"]
-    submit_limit_order(account_id, "buy-001", "sh600000", "buy", 500, "10.00")
+    submitted = submit_limit_order(account_id, "buy-001", "sh600000", "buy", 500, "10.00")
+    # Exercise the real execution path with immutable model attribution already
+    # persisted on the order; every generated fill must inherit the exact tuple.
+    from ashare.database import PaperOrder, SessionLocal
+    with SessionLocal() as session, session.begin():
+        order = session.get(PaperOrder, submitted["order_id"])
+        order.model_version_id = 42
+        order.model_comparison_run_id = 9
+        order.model_comparison_role = "candidate"
     day = date(2026, 12, 20)
     _seed_paper_execution_market(day)
 
@@ -256,7 +264,11 @@ def test_paper_buy_execution_commits_fill_cash_ledger_and_t1_position_atomically
     order = get_order(result["orders"][0]["order_id"])
     assert order["filled_quantity"] == 500
     assert order["status"] == "filled"
-    assert len(list_fills(account_id)) == 1
+    fills = list_fills(account_id)
+    assert len(fills) == 1
+    assert fills[0]["model_version_id"] == 42
+    assert fills[0]["model_comparison_run_id"] == 9
+    assert fills[0]["model_comparison_role"] == "candidate"
     assert Decimal(get_account(account_id)["reserved_cash"]) == Decimal("0")
     position = list_positions(account_id)[0]
     assert position["quantity"] == 500
@@ -372,6 +384,26 @@ def test_paper_account_reconciliation_reports_clean_account_and_detects_reserve_
     assert report["status"] == "inconsistent"
     assert any(
         item["code"] == "reserved_cash_mismatch"
+        for item in report["discrepancies"]
+    )
+
+
+def test_paper_account_reconciliation_detects_cash_ledger_running_balance_drift():
+    from ashare.database import PaperLedgerEntry, SessionLocal
+    from ashare.paper_trading.service import create_account, reconcile_paper_account
+
+    account_id = create_account("paper-ledger-balance-reconcile", "100000")["account_id"]
+    with SessionLocal() as session:
+        with session.begin():
+            entry = session.query(PaperLedgerEntry).filter_by(
+                account_id=account_id, event_type="deposit"
+            ).one()
+            entry.balance_after = Decimal("99999.0000")
+
+    report = reconcile_paper_account(account_id)
+    assert report["status"] == "inconsistent"
+    assert any(
+        item["code"] == "cash_ledger_running_balance_mismatch"
         for item in report["discrepancies"]
     )
 
@@ -2328,13 +2360,22 @@ def test_paired_order_attribution_requires_exact_run_role_and_model_prefix():
     from types import SimpleNamespace
     from ashare.paper_trading.service import _assert_candidate_order_attribution
     _assert_candidate_order_attribution(
-        SimpleNamespace(reason="stock-pool-pair:55:incumbent:90; automated baseline"),
+        SimpleNamespace(
+            reason="stock-pool-pair:55:incumbent:90; automated baseline",
+            model_version_id=90, model_comparison_run_id=55,
+            model_comparison_role="incumbent",
+        ),
         None,paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
-    for reason in ("manual order","stock-pool-pair:55:candidate:90; wrong role",
-                   "stock-pool-pair:54:incumbent:90; wrong run"):
-        with pytest.raises(ValueError,match="未归因订单"):
-            _assert_candidate_order_attribution(SimpleNamespace(reason=reason),None,
-                paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
+    for reason,version,run_id,role in (
+        ("manual order",90,55,"incumbent"),
+        ("stock-pool-pair:55:candidate:90; wrong role",90,55,"candidate"),
+        ("stock-pool-pair:54:incumbent:90; wrong run",90,54,"incumbent"),
+    ):
+        with pytest.raises(ValueError,match="结构化归因"):
+            _assert_candidate_order_attribution(SimpleNamespace(
+                reason=reason, model_version_id=version,
+                model_comparison_run_id=run_id, model_comparison_role=role,
+            ),None,paired_comparison_run_id=55,paired_comparison_role="incumbent",paired_model_version_id=90)
 
 
 def test_paired_execution_arguments_cannot_be_partial_or_mixed():
@@ -2485,3 +2526,72 @@ def test_paired_order_execution_query_excludes_orders_created_on_same_trade_date
     compiled=str(query.compile(compile_kwargs={"literal_binds":True}))
     assert "created_at <" in compiled
     assert "2026-12-22 00:00:00" in compiled
+
+
+def test_historical_replay_checks_execution_watermark_before_expiring_orders(monkeypatch):
+    from datetime import date
+    from ashare.paper_trading import service
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def scalar(self, statement):
+            sql = str(statement)
+            if "paper_fills" in sql.lower():
+                return None
+            if "paper_accounts.last_execution_date" in sql.lower():
+                return date(2026, 12, 22)
+            raise AssertionError(f"unexpected query before expiry: {sql}")
+
+    monkeypatch.setattr(service, "SessionLocal", lambda: Session())
+    monkeypatch.setattr(
+        service, "expire_paper_orders_for_day",
+        lambda *args, **kwargs: pytest.fail("historical replay must be rejected before expiry"),
+    )
+
+    with pytest.raises(ValueError, match="执行水位已推进"):
+        service.execute_paper_orders_for_day(
+            date(2026, 12, 21),
+            bar_source="baostock",
+            limit_source="baostock",
+            account_id="paper-account",
+        )
+
+
+
+@pytest.mark.parametrize("model_version_id", [2**63, 2**80])
+def test_paired_execution_rejects_model_version_outside_mysql_bigint(model_version_id):
+    from ashare.paper_trading.service import _validate_paired_execution_arguments
+
+    with pytest.raises(ValueError, match="paired_model_version_id 无效"):
+        _validate_paired_execution_arguments(
+            55, "candidate", model_version_id, account_id="paired-account",
+        )
+
+@pytest.mark.parametrize("candidate_version_id", [2**63, 2**80])
+def test_rollout_candidate_execution_rejects_id_outside_mysql_bigint(candidate_version_id):
+    from datetime import date
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    with pytest.raises(ValueError, match="候选灰度成交必须提供有效候选版本"):
+        execute_paper_orders_for_day(
+            date(2026, 12, 22),
+            bar_source="baostock",
+            limit_source="baostock",
+            account_id="rollout-account",
+            rollout_candidate_version_id=candidate_version_id,
+        )
+
+
+@pytest.mark.parametrize("candidate_version_id", [2**63, 2**80])
+def test_rollout_candidate_scope_rejects_id_outside_mysql_bigint(candidate_version_id):
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    with pytest.raises(ValueError, match="rollout_candidate_version_id 无效"):
+        _assert_rollout_manual_mutation_scope(
+            None, "rollout-account", candidate_version_id,
+        )

@@ -193,6 +193,9 @@ def _order_dict(order: PaperOrder) -> dict:
         "reserved_amount": str(order.reserved_amount),
         "reason": order.reason,
         "reject_reason": order.reject_reason,
+        "model_version_id": order.model_version_id,
+        "model_comparison_run_id": order.model_comparison_run_id,
+        "model_comparison_role": order.model_comparison_role,
         "version": order.version,
         "created_at": order.created_at.isoformat(),
         "updated_at": order.updated_at.isoformat(),
@@ -217,11 +220,12 @@ def _validate_paired_execution_arguments(run_id, role, model_version_id, *, roll
         raise ValueError("paired comparison 执行必须使用专用账户")
     if not all(supplied) or rollout_candidate_version_id is not None:
         raise ValueError("paired comparison 执行必须提供完整 run/role/model 身份且不能混用普通候选授权")
-    if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+    if (isinstance(run_id, bool) or not isinstance(run_id, int)
+            or run_id <= 0 or run_id > 2**63 - 1):
         raise ValueError("paired_comparison_run_id 无效")
     if role not in {"candidate", "incumbent"}:
         raise ValueError("paired_comparison_role 无效")
-    if isinstance(model_version_id, bool) or not isinstance(model_version_id, int) or model_version_id <= 0:
+    if (isinstance(model_version_id, bool) or not isinstance(model_version_id, int)\n            or model_version_id <= 0 or model_version_id > 2**63 - 1):
         raise ValueError("paired_model_version_id 无效")
     return True
 
@@ -236,6 +240,7 @@ def _assert_rollout_manual_mutation_scope(
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
         or rollout_candidate_version_id <= 0
+        or rollout_candidate_version_id > 2**63 - 1
     ):
         raise ValueError("rollout_candidate_version_id 无效")
     paired_context = _validate_paired_execution_arguments(
@@ -358,20 +363,75 @@ def _assert_rollout_manual_mutation_scope(
         if rollout_candidate_version_id != int(active_candidate):
             raise ValueError("该模拟账户已绑定其他灰度候选，禁止手动或跨候选操作")
 
+def _order_attribution_matches(
+    order, *, model_version_id: int | None,
+    comparison_run_id: int | None, comparison_role: str | None,
+) -> bool:
+    """Compare a complete, well-typed immutable model identity for idempotency."""
+    expected = (model_version_id, comparison_run_id, comparison_role)
+    actual = (
+        order.model_version_id,
+        order.model_comparison_run_id,
+        order.model_comparison_role,
+    )
+    for version_id, run_id, role in (expected, actual):
+        if version_id is None:
+            if run_id is not None or role is not None:
+                return False
+            continue
+        if (isinstance(version_id, bool) or not isinstance(version_id, int)
+                or version_id <= 0 or version_id > 2**63 - 1
+                or role not in {"candidate", "incumbent"}):
+            return False
+        if run_id is not None and (
+            isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0
+        ):
+            return False
+        if run_id is None and role != "candidate":
+            return False
+    return actual == expected
+
+
 def _assert_candidate_order_attribution(
     order, rollout_candidate_version_id: int | None, *,
     paired_comparison_run_id: int | None = None,
     paired_comparison_role: str | None = None,
     paired_model_version_id: int | None = None,
 ) -> None:
+    def valid_id(value) -> bool:
+        return (
+            isinstance(value, int) and not isinstance(value, bool)
+            and 0 < value <= 2**63 - 1
+        )
+
     if paired_comparison_run_id is not None:
+        if (
+            not valid_id(paired_comparison_run_id)
+            or not valid_id(paired_model_version_id)
+            or paired_comparison_role not in {"candidate", "incumbent"}
+            or not valid_id(order.model_comparison_run_id)
+            or not valid_id(order.model_version_id)
+            or order.model_comparison_run_id != paired_comparison_run_id
+            or order.model_comparison_role != paired_comparison_role
+            or order.model_version_id != paired_model_version_id
+        ):
+            raise ValueError("paired comparison 账户存在结构化归因缺失/不匹配订单，拒绝专用执行")
         expected = f"stock-pool-pair:{paired_comparison_run_id}:{paired_comparison_role}:{paired_model_version_id};"
-        if not (order.reason or "").startswith(expected):
-            raise ValueError("paired comparison 账户存在未归因订单，拒绝专用执行")
-    elif rollout_candidate_version_id is not None and not (order.reason or "").startswith(
-        f"stock-pool-model:{rollout_candidate_version_id};"
-    ):
-        raise ValueError("候选模拟账户存在未归因订单，拒绝候选执行")
+        if not isinstance(order.reason, str) or not order.reason.startswith(expected):
+            raise ValueError("paired comparison 订单说明与结构化归因不一致")
+    elif rollout_candidate_version_id is not None:
+        if (
+            not valid_id(rollout_candidate_version_id)
+            or not valid_id(order.model_version_id)
+            or order.model_version_id != rollout_candidate_version_id
+            or order.model_comparison_run_id is not None
+            or order.model_comparison_role != "candidate"
+        ):
+            raise ValueError("候选模拟账户存在结构化归因缺失/不匹配订单，拒绝候选执行")
+        if not isinstance(order.reason, str) or not order.reason.startswith(
+            f"stock-pool-model:{rollout_candidate_version_id};"
+        ):
+            raise ValueError("候选模拟账户订单说明与结构化归因不一致")
 
 
 def submit_limit_order(
@@ -404,6 +464,12 @@ def submit_limit_order(
     paired_context = _validate_paired_execution_arguments(
         paired_comparison_run_id, paired_comparison_role, paired_model_version_id,
         rollout_candidate_version_id=rollout_candidate_version_id, account_id=account_id,
+    )
+    expected_model_version_id = paired_model_version_id if paired_context else rollout_candidate_version_id
+    expected_comparison_run_id = paired_comparison_run_id if paired_context else None
+    expected_comparison_role = (
+        paired_comparison_role if paired_context
+        else "candidate" if rollout_candidate_version_id is not None else None
     )
     if paired_context:
         expected_tag = f"stock-pool-pair:{paired_comparison_run_id}:{paired_comparison_role}:{paired_model_version_id};"
@@ -441,6 +507,11 @@ def submit_limit_order(
                     and existing.order_type == "limit"
                     and existing.reason == reason.strip()
                     and existing.expires_on == expires_on
+                    and _order_attribution_matches(
+                        existing, model_version_id=expected_model_version_id,
+                        comparison_run_id=expected_comparison_run_id,
+                        comparison_role=expected_comparison_role,
+                    )
                 )
                 if not same:
                     raise ValueError("client_order_id 已用于不同订单参数")
@@ -475,6 +546,11 @@ def submit_limit_order(
                     and concurrent_existing.order_type == "limit"
                     and concurrent_existing.reason == reason.strip()
                     and concurrent_existing.expires_on == expires_on
+                    and _order_attribution_matches(
+                        concurrent_existing, model_version_id=expected_model_version_id,
+                        comparison_run_id=expected_comparison_run_id,
+                        comparison_role=expected_comparison_role,
+                    )
                 )
                 if not same:
                     raise ValueError("client_order_id 已用于不同订单参数")
@@ -544,6 +620,18 @@ def submit_limit_order(
                 cumulative_fees=Decimal("0"),
                 reserved_amount=reserve,
                 reason=reason.strip(),
+                model_version_id=(
+                    paired_model_version_id if paired_context
+                    else rollout_candidate_version_id
+                ),
+                model_comparison_run_id=(
+                    paired_comparison_run_id if paired_context else None
+                ),
+                model_comparison_role=(
+                    paired_comparison_role if paired_context
+                    else "candidate" if rollout_candidate_version_id is not None
+                    else None
+                ),
                 version=1,
                 created_at=now,
                 updated_at=now,
@@ -610,6 +698,9 @@ def list_fills(account_id: str, order_id: str | None = None, limit: int = 100) -
             "slippage": str(item.slippage),
             "net_cash_change": str(item.net_cash_change),
             "market_snapshot_id": item.market_snapshot_id,
+            "model_version_id": item.model_version_id,
+            "model_comparison_run_id": item.model_comparison_run_id,
+            "model_comparison_role": item.model_comparison_role,
             "created_at": item.created_at.isoformat(),
         } for item in rows]
 
@@ -1053,7 +1144,8 @@ def expire_paper_orders_for_day(
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
-        or rollout_candidate_version_id <= 0 or account_id is None
+        or rollout_candidate_version_id <= 0
+        or rollout_candidate_version_id > 2**63 - 1 or account_id is None
     ):
         raise ValueError("候选灰度到期处理必须提供有效候选版本和专用账户")
     if paired_context and account_id is None:
@@ -1216,7 +1308,8 @@ def execute_paper_orders_for_day(
     if rollout_candidate_version_id is not None and (
         isinstance(rollout_candidate_version_id, bool)
         or not isinstance(rollout_candidate_version_id, int)
-        or rollout_candidate_version_id <= 0 or account_id is None
+        or rollout_candidate_version_id <= 0
+        or rollout_candidate_version_id > 2**63 - 1 or account_id is None
     ):
         raise ValueError("候选灰度成交必须提供有效候选版本和专用账户")
     if paired_context and account_id is None:
@@ -1262,6 +1355,27 @@ def execute_paper_orders_for_day(
         if latest_fill_date is not None and trade_date < latest_fill_date:
             raise ValueError(
                 "模拟成交日期必须单调递增；存在更晚日期的成交记录，拒绝回放历史日期"
+            )
+        # Expiration runs before the per-account watermark claim below. Check
+        # the existing watermark first so a historical replay cannot expire
+        # pending orders before the later atomic claim rejects the replay.
+        latest_execution_date_query = select(func.max(PaperAccount.last_execution_date))
+        if account_id is not None:
+            latest_execution_date_query = latest_execution_date_query.where(
+                PaperAccount.id == account_id
+            )
+        else:
+            latest_execution_date_query = latest_execution_date_query.where(
+                PaperAccount.status == "active"
+            )
+            if shadow_accounts:
+                latest_execution_date_query = latest_execution_date_query.where(
+                    PaperAccount.id.not_in(shadow_accounts)
+                )
+        latest_execution_date = session.scalar(latest_execution_date_query)
+        if latest_execution_date is not None and trade_date < latest_execution_date:
+            raise ValueError(
+                "模拟成交日期必须单调递增；账户执行水位已推进，拒绝在过期前处理历史日期"
             )
 
     expiry_result = expire_paper_orders_for_day(
@@ -1589,7 +1703,11 @@ def execute_paper_orders_for_day(
                     gross_amount=gross, commission=commission, stamp_duty=stamp,
                     transfer_fee=transfer, slippage=slippage,
                     net_cash_change=_money(cash_change),
-                    market_snapshot_id=snapshot_id, created_at=now,
+                    market_snapshot_id=snapshot_id,
+                    model_version_id=order.model_version_id,
+                    model_comparison_run_id=order.model_comparison_run_id,
+                    model_comparison_role=order.model_comparison_role,
+                    created_at=now,
                 ))
                 session.add(PaperLedgerEntry(
                     id=str(uuid4()), account_id=account.id,
@@ -1761,24 +1879,41 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_id": fill.id,
                     "order_id": fill.order_id,
                 })
-            elif fill.code != linked_order.code or fill.side != linked_order.side:
-                discrepancies.append({
-                    "code": "fill_order_identity_mismatch",
-                    "fill_id": fill.id,
-                    "order_id": fill.order_id,
-                    "fill_code": fill.code,
-                    "order_code": linked_order.code,
-                    "fill_side": fill.side,
-                    "order_side": linked_order.side,
-                })
-            elif fill.trade_date <= linked_order.created_at.date():
-                discrepancies.append({
+            else:
+                if fill.code != linked_order.code or fill.side != linked_order.side:
+                    discrepancies.append({
+                        "code": "fill_order_identity_mismatch",
+                        "fill_id": fill.id,
+                        "order_id": fill.order_id,
+                        "fill_code": fill.code,
+                        "order_code": linked_order.code,
+                        "fill_side": fill.side,
+                        "order_side": linked_order.side,
+                    })
+                if (
+                    fill.model_version_id != linked_order.model_version_id
+                    or fill.model_comparison_run_id != linked_order.model_comparison_run_id
+                    or fill.model_comparison_role != linked_order.model_comparison_role
+                ):
+                    discrepancies.append({
+                        "code": "fill_model_attribution_mismatch",
+                        "fill_id": fill.id,
+                        "order_id": fill.order_id,
+                        "order_model_version_id": linked_order.model_version_id,
+                        "fill_model_version_id": fill.model_version_id,
+                        "order_comparison_run_id": linked_order.model_comparison_run_id,
+                        "fill_comparison_run_id": fill.model_comparison_run_id,
+                        "order_comparison_role": linked_order.model_comparison_role,
+                        "fill_comparison_role": fill.model_comparison_role,
+                    })
+                if fill.trade_date <= linked_order.created_at.date():
+                    discrepancies.append({
                     "code": "fill_violates_t_plus_one",
                     "fill_id": fill.id,
                     "order_id": fill.order_id,
                     "order_created_date": linked_order.created_at.date().isoformat(),
                     "fill_trade_date": fill.trade_date.isoformat(),
-                })
+                    })
 
         # Rebuild total position quantity independently from immutable fills.
         # Paper trading has no manual position-adjustment path; corporate-action
@@ -1803,6 +1938,43 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             "filled", "cancelled", "rejected", "expired",
         }
         for order in orders:
+            tagged_model_order = (
+                (order.reason or "").startswith("stock-pool-model:")
+                or (order.reason or "").startswith("stock-pool-pair:")
+            )
+            attribution_complete = (
+                order.model_version_id is not None
+                and order.model_version_id > 0
+                and order.model_comparison_role in {"candidate", "incumbent"}
+                and (
+                    (order.model_comparison_run_id is None
+                     and order.model_comparison_role == "candidate"
+                     and (order.reason or "").startswith(
+                         f"stock-pool-model:{order.model_version_id};"
+                     ))
+                    or (
+                        order.model_comparison_run_id is not None
+                        and order.model_comparison_run_id > 0
+                        and (order.reason or "").startswith(
+                            f"stock-pool-pair:{order.model_comparison_run_id}:"
+                            f"{order.model_comparison_role}:{order.model_version_id};"
+                        )
+                    )
+                )
+            )
+            attribution_present = any(value is not None for value in (
+                order.model_version_id,
+                order.model_comparison_run_id,
+                order.model_comparison_role,
+            ))
+            if (tagged_model_order or attribution_present) and not attribution_complete:
+                discrepancies.append({
+                    "code": "order_model_attribution_incomplete",
+                    "order_id": order.id,
+                    "model_version_id": order.model_version_id,
+                    "model_comparison_run_id": order.model_comparison_run_id,
+                    "model_comparison_role": order.model_comparison_role,
+                })
             if order.status not in valid_order_statuses:
                 discrepancies.append({
                     "code": "order_status_invalid",
@@ -1970,17 +2142,45 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "ledger_cash_change": str(_money(entry.amount)),
                 })
 
-        # Rebuild cash from immutable cash-affecting ledger entries. Reservation
-        # events deliberately do not change cash_balance and are excluded.
-        cash_ledger_total = session.scalar(select(func.coalesce(
-            func.sum(PaperLedgerEntry.amount), Decimal("0")
-        )).where(
+        # Cash-affecting ledger event types have fixed sign semantics. A
+        # corrupted positive withdrawal (or negative deposit) can otherwise
+        # preserve the account-wide sum while falsifying the transaction history.
+        cash_ledger_entries = session.scalars(select(PaperLedgerEntry).where(
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(
                 ("deposit", "withdrawal", "buy_fill", "sell_fill")
             ),
-        )) or Decimal("0")
-        expected_cash_balance = _money(cash_ledger_total)
+        ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
+        expected_sign = {
+            "deposit": 1,
+            "withdrawal": -1,
+            "buy_fill": -1,
+            "sell_fill": 1,
+        }
+        running_cash_balance = Decimal("0")
+        for entry in cash_ledger_entries:
+            sign = expected_sign.get(entry.event_type)
+            if sign is None or (entry.amount > 0) != (sign > 0):
+                discrepancies.append({
+                    "code": "cash_ledger_event_sign_invalid",
+                    "ledger_entry_id": entry.id,
+                    "event_type": entry.event_type,
+                    "amount": str(entry.amount),
+                })
+            running_cash_balance += entry.amount
+            expected_entry_balance = _money(running_cash_balance)
+            if _money(entry.balance_after) != expected_entry_balance:
+                discrepancies.append({
+                    "code": "cash_ledger_running_balance_mismatch",
+                    "ledger_entry_id": entry.id,
+                    "event_type": entry.event_type,
+                    "stored_balance_after": str(entry.balance_after),
+                    "expected_balance_after": str(expected_entry_balance),
+                })
+
+        # Rebuild cash from immutable cash-affecting ledger entries. Reservation
+        # events deliberately do not change cash_balance and are excluded.
+        expected_cash_balance = _money(running_cash_balance)
         if expected_cash_balance != _money(account.cash_balance):
             discrepancies.append({
                 "code": "cash_ledger_balance_mismatch",
@@ -2053,13 +2253,20 @@ def apply_cash_movement(
     """Atomically deposit or withdraw simulation cash with idempotent ledgering."""
     if not isinstance(client_transaction_id, str) or not client_transaction_id.strip() or len(client_transaction_id.strip()) > 128:
         raise ValueError("client_transaction_id 必须为 1 至 128 个字符")
+    client_transaction_id = client_transaction_id.strip()
+    try:
+        client_transaction_id.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("client_transaction_id 包含无效 Unicode 字符") from exc
+    if any(ord(char) < 32 or ord(char) == 127 for char in client_transaction_id):
+        raise ValueError("client_transaction_id 不能包含控制字符")
     if event_type not in ("deposit", "withdrawal"):
         raise ValueError("event_type 仅支持 deposit/withdrawal")
     value = _money(amount)
     if value <= 0 or value > Decimal("9999999999999999.9999"):
         raise ValueError("金额必须为允许范围内的正数")
     signed_amount = value if event_type == "deposit" else -value
-    digest = sha256(f"{account_id}:{client_transaction_id.strip()}".encode("utf-8")).hexdigest()
+    digest = sha256(f"{account_id}:{client_transaction_id}".encode("utf-8")).hexdigest()
     idempotency_key = f"cash:{digest}"
     now = now_shanghai_naive()
 
@@ -2076,7 +2283,7 @@ def apply_cash_movement(
                     raise LookupError("模拟账户不存在")
                 return {
                     "account_id": account_id,
-                    "transaction_id": client_transaction_id.strip(),
+                    "transaction_id": client_transaction_id,
                     "event_type": event_type,
                     "amount": str(value),
                     "cash_balance": str(account.cash_balance),
@@ -2133,7 +2340,7 @@ def apply_cash_movement(
                 account_id=account_id,
                 idempotency_key=idempotency_key,
                 event_type=event_type,
-                reference_id=client_transaction_id.strip(),
+                reference_id=client_transaction_id,
                 amount=signed_amount,
                 balance_after=new_balance,
                 created_at=now,

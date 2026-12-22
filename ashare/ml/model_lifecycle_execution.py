@@ -382,11 +382,21 @@ def _paired_order_batch_ready(
             ("incumbent", incumbent_account_id, int(run["incumbent_version_id"])),
         )
         for role, account_id, version_id in account_roles:
-            tag = f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%"
             foreign_orders = session.execute(text("""
                 SELECT COUNT(*) FROM paper_orders
-                WHERE account_id=:account AND reason NOT LIKE :tag
-            """), {"account": account_id, "tag": tag}).scalar_one()
+                WHERE account_id=:account
+                  AND (
+                    model_comparison_run_id IS NULL
+                    OR model_comparison_run_id<>:run
+                    OR model_comparison_role IS NULL
+                    OR model_comparison_role<>:role
+                    OR model_version_id IS NULL
+                    OR model_version_id<>:version
+                  )
+            """), {
+                "account": account_id, "run": comparison_run_id,
+                "role": role, "version": version_id,
+            }).scalar_one()
             if int(foreign_orders or 0) > 0:
                 raise ModelLifecycleError("paired account 存在非本 run/role/model 归因订单")
             if batch_status in {"none", "failed"}:
@@ -394,8 +404,14 @@ def _paired_order_batch_ready(
                     SELECT COUNT(*) AS order_count,
                            COALESCE(SUM(filled_quantity),0) AS filled_quantity
                     FROM paper_orders
-                    WHERE account_id=:account AND reason LIKE :tag
-                """), {"account": account_id, "tag": tag}).mappings().one()
+                    WHERE account_id=:account
+                      AND model_comparison_run_id=:run
+                      AND model_comparison_role=:role
+                      AND model_version_id=:version
+                """), {
+                    "account": account_id, "run": comparison_run_id,
+                    "role": role, "version": version_id,
+                }).mappings().one()
                 if batch_status == "none" and int(history["order_count"] or 0) > 0:
                     raise ModelLifecycleError("paired run 缺少批次证据但账户已有历史订单")
                 if batch_status == "failed" and int(history["filled_quantity"] or 0) > 0:
@@ -421,11 +437,13 @@ def _paired_order_batch_ready(
                                client_order_id
                         FROM paper_orders
                         WHERE account_id=:account
-                          AND reason LIKE :reason
+                          AND model_comparison_run_id=:run
+                          AND model_comparison_role=:role
+                          AND model_version_id=:version
                         ORDER BY code,side,client_order_id
                     """), {
-                        "account": account_id,
-                        "reason": f"stock-pool-pair:{comparison_run_id}:{role}:{version_id};%",
+                        "account": account_id, "run": comparison_run_id,
+                        "role": role, "version": version_id,
                     }).mappings().all()
                     from datetime import date, datetime, time
                     role_prefix = f"paired-{comparison_run_id}-{role}-{version_id}-"

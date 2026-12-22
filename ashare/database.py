@@ -10,6 +10,7 @@ from sqlalchemy import (
     String,
     Float,
     Integer,
+    BigInteger,
     Date,
     DateTime,
     Text,
@@ -87,6 +88,10 @@ class PaperOrder(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     market_snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Immutable, queryable execution attribution; reason remains human-readable only.
+    model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
@@ -98,6 +103,10 @@ class PaperOrder(Base):
         CheckConstraint("quantity > 0 AND filled_quantity >= 0 AND filled_quantity <= quantity", name="ck_paper_order_quantity"),
         CheckConstraint("status IN ('pending', 'partially_filled', 'filled', 'cancelled', 'rejected', 'expired')", name="ck_paper_order_status"),
         CheckConstraint("(order_type = 'limit' AND limit_price > 0) OR (order_type = 'market' AND limit_price IS NULL)", name="ck_paper_order_limit_price"),
+        CheckConstraint("model_version_id IS NULL OR model_version_id > 0", name="ck_paper_order_model_version"),
+        CheckConstraint("model_comparison_run_id IS NULL OR model_comparison_run_id > 0", name="ck_paper_order_model_run"),
+        CheckConstraint("(model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id IS NOT NULL AND model_version_id > 0 AND model_comparison_role IS NOT NULL AND model_comparison_role IN ('candidate','incumbent') AND ((model_comparison_run_id IS NULL AND model_comparison_role='candidate') OR (model_comparison_run_id IS NOT NULL AND model_comparison_run_id > 0)))", name="ck_paper_order_model_attribution"),
+        Index("idx_paper_orders_model_attribution", "model_comparison_run_id", "model_comparison_role", "model_version_id"),
         Index("idx_paper_orders_account_created", "account_id", "created_at"),
         Index("idx_paper_orders_account_status", "account_id", "status"),
         Index("idx_paper_orders_status_expiry", "status", "expires_on"),
@@ -123,11 +132,19 @@ class PaperFill(Base):
     slippage: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     net_cash_change: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     market_snapshot_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Copied from the immutable order at fill creation, never parsed from reason.
+    model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
 
     __table_args__ = (
         CheckConstraint("side IN ('buy', 'sell')", name="ck_paper_fill_side"),
         CheckConstraint("quantity > 0 AND price > 0 AND gross_amount > 0", name="ck_paper_fill_amounts"),
+        CheckConstraint("model_version_id IS NULL OR model_version_id > 0", name="ck_paper_fill_model_version"),
+        CheckConstraint("model_comparison_run_id IS NULL OR model_comparison_run_id > 0", name="ck_paper_fill_model_run"),
+        CheckConstraint("(model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id IS NOT NULL AND model_version_id > 0 AND model_comparison_role IS NOT NULL AND model_comparison_role IN ('candidate','incumbent') AND ((model_comparison_run_id IS NULL AND model_comparison_role='candidate') OR (model_comparison_run_id IS NOT NULL AND model_comparison_run_id > 0)))", name="ck_paper_fill_model_attribution"),
+        Index("idx_paper_fills_model_attribution", "model_comparison_run_id", "model_comparison_role", "model_version_id"),
         Index("idx_paper_fills_account_date", "account_id", "trade_date"),
         Index("idx_paper_fills_order", "order_id", "created_at"),
     )
@@ -842,6 +859,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0028_v1_3_0_screener_run_history",
     "0029_v1_3_0_screener_result_snapshots",
     "0030_v1_3_0_price_alert_delivery_receipts",
+    "0031_v1_3_0_paper_fill_attribution",
     "0032_v1_3_0_workspace_layouts",
     "0033_v1_3_0_stock_pool_training_tasks",
 })
