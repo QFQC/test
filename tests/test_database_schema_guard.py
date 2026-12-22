@@ -71,6 +71,7 @@ def test_mysql_schema_guard_requires_every_v120_v121_migration():
         "0024_v1_3_0_price_alert_rules",
         "0025_v1_3_0_strategy_versions",
         "0026_v1_3_0_research_notes",
+        "0027_v1_3_0_saved_screener_scans",
     }
 
 
