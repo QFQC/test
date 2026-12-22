@@ -118,8 +118,10 @@ def build_router(current_user_dependency):
                     try:
                         if bar.preclose is not None and isfinite(float(bar.preclose)) and bar.preclose > 0:
                             pct_change = (bar.close / bar.preclose - 1.0) * 100.0
+                            if not isfinite(float(pct_change)):
+                                numeric_valid = False
                     except (TypeError, ValueError, OverflowError, ZeroDivisionError):
-                        pct_change = None
+                        numeric_valid = False
                 if not numeric_valid:
                     items.append({
                         "code": code, "name": name, "english_name": english_name,
