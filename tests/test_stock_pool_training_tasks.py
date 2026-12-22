@@ -1,6 +1,8 @@
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from ashare.database import Base, MYSQL_REQUIRED_MIGRATION_VERSIONS, PROJECT_ROOT, now_shanghai_naive
 
 from fastapi.testclient import TestClient
