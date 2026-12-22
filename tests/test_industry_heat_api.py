@@ -266,3 +266,22 @@ def test_industry_heat_ignores_future_quality_checks(industry_store, monkeypatch
 
     bank = next(row for row in result["items"] if row["industry"] == "银行")
     assert bank["members"] == 2
+
+
+def test_industry_heat_excludes_overflowed_derived_return(industry_store):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter_by(code="sh600000").one()
+    bar.open = 1_000_000_000
+    bar.high = 1_000_000_000
+    bar.low = 1_000_000_000
+    bar.close = 1_000_000_000
+    bar.preclose = 0.000000001
+    bar.pct_chg = None
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+    bank = next(row for row in result["items"] if row["industry"] == "银行")
+    assert bank["members"] == 1
+    assert bank["constituents"][0]["code"] == "sh600001"
+    assert result["coverage"]["unverified_or_unclassified"] == 1
