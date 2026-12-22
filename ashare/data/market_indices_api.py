@@ -66,7 +66,13 @@ def build_router(current_user_dependency):
                     continue
 
                 pct_change = bar.pct_chg
-                if pct_change is None and bar.preclose not in (None, 0):
+                if (
+                    pct_change is None
+                    and bar.preclose is not None
+                    and bar.preclose > 0
+                    and bar.close is not None
+                    and bar.close > 0
+                ):
                     pct_change = (bar.close / bar.preclose - 1.0) * 100.0
                 items.append({
                     "code": code, "name": name, "english_name": english_name,
