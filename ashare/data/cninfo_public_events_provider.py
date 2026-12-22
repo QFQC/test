@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from datetime import date
-from decimal import Decimal, InvalidOperation
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 import json
 import os
@@ -209,7 +208,6 @@ def extract_cninfo_evidence_candidates(pages: list[dict]) -> list[dict]:
                     ).hexdigest(),
                     "verification_status": "unverified_source_text",
                     "semantic_interpretation": None,
-                    **_normalize_corporate_action_fact(field_name, raw_value),
                 })
     return candidates
 
@@ -324,6 +322,7 @@ def extract_cninfo_structured_facts(
                     "evidence_quote_sha256": hashlib.sha256(quote.encode("utf-8")).hexdigest(),
                     "verification_status": "unverified_source_text",
                     "semantic_interpretation": None,
+                    **_normalize_corporate_action_fact(field_name, raw_value),
                 })
 
     by_field = {}
