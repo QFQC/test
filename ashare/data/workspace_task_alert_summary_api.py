@@ -2,11 +2,76 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
+from pathlib import Path
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import inspect, text
 
 from ashare.database import CollectTask, SessionLocal, now_shanghai_naive
+
+
+def _backtest_task_summary(task_store_dir: str, limit: int) -> dict:
+    """Read the existing backtest registry without creating or changing files."""
+    root = Path(task_store_dir).expanduser()
+    runs_dir = root / "runs"
+    unavailable = {
+        "status": "unavailable", "reason": "backtest_task_registry_unavailable",
+        "status_counts": {}, "failed": [], "active": [], "recent_completed": [],
+    }
+    if not root.is_dir() or not runs_dir.is_dir():
+        return unavailable
+    try:
+        from ashare.backtest.run_registry import BacktestRunRegistry
+
+        # Bypass __init__: its normal constructor creates registry directories.
+        # A dashboard GET must remain strictly read-only, including when the
+        # configured store is missing a subdirectory.
+        registry = object.__new__(BacktestRunRegistry)
+        registry.root = root.resolve()
+        registry.runs_dir = runs_dir.resolve()
+        records = registry.list_runs()
+        counts = {}
+        for record in records:
+            status = record.get("status")
+            if not isinstance(status, str) or not status:
+                raise ValueError("invalid backtest task status")
+            counts[status] = counts.get(status, 0) + 1
+
+        def payload(record):
+            result = record.get("result")
+            result = result if isinstance(result, dict) else {}
+            return {
+                "task_id": record["run_id"],
+                "task_type": "backtest",
+                "status": record["status"],
+                "strategy_name": (result.get("strategy_name")
+                                  or (record.get("config") or {}).get("strategy_name")),
+                "start_date": result.get("start_date"),
+                "end_date": result.get("end_date"),
+                "created_at": record.get("created_at"),
+                "started_at": record.get("started_at"),
+                "finished_at": record.get("finished_at"),
+                "trade_count": result.get("trade_count"),
+                "total_return": result.get("total_return"),
+                "max_drawdown": result.get("max_drawdown"),
+                "has_error": bool(record.get("error")),
+            }
+
+        failed = [payload(row) for row in records if row["status"] == "failed"][:limit]
+        active = [payload(row) for row in records if row["status"] == "running"][:limit]
+        completed = [payload(row) for row in records if row["status"] == "completed"][:limit]
+        return {
+            "status": "available", "reason": None, "status_counts": counts,
+            "failed": failed, "active": active, "recent_completed": completed,
+        }
+    except (OSError, ValueError, TypeError, KeyError):
+        # Do not return partial counts when any registry record is malformed.
+        return unavailable
+    except Exception:
+        # Registry integrity failures (including manifest digest mismatches)
+        # make the dashboard view unavailable rather than partially trustworthy.
+        return unavailable
 
 
 def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None = None) -> bool:
@@ -60,6 +125,15 @@ def build_router(current_user_dependency):
                 failed_tasks = []
                 recent_completed = []
                 active_tasks = []
+
+            backtests = {
+                "status": "unavailable",
+                "reason": "admin_role_required" if not is_admin else "backtest_task_storage_not_configured",
+                "status_counts": {}, "failed": [], "active": [], "recent_completed": [],
+            }
+            task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+            if is_admin and task_store_dir:
+                backtests = _backtest_task_summary(task_store_dir, limit)
 
             # Training tasks are owner-scoped and may be unavailable until the
             # corresponding migration is installed. Never expose another user's
@@ -168,7 +242,8 @@ def build_router(current_user_dependency):
                 "tasks": {
                     "status": "available" if is_admin else "unavailable",
                     "reason": None if is_admin else "admin_role_required",
-                    "scope": "collect_tasks are admin-only; training tasks are owner-scoped; backtest task registry is not yet represented",
+                    "scope": "collect_tasks and file-based backtest tasks are admin-only; training tasks are owner-scoped",
+                    "backtests": backtests,
                     "status_counts": status_counts,
                     "failed": [task_payload(task) for task in failed_tasks],
                     "active": [task_payload(task) for task in active_tasks],
@@ -176,7 +251,7 @@ def build_router(current_user_dependency):
                 },
                 "training": training,
                 "alerts": alerts,
-                "note": "采集任务仅管理员可见；股票池训练任务按 owner_id 隔离；回测任务注册表尚未接入。预警仅查询当前用户事件，缺表时明确返回不可用。",
+                "note": "采集任务仅管理员可见；股票池训练任务按 owner_id 隔离；回测任务注册表仅管理员可见；预警仅查询当前用户事件，缺表时明确返回不可用。",
             }
         finally:
             session.close()
