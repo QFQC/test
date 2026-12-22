@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func
 
-from ashare.database import CollectTask, DataQuality, DataSource, SessionLocal, StockPublicEvent
+from ashare.database import CollectTask, DataQuality, DataSource, SessionLocal, StockPublicEvent, StockPublicEventScan
 
 
 def _iso(value):
@@ -176,6 +176,55 @@ def build_router(user_dependency) -> APIRouter:
                     "latest_available_at": _iso(row.latest_available_at),
                     "first_collected_at": _iso(row.first_collected_at),
                     "last_collected_at": _iso(row.last_collected_at),
+                } for row in rows],
+            }
+        finally:
+            session.close()
+
+    @router.get("/public-event-scans")
+    def public_event_scans(
+        code: str | None = Query(default=None, max_length=10),
+        offset: int = Query(default=0, ge=0, le=1000000),
+        limit: int = Query(default=50, ge=1, le=200),
+    ):
+        """List persisted CNINFO scan manifests; these are observations, not coverage attestations."""
+        session = SessionLocal()
+        try:
+            query = session.query(StockPublicEventScan)
+            if code:
+                from ashare.data.stock_service import normalize_stock_code
+                from fastapi import HTTPException
+                try:
+                    query = query.filter(StockPublicEventScan.code == normalize_stock_code(code))
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+            total = query.count()
+            rows = query.order_by(
+                StockPublicEventScan.started_at.desc(),
+                StockPublicEventScan.id.desc(),
+            ).offset(offset).limit(limit).all()
+            next_offset = offset + len(rows) if offset + len(rows) < total else None
+            return {
+                "coverage_status": "unattested",
+                "coverage_complete": False,
+                "note": "扫描清单仅证明系统记录过一次指定范围的接口请求及响应摘要，不证明来源已授权完整、官方公告无遗漏或证券/事件范围覆盖完整。",
+                "pagination": {"offset": offset, "limit": limit, "total": total, "next_offset": next_offset},
+                "items": [{
+                    "id": row.id,
+                    "source": row.source,
+                    "code": row.code,
+                    "requested_period": [row.requested_start_date.isoformat(), row.requested_end_date.isoformat()],
+                    "started_at": _iso(row.started_at),
+                    "finished_at": _iso(row.finished_at),
+                    "reported_total_pages": row.reported_total_pages,
+                    "pages_scanned": row.pages_scanned,
+                    "page_size": row.page_size,
+                    "max_pages": row.max_pages,
+                    "fetched_count": row.fetched_count,
+                    "saved_count": row.saved_count,
+                    "page_scan_status": row.page_scan_status,
+                    "query_scope_sha256": row.query_scope_sha256,
+                    "page_response_sha256": row.page_response_sha256,
                 } for row in rows],
             }
         finally:

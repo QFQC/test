@@ -445,6 +445,37 @@ class StockPublicEvent(Base):
     )
 
 
+class StockPublicEventScan(Base):
+    """Durable, non-attesting manifest of an explicitly requested source scan."""
+    __tablename__ = "stock_public_event_scans"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    requested_start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    requested_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    finished_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    reported_total_pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pages_scanned: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_pages: Mapped[int] = mapped_column(Integer, nullable=False)
+    fetched_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    saved_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    page_scan_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    query_scope_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_response_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("requested_start_date <= requested_end_date", name="ck_public_event_scan_period"),
+        CheckConstraint("pages_scanned >= 0 AND page_size > 0 AND max_pages > 0", name="ck_public_event_scan_pages"),
+        CheckConstraint("fetched_count >= 0 AND saved_count >= 0", name="ck_public_event_scan_counts"),
+        CheckConstraint("page_scan_status IN ('complete','partial')", name="ck_public_event_scan_status"),
+        Index("idx_public_event_scans_code_started", "code", "started_at"),
+        Index("idx_public_event_scans_source_period", "source", "requested_start_date", "requested_end_date"),
+    )
+
+
 class DataSource(Base):
     __tablename__ = "data_sources"
 
@@ -895,6 +926,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0034_v1_3_0_stock_public_events",
     "0035_v1_3_0_research_note_lock_version",
     "0036_v1_3_0_public_event_security_identity",
+    "0037_v1_3_0_public_event_scan_manifests",
 })
 
 

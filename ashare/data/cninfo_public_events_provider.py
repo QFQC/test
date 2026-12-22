@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+import uuid
 from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import Request, build_opener, HTTPCookieProcessor, HTTPRedirectHandler
 from http.cookiejar import CookieJar
@@ -23,7 +24,7 @@ from ashare.data.public_events_service import upsert_public_events
 from ashare.data.stock_service import normalize_stock_code
 from sqlalchemy import select
 
-from ashare.database import SessionLocal, StockPublicEvent, now_shanghai_naive
+from ashare.database import SessionLocal, StockPublicEvent, StockPublicEventScan, now_shanghai_naive
 
 SEARCH_PAGE = "https://www.cninfo.com.cn/new/commonUrl/pageOfSearch?url=disclosure/list/search"
 TOP_SEARCH = "https://www.cninfo.com.cn/new/information/topSearch/query"
@@ -487,6 +488,67 @@ def _preserve_first_seen_availability(rows: list[dict]) -> None:
         session.close()
 
 
+
+def _persist_scan_manifest(
+    *,
+    code: str,
+    start_date: date,
+    end_date: date,
+    started_at: datetime,
+    finished_at: datetime,
+    reported_total_pages: int | None,
+    pages_scanned: int,
+    page_size: int,
+    max_pages: int,
+    fetched_count: int,
+    saved_count: int,
+    page_scan_complete: bool,
+    page_response_digests: list[str],
+) -> str:
+    scope = {
+        "source": SOURCE,
+        "code": code,
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "page_size": page_size,
+        "max_pages": max_pages,
+    }
+    scope_sha256 = hashlib.sha256(
+        json.dumps(scope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    response_sha256 = hashlib.sha256(
+        "".join(page_response_digests).encode("ascii")
+    ).hexdigest()
+    scan_id = str(uuid.uuid4())
+    session = SessionLocal()
+    try:
+        session.add(StockPublicEventScan(
+            id=scan_id,
+            source=SOURCE,
+            code=code,
+            requested_start_date=start_date,
+            requested_end_date=end_date,
+            started_at=started_at,
+            finished_at=finished_at,
+            reported_total_pages=reported_total_pages,
+            pages_scanned=pages_scanned,
+            page_size=page_size,
+            max_pages=max_pages,
+            fetched_count=fetched_count,
+            saved_count=saved_count,
+            page_scan_status="complete" if page_scan_complete else "partial",
+            query_scope_sha256=scope_sha256,
+            page_response_sha256=response_sha256,
+        ))
+        session.commit()
+        return scan_id
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 def fetch_cninfo_stock_announcements(
     code: str,
     start_date: date,
@@ -510,6 +572,8 @@ def fetch_cninfo_stock_announcements(
     if type(max_pages) is not int or not 1 <= max_pages <= MAX_PAGES:
         raise ValueError("max_pages 必须在 1 至 20 之间")
 
+    scan_started_at = now_shanghai_naive()
+    page_response_digests: list[str] = []
     opener = _opener()
     # Bootstrap a first-party cookie before calling the query endpoint.
     opener.open(Request(SEARCH_PAGE, headers={"User-Agent": USER_AGENT}), timeout=20).close()
@@ -539,6 +603,9 @@ def fetch_cninfo_stock_announcements(
         result = _request_json(opener, ANNOUNCEMENT_QUERY, data=urlencode(params).encode("utf-8"))
         if not isinstance(result, dict):
             raise ValueError("CNINFO 公告查询返回结构异常")
+        page_response_digests.append(hashlib.sha256(
+            json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest())
         announcements = result.get("announcements")
         if not isinstance(announcements, list):
             raise ValueError("CNINFO 公告响应缺少 announcements 列表")
@@ -628,6 +695,15 @@ def fetch_cninfo_stock_announcements(
     if persist and rows:
         _preserve_first_seen_availability(rows)
     saved = upsert_public_events(rows) if persist and rows else 0
+    scan_finished_at = now_shanghai_naive()
+    scan_manifest_id = _persist_scan_manifest(
+        code=normalized, start_date=start_date, end_date=end_date,
+        started_at=scan_started_at, finished_at=scan_finished_at,
+        reported_total_pages=total_pages, pages_scanned=pages_scanned,
+        page_size=page_size, max_pages=max_pages, fetched_count=len(rows),
+        saved_count=saved, page_scan_complete=complete_pages,
+        page_response_digests=page_response_digests,
+    ) if persist else None
     pdf_extractions = []
     if extract_pdf_text:
         for row in rows:
@@ -664,6 +740,7 @@ def fetch_cninfo_stock_announcements(
         "pages_scanned": pages_scanned,
         "pages_limit": max_pages,
         "page_scan_complete": complete_pages,
+        "scan_manifest_id": scan_manifest_id,
         "coverage_status": "unattested",
         "coverage_complete": False,
         "pdf_extractions": pdf_extractions,
