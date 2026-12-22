@@ -273,3 +273,74 @@ def test_reconcile_flags_ambiguous_legacy_model_order_without_structured_attribu
     assert len(incomplete) == 1
     assert incomplete[0]["order_id"] == order_id
     assert incomplete[0]["model_version_id"] is None
+
+
+def test_reconcile_fails_closed_on_fill_comparison_role_mismatch(reset_global_test_database):
+    account_id = create_account("fill-role-mismatch", "10000")["account_id"]
+    order_id = str(uuid4())
+    now = datetime(2026, 12, 21, 10, 0)
+    with SessionLocal() as session, session.begin():
+        session.add(PaperOrder(
+            id=order_id,
+            account_id=account_id,
+            client_order_id="attribution-role-order",
+            code="sh600000",
+            side="buy",
+            order_type="limit",
+            quantity=100,
+            limit_price=Decimal("10"),
+            expires_on=None,
+            status="filled",
+            filled_quantity=100,
+            average_fill_price=Decimal("10"),
+            cumulative_fees=Decimal("0"),
+            reserved_amount=Decimal("0"),
+            reason="stock-pool-pair:9:candidate:42;scheduled rebalance",
+            model_version_id=42,
+            model_comparison_run_id=9,
+            model_comparison_role="candidate",
+            version=2,
+            created_at=now,
+            updated_at=now,
+        ))
+        session.add(PaperFill(
+            id=str(uuid4()),
+            account_id=account_id,
+            order_id=order_id,
+            idempotency_key="attribution-role-fill",
+            code="sh600000",
+            side="buy",
+            trade_date=date(2026, 12, 22),
+            quantity=100,
+            price=Decimal("10"),
+            gross_amount=Decimal("1000"),
+            commission=Decimal("0"),
+            stamp_duty=Decimal("0"),
+            transfer_fee=Decimal("0"),
+            slippage=Decimal("0"),
+            net_cash_change=Decimal("-1000"),
+            market_snapshot_id="sh600000:2026-12-22:baostock:baostock",
+            model_version_id=42,
+            model_comparison_run_id=9,
+            model_comparison_role="incumbent",
+            created_at=datetime(2026, 12, 22, 9, 30),
+        ))
+        session.add(PaperPosition(
+            account_id=account_id,
+            code="sh600000",
+            quantity=100,
+            sellable_quantity=0,
+            average_cost=Decimal("10"),
+            version=1,
+            updated_at=datetime(2026, 12, 22, 9, 30),
+        ))
+
+    report = reconcile_paper_account(account_id)
+    assert report is not None
+    mismatches = [
+        item for item in report["discrepancies"]
+        if item["code"] == "fill_model_attribution_mismatch"
+    ]
+    assert len(mismatches) == 1
+    assert mismatches[0]["order_comparison_role"] == "candidate"
+    assert mismatches[0]["fill_comparison_role"] == "incumbent"
