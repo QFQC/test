@@ -39,6 +39,9 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/stocks/" in response.text and "/money-flow?" in response.text
     assert "candlestickChart" in response.text
     assert "chartAdjust" in response.text
+    assert "chartPeriod" in response.text
+    assert "aggregateChartBars" in response.text
+    assert '"weekly"' in response.text and '"monthly"' in response.text
     assert "quality_policy" in response.text
     assert "/api/v1/market/daily-bars?" in response.text
     assert "MA5" in response.text and "MA20" in response.text
