@@ -237,6 +237,7 @@ def build_router(user_dependency) -> APIRouter:
     @router.get("/public-event-scans/{scan_id}/comparisons")
     def compare_public_event_scans(
         scan_id: str,
+        offset: int = Query(default=0, ge=0, le=1000000),
         limit: int = Query(default=50, ge=1, le=200),
     ):
         """Compare overlapping observations without asserting source coverage."""
@@ -247,16 +248,23 @@ def build_router(user_dependency) -> APIRouter:
             baseline = session.get(StockPublicEventScan, scan_id)
             if baseline is None:
                 raise HTTPException(status_code=404, detail="公告扫描清单不存在")
-            candidates = session.query(StockPublicEventScan).filter(
+            candidate_query = session.query(StockPublicEventScan).filter(
                 StockPublicEventScan.id != baseline.id,
                 StockPublicEventScan.source == baseline.source,
                 StockPublicEventScan.code == baseline.code,
                 StockPublicEventScan.requested_start_date <= baseline.requested_end_date,
                 StockPublicEventScan.requested_end_date >= baseline.requested_start_date,
-            ).order_by(
+            )
+            total_comparisons = candidate_query.count()
+            candidates = candidate_query.order_by(
                 StockPublicEventScan.started_at.desc(),
                 StockPublicEventScan.id.desc(),
-            ).limit(limit).all()
+            ).offset(offset).limit(limit).all()
+            next_offset = (
+                offset + len(candidates)
+                if offset + len(candidates) < total_comparisons
+                else None
+            )
             comparisons = []
             for candidate in candidates:
                 overlap_start = max(
@@ -304,7 +312,12 @@ def build_router(user_dependency) -> APIRouter:
                 "coverage_status": "unattested",
                 "coverage_complete": False,
                 "comparison_count": len(comparisons),
-                "limit": limit,
+                "pagination": {
+                    "offset": offset,
+                    "limit": limit,
+                    "total_comparisons": total_comparisons,
+                    "next_offset": next_offset,
+                },
                 "comparisons": comparisons,
                 "note": "重叠扫描仅用于比较查询范围、分页状态和响应摘要是否变化；摘要相同不证明公告无遗漏，摘要不同也不单独证明来源数据错误。",
             }

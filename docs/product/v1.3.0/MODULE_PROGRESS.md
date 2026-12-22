@@ -434,3 +434,9 @@
 - PDF Provider 分别捕获发起下载前的 `document_fetch_started_at` 和响应字节读取完成后的 `document_fetched_at`，均使用 Asia/Shanghai 本地时间；不再把 PDF 文本解析结束时间误当作文件获取时间。
 - 按需公司行为 API 的 `document_retrieved_at` 现在与 `document_fetched_at` 对齐，并另行返回 `document_parse_completed_at`，使文件获取和解析耗时边界可区分。
 - 时间字段只存在于本次内存响应；PDF、全文、候选仍不持久化，历史文档快照仍不可用，PIT 资格仍为 not_attested。未执行测试或真实 PDF 联调。
+
+
+### M13 重叠公告扫描对比分页（2026-12-23）
+- `/public-event-scans/{scan_id}/comparisons` 增加 offset 分页，返回 total_comparisons 与 next_offset；按扫描开始时间及清单 ID 稳定排序，避免同证券长期重复扫描后对比记录被固定前 200 条截断。
+- 分页仅完整呈现已记录的重叠扫描观测，不改变 coverage_status=unattested，也不将摘要相同解释为来源无遗漏。
+- 未执行测试或 CI。
