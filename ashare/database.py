@@ -436,7 +436,7 @@ class StockPublicEvent(Base):
     collected_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
 
     __table_args__ = (
-        UniqueConstraint("source", "source_event_id", name="uq_stock_public_event_source_id"),
+        UniqueConstraint("source", "source_event_id", "code", name="uq_stock_public_event_source_event_code"),
         CheckConstraint("event_type IN ('announcement','dividend','bonus_issue','rights_issue','split','consolidation','suspension','resumption','delisting','regulatory','risk_notice','other')", name="ck_stock_public_event_type"),
         CheckConstraint("quality_status IN ('unverified','passed','failed')", name="ck_stock_public_event_quality"),
         CheckConstraint("available_at >= published_at", name="ck_stock_public_event_pit"),
@@ -893,7 +893,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0032_v1_3_0_workspace_layouts",
     "0033_v1_3_0_stock_pool_training_tasks",
     "0034_v1_3_0_stock_public_events",
-    "0035_v1_3_0_research_note_lock_version",
+    "0035_v1_3_0_research_note_lock_version",\n    "0036_v1_3_0_public_event_security_identity",
 })
 
 

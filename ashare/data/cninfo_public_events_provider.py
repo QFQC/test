@@ -428,7 +428,7 @@ def _deduplicate_provider_rows(rows: list[dict]) -> list[dict]:
     """Collapse repeated page results while rejecting conflicting source identities."""
     unique = {}
     for row in rows:
-        identity = row["source_event_id"]
+        identity = (row["source_event_id"], row["code"])
         existing = unique.get(identity)
         if existing is None:
             unique[identity] = row
@@ -454,18 +454,18 @@ def _preserve_first_seen_availability(rows: list[dict]) -> None:
     """Keep immutable first-observed timestamps for previously ingested events."""
     if not rows:
         return
-    identities = [row["source_event_id"] for row in rows]
+    identities = [(row["source_event_id"], row["code"]) for row in rows]\n    source_event_ids = sorted({item[0] for item in identities})\n    codes = sorted({item[1] for item in identities})
     session = SessionLocal()
     try:
         existing = session.scalars(
             select(StockPublicEvent).where(
                 StockPublicEvent.source == SOURCE,
-                StockPublicEvent.source_event_id.in_(identities),
+                StockPublicEvent.source_event_id.in_(source_event_ids),\n                StockPublicEvent.code.in_(codes),
             )
         ).all()
-        first_seen = {item.source_event_id: item.available_at for item in existing}
+        first_seen = {(item.source_event_id, item.code): item.available_at for item in existing}
         for row in rows:
-            original = first_seen.get(row["source_event_id"])
+            original = first_seen.get((row["source_event_id"], row["code"]))
             if original is not None:
                 row["available_at"] = original
     finally:
