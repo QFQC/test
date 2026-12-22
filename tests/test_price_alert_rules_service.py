@@ -21,11 +21,12 @@ class _Result:
 
 
 class _Session:
-    def __init__(self, *, close, insert_rowcount=1, update_rowcount=1, direction="above"):
+    def __init__(self, *, close, insert_rowcount=1, update_rowcount=1, direction="above", bar_count=1):
         self.close = close
         self.insert_rowcount = insert_rowcount
         self.update_rowcount = update_rowcount
         self.direction = direction
+        self.bar_count = bar_count
         self.statements = []
 
     def __enter__(self):
@@ -50,6 +51,7 @@ class _Session:
             return _Result(one={
                 "trade_date": date(2026, 12, 21),
                 "close": self.close,
+                "matching_bar_count": self.bar_count,
             })
         if "UPDATE stock_price_alert_rules" in sql:
             return _Result(rowcount=self.update_rowcount)
@@ -59,6 +61,25 @@ class _Session:
 
     def commit(self):
         return None
+
+
+
+def test_price_alert_evaluation_fails_closed_on_duplicate_market_bars(monkeypatch):
+    session = _Session(close=Decimal("11"), bar_count=2)
+    monkeypatch.setattr(service, "SessionLocal", lambda: session)
+
+    result = service.evaluate_price_alert_rules(owner_id="user-1")
+
+    assert result["evaluated_rules"] == 1
+    assert result["unavailable_rule_ids"] == [7]
+    assert result["triggered"] == []
+    assert not any("UPDATE stock_price_alert_rules" in sql for sql, _ in session.statements)
+    assert not any("INSERT IGNORE INTO stock_price_alert_events" in sql for sql, _ in session.statements)
+    bar_sql, _ = next(
+        (sql, params) for sql, params in session.statements
+        if "SELECT b.trade_date,b.close" in sql
+    )
+    assert "COUNT(*) FROM daily_bars duplicate_bar" in bar_sql
 
 
 def test_price_alert_evaluation_fails_closed_on_invalid_market_price(monkeypatch):
