@@ -830,6 +830,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0027_v1_3_0_saved_screener_scans",
     "0028_v1_3_0_screener_run_history",
     "0029_v1_3_0_screener_result_snapshots",
+    "0030_v1_3_0_price_alert_delivery_receipts",
     "0031_v1_3_0_paper_fill_attribution",
 })
 
