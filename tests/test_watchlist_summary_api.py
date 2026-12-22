@@ -1,0 +1,86 @@
+from datetime import date, datetime
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+from ashare.database import Base, DataQuality, DailyBar, Stock
+from ashare.data import watchlist_summary_api as api
+
+
+@pytest.fixture
+def watchlist_store(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__,
+    ])
+    with engine.begin() as conn:
+        conn.execute(text("""
+            CREATE TABLE user_watchlists (
+                id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL
+            )
+        """))
+        conn.execute(text("""
+            CREATE TABLE user_watchlist_stocks (
+                id INTEGER PRIMARY KEY, watchlist_id INTEGER NOT NULL,
+                stock_code TEXT NOT NULL, created_at DATETIME
+            )
+        """))
+        conn.execute(text("INSERT INTO user_watchlists(id,user_id,name) VALUES (1,'u1','自选')"))
+        conn.execute(text("INSERT INTO user_watchlists(id,user_id,name) VALUES (2,'u2','他人')"))
+        conn.execute(text("INSERT INTO user_watchlist_stocks(id,watchlist_id,stock_code) VALUES (1,1,'sh600000')"))
+        conn.execute(text("INSERT INTO user_watchlist_stocks(id,watchlist_id,stock_code) VALUES (2,1,'sh600001')"))
+        conn.execute(text("INSERT INTO user_watchlist_stocks(id,watchlist_id,stock_code) VALUES (3,2,'sh600002')"))
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(api, "SessionLocal", factory)
+    session = factory()
+    session.add_all([
+        Stock(code="sh600000", name="A", market="SH", industry="银行", listing_status="listed"),
+        Stock(code="sh600001", name="B", market="SH", industry="银行", listing_status="listed"),
+        Stock(code="sh600002", name="C", market="SH", industry="银行", listing_status="listed"),
+    ])
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 21), open=10, high=11,
+        low=9, close=11, volume=100, amount=1000, preclose=10, pct_chg=10,
+        source="baostock", adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="passed", checked_at=datetime(2026, 12, 22),
+    ))
+    session.add(DailyBar(
+        code="sh600001", trade_date=date(2026, 12, 21), open=10, high=11,
+        low=9, close=9, volume=100, amount=1000, preclose=10, pct_chg=-10,
+        source="baostock", adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh600001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed", checked_at=datetime(2026, 12, 22),
+    ))
+    session.commit()
+    session.close()
+    yield engine
+    engine.dispose()
+
+
+def _endpoint():
+    router = api.build_router(lambda: {"id": "u1"})
+    return next(route.endpoint for route in router.routes
+                if route.path == "/api/v1/watchlists/{watchlist_id}/summary")
+
+
+def test_watchlist_summary_only_exposes_quality_approved_prices(watchlist_store):
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    assert result["summary"]["total"] == 2
+    assert result["summary"]["available"] == 1
+    assert result["summary"]["unverified"] == 1
+    by_code = {item["code"]: item for item in result["items"]}
+    assert by_code["sh600000"]["pct_change"] == 10
+    assert "close" not in by_code["sh600001"]
+
+
+def test_watchlist_summary_is_owner_scoped(watchlist_store):
+    with pytest.raises(HTTPException) as exc:
+        _endpoint()(watchlist_id=2, user={"id": "u1"})
+    assert exc.value.status_code == 404
