@@ -105,8 +105,9 @@ async function loadDashboardIndices(){
 async function loadDashboardBreadth(){
  const target=$("dashBreadth");target.innerHTML=dashEmpty("正在读取…");
  try{const data=await dashboardApi("/api/v1/market/breadth"),c=data.counts||{};$("dashBreadthDate").textContent=(data.trade_date||"无交易日")+" · "+(data.status||"unknown");
- target.innerHTML=[dashStat("上涨",c.advancing),dashStat("下跌",c.declining),dashStat("平盘",c.unchanged),dashStat("停牌",c.suspended),dashStat("未验证",c.unverified),dashStat("涨停 / 跌停",(c.limit_up==null||c.limit_down==null)?"不可用":c.limit_up+" / "+c.limit_down)].join("");
- $("dashBreadthNote").textContent="质量通过 "+(data.coverage?.quality_approved??0)+" / 已上市 "+(data.coverage?.listed_universe??0)+"；涨跌停仅在明确价格限制记录可用时统计。";
+ const activity=data.activity||{};
+ target.innerHTML=[dashStat("上涨",c.advancing),dashStat("下跌",c.declining),dashStat("平盘",c.unchanged),dashStat("停牌",c.suspended),dashStat("未验证",c.unverified),dashStat("涨停 / 跌停",(c.limit_up==null||c.limit_down==null)?"不可用":c.limit_up+" / "+c.limit_down),dashStat("成交额",activity.status==="available"?activity.amount_total:"不可用"),dashStat("成交量",activity.status==="available"?activity.volume_total:"不可用")].join("");
+ $("dashBreadthNote").textContent="质量通过 "+(data.coverage?.quality_approved??0)+" / 已上市 "+(data.coverage?.listed_universe??0)+"；成交汇总源："+(activity.source||"不可用")+"，单位沿用源数据；涨跌停仅在明确价格限制记录可用时统计。";
  }catch(error){$("dashBreadthDate").textContent="不可用";target.innerHTML=dashEmpty(error.message);$("dashBreadthNote").textContent=""}
 }
 async function loadDashboardIndustries(){
