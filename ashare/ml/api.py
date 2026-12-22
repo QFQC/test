@@ -63,6 +63,17 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
                                      error_code: str | None = None) -> None:
     if status not in {"succeeded", "failed"}:
         raise ValueError("训练任务终态无效")
+    if status == "succeeded" and not isinstance(result, dict):
+        raise ValueError("训练成功必须持久化结果快照")
+    if status == "failed" and result is not None:
+        raise ValueError("训练失败不得持久化成功结果快照")
+    if status == "failed" and (
+        not isinstance(error_code, str) or not error_code.strip()
+        or len(error_code) > 80
+    ):
+        raise ValueError("训练失败必须提供有效错误代码")
+    if status == "succeeded" and error_code is not None:
+        raise ValueError("训练成功不得携带失败错误代码")
     result_json = None
     if result is not None:
         keys = ("model_version", "stock_pool_id", "horizon", "train_period",
