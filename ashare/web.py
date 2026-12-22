@@ -146,6 +146,7 @@ class BacktestExecutionRequest(BaseModel):
     codes: list[str] = Field(min_length=1, max_length=100)
     initial_cash: float = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
     source: str = Field(default="baostock", min_length=1, max_length=30)
+    benchmark_code: str | None = Field(default=None, max_length=10)
     signal_adjust_type: Literal["qfq", "hfq", "none"] = "qfq"
     execution_adjust_type: Literal["qfq", "hfq", "none"] = "none"
     commission_rate: float = Field(default=0.0003, ge=0, le=0.1)
@@ -172,6 +173,9 @@ class BacktestExecutionRequest(BaseModel):
         normalized = [code.strip() for code in self.codes]
         if any(not code for code in normalized) or len(normalized) != len(set(normalized)):
             raise ValueError("codes 必须是非空且不重复的证券代码")
+        benchmark = self.benchmark_code.strip().lower() if self.benchmark_code else None
+        if benchmark is not None and not (len(benchmark) == 8 and benchmark.startswith(("sh", "sz", "bj")) and benchmark[2:].isdigit()):
+            raise ValueError("benchmark_code 必须使用 sh/sz/bj 前缀和 6 位数字")
         return BacktestConfig(
             start_date=self.start_date,
             end_date=self.end_date,
@@ -180,6 +184,7 @@ class BacktestExecutionRequest(BaseModel):
             codes=normalized,
             initial_cash=self.initial_cash,
             source=self.source,
+            benchmark_code=benchmark,
             signal_adjust_type=self.signal_adjust_type,
             execution_adjust_type=self.execution_adjust_type,
             commission_rate=self.commission_rate,
