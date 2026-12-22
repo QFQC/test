@@ -6,8 +6,6 @@ used. Unsupported risk categories are reported explicitly rather than inferred.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_
-
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
 from ashare.data.stock_service import normalize_stock_code
 
@@ -36,9 +34,9 @@ def build_router(current_user_dependency):
                 .order_by(DailyBar.trade_date.desc(), DailyBar.id.desc())
                 .first()
             )
-            quality_rows = []
+            quality_row = None
             if bar is not None:
-                quality_rows = (
+                quality_row = (
                     session.query(DataQuality)
                     .filter(
                         DataQuality.code == normalized,
@@ -47,15 +45,13 @@ def build_router(current_user_dependency):
                         DataQuality.adjust_type == "none",
                     )
                     .order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
-                    .all()
+                    .first()
                 )
-            quality_passed = bool(quality_rows) and all(
-                row.quality_status == "passed" for row in quality_rows
+            quality_passed = bool(
+                quality_row is not None and quality_row.quality_status == "passed"
             )
             quality_status = (
-                "passed" if quality_passed else
-                "failed" if any(row.quality_status != "passed" for row in quality_rows) else
-                "missing"
+                quality_row.quality_status if quality_row is not None else "missing"
             )
 
             risks = []
