@@ -301,3 +301,20 @@ def test_industry_heat_uses_clean_classification_when_industry_label_has_control
     assert financial["source_field"] == "industry_classification"
     assert financial["members"] == 1
     assert all(row["industry"] != "银行\\n伪造标签" for row in result["items"])
+
+@pytest.mark.parametrize("control", ["\\u202e", "\\u2066", "\\u2069"])
+def test_industry_heat_rejects_bidi_controls_in_industry_labels(industry_store, control):
+    session = api.SessionLocal()
+    stock = session.query(Stock).filter_by(code="sh600000").one()
+    stock.industry = f"银行{control}伪造"
+    stock.industry_classification = "金融"
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"}, limit=30)
+
+    financial = next(row for row in result["items"] if row["industry"] == "金融")
+    assert financial["source_field"] == "industry_classification"
+    assert financial["members"] == 1
+    assert all(control not in row["industry"] for row in result["items"])
+
