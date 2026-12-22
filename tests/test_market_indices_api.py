@@ -128,3 +128,23 @@ def test_market_indices_rejects_non_finite_numeric_values(index_store, field, va
     assert item["status"] == "unverified"
     assert item["reason"] == "invalid_numeric_market_data"
     assert "close" not in item
+
+
+def test_market_indices_uses_latest_quality_check_after_historical_failure(index_store):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 0),
+    ))
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "available"
