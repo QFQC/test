@@ -1,0 +1,81 @@
+from datetime import date
+from types import SimpleNamespace
+
+from ashare.backtest.run_registry import BacktestRunRegistry, summarize_result
+
+
+def _result(manifest):
+    return SimpleNamespace(
+        strategy_name="test",
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+        initial_cash=100000.0,
+        final_equity=101000.0,
+        total_return=0.01,
+        annualized_return=0.12,
+        max_drawdown=0.02,
+        sharpe_ratio=1.2,
+        win_rate=0.55,
+        profit_loss_ratio=1.1,
+        trades=[],
+        orders=[],
+        warnings=[],
+        metadata={
+            "input_fingerprint": "a" * 64,
+            "data_fingerprint": "b" * 64,
+            "data_manifest": manifest,
+            "run_id": "run-1",
+        },
+    )
+
+
+def test_result_summary_retains_component_data_manifest():
+    manifest = {
+        "daily_bars": {"rows": 100, "sha256": "c" * 64},
+        "financial_snapshots": {"rows": 20, "sha256": "d" * 64},
+    }
+    summary = summarize_result(_result(manifest))
+    assert summary["data_manifest"] == manifest
+
+
+def test_registry_persists_data_manifest_and_manifest_hash(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    config = {
+        "strategy_name": "test",
+        "strategy_params": {},
+        "start_date": "2026-01-01",
+        "end_date": "2026-01-31",
+    }
+    registry.create_run(run_id="run-1", config=config)
+    manifest = {
+        "daily_bars": {"rows": 100, "sha256": "c" * 64},
+        "financial_snapshots": {"rows": 20, "sha256": "d" * 64},
+    }
+    registry.update_run(
+        "run-1",
+        status="completed",
+        result={
+            "input_fingerprint": "a" * 64,
+            "data_manifest": manifest,
+            "trade_count": 12,
+        },
+    )
+    record = registry.get_run("run-1")
+    assert record["versions"]["data"]["status"] == "available"
+    assert record["versions"]["data"]["manifest"] == manifest
+    assert len(record["versions"]["data"]["manifest_sha256"]) == 64
+
+
+def test_registry_marks_missing_component_manifest_unavailable(tmp_path):
+    registry = BacktestRunRegistry(tmp_path)
+    config = {"strategy_name": "test", "strategy_params": {}}
+    registry.create_run(run_id="run-2", config=config)
+    registry.update_run(
+        "run-2",
+        status="completed",
+        result={"input_fingerprint": "a" * 64},
+    )
+    data_version = registry.get_run("run-2")["versions"]["data"]
+    assert data_version["status"] == "available"
+    assert data_version["manifest_status"] == "unavailable"
+    assert "逐项输入数据清单" in data_version["manifest_warning"]
