@@ -164,7 +164,7 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                 raise BacktestError("回测外部输入归档包含未声明文件")
     except BacktestError:
         raise
-    except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+    except (OSError, RuntimeError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
         raise BacktestError("回测外部输入归档损坏或不可读取") from exc
 
     paths = {}
