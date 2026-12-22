@@ -47,7 +47,7 @@ def build_router(current_user_dependency):
                         DailyBar.code == normalized,
                         DailyBar.adjust_type == "none",
                         DailyBar.trade_date == latest_bar_date[0],
-                        DailyBar.trade_date <= now_shanghai_naive().date(),
+                        DailyBar.trade_date <= as_of_date,
                     )
                     .order_by(DailyBar.id.asc())
                     .all()
