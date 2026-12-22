@@ -94,7 +94,7 @@ def _heartbeat_stock_pool_training_task(*, task_id: int) -> bool:
             return updated.rowcount == 1
 
 
-def _stock_pool_training_task_is_stale(*, status: str, heartbeat_at, now=None) -> bool:
+def _stock_pool_training_task_is_stale(*, status: str, heartbeat_at: datetime | None, now: datetime | None = None) -> bool:
     """Flag old liveness evidence without mutating the task's persisted state."""
     if status != "running":
         return False
