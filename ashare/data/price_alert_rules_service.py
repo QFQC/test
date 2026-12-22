@@ -34,11 +34,11 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                   AND EXISTS (SELECT 1 FROM data_quality q
                     WHERE q.code=b.code AND q.trade_date=b.trade_date
                       AND q.source=b.source AND q.adjust_type=b.adjust_type
-                      AND q.quality_status='passed')
-                  AND NOT EXISTS (SELECT 1 FROM data_quality q
-                    WHERE q.code=b.code AND q.trade_date=b.trade_date
-                      AND q.source=b.source AND q.adjust_type=b.adjust_type
-                      AND q.quality_status<>'passed')
+                      AND q.quality_status='passed'
+                      AND q.id=(SELECT q2.id FROM data_quality q2
+                        WHERE q2.code=b.code AND q2.trade_date=b.trade_date
+                          AND q2.source=b.source AND q2.adjust_type=b.adjust_type
+                        ORDER BY q2.checked_at DESC,q2.id DESC LIMIT 1))
                 LIMIT 1
             """), {"code": rule["code"], "source": rule["source"], "as_of_date": now.date()}).mappings().one_or_none()
             if bar is None:
