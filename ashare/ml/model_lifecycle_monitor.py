@@ -251,6 +251,17 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
             FROM ml_stock_pool_paired_comparison_accounts
             WHERE account_id=:account
         """), {"account": account_id}).mappings().one_or_none()
+        if paired_binding is not None:
+            comparison_run_id = paired_binding["comparison_run_id"]
+            model_version_id = paired_binding["model_version_id"]
+            if (
+                paired_binding["role"] not in {"candidate", "incumbent"}
+                or type(comparison_run_id) is not int
+                or not 1 <= comparison_run_id <= 2**63 - 1
+                or type(model_version_id) is not int
+                or not 1 <= model_version_id <= 2**63 - 1
+            ):
+                return {"cancelled": 0, "failed": 1}
         order_ids = session.execute(text("""
             SELECT id FROM paper_orders
             WHERE account_id=:account AND status IN ('pending','partially_filled')
@@ -263,9 +274,9 @@ def _cancel_all_pending_account_orders(account_id: str) -> dict:
             if paired_binding is not None:
                 result = cancel_order(
                     str(order_id),
-                    paired_comparison_run_id=int(paired_binding["comparison_run_id"]),
+                    paired_comparison_run_id=paired_binding["comparison_run_id"],
                     paired_comparison_role=paired_binding["role"],
-                    paired_model_version_id=int(paired_binding["model_version_id"]),
+                    paired_model_version_id=paired_binding["model_version_id"],
                     allow_ended_paired_cleanup=True,
                 )
             else:
