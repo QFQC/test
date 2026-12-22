@@ -291,6 +291,13 @@ def build_router(current_user_dependency):
                     "source": item.source,
                     "source_event_id": item.source_event_id,
                     "source_url": item.source_url,
+                    "document_url": (
+                        item.payload.get("document_url")
+                        if isinstance(item.payload, dict)
+                        and isinstance(item.payload.get("document_url"), str)
+                        and item.payload.get("document_url", "").startswith("https://static.cninfo.com.cn/")
+                        else None
+                    ),
                     "quality_status": item.quality_status,
                     "content_sha256": item.content_sha256,
                     "collected_at": item.collected_at.isoformat(),

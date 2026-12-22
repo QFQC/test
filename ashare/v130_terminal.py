@@ -593,7 +593,7 @@ async function loadResearchPublicEvents(){
    meta.textContent="类型："+item.event_type+" · 质量："+item.quality_status+" · 来源："+item.source;
    card.appendChild(meta);
    const times=document.createElement("div");times.className="muted";
-   times.textContent="发布时间："+item.published_at+" · 可用时间："+item.available_at+" · 生效时间："+(item.effective_at||"未提供");
+   times.textContent="发布时间："+item.published_at+" · 可用时间："+item.available_at+" · 生效时间："+(item.effective_at||"未提供")+" · 首次采集："+(item.collected_at||"未知");
    card.appendChild(times);
    if(item.summary){const summary=document.createElement("p");summary.textContent=item.summary;card.appendChild(summary)}
    const source=document.createElement("a");source.href=item.source_url;source.target="_blank";source.rel="noopener noreferrer";source.textContent="打开公告详情页";card.appendChild(source);
