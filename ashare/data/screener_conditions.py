@@ -35,11 +35,11 @@ def normalize_condition_tree(tree: Any) -> str:
 
     def visit(node: Any, depth: int) -> dict:
         nonlocal count
-        if depth > MAX_GROUP_DEPTH:
-            raise HTTPException(status_code=422, detail="筛选条件分组最多嵌套 4 层")
         if not isinstance(node, dict):
             raise HTTPException(status_code=422, detail="筛选条件节点必须是 JSON 对象")
         if set(node) == {"logic", "conditions"}:
+            if depth > MAX_GROUP_DEPTH:
+                raise HTTPException(status_code=422, detail="筛选条件分组最多嵌套 4 层")
             logic = node["logic"]
             children = node["conditions"]
             if logic not in {"and", "or"}:
