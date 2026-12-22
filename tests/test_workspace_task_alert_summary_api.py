@@ -245,3 +245,39 @@ def test_training_summary_marks_mixed_timezone_heartbeat_stale():
         status="running", heartbeat_at=now,
         now=aware_heartbeat,
     ) is True
+
+
+def test_admin_backtest_summary_fails_closed_on_non_finite_metrics(tmp_path):
+    import json
+
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / "bad-metric.json").write_text(json.dumps({
+        "run_id": "bad-metric", "status": "completed", "config": {},
+        "result": {"trade_count": 2, "total_return": float("nan"),
+                   "max_drawdown": 0.1},
+        "error": None,
+    }), encoding="utf-8")
+
+    result = api._backtest_task_summary(str(tmp_path), 8)
+
+    assert result["status"] == "unavailable"
+    assert result["status_counts"] == {}
+    assert result["recent_completed"] == []
+
+
+@pytest.mark.parametrize("trade_count", [-1, 1.5, True])
+def test_admin_backtest_summary_fails_closed_on_invalid_trade_count(tmp_path, trade_count):
+    import json
+
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / "bad-count.json").write_text(json.dumps({
+        "run_id": "bad-count", "status": "completed", "config": {},
+        "result": {"trade_count": trade_count}, "error": None,
+    }), encoding="utf-8")
+
+    result = api._backtest_task_summary(str(tmp_path), 8)
+
+    assert result["status"] == "unavailable"
+    assert result["status_counts"] == {}
