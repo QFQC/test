@@ -1220,3 +1220,110 @@ def test_shared_api_key_cannot_read_or_resume_private_optimization_batch(
 
     assert detail.status_code == 401
     assert resumed.status_code == 401
+
+
+def test_completed_backtest_trade_preview_is_bounded_and_owner_checked(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    report_dir = tmp_path / "reports" / "run-456"
+    report_dir.mkdir(parents=True)
+    (report_dir / "trades.csv").write_text(
+        "code,side,quantity,price,commission\n"
+        "sh600000,buy,100,10.25,5\n"
+        "sh600000,sell,100,11.10,5\n"
+        "sz000001,buy,200,8.50,5\n",
+        encoding="utf-8",
+    )
+
+    class FakeRegistry:
+        def get_run(self, run_id):
+            assert run_id == "run-456"
+            return {
+                "run_id": run_id,
+                "status": "completed",
+                "config": {"strategy_name": "momentum", "strategy_params": {}},
+                "output_dir": str(report_dir),
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+    )
+    monkeypatch.setattr(web, "_assert_stock_pool_models_in_run_record", lambda record, user: None)
+    client = TestClient(web.app)
+    response = client.get(
+        "/api/v1/backtests/runs/run-456/trade-preview?artifact_name=trades.csv&offset=1&limit=1",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["headers"] == ["code", "side", "quantity", "price", "commission"]
+    assert payload["items"] == [{
+        "code": "sh600000", "side": "sell", "quantity": "100",
+        "price": "11.10", "commission": "5",
+    }]
+    assert payload["offset"] == 1
+    assert payload["has_more"] is True
+
+
+def test_backtest_trade_preview_rejects_incomplete_runs(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    report_dir = tmp_path / "reports" / "run-789"
+    report_dir.mkdir(parents=True)
+    (report_dir / "trades.csv").write_text("code,side\nsh600000,buy\n", encoding="utf-8")
+
+    class FakeRegistry:
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id, "status": "running",
+                "config": {}, "output_dir": str(report_dir),
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+    )
+    monkeypatch.setattr(web, "_assert_stock_pool_models_in_run_record", lambda record, user: None)
+    response = TestClient(web.app).get(
+        "/api/v1/backtests/runs/run-789/trade-preview",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 409
+
+
+def test_backtest_trade_preview_rejects_symlink_artifacts(
+    monkeypatch, tmp_path: Path
+):
+    monkeypatch.setenv("STOCK1_API_KEY", API_KEY)
+    monkeypatch.setenv("STOCK1_TASK_STORE_DIR", str(tmp_path))
+    (tmp_path / "runs").mkdir()
+    report_dir = tmp_path / "reports" / "run-999"
+    report_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.csv"
+    outside.write_text("code\nsh600000\n", encoding="utf-8")
+    (report_dir / "trades.csv").symlink_to(outside)
+
+    class FakeRegistry:
+        def get_run(self, run_id):
+            return {
+                "run_id": run_id, "status": "completed",
+                "config": {}, "output_dir": str(report_dir),
+            }
+
+    monkeypatch.setattr(
+        "ashare.backtest.run_registry.BacktestRunRegistry",
+        FakeRegistry,
+    )
+    monkeypatch.setattr(web, "_assert_stock_pool_models_in_run_record", lambda record, user: None)
+    response = TestClient(web.app).get(
+        "/api/v1/backtests/runs/run-999/trade-preview",
+        headers={"X-API-Key": API_KEY},
+    )
+    assert response.status_code == 404
