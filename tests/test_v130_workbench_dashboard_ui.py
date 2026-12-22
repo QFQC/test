@@ -29,3 +29,12 @@ def test_workbench_dashboard_shows_market_activity_with_source_disclosure():
     assert 'dashStat("成交额"' in TERMINAL_HTML
     assert 'dashStat("成交量"' in TERMINAL_HTML
     assert "单位沿用源数据" in TERMINAL_HTML
+
+
+def test_money_flow_period_presets_and_chart_range_link_are_wired():
+    assert 'id="flowPeriod"' in TERMINAL_HTML
+    assert '近 5 个交易日' in TERMINAL_HTML
+    assert '近 20 个交易日' in TERMINAL_HTML
+    assert 'page_size:$("flowPeriod").value' in TERMINAL_HTML
+    assert 'id="flowSyncChart"' in TERMINAL_HTML
+    assert 'loadCandlestickChart();' in TERMINAL_HTML
