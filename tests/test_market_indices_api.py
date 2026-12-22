@@ -148,3 +148,26 @@ def test_market_indices_uses_latest_quality_check_after_historical_failure(index
     result = _endpoint()(user={"id": "reader"})
     item = next(row for row in result["items"] if row["code"] == "sh000001")
     assert item["status"] == "available"
+
+
+def test_market_indices_excludes_future_dated_bars_from_latest_snapshot(index_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh000001", trade_date=date(2026, 12, 23),
+        open=4100, high=4120, low=4090, close=4110, volume=1000,
+        amount=1000000, preclose=4090, pct_chg=0.5, source="baostock",
+        adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 23), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+    assert item["status"] == "available"
+    assert item["trade_date"] == "2026-12-21"
+    assert item["close"] == 3910
