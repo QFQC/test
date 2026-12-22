@@ -67,6 +67,8 @@ def test_mysql_schema_guard_requires_every_v120_v121_migration():
         "0020_v1_2_1_paired_incumbent_comparison",
         "0021_v1_2_1_paired_order_batch",
         "0022_v1_2_1_paired_market_input_fingerprint",
+        "0023_v1_3_0_stock_money_flows",
+        "0024_v1_3_0_price_alert_rules",
     }
 
 
