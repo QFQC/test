@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import unicodedata
 from typing import Any
 
 from fastapi import HTTPException
@@ -58,7 +59,15 @@ def normalize_condition_tree(tree: Any) -> str:
         if not isinstance(operator, str) or operator not in FIELD_OPERATORS[field]:
             raise HTTPException(status_code=422, detail=f"{field} 不支持操作符 {operator}")
         if field in NUMERIC_FIELDS:
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            try:
+                finite_numeric = (
+                    not isinstance(value, bool)
+                    and isinstance(value, (int, float))
+                    and math.isfinite(value)
+                )
+            except (OverflowError, TypeError, ValueError):
+                finite_numeric = False
+            if not finite_numeric:
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须是有限数值")
             numeric_bounds = {
                 "close": (0, 10000000), "pct_chg": (-100, 1000),
@@ -75,6 +84,10 @@ def normalize_condition_tree(tree: Any) -> str:
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > 50:
                 raise HTTPException(status_code=422, detail=f"{field} 条件值必须为 1 至 50 个字符")
             value = value.strip()
+            bidi_controls = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+            if (any(unicodedata.category(char) == "Cc" for char in value)
+                    or any(unicodedata.bidirectional(char) in bidi_controls for char in value)):
+                raise HTTPException(status_code=422, detail=f"{field} 条件值不能包含控制字符或双向文本控制符")
             if field == "market" and value not in {"sh", "sz", "bj"}:
                 raise HTTPException(status_code=422, detail="market 仅支持 sh/sz/bj")
         return {"field": field, "operator": operator, "value": value}
@@ -82,7 +95,11 @@ def normalize_condition_tree(tree: Any) -> str:
     normalized = visit(tree, 1)
     encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True,
                          separators=(",", ":"), allow_nan=False)
-    if len(encoded.encode("utf-8")) > 16384:
+    try:
+        encoded_size = len(encoded.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="筛选条件包含无效 Unicode 字符") from exc
+    if encoded_size > 16384:
         raise HTTPException(status_code=422, detail="嵌套筛选条件不能超过 16 KB")
     return encoded
 
