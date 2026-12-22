@@ -21,6 +21,8 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert 'const showAssistant=button.dataset.page==="assistant"' in source
     assert '$("assistant").hidden=!showAssistant' in source
     assert "visible_pages" in source
+    assert 'throw new Error("可见页面必须是数组")' in source
+    assert "setWorkspacePageChecks(item.layout?.visible_pages" in source
     assert "工作台和系统设置必须保留为可见页面" in source
     assert 'id="workspaceLayoutPages"' in source
     assert 'value="settings" checked disabled' in source
