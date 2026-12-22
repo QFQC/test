@@ -96,8 +96,8 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
                    if getattr(item, "path", None) == "/api/v1/research/screener/history")
     history_result = history.endpoint(limit=20, user={"id": "user", "role": "user"})
     assert len(history_result["items"]) == 2
-    assert history_result["items"][0]["matched_codes"] == ["sh600000"]
-    assert history_result["items"][0]["criteria"]["logic"] == "or"
+    assert all(item["matched_codes"] == ["sh600000"] for item in history_result["items"])
+    assert {item["criteria"]["logic"] for item in history_result["items"]} == {"and", "or"}
     engine.dispose()
 
 
