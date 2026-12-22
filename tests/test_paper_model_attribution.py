@@ -361,3 +361,31 @@ def test_reconcile_fails_closed_on_any_fill_model_attribution_mismatch(
     assert mismatches[0]["fill_comparison_run_id"] == fill_comparison_run_id
     assert mismatches[0]["order_comparison_role"] == "candidate"
     assert mismatches[0]["fill_comparison_role"] == fill_comparison_role
+
+@pytest.mark.parametrize(
+    ("stored_version", "stored_run", "stored_role", "expected_version", "expected_run", "expected_role"),
+    [
+        (True, None, "candidate", 1, None, "candidate"),
+        (1, True, "candidate", 1, 1, "candidate"),
+        (1, None, "incumbent", 1, None, "incumbent"),
+        (1, None, "unknown", 1, None, "unknown"),
+        (None, 9, "candidate", None, 9, "candidate"),
+    ],
+)
+def test_order_idempotency_rejects_malformed_model_identity_types(
+    stored_version, stored_run, stored_role,
+    expected_version, expected_run, expected_role,
+):
+    order = SimpleNamespace(
+        model_version_id=stored_version,
+        model_comparison_run_id=stored_run,
+        model_comparison_role=stored_role,
+    )
+
+    assert not _order_attribution_matches(
+        order,
+        model_version_id=expected_version,
+        comparison_run_id=expected_run,
+        comparison_role=expected_role,
+    )
+
