@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import tempfile
+import unicodedata
 import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -74,6 +75,8 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
         artifact_digest = result.get("artifact_sha256")
         if (
             not isinstance(model_version, str) or not model_version.strip()
+            or len(model_version) > 160
+            or any(unicodedata.category(char) == "Cc" for char in model_version)
             or not isinstance(pool_id, str) or not re.fullmatch(r"[a-f0-9]{16}", pool_id)
             or not isinstance(artifact_digest, str)
             or not re.fullmatch(r"[a-f0-9]{64}", artifact_digest)
