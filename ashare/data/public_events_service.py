@@ -61,9 +61,30 @@ def _prepare(row):
     if available_at < published_at:
         raise ValueError("available_at 不得早于 published_at，避免 PIT 未来信息泄漏")
     source_url = _valid_text(row.get("source_url"), "source_url", 1000)
-    parsed = urlsplit(source_url)
-    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
-        raise ValueError("source_url 必须是无凭据的 HTTPS 来源链接")
+    if (
+        any(char.isspace() or ord(char) < 32 for char in source_url)
+        or "\\" in source_url
+    ):
+        raise ValueError("source_url 不能包含空白、控制字符或反斜杠")
+    try:
+        parsed = urlsplit(source_url)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("source_url 主机名或端口无效") from exc
+    if (
+        parsed.scheme.lower() != "https"
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.fragment
+    ):
+        raise ValueError("source_url 必须是无凭据的标准 HTTPS 来源链接")
+    if source == "cninfo_public" and hostname not in {
+        "www.cninfo.com.cn", "static.cninfo.com.cn"
+    }:
+        raise ValueError("CNINFO 来源链接必须使用官方 cninfo.com.cn 域名")
     payload = row.get("payload", {})
     if not isinstance(payload, dict):
         raise ValueError("payload 必须是 JSON 对象")
