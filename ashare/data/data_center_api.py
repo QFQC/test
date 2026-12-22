@@ -185,20 +185,35 @@ def build_router(user_dependency) -> APIRouter:
     @router.get("/public-event-scans")
     def public_event_scans(
         code: str | None = Query(default=None, max_length=10),
+        source: str | None = Query(default=None, max_length=50),
+        page_scan_status: str | None = Query(default=None, pattern="^(complete|partial|failed)$"),
+        period_start: date | None = Query(default=None),
+        period_end: date | None = Query(default=None),
         offset: int = Query(default=0, ge=0, le=1000000),
         limit: int = Query(default=50, ge=1, le=200),
     ):
         """List persisted CNINFO scan manifests; these are observations, not coverage attestations."""
+        from fastapi import HTTPException
+
+        if period_start and period_end and period_start > period_end:
+            raise HTTPException(status_code=422, detail="查询日期范围起始日不得晚于结束日")
         session = SessionLocal()
         try:
             query = session.query(StockPublicEventScan)
             if code:
                 from ashare.data.stock_service import normalize_stock_code
-                from fastapi import HTTPException
                 try:
                     query = query.filter(StockPublicEventScan.code == normalize_stock_code(code))
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+            if source:
+                query = query.filter(StockPublicEventScan.source == source)
+            if page_scan_status:
+                query = query.filter(StockPublicEventScan.page_scan_status == page_scan_status)
+            if period_start:
+                query = query.filter(StockPublicEventScan.requested_end_date >= period_start)
+            if period_end:
+                query = query.filter(StockPublicEventScan.requested_start_date <= period_end)
             total = query.count()
             rows = query.order_by(
                 StockPublicEventScan.started_at.desc(),
@@ -209,6 +224,13 @@ def build_router(user_dependency) -> APIRouter:
                 "coverage_status": "unattested",
                 "coverage_complete": False,
                 "note": "扫描清单仅证明系统记录过一次指定范围的接口请求及响应摘要，不证明来源已授权完整、官方公告无遗漏或证券/事件范围覆盖完整。",
+                "filters": {
+                    "code": code,
+                    "source": source,
+                    "page_scan_status": page_scan_status,
+                    "period_start": _iso(period_start),
+                    "period_end": _iso(period_end),
+                },
                 "pagination": {"offset": offset, "limit": limit, "total": total, "next_offset": next_offset},
                 "items": [{
                     "id": row.id,

@@ -440,3 +440,9 @@
 - `/public-event-scans/{scan_id}/comparisons` 增加 offset 分页，返回 total_comparisons 与 next_offset；按扫描开始时间及清单 ID 稳定排序，避免同证券长期重复扫描后对比记录被固定前 200 条截断。
 - 分页仅完整呈现已记录的重叠扫描观测，不改变 coverage_status=unattested，也不将摘要相同解释为来源无遗漏。
 - 未执行测试或 CI。
+
+
+### M13 公告扫描清单多维筛选（2026-12-23）
+- `/public-event-scans` 增加 source、page_scan_status、period_start、period_end 筛选；日期条件按请求区间重叠匹配，允许只指定一侧边界，双边界倒置时返回 422。
+- 响应回显实际筛选条件，原有 code 规范化、稳定排序及 offset/limit 分页保留。
+- 所有筛选结果仍仅表示系统已记录的扫描观测；coverage_status 固定为 unattested，不提供来源完整性结论。未执行测试或 CI。
