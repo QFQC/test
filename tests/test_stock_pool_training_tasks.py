@@ -484,3 +484,9 @@ def test_training_task_snapshot_accepts_strict_nested_json_object():
     )
     assert snapshot == {"codes": ["sh600000"], "metrics": {"score": 0.75}}
 
+
+
+def test_training_task_snapshot_rejects_excessively_nested_json():
+    snapshot = ("[" * 2000) + "0" + ("]" * 2000)
+    with pytest.raises(ValueError, match="JSON 损坏"):
+        ml_api._load_stock_pool_task_snapshot(snapshot)
