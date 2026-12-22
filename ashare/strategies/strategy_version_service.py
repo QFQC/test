@@ -73,9 +73,9 @@ def create_strategy(owner_id: str, *, name: str, strategy_key: str,
     strategy_id = str(uuid.uuid4())
     now = now_shanghai_naive()
     with SessionLocal() as session:
-        session.execute(text("""
-            SELECT id FROM app_users WHERE id=:owner FOR UPDATE
-        """), {"owner": str(owner_id)}).scalar_one_or_none()
+        lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        session.execute(text("SELECT id FROM app_users WHERE id=:owner" + lock_suffix),
+                        {"owner": str(owner_id)}).scalar_one_or_none()
         if session.execute(text("SELECT id FROM app_users WHERE id=:owner"),
                            {"owner": str(owner_id)}).scalar_one_or_none() is None:
             raise StrategyVersionError("用户账户不存在或已失效")
@@ -137,10 +137,11 @@ def create_version(owner_id: str, strategy_id: str, *, params: dict,
     normalized, canonical, digest = _validate_config(current["strategy_key"], params)
     now = now_shanghai_naive()
     with SessionLocal() as session:
+        lock_suffix = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
         locked = session.execute(text("""
             SELECT id FROM stock_strategy_definitions
-            WHERE id=:id AND owner_id=:owner AND is_archived=0 FOR UPDATE
-        """), {"id": strategy_id, "owner": str(owner_id)}).scalar_one_or_none()
+            WHERE id=:id AND owner_id=:owner AND is_archived=0
+        """ + lock_suffix), {"id": strategy_id, "owner": str(owner_id)}).scalar_one_or_none()
         if locked is None:
             raise StrategyVersionError("策略不存在或已归档")
         latest = int(session.execute(text("""
