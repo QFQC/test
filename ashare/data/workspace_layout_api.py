@@ -72,7 +72,7 @@ class WorkspaceLayoutUpdate(BaseModel):
     @classmethod
     def normalize_name(cls, value: str | None) -> str | None:
         if value is None:
-            return None
+            raise ValueError("布局名称不能为 null")
         value = value.strip()
         if not value:
             raise ValueError("布局名称不能为空")
@@ -80,7 +80,9 @@ class WorkspaceLayoutUpdate(BaseModel):
     @field_validator("layout")
     @classmethod
     def validate_layout(cls, value: dict | None) -> dict | None:
-        return None if value is None else _validate_layout(value)
+        if value is None:
+            raise ValueError("布局内容不能为 null")
+        return _validate_layout(value)
 
 
 def _decode(row) -> dict:
