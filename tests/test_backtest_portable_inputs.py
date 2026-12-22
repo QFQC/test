@@ -507,3 +507,35 @@ def test_portable_artifact_collision_checks_size_before_reading(tmp_path, monkey
 
     monkeypatch.setattr(Path, "read_bytes", unexpected_read)
     assert _matches_content_addressed_file(artifact, 1, "a" * 64) is False
+
+
+def test_apply_external_inputs_opens_artifact_without_following_symlinks(tmp_path, monkeypatch):
+    import os
+    import ashare.backtest.portable_inputs as portable
+
+    config = BacktestConfig(
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 12, 31),
+        strategy_name="short_momentum_breakout",
+    )
+    raw = b"verified factor input"
+    digest = hashlib.sha256(raw).hexdigest()
+    artifact = tmp_path / f"{digest}.csv"
+    artifact.write_bytes(raw)
+    real_open = portable.os.open
+    observed = {}
+
+    def guarded_open(path, flags, *args, **kwargs):
+        observed["flags"] = flags
+        if hasattr(os, "O_NOFOLLOW"):
+            assert flags & os.O_NOFOLLOW
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(portable.os, "open", guarded_open)
+    applied = apply_external_inputs_to_config(
+        config, {"factor_data_path": str(artifact)}
+    )
+
+    assert applied.factor_data_path == str(artifact)
+    assert "flags" in observed
+
