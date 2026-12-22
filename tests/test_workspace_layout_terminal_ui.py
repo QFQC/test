@@ -20,4 +20,8 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert "restoreDefaultWorkspaceLayout()" in source
     assert "visible_pages" in source
     assert "工作台和系统设置必须保留为可见页面" in source
+    assert 'id="workspaceLayoutPages"' in source
+    assert 'value="settings" checked disabled' in source
+    assert 'value="workspace" checked disabled' in source
+    assert "restoreDefaultWorkspaceLayout()" in source
     assert "if(showSettings){loadSettingsAccount();loadWorkspaceLayouts()}" in source
