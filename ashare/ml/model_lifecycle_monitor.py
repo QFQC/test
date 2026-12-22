@@ -432,7 +432,7 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
         return False, "晋级前候选挂单在晋级后发生成交"
     if stale_pre_promotion_pending_count:
         return False, "晋级前候选挂单未能全部撤销"
-    if order_count >= 10 and rejected_count / order_count > 0.25:
+    if order_count >= 10 and rejected_count * 4 > order_count:
         return False, "模拟订单拒绝率超过 25%"
     if invalid_fee_count:
         return False, "模拟成交费用记录异常"
