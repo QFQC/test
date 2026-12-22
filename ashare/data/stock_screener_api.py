@@ -6,6 +6,7 @@ import math
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, text
 
@@ -256,6 +257,40 @@ def build_router(user_dependency) -> APIRouter:
                 if isinstance(row["matched_codes_json"], str) else row["matched_codes_json"],
         } for row in rows]}
 
+    @router.get("/screener/history/{run_id}")
+    def get_screener_history_detail(run_id: str, user=Depends(user_dependency)):
+        owner = _scan_owner(user)
+        with SessionLocal() as session:
+            row = session.execute(text("""
+                SELECT id, scanned_at, source, adjust_type, criteria_json,
+                       result_count, matched_codes_json, quality_policy, financial_pit_policy
+                FROM stock_screener_runs
+                WHERE id=:id AND owner_id=:owner
+            """), {"id": run_id, "owner": owner}).mappings().one_or_none()
+            if row is None:
+                raise HTTPException(status_code=404, detail="扫描历史不存在")
+            result_rows = session.execute(text("""
+                SELECT ordinal, result_json
+                FROM stock_screener_run_results
+                WHERE run_id=:id AND owner_id=:owner
+                ORDER BY ordinal
+            """), {"id": run_id, "owner": owner}).mappings().all()
+        results = [
+            json.loads(item["result_json"])
+                if isinstance(item["result_json"], str) else item["result_json"]
+            for item in result_rows
+        ]
+        if len(results) != int(row["result_count"]):
+            raise HTTPException(status_code=409, detail="历史结果快照不完整，拒绝返回部分结果")
+        return {
+            **dict(row),
+            "criteria": json.loads(row["criteria_json"])
+                if isinstance(row["criteria_json"], str) else row["criteria_json"],
+            "matched_codes": json.loads(row["matched_codes_json"])
+                if isinstance(row["matched_codes_json"], str) else row["matched_codes_json"],
+            "results": results,
+        }
+
     @router.get("/screener")
     def screen_research_universe(
         source: str = Query(default="baostock", min_length=1, max_length=30),
@@ -460,6 +495,23 @@ def build_router(user_dependency) -> APIRouter:
                 "codes": json.dumps([item["code"] for item in items], ensure_ascii=False),
                 "quality_policy": quality_policy, "pit_policy": financial_pit_policy,
             })
+            result_snapshots = json.dumps(
+                jsonable_encoder(items), ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            for ordinal, item in enumerate(items):
+                session.execute(text("""
+                    INSERT INTO stock_screener_run_results
+                      (run_id,owner_id,ordinal,code,result_json)
+                    VALUES (:run_id,:owner,:ordinal,:code,:result_json)
+                """), {
+                    "run_id": run_id, "owner": owner, "ordinal": ordinal,
+                    "code": item["code"],
+                    "result_json": json.dumps(
+                        jsonable_encoder(item), ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False,
+                    ),
+                })
             session.commit()
             return {
                 "run_id": run_id, "scanned_at": scanned_at.isoformat(),
