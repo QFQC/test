@@ -114,6 +114,7 @@ $("backtestSavedStrategy").addEventListener("change",async()=>{
  if(!option||!option.value)return;
  try{
   const result=await watchApi("/api/v1/strategies/"+encodeURIComponent(option.value)+"/versions/"+encodeURIComponent(option.dataset.version));
+  if(!Array.from($("backtestStrategy").options).some(item=>item.value===result.strategy_key)){const dynamicOption=document.createElement("option");dynamicOption.value=result.strategy_key;dynamicOption.textContent=result.strategy_key;$("backtestStrategy").appendChild(dynamicOption)}
   $("backtestStrategy").value=result.strategy_key;
   $("backtestParams").value=JSON.stringify(result.params,null,2);
   $("backtestCreateMessage").textContent="已绑定 "+result.name+" v"+result.version_number+"；执行时会将不可变版本身份写入回测配置指纹。";
