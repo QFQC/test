@@ -175,7 +175,7 @@ def build_router(user_dependency) -> APIRouter:
                        d.delivered_at,d.last_error_code,d.created_at,d.updated_at,
                        e.code,e.trade_date,e.observed_price,e.target_price
                 FROM stock_price_alert_deliveries d
-                JOIN stock_price_alert_events e ON e.id=d.event_id
+                JOIN stock_price_alert_events e ON e.id=d.event_id AND e.owner_id=d.owner_id
                 WHERE d.owner_id=:owner
                 ORDER BY d.created_at DESC,d.id DESC LIMIT :limit
             """), {"owner": owner_id, "limit": limit}).mappings().all()
