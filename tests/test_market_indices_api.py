@@ -209,3 +209,22 @@ def test_market_indices_reads_one_point_in_time_cutoff_per_request(index_store, 
     item = next(row for row in result["items"] if row["code"] == "sh000001")
     assert calls == [True]
     assert item["trade_date"] == "2026-12-21"
+
+
+def test_market_indices_ignores_quality_checks_after_request_timestamp(index_store, monkeypatch):
+    request_as_of = datetime(2026, 12, 22, 10, 0)
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: request_as_of)
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh000001", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 10, 1),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+
+    assert item["status"] == "available"
+    assert item["trade_date"] == "2026-12-21"
