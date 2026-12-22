@@ -543,9 +543,10 @@ async function loadScreenHistoryDetail(runId){
 $("screenHistoryLoad").addEventListener("click",async()=>{try{const data=await watchApi("/api/v1/research/screener/history?limit=50");const items=data.items||[];$("screenHistory").innerHTML=items.length?'<table><thead><tr><th>扫描时间</th><th>命中数</th><th>数据源/复权</th><th>条件逻辑</th><th>命中代码快照</th><th>操作</th></tr></thead><tbody>'+items.map(item=>'<tr><td>'+esc(item.scanned_at)+'</td><td>'+esc(item.result_count)+'</td><td>'+esc(item.source)+' / '+esc(item.adjust_type)+'</td><td>'+esc((item.criteria||{}).logic||"and")+'</td><td>'+esc((item.matched_codes||[]).join(", "))+'</td><td><button class="action" data-screen-history-id="'+esc(item.id)+'">查看结果</button></td></tr>').join("")+'</tbody></table>':'暂无扫描历史';$("screenHistoryDetail").hidden=true;$("screenHistory").querySelectorAll("[data-screen-history-id]").forEach(button=>button.addEventListener("click",()=>loadScreenHistoryDetail(button.getAttribute("data-screen-history-id"))))}catch(error){$("screenHistory").textContent="读取扫描历史失败："+error.message}});
 $("screenRun").addEventListener("click",async()=>{let criteria;try{criteria=currentScreenerCriteria()}catch(error){$("screenSummary").textContent="嵌套条件 JSON 格式错误："+error.message;return}const params=new URLSearchParams(Object.entries(criteria).map(([key,value])=>[key,key==="condition_groups"?JSON.stringify(value):String(value)]));const fields=[["market","screenMarket"],["industry","screenIndustry"],["min_price","screenMinPrice"],["max_price","screenMaxPrice"],["min_pct_chg","screenMinPct"],["max_pct_chg","screenMaxPct"],["min_roe","screenMinRoe"],["min_revenue_growth","screenMinRevenue"],["min_profit_growth","screenMinProfit"],["max_debt_ratio","screenMaxDebt"]];$("screenSummary").textContent="正在执行质量与 PIT 门禁筛选…";try{const response=await fetch("/api/v1/research/screener?"+params.toString(),{credentials:"same-origin"});const data=await response.json();if(!response.ok)throw new Error(data.detail||"筛选失败");$("screenSummary").textContent="命中 "+data.items.length+" 只 · "+data.source+"/"+data.adjust_type+" · "+data.quality_policy+" · "+data.financial_pit_policy+" · 组合："+(data.condition_logic||"and").toUpperCase();$("screenRows").innerHTML=data.items.length?data.items.map(x=>'<tr><td>'+esc(x.code)+'</td><td>'+esc(x.name)+'</td><td>'+esc(x.market)+' / '+esc(x.industry||"—")+'</td><td>'+esc(x.trade_date)+'</td><td class="num">'+fmt(x.close)+'</td><td class="num">'+fmt(x.pct_chg)+'%</td><td class="num">'+fmt(x.pe_ttm)+' / '+fmt(x.pb_mrq)+'</td><td class="num">'+fmt(x.roe)+'</td><td class="num">'+fmt(x.revenue_growth)+' / '+fmt(x.profit_growth)+'</td><td class="num">'+fmt(x.debt_to_assets)+'</td><td><span class="tag">质量通过</span></td></tr>').join(""):'<tr><td colspan="11" class="empty">没有符合条件且通过质量审计的股票。</td></tr>'}catch(error){$("screenSummary").textContent=error.message;$("screenRows").innerHTML='<tr><td colspan="11" class="empty">筛选失败，请检查参数后重试。</td></tr>'}});
 let editingResearchNoteId=null;
+let editingResearchNoteUpdatedAt=null;
 let editingResearchNoteEvidence=[];
 function resetResearchNoteEditor(){
- editingResearchNoteId=null;editingResearchNoteEvidence=[];
+ editingResearchNoteId=null;editingResearchNoteUpdatedAt=null;editingResearchNoteEvidence=[];
  $("researchNoteTitle").value="";$("researchNoteBody").value="";
  $("researchNoteTags").value="";$("researchNoteEvidence").value="";
  $("researchNoteCancel").hidden=true;$("researchNoteSave").textContent="保存笔记";
@@ -580,7 +581,7 @@ async function loadResearchNotes(){
    const actions=document.createElement("div"),edit=document.createElement("button"),archive=document.createElement("button");
    edit.type="button";edit.className="action";edit.textContent="编辑";
    edit.addEventListener("click",()=>{
-    editingResearchNoteId=note.id;editingResearchNoteEvidence=Array.isArray(note.evidence)?note.evidence.map(item=>({...item})):[];$("researchNoteTitle").value=note.title;$("researchNoteBody").value=note.body;
+    editingResearchNoteId=note.id;editingResearchNoteUpdatedAt=note.updated_at||null;editingResearchNoteEvidence=Array.isArray(note.evidence)?note.evidence.map(item=>({...item})):[];$("researchNoteTitle").value=note.title;$("researchNoteBody").value=note.body;
     $("researchNoteTags").value=(note.tags||[]).join(",");
     $("researchNoteEvidence").value=(note.evidence||[]).map(item=>item.url).join("\n");
     $("researchNoteCancel").hidden=false;$("researchNoteSave").textContent="保存修改";
@@ -606,7 +607,7 @@ async function saveResearchNote(){
  const saveButton=$("researchNoteSave");saveButton.disabled=true;
  try{
   const payload={code,title,body,tags:$("researchNoteTags").value.split(",").map(x=>x.trim()).filter(Boolean),evidence};
-  const result=editingResearchNoteId?await watchApi("/api/v1/research/notes/"+encodeURIComponent(editingResearchNoteId),{method:"PATCH",body:JSON.stringify({title,body,tags:payload.tags,evidence})}):await watchApi("/api/v1/research/notes",{method:"POST",body:JSON.stringify(payload)});
+  const result=editingResearchNoteId?await watchApi("/api/v1/research/notes/"+encodeURIComponent(editingResearchNoteId),{method:"PATCH",body:JSON.stringify({title,body,tags:payload.tags,evidence,expected_updated_at:editingResearchNoteUpdatedAt})}):await watchApi("/api/v1/research/notes",{method:"POST",body:JSON.stringify(payload)});
   resetResearchNoteEditor();
   $("researchNotesMessage").textContent="笔记已保存："+result.id;await loadResearchNotes();
  }catch(error){$("researchNotesMessage").textContent="笔记保存失败："+error.message}

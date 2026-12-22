@@ -43,6 +43,7 @@ class ResearchNotePatch(BaseModel):
     body: str | None = Field(default=None, min_length=1, max_length=20000)
     tags: list[str] | None = Field(default=None, max_length=20)
     evidence: list[EvidenceReference] | None = Field(default=None, max_length=50)
+    expected_updated_at: str | None = Field(default=None, min_length=19, max_length=32)
 
 
 def _owner(user: dict | None) -> str:
@@ -153,9 +154,17 @@ def build_router(user_dependency) -> APIRouter:
                     user: dict | None = Depends(user_dependency)):
         owner = _owner(user)
         changes = payload.model_dump(exclude_unset=True)
+        expected_updated_at = changes.pop("expected_updated_at", None)
         if not changes:
             raise HTTPException(status_code=422, detail="至少提供一个需要修改的字段")
-        values = {"id": note_id, "owner": owner, "now": now_shanghai_naive()}
+        if expected_updated_at is not None:
+            expected_updated_at = expected_updated_at.replace("T", " ")
+            if len(expected_updated_at) not in {19, 26}:
+                raise HTTPException(status_code=422, detail="expected_updated_at 时间格式无效")
+        values = {
+            "id": note_id, "owner": owner, "now": now_shanghai_naive(),
+            "expected_updated_at": expected_updated_at,
+        }
         assignments = ["updated_at=:now"]
         if "title" in changes:
             if changes["title"] is None:
@@ -188,9 +197,19 @@ def build_router(user_dependency) -> APIRouter:
             result = session.execute(text(
                 "UPDATE stock_research_notes SET " + ",".join(assignments)
                 + " WHERE id=:id AND owner_id=:owner AND is_archived=0"
+                + " AND (:expected_updated_at IS NULL OR updated_at=:expected_updated_at)"
             ), values)
             session.commit()
             if result.rowcount != 1:
+                exists = session.execute(text("""
+                    SELECT id FROM stock_research_notes
+                    WHERE id=:id AND owner_id=:owner AND is_archived=0
+                """), {"id": note_id, "owner": owner}).scalar_one_or_none()
+                if exists is not None and expected_updated_at is not None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="研究笔记已被其他操作更新，请重新加载最新内容后再编辑",
+                    )
                 raise HTTPException(status_code=404, detail="研究笔记不存在")
             row = session.execute(text("""
                 SELECT id,code,title,body,tags_json,evidence_json,created_at,updated_at
