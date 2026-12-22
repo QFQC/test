@@ -53,7 +53,11 @@ def evaluate_price_alert_rules(owner_id: str | None = None) -> dict:
                     or not target.is_finite() or target <= 0):
                 unavailable.append(rule["id"])
                 continue
-            hit = close >= target if rule["direction"] == "above" else close <= target
+            direction = rule.get("direction") if hasattr(rule, "get") else rule["direction"]
+            if direction not in {"above", "below"}:
+                unavailable.append(rule["id"])
+                continue
+            hit = close >= target if direction == "above" else close <= target
             session.execute(text("""
                 UPDATE stock_price_alert_rules
                 SET last_evaluated_date=:trade_date,updated_at=:now
