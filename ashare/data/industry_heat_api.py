@@ -46,7 +46,8 @@ def build_router(current_user_dependency):
             latest_by_code = {code: rows[0] for code, rows in bars_by_code.items()}
 
             groups = {}
-            unverified = 0
+            missing_bar_count = max(0, len(stock_by_code) - len(latest_by_code))
+            unverified = missing_bar_count
             for code, source_rows in bars_by_code.items():
                 # Different providers can publish conflicting bars for the same
                 # security/date. Without a configured source-priority policy,
@@ -143,6 +144,7 @@ def build_router(current_user_dependency):
                 "coverage": {
                     "listed_universe": len(stocks),
                     "bars_on_date": len(latest_by_code),
+                    "missing_bars": missing_bar_count,
                     "verified_members": sum(row["members"] for row in items),
                     "unverified_or_unclassified": unverified,
                     "industries_covered": len(items),
