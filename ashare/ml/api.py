@@ -102,12 +102,18 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
                 "validation_period", "test_period", "sample_counts",
                 "validation_metrics", "test_metrics", "artifact_sha256",
                 "immutable_artifact_version")
-        result_json = json.dumps({key: result[key] for key in keys if key in result},
-                                 ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         try:
-            result_json.encode("utf-8")
+            result_json = json.dumps(
+                {key: result[key] for key in keys if key in result},
+                ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+            )
+            encoded_result = result_json.encode("utf-8")
         except UnicodeEncodeError as exc:
             raise ValueError("训练结果快照包含无效 Unicode 字符") from exc
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("训练结果快照包含不可序列化或非有限数值") from exc
+        if len(encoded_result) > 256 * 1024:
+            raise ValueError("训练结果快照超过 256 KiB 大小限制")
     with SessionLocal() as session:
         with session.begin():
             updated = session.execute(text("""
