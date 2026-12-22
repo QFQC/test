@@ -59,7 +59,7 @@ def build_router(current_user_dependency):
                     continue
                 bar = same_day_bars[0]
 
-                quality_rows = (
+                latest_quality = (
                     session.query(DataQuality)
                     .filter(
                         DataQuality.code == code,
@@ -68,12 +68,12 @@ def build_router(current_user_dependency):
                         DataQuality.adjust_type == "none",
                     )
                     .order_by(DataQuality.checked_at.desc(), DataQuality.id.desc())
-                    .all()
+                    .first()
                 )
                 quality_ok = (
                     bar.quality_status == "passed"
-                    and bool(quality_rows)
-                    and all(row.quality_status == "passed" for row in quality_rows)
+                    and latest_quality is not None
+                    and latest_quality.quality_status == "passed"
                 )
                 if not quality_ok:
                     items.append({
