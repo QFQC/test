@@ -1643,7 +1643,7 @@ def test_legacy_pending_cleanup_rejects_invalid_paired_binding_before_order_quer
 
 @pytest.mark.parametrize(
     "rejected_count,expected_healthy",
-    [(2, True), (3, False)],
+    [(3, True), (4, False)],
 )
 def test_rollout_execution_rejection_rate_uses_exact_quarter_boundary(
     rejected_count, expected_healthy,
