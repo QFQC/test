@@ -7,8 +7,10 @@ probes remain unauthenticated.
 """
 from __future__ import annotations
 
+import csv
 import hmac
 import json
+from itertools import islice
 import math
 from contextlib import asynccontextmanager
 import os
@@ -3004,6 +3006,58 @@ def get_backtest_run_detail(run_id: str, user: dict | None = Depends(require_use
             _available_backtest_artifacts(root, run_id, row.get("output_dir"))
             if row.get("status") == "completed" else []
         ),
+    }
+
+
+@app.get("/api/v1/backtests/runs/{run_id}/trade-preview", dependencies=[Depends(require_user_or_api_key)])
+def preview_backtest_trades(
+    run_id: str,
+    artifact_name: Literal["trades.csv", "trade_attribution_by_industry.csv"] = "trades.csv",
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    """Read a bounded page from a completed, owner-authorized real backtest artifact."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    configured_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not configured_dir:
+        raise HTTPException(status_code=404, detail="Backtest task storage is not configured.")
+    root = Path(configured_dir).expanduser().resolve()
+    registry = _build_backtest_run_registry(root)
+    try:
+        record = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_stock_pool_models_in_run_record(record, user)
+    if record.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="Trade details are available only for completed runs.")
+    directory = _managed_report_directory(root, run_id, record.get("output_dir"))
+    if directory is None or directory.is_symlink():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    target = directory / artifact_name
+    if target.is_symlink() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Backtest artifact not found.")
+    try:
+        target.resolve(strict=True).relative_to(root)
+        with target.open("r", encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames or len(reader.fieldnames) > 200:
+                raise ValueError("CSV header is missing or too large")
+            headers = list(reader.fieldnames)
+            selected = list(islice(reader, offset, offset + limit + 1))
+    except (OSError, UnicodeError, csv.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Backtest trade artifact is unreadable.") from exc
+    has_more = len(selected) > limit
+    rows = selected[:limit]
+    return {
+        "run_id": run_id,
+        "artifact": artifact_name,
+        "offset": offset,
+        "limit": limit,
+        "headers": headers,
+        "items": [{key: row.get(key, "") for key in headers} for row in rows],
+        "has_more": has_more,
     }
 
 
