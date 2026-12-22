@@ -17,3 +17,8 @@ def test_backtest_detail_api_exposes_persisted_version_manifest():
 def test_backtest_terminal_displays_version_manifest_in_run_detail():
     source = (ROOT / "ashare" / "v130_terminal.py").read_text(encoding="utf-8")
     assert "versions:data.versions" in source
+
+
+def test_backtest_data_manifest_fingerprints_stock_metadata_without_copying_rows():
+    source = (ROOT / "ashare" / "backtest" / "engine.py").read_text(encoding="utf-8")
+    assert '"stock_metadata": _frame_fingerprint(' in source
