@@ -436,6 +436,16 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
     })
     from unittest.mock import Mock
     session = Mock()
+    session.execute.return_value.mappings.return_value.one_or_none.return_value = {
+        "champion_version_id": 101,
+        "previous_version_id": 99,
+        "candidate_version_id": None,
+        "rollout_state": "active",
+    }
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda *_args, **_kwargs: {"artifact_version": "v101"},
+    )
 
     result = model_lifecycle.rollback_champion(
         session, owner_id="owner-1", pool_id="a" * 16,
@@ -447,7 +457,10 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
         "state": "active", "champion_version_id": 101,
         "idempotent_replay": True,
     }
-    session.execute.assert_not_called()
+    session.execute.assert_called_once()
+    statement = str(session.execute.call_args.args[0])
+    assert "SELECT champion_version_id,previous_version_id,candidate_version_id,rollout_state" in statement
+    assert "UPDATE" not in statement.upper()
 
 
 def test_prior_action_current_read_uses_locking_read():
