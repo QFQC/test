@@ -1,6 +1,8 @@
 """Industry heat aggregates backed by persisted, quality-approved unadjusted bars."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends
 
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
@@ -37,13 +39,21 @@ def build_router(current_user_dependency):
                     DailyBar.code.in_(codes),
                 ).order_by(DailyBar.code.asc(), DailyBar.id.desc()).all()
 
-            latest_by_code = {}
+            bars_by_code = {}
             for bar in bars:
-                latest_by_code.setdefault(bar.code, bar)
+                bars_by_code.setdefault(bar.code, []).append(bar)
+            latest_by_code = {code: rows[0] for code, rows in bars_by_code.items()}
 
             groups = {}
             unverified = 0
-            for code, bar in latest_by_code.items():
+            for code, source_rows in bars_by_code.items():
+                # Different providers can publish conflicting bars for the same
+                # security/date. Without a configured source-priority policy,
+                # do not select whichever row happened to have the largest id.
+                if len(source_rows) != 1:
+                    unverified += 1
+                    continue
+                bar = source_rows[0]
                 quality_rows = session.query(DataQuality).filter(
                     DataQuality.code == code,
                     DataQuality.trade_date == latest_date,
@@ -61,22 +71,35 @@ def build_router(current_user_dependency):
                 if not sector:
                     unverified += 1
                     continue
-                pct = bar.pct_chg
+                try:
+                    close = Decimal(str(bar.close))
+                    pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
+                    preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
+                except Exception:
+                    unverified += 1
+                    continue
+                if not close.is_finite() or close <= 0:
+                    unverified += 1
+                    continue
                 if pct is None:
-                    if bar.preclose is None or bar.preclose <= 0:
+                    if preclose is None or not preclose.is_finite() or preclose <= 0:
                         unverified += 1
                         continue
-                    pct = (bar.close / bar.preclose - 1.0) * 100.0
+                    pct = (close / preclose - 1) * Decimal("100")
+                if not pct.is_finite():
+                    unverified += 1
+                    continue
+                pct_value = float(pct)
                 group = groups.setdefault(sector, {
                     "industry": sector, "source_field": "industry" if industry else "industry_classification",
                     "advancing": 0, "declining": 0, "unchanged": 0,
                     "members": 0, "sum_pct_change": 0.0,
                 })
                 group["members"] += 1
-                group["sum_pct_change"] += float(pct)
-                if pct > 0:
+                group["sum_pct_change"] += pct_value
+                if pct_value > 0:
                     group["advancing"] += 1
-                elif pct < 0:
+                elif pct_value < 0:
                     group["declining"] += 1
                 else:
                     group["unchanged"] += 1
