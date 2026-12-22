@@ -6,7 +6,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 
-from ashare.database import DataQuality, DailyBar, SessionLocal, Stock
+from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
 
 
 def build_router(current_user_dependency):
@@ -39,7 +39,11 @@ def build_router(current_user_dependency):
                 code = row["code"]
                 latest_date = (
                     session.query(DailyBar.trade_date)
-                    .filter(DailyBar.code == code, DailyBar.adjust_type == "none")
+                    .filter(
+                        DailyBar.code == code,
+                        DailyBar.adjust_type == "none",
+                        DailyBar.trade_date <= now_shanghai_naive().date(),
+                    )
                     .order_by(DailyBar.trade_date.desc())
                     .limit(1).scalar()
                 )
