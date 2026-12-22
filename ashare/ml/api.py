@@ -104,6 +104,10 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
                 "immutable_artifact_version")
         result_json = json.dumps({key: result[key] for key in keys if key in result},
                                  ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        try:
+            result_json.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("训练结果快照包含无效 Unicode 字符") from exc
     with SessionLocal() as session:
         with session.begin():
             updated = session.execute(text("""
