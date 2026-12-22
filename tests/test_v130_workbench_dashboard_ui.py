@@ -146,3 +146,15 @@ def test_chart_drawing_refresh_uses_reprojected_date_price_geometry_for_every_sh
     assert 'el.setAttribute("y1",y1)' in refresh
     assert "Math.min(d.x1,d.x2)" not in refresh
     assert "Math.min(d.y1,d.y2)" not in refresh
+
+
+def test_watchlist_bulk_management_uses_atomic_owner_scoped_api():
+    assert 'id="watchlistBulkCodes"' in TERMINAL_HTML
+    assert 'id="watchlistBulkAdd"' in TERMINAL_HTML
+    assert 'id="watchlistBulkRemove"' in TERMINAL_HTML
+    assert 'id="watchlistSelectAll"' in TERMINAL_HTML
+    assert 'data-select-code="' in TERMINAL_HTML
+    assert '"/api/v1/watchlists/"+encodeURIComponent(id)+"/stocks/batch"' in TERMINAL_HTML
+    assert 'operation:"add",codes' in TERMINAL_HTML
+    assert 'operation:"remove",codes' in TERMINAL_HTML
+    assert 'codes.length>100' in TERMINAL_HTML
