@@ -168,6 +168,11 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                     raise BacktestError("回测外部输入归档目录重复或缺少清单")
                 if any(not _safe_member(name) for name in names):
                     raise BacktestError("回测外部输入归档包含非法路径")
+                if any(item.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                       for item in infos):
+                    raise BacktestError("回测外部输入归档使用不支持的压缩算法")
+                if any(item.flag_bits & 0x1 for item in infos):
+                    raise BacktestError("回测外部输入归档不允许加密成员")
                 if any((item.external_attr >> 16) & 0o170000 == 0o120000 for item in infos):
                     raise BacktestError("回测外部输入归档不允许符号链接")
                 if sum(item.file_size for item in infos) > MAX_BUNDLE_BYTES:
