@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -232,3 +232,16 @@ def test_admin_backtest_summary_fails_closed_when_any_registry_record_is_corrupt
     assert result["status_counts"] == {}
     assert result["failed"] == []
     assert result["recent_completed"] == []
+
+
+def test_training_summary_marks_mixed_timezone_heartbeat_stale():
+    now = datetime(2026, 12, 22, 9, 0, 0)
+    aware_heartbeat = datetime(2026, 12, 22, 8, 59, 0, tzinfo=timezone.utc)
+
+    assert api._training_task_is_stale(
+        status="running", heartbeat_at=aware_heartbeat, now=now,
+    ) is True
+    assert api._training_task_is_stale(
+        status="running", heartbeat_at=now,
+        now=aware_heartbeat,
+    ) is True
