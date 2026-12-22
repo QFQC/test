@@ -386,8 +386,11 @@ def assess_rollout_execution(*, account_status: str | None, order_count: int,
         unattributed_order_count, cash_movement_count, reconciliation_failed,
         stale_pre_promotion_fill_count, stale_pre_promotion_pending_count,
     )
-    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
-           for value in counters):
+    if any(
+        isinstance(value, bool) or not isinstance(value, int)
+        or value < 0 or value > 2**63 - 1
+        for value in counters
+    ):
         return False, "模拟交易监控数据无效"
     if rejected_count > order_count:
         return False, "模拟交易拒绝订单数超过订单总数"
