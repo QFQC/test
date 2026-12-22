@@ -164,9 +164,11 @@ def upsert_public_events(rows: list[dict], *, session=None) -> int:
     if not isinstance(rows, list) or len(rows) > MAX_BATCH:
         raise ValueError("公开事件批次必须是数组且最多包含 1000 条")
     prepared = [_prepare(row) for row in rows]
-    # A provider event can apply to multiple securities. Persist one immutable\n    # security-scoped record per (source, source event ID, security code).\n    identities = [(item["source"], item["source_event_id"], item["code"]) for item in prepared]
+    # A provider event can apply to multiple securities. Persist one immutable
+    # security-scoped record per (source, source event ID, security code).
+    identities = [(item["source"], item["source_event_id"], item["code"]) for item in prepared]
     if len(identities) != len(set(identities)):
-        raise ValueError("同一批次包含重复来源事件 ID")
+        raise ValueError("同一批次包含重复来源事件与证券组合")
 
     owns_session = session is None
     db = session or SessionLocal()
