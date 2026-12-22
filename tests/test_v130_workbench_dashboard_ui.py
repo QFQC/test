@@ -102,3 +102,15 @@ def test_chart_annotations_store_and_resolve_date_price_anchors():
     assert "chartDrawingGeometry(d,rows)" in source
     assert "chartDrawingGeometry(d,chartDrawingRows)" in source
     assert "item.anchors[editingDrawing.xKey===\"x1\"?\"start\":\"end\"]" in source
+
+def test_multi_chart_workspace_is_configurable_quality_gated_and_saved():
+    source = Path("ashare/v130_terminal.py").read_text(encoding="utf-8")
+    assert 'id="multiChartWorkspace"' in source
+    assert 'id="multiChartCount"' in source
+    assert 'id="multiChartSync"' in source
+    assert 'function readMultiChartSlots()' in source
+    assert 'function loadMultiChartSlot(card)' in source
+    assert 'quality_policy!=="explicit_passed_only"' in source
+    assert 'multi_chart:{count:' in source
+    assert 'renderMultiChartSlots(Array.isArray(multi.slots)?multi.slots:[])' in source
+    assert '不声称已实现跨图十字光标联动' in source
