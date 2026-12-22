@@ -1398,3 +1398,47 @@ def test_rollout_account_binding_rejects_invalid_horizon_before_database_access(
             horizon_days=horizon_days, account_id="paper-1",
         )
 
+
+@pytest.mark.parametrize("initial_cash,cash_balance,reserved_cash", [
+    ("NaN", "NaN", "0"),
+    ("Infinity", "Infinity", "0"),
+    ("100000", "NaN", "0"),
+    ("100000", "100000", "Infinity"),
+    ("not-a-number", "100000", "0"),
+])
+def test_rollout_account_binding_rejects_non_finite_or_invalid_cash_snapshots(
+    monkeypatch, initial_cash, cash_balance, reserved_cash,
+):
+    from contextlib import nullcontext
+    from ashare.ml import model_lifecycle_monitor as monitor
+
+    class Result:
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "status": "active",
+                "last_execution_date": None,
+                "initial_cash": initial_cash,
+                "cash_balance": cash_balance,
+                "reserved_cash": reserved_cash,
+            }
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def begin(self):
+            return nullcontext()
+        def execute(self, statement, params=None):
+            assert "FROM app_user_paper_accounts" in str(statement)
+            return Result()
+
+    monkeypatch.setattr(monitor, "SessionLocal", lambda: Session())
+    with pytest.raises(ValueError, match="现金|资金"):
+        monitor.bind_rollout_account(
+            owner_id="owner-1", pool_id="a" * 16,
+            horizon_days=5, account_id="paper-invalid-cash",
+        )
+
