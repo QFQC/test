@@ -2551,3 +2551,27 @@ def test_paired_execution_rejects_model_version_outside_mysql_bigint(model_versi
         _validate_paired_execution_arguments(
             55, "candidate", model_version_id, account_id="paired-account",
         )
+
+@pytest.mark.parametrize("candidate_version_id", [2**63, 2**80])
+def test_rollout_candidate_execution_rejects_id_outside_mysql_bigint(candidate_version_id):
+    from datetime import date
+    from ashare.paper_trading.service import execute_paper_orders_for_day
+
+    with pytest.raises(ValueError, match="候选灰度成交必须提供有效候选版本"):
+        execute_paper_orders_for_day(
+            date(2026, 12, 22),
+            bar_source="baostock",
+            limit_source="baostock",
+            account_id="rollout-account",
+            rollout_candidate_version_id=candidate_version_id,
+        )
+
+
+@pytest.mark.parametrize("candidate_version_id", [2**63, 2**80])
+def test_rollout_candidate_scope_rejects_id_outside_mysql_bigint(candidate_version_id):
+    from ashare.paper_trading.service import _assert_rollout_manual_mutation_scope
+
+    with pytest.raises(ValueError, match="rollout_candidate_version_id 无效"):
+        _assert_rollout_manual_mutation_scope(
+            None, "rollout-account", candidate_version_id,
+        )
