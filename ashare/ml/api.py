@@ -30,6 +30,29 @@ from ashare.ml.model_lifecycle import ModelLifecycleError
 from ashare.ml.model_lifecycle_runtime import load_champion_model
 
 
+def _load_stock_pool_task_snapshot(raw: str) -> dict:
+    """Decode persisted task JSON without accepting duplicate keys or non-finite numbers."""
+    def reject_duplicate_keys(pairs):
+        decoded = {}
+        for key, value in pairs:
+            if key in decoded:
+                raise ValueError("训练任务快照包含重复 JSON 键")
+            decoded[key] = value
+        return decoded
+
+    def reject_non_finite(value):
+        raise ValueError("训练任务快照包含非有限 JSON 数值")
+
+    value = json.loads(
+        raw,
+        object_pairs_hook=reject_duplicate_keys,
+        parse_constant=reject_non_finite,
+    )
+    if not isinstance(value, dict):
+        raise ValueError("训练任务快照必须为 JSON 对象")
+    return value
+
+
 def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]) -> int:
     request = {
         "codes": list(codes), "watchlist_id": payload.watchlist_id,
