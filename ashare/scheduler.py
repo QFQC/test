@@ -774,6 +774,20 @@ def recover_model_lifecycle_at_startup() -> dict:
         return {"status": "failed", "exception_type": type(exc).__name__}
 
 
+def run_price_alert_evaluation_job() -> dict:
+    """Evaluate all active user-owned price threshold rules."""
+    assert_schema_migrated()
+    from ashare.data.price_alert_rules_service import evaluate_price_alert_rules
+
+    result = evaluate_price_alert_rules()
+    logger.info("price_alert_evaluation_finished", extra={
+        "evaluated_rules": result["evaluated_rules"],
+        "new_trigger_events": len(result["triggered"]),
+        "unavailable_rules": len(result["unavailable_rule_ids"]),
+    })
+    return {"status": "completed", **result}
+
+
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
@@ -895,6 +909,24 @@ def build_scheduler() -> BlockingScheduler:
             max_instances=1,
             coalesce=True,
             misfire_grace_time=3600,
+            replace_existing=True,
+        )
+
+    price_alert_interval = _bounded_int(
+        "STOCK1_PRICE_ALERT_EVALUATION_SECONDS", 300, 60, 3600
+    )
+    price_alert_enabled = os.getenv(
+        "STOCK1_PRICE_ALERT_EVALUATION_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if price_alert_enabled:
+        scheduler.add_job(
+            run_price_alert_evaluation_job,
+            IntervalTrigger(seconds=price_alert_interval, timezone=TZ),
+            id="price_alert_rule_evaluation",
+            name="个人价格阈值预警规则自动评估",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=price_alert_interval,
             replace_existing=True,
         )
 
