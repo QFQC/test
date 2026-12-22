@@ -186,6 +186,19 @@ def test_provider_rejects_malformed_completion_envelopes(payload):
     b'{"choices":[{"message":null}]}',
     b'{"choices":[{"message":{"content":"   "}}]}',
 ])
+def test_provider_rejects_oversized_completion_content():
+    payload = json.dumps({
+        "choices": [{"message": {"content": "研究" * 20001}}],
+    }, ensure_ascii=False).encode("utf-8")
+
+    with pytest.raises(AIResearchProviderError, match="内容超过长度限制"):
+        generate_chat_completion(
+            [{"role": "user", "content": "分析请求"}],
+            environ=CONFIG,
+            opener=lambda *_args, **_kwargs: FakeResponse(payload),
+        )
+
+
 def test_provider_rejects_invalid_choice_shapes_and_empty_content(payload):
     with pytest.raises(AIResearchProviderError):
         generate_chat_completion(
