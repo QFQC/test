@@ -219,3 +219,24 @@ def test_breadth_uses_latest_quality_check_after_historical_failure(breadth_stor
     result = _endpoint()(user={"id": "reader"})
     assert result["counts"]["unverified"] == 0
     assert result["counts"]["advancing"] >= 1
+
+
+def test_breadth_ignores_future_dated_bars_when_selecting_snapshot_date(breadth_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh600000", trade_date=date(2026, 12, 23),
+        open=10, high=11, low=9, close=10.5, volume=100,
+        amount=1000, preclose=10, pct_chg=5, tradestatus=1,
+        source="baostock", adjust_type="none", quality_status="passed",
+    ))
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 23), source="baostock",
+        adjust_type="none", quality_status="passed",
+        checked_at=datetime(2026, 12, 22, 1, 0),
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    assert result["trade_date"] == "2026-12-21"
+    assert result["coverage"]["bars_on_date"] == 3
