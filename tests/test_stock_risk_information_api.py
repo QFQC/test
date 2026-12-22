@@ -152,3 +152,21 @@ def test_risk_information_uses_one_point_in_time_cutoff_per_request(risk_store, 
     assert result["as_of"] == "2026-12-21"
     assert len(calls) == 1
 
+
+
+def test_risk_information_ignores_future_quality_checks(risk_store, monkeypatch):
+    session = api.SessionLocal()
+    session.add(DataQuality(
+        code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
+        adjust_type="none", quality_status="failed",
+        checked_at=datetime(2026, 12, 22, 0, 1),
+    ))
+    session.commit()
+    session.close()
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 0, 0))
+
+    result = _endpoint()("sh600000", user={"id": "owner-a"})
+
+    assert result["quality_status"] == "passed"
+    by_code = {item["code"]: item for item in result["risks"]}
+    assert by_code["st"]["status"] == "present"
