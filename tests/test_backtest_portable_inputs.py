@@ -577,3 +577,16 @@ def test_service_export_requires_configured_registry(tmp_path):
     with pytest.raises(BacktestError, match="未配置回测任务注册目录"):
         export_backtest_external_inputs("portable-run-001", tmp_path / "bundle.zip")
 
+
+
+def test_import_rejects_excessively_nested_manifest_without_creating_store(tmp_path):
+    bundle = tmp_path / "deep-manifest.zip"
+    target_root = tmp_path / "target"
+    deeply_nested = ("[" * 1500) + "0" + ("]" * 1500)
+    with zipfile.ZipFile(bundle, "w") as archive:
+        archive.writestr("manifest.json", deeply_nested)
+
+    with pytest.raises(BacktestError, match="归档损坏或不可读取"):
+        import_external_inputs(bundle, target_root)
+
+    assert not (target_root / "external_inputs").exists()
