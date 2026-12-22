@@ -93,3 +93,38 @@ def test_market_indices_does_not_derive_return_from_nonpositive_or_missing_precl
     item = next(row for row in result["items"] if row["code"] == "sh000001")
     assert item["status"] == "available"
     assert item["pct_change"] is None
+
+
+def test_market_indices_rejects_ambiguous_same_day_provider_bars(index_store):
+    session = api.SessionLocal()
+    session.add(DailyBar(
+        code="sh000001", trade_date=date(2026, 12, 21),
+        open=3900, high=3920, low=3890, close=3911, volume=1000,
+        amount=1000000, preclose=3890, pct_chg=0.5, source="other-provider",
+        adjust_type="none", quality_status="passed",
+    ))
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+
+    assert item["status"] == "unverified"
+    assert item["reason"] == "ambiguous_same_day_provider_bars"
+    assert "close" not in item
+
+
+@pytest.mark.parametrize("field,value", [("close", float("inf")), ("pct_chg", float("nan")), ("amount", float("inf"))])
+def test_market_indices_rejects_non_finite_numeric_values(index_store, field, value):
+    session = api.SessionLocal()
+    bar = session.query(DailyBar).filter(DailyBar.code == "sh000001").one()
+    setattr(bar, field, value)
+    session.commit()
+    session.close()
+
+    result = _endpoint()(user={"id": "reader"})
+    item = next(row for row in result["items"] if row["code"] == "sh000001")
+
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_numeric_market_data"
+    assert "close" not in item
