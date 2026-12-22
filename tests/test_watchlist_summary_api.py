@@ -333,3 +333,25 @@ def test_watchlist_summary_marks_return_arithmetic_overflow_unverified(
     assert "close" not in item
     assert "pct_change" not in item
 
+
+
+@pytest.mark.parametrize("source", ["", "   ", None])
+def test_watchlist_summary_rejects_missing_market_source_provenance(
+    watchlist_store, source,
+):
+    session = api.SessionLocal()
+    session.query(DailyBar).filter(DailyBar.code == "sh600000").update({
+        DailyBar.source: source,
+    })
+    session.query(DataQuality).filter(DataQuality.code == "sh600000").update({
+        DataQuality.source: source,
+    })
+    session.commit()
+    session.close()
+
+    result = _endpoint()(watchlist_id=1, user={"id": "u1"})
+    item = next(row for row in result["items"] if row["code"] == "sh600000")
+    assert item["status"] == "unverified"
+    assert item["reason"] == "invalid_market_source"
+    assert "close" not in item
+    assert "pct_change" not in item
