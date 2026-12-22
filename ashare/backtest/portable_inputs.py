@@ -1,0 +1,212 @@
+"""Portable export/import for immutable external backtest input artifacts.
+
+The bundle contains only explicitly allowlisted CSV inputs referenced by a
+completed run's verified data manifest. Import verifies every byte before
+installing it into a content-addressed artifact store.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import zipfile
+from dataclasses import fields, is_dataclass, replace
+from pathlib import Path, PurePosixPath
+from typing import Mapping
+
+from .models import BacktestError
+
+SCHEMA_VERSION = 1
+MAX_INPUTS = 9
+MAX_INPUT_BYTES = 64 * 1024 * 1024
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+_ALLOWED_FIELDS = frozenset({
+    "factor_data_path",
+    "security_status_path",
+    "corporate_actions_path",
+    "delisting_settlements_path",
+    "security_reorganizations_path",
+    "historical_price_limits_path",
+    "historical_limit_rules_path",
+    "industry_data_path",
+    "historical_fee_schedule_path",
+})
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _safe_member(name: str) -> bool:
+    if not isinstance(name, str) or not name or "\\" in name or name.startswith("/"):
+        return False
+    path = PurePosixPath(name)
+    return not path.is_absolute() and all(part not in {"", ".", ".."} for part in path.parts)
+
+
+def export_external_inputs(registry, run_id: str, destination: str | os.PathLike) -> dict:
+    """Export one run's retained inputs into an atomic, portable ZIP bundle."""
+    record = registry.get_run(run_id)
+    result = record.get("result")
+    manifest = result.get("data_manifest") if isinstance(result, dict) else None
+    external = manifest.get("external_csv_inputs") if isinstance(manifest, dict) else None
+    if not isinstance(external, dict):
+        raise BacktestError("回测任务没有可导出的外部输入清单")
+
+    entries = []
+    payloads = {}
+    for field_name in sorted(external):
+        if field_name not in _ALLOWED_FIELDS:
+            raise BacktestError("回测外部输入清单包含不支持字段")
+        raw, verified = registry.read_external_input_artifact(run_id, field_name)
+        if len(raw) > MAX_INPUT_BYTES:
+            raise BacktestError("单个回测外部输入超过可移植工件大小限制")
+        digest = verified["sha256"]
+        member = f"inputs/{field_name}/{digest}.csv"
+        if not _safe_member(member) or member in payloads:
+            raise BacktestError("回测外部输入归档路径无效")
+        payloads[member] = raw
+        entries.append({
+            "field_name": field_name,
+            "member": member,
+            "sha256": digest,
+            "size_bytes": len(raw),
+        })
+    if not entries or len(entries) > MAX_INPUTS:
+        raise BacktestError("回测外部输入数量无效，拒绝导出")
+
+    bundle_manifest = {
+        "schema_version": SCHEMA_VERSION,
+        "source_run_id": run_id,
+        "inputs": entries,
+    }
+    manifest_bytes = json.dumps(
+        bundle_manifest, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    destination = Path(destination).expanduser().resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent))
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            archive.writestr("manifest.json", manifest_bytes)
+            for member, raw in payloads.items():
+                archive.writestr(member, raw)
+        if Path(temporary).stat().st_size > MAX_BUNDLE_BYTES:
+            raise BacktestError("回测外部输入归档超过大小限制")
+        with open(temporary, "rb") as stream:
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+    return {
+        "path": str(destination),
+        "source_run_id": run_id,
+        "input_count": len(entries),
+        "bundle_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+    }
+
+
+def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | os.PathLike) -> dict:
+    """Verify a portable bundle and install artifacts; return config path mapping."""
+    bundle_path = Path(bundle_path).expanduser().resolve()
+    if not bundle_path.is_file() or bundle_path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise BacktestError("回测外部输入归档缺失或超过大小限制")
+    artifact_root = Path(artifact_root).expanduser().resolve()
+    target_root = artifact_root / "external_inputs"
+    target_root.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with zipfile.ZipFile(bundle_path, "r") as archive:
+            infos = archive.infolist()
+            names = [item.filename for item in infos]
+            if len(names) != len(set(names)) or "manifest.json" not in names:
+                raise BacktestError("回测外部输入归档目录重复或缺少清单")
+            if any(not _safe_member(name) for name in names):
+                raise BacktestError("回测外部输入归档包含非法路径")
+            if any((item.external_attr >> 16) & 0o170000 == 0o120000 for item in infos):
+                raise BacktestError("回测外部输入归档不允许符号链接")
+            if sum(item.file_size for item in infos) > MAX_BUNDLE_BYTES:
+                raise BacktestError("回测外部输入归档解压大小超过限制")
+            manifest_raw = archive.read("manifest.json")
+            manifest = json.loads(manifest_raw.decode("utf-8"))
+            if not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
+                raise BacktestError("回测外部输入归档版本不受支持")
+            entries = manifest.get("inputs")
+            if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_INPUTS:
+                raise BacktestError("回测外部输入归档清单数量无效")
+            expected_members = {"manifest.json"}
+            verified = {}
+            for item in entries:
+                if not isinstance(item, dict) or set(item) != {"field_name", "member", "sha256", "size_bytes"}:
+                    raise BacktestError("回测外部输入归档清单格式无效")
+                field_name, member = item["field_name"], item["member"]
+                digest, size = item["sha256"], item["size_bytes"]
+                if field_name not in _ALLOWED_FIELDS or field_name in verified:
+                    raise BacktestError("回测外部输入归档字段重复或不受支持")
+                if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
+                    raise BacktestError("回测外部输入归档摘要格式无效")
+                if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_INPUT_BYTES:
+                    raise BacktestError("回测外部输入归档大小无效")
+                expected_member = f"inputs/{field_name}/{digest}.csv"
+                if member != expected_member or member not in names:
+                    raise BacktestError("回测外部输入归档成员引用无效")
+                expected_members.add(member)
+                raw = archive.read(member)
+                if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+                    raise BacktestError("回测外部输入归档内容校验失败")
+                verified[field_name] = (digest, raw)
+            if set(names) != expected_members:
+                raise BacktestError("回测外部输入归档包含未声明文件")
+    except BacktestError:
+        raise
+    except (OSError, zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, KeyError) as exc:
+        raise BacktestError("回测外部输入归档损坏或不可读取") from exc
+
+    paths = {}
+    for field_name, (digest, raw) in verified.items():
+        target = target_root / f"{digest}.csv"
+        if target.is_symlink() or not target.resolve().is_relative_to(target_root):
+            raise BacktestError("回测外部输入目标路径越界")
+        if target.exists():
+            existing = target.read_bytes()
+            if len(existing) != len(raw) or hashlib.sha256(existing).hexdigest() != digest:
+                raise BacktestError("目标环境已存在损坏的同名内容寻址工件")
+        else:
+            fd, temporary = tempfile.mkstemp(prefix=f".{digest}.", suffix=".tmp", dir=str(target_root))
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temporary, target)
+            except Exception:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+                raise
+        paths[field_name] = str(target)
+    return paths
+
+
+def apply_external_inputs_to_config(config, imported_paths: Mapping[str, str]):
+    """Return a validated copy of a BacktestConfig with imported inputs injected."""
+    if not is_dataclass(config) or isinstance(config, type):
+        raise BacktestError("回测配置必须是 dataclass 实例")
+    if not isinstance(imported_paths, Mapping) or not imported_paths:
+        raise BacktestError("导入的回测外部输入路径不能为空")
+    allowed = _ALLOWED_FIELDS.intersection({item.name for item in fields(config)})
+    if set(imported_paths) - allowed:
+        raise BacktestError("导入的回测外部输入字段与配置不匹配")
+    for field_name, path in imported_paths.items():
+        if not isinstance(path, str) or not path.strip() or not Path(path).is_file():
+            raise BacktestError("导入的回测外部输入文件不存在")
+    try:
+        return replace(config, **dict(imported_paths))
+    except (TypeError, ValueError) as exc:
+        raise BacktestError("导入的回测外部输入无法应用到当前配置") from exc
