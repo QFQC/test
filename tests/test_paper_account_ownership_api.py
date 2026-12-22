@@ -127,7 +127,7 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
     from ashare.web import paper_account_nav_history_api
 
     account_id = create_account("nav-history", "10000")["account_id"]
-    trade_day = date(2026, 12, 21)
+    trade_day = date.today()
     with SessionLocal() as session, session.begin():
         session.add_all([
             TradeCalendar(market="cn", trade_date=trade_day, is_open=1, source="test"),
@@ -139,7 +139,7 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
         model_lifecycle_nav,
         "reconstruct_daily_nav",
         lambda session, **kwargs: calls.append(kwargs) or {
-            "cash_balance": Decimal("10000"),
+            "cash": Decimal("10000"),
             "market_value": Decimal("0"),
             "nav": Decimal("10000"),
             "input_sha256": "a" * 64,
