@@ -120,7 +120,7 @@ def test_paper_valuation_uses_latest_quality_approved_price(
 def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
     reset_global_test_database, monkeypatch,
 ):
-    from datetime import date
+    from datetime import date, timedelta
     from ashare.database import SessionLocal, TradeCalendar
     from ashare.ml import model_lifecycle_nav
     from ashare.paper_trading.service import create_account
@@ -131,7 +131,7 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
     with SessionLocal() as session, session.begin():
         session.add_all([
             TradeCalendar(market="cn", trade_date=trade_day, is_open=1, source="test"),
-            TradeCalendar(market="cn", trade_date=date(2026, 12, 20), is_open=0, source="test"),
+            TradeCalendar(market="cn", trade_date=date.today() - timedelta(days=1), is_open=1, source="test"),
         ])
 
     calls = []
