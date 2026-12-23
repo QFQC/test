@@ -516,6 +516,7 @@ def submit_limit_order(
                     and existing.order_type == "limit"
                     and existing.reason == reason.strip()
                     and existing.expires_on == expires_on
+                    and existing.strategy_signal_id == strategy_signal_id
                     and _order_attribution_matches(
                         existing, model_version_id=expected_model_version_id,
                         comparison_run_id=expected_comparison_run_id,
@@ -747,6 +748,7 @@ def list_fills(account_id: str, order_id: str | None = None, limit: int = 100) -
             "model_version_id": item.model_version_id,
             "model_comparison_run_id": item.model_comparison_run_id,
             "model_comparison_role": item.model_comparison_role,
+            "strategy_signal_id": item.strategy_signal_id,
             "created_at": item.created_at.isoformat(),
         } for item in rows]
 
@@ -1980,6 +1982,14 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "order_id": fill.order_id,
                 })
             else:
+                if fill.strategy_signal_id != linked_order.strategy_signal_id:
+                    discrepancies.append({
+                        "code": "fill_strategy_signal_mismatch",
+                        "fill_id": fill.id,
+                        "order_id": linked_order.id,
+                        "order_strategy_signal_id": linked_order.strategy_signal_id,
+                        "fill_strategy_signal_id": fill.strategy_signal_id,
+                    })
                 if fill.code != linked_order.code or fill.side != linked_order.side:
                     discrepancies.append({
                         "code": "fill_order_identity_mismatch",
@@ -2142,6 +2152,26 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             "filled", "cancelled", "rejected", "expired",
         }
         for order in orders:
+            if order.strategy_signal_id is not None:
+                signal = session.execute(text("""
+                    SELECT owner_id,code,action,execute_date
+                    FROM paper_strategy_signals WHERE signal_id=:signal_id
+                """), {"signal_id": order.strategy_signal_id}).mappings().one_or_none()
+                owner_match = session.execute(text("""
+                    SELECT 1 FROM app_user_paper_accounts
+                    WHERE account_id=:account_id AND user_id=:owner_id
+                """), {
+                    "account_id": account_id,
+                    "owner_id": signal["owner_id"] if signal is not None else "",
+                }).scalar_one_or_none()
+                if (signal is None or owner_match is None or signal["code"] != order.code
+                        or signal["action"] != order.side or signal["execute_date"] is None
+                        or signal["execute_date"] > order.created_at.date()):
+                    discrepancies.append({
+                        "code": "order_strategy_signal_invalid",
+                        "order_id": order.id,
+                        "strategy_signal_id": order.strategy_signal_id,
+                    })
             tagged_model_order = (
                 (order.reason or "").startswith("stock-pool-model:")
                 or (order.reason or "").startswith("stock-pool-pair:")
