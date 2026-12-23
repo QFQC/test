@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import yaml
 
@@ -220,17 +221,7 @@ def test_ci_smoke_covers_data_quality_and_market_coverage_apis():
     assert "Exercise bounded data-quality and market-coverage read APIs." in workflow
 
 
-def test_v121_manual_mysql_cutover_docs_include_all_lifecycle_migrations_in_order():
-    migration_files = (
-        "v1.3.0_model_lifecycle_mysql.sql",
-        "v1.3.0_rollout_nav_mysql.sql",
-        "v1.3.0_rollout_account_source_mysql.sql",
-        "v1.3.0_candidate_scoped_rollout_accounts_mysql.sql",
-        "v1.3.0_promotion_observation_mysql.sql",
-        "v1.3.0_paired_incumbent_comparison_mysql.sql",
-        "v1.3.0_paired_order_batch_mysql.sql",
-        "v1.3.0_paired_market_input_fingerprint_mysql.sql",
-    )
+def test_v130_mysql_cutover_docs_use_authoritative_runner_and_ordered_records():
     documents = (
         ROOT / "README.md",
         ROOT / "deploy" / "README.md",
@@ -239,7 +230,20 @@ def test_v121_manual_mysql_cutover_docs_include_all_lifecycle_migrations_in_orde
 
     for document in documents:
         content = document.read_text(encoding="utf-8")
-        migration_positions = [
-            content.index(f"sql/{migration}") for migration in migration_files
-        ]
-        assert migration_positions == sorted(migration_positions), document
+        assert "`scripts/apply_v130_mysql_migrations.sh`" in content, document
+        assert "0023–0056" in content, document
+        assert not re.search(r"sql/v1\\.3\\.0_[a-z0-9_]+\\.sql", content), document
+
+    runner = (ROOT / "scripts" / "apply_v130_mysql_migrations.sh").read_text(
+        encoding="utf-8"
+    )
+    migration_lines = (
+        line for line in runner.splitlines()
+        if line.lstrip().startswith("apply_migration ")
+    )
+    migration_versions = [
+        version
+        for line in migration_lines
+        for version in re.findall(r"(?<!\\d)(\\d{4})_v1_3_0_", line)
+    ]
+    assert migration_versions == [f"{version:04d}" for version in range(23, 57)]
