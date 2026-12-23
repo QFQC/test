@@ -19,6 +19,7 @@ def run_registered_optimization(base_config: BacktestConfig, parameter_space, *,
                                 tags=None, notes: str = "",
                                 batch_id: str | None = None,
                                 resume_execution: bool = False,
+                                owner_id: str | None = None,
                                 **options):
     """Execute one optimization method and register all trials as one batch.
 
@@ -65,7 +66,7 @@ def run_registered_optimization(base_config: BacktestConfig, parameter_space, *,
             )
             batch = registry.register_optimization_result(
                 result=result, base_config=base_config, experiment_id=experiment_id,
-                batch_id=batch_id, tags=tags, notes=notes,
+                batch_id=batch_id, tags=tags, notes=notes, owner_id=owner_id,
             )
     else:
         non_grid_options = {key: value for key, value in options.items() if key != "checkpoint_every"}

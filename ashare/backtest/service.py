@@ -231,3 +231,16 @@ def prepare_backtest_config_from_portable_inputs(
     imported_paths = import_external_inputs(bundle_path, artifact_root)
     return apply_external_inputs_to_config(config, imported_paths)
 
+
+
+def export_backtest_replay_bundle(run_id: str, destination: str | Path, *,
+                                  task_store_dir: str | Path | None = None) -> dict:
+    """Export a completed owner's full replay envelope."""
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id 必须是非空字符串")
+    if task_store_dir is None:
+        task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR") or None
+    if task_store_dir is None:
+        raise BacktestError("未配置回测任务注册目录，无法导出复现封套")
+    from .portable_inputs import export_replay_bundle
+    return export_replay_bundle(BacktestRunRegistry(task_store_dir), run_id.strip(), destination)

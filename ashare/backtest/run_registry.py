@@ -462,7 +462,8 @@ class BacktestRunRegistry:
     @_registry_locked("batch", "batch_id")
     def register_optimization_result(self, *, result: Mapping[str, Any], base_config,
                                      experiment_id: str, batch_id: str | None = None,
-                                     tags=None, notes: str = "") -> dict:
+                                     tags=None, notes: str = "",
+                                     owner_id: str | None = None) -> dict:
         """Register already-computed grid/holdout/walk-forward trials without rerunning them.
 
         Each trial becomes a comparable run record. The full optimizer result is
@@ -505,6 +506,7 @@ class BacktestRunRegistry:
                 existing_batch.get("batch_id") != batch_id
                 or existing_batch.get("experiment_id") != experiment_id
                 or existing_batch.get("method") != method
+                or existing_batch.get("owner_id") != (str(owner_id) if owner_id is not None else None)
                 or (
                     existing_batch.get("strategy_identity") is not None
                     and existing_batch.get("strategy_identity") != strategy_identity
@@ -535,6 +537,7 @@ class BacktestRunRegistry:
                 "batch_id": batch_id,
                 "experiment_id": experiment_id,
                 "method": method,
+                "owner_id": str(owner_id) if owner_id is not None else None,
                 "strategy_identity": strategy_identity,
                 "created_at": batch_created_at,
                 "registration_status": state,
@@ -559,6 +562,7 @@ class BacktestRunRegistry:
             config = json.loads(json.dumps(config, ensure_ascii=False, default=_json_default))
             run_meta = {
                 "record_type": kind, "optimization_method": method,
+                "owner_id": str(owner_id) if owner_id is not None else None,
                 "batch_id": batch_id, "trial": trial, "fold": fold,
                 "objective": result.get("objective"), "trial_status": status,
                 "params": params, "period": list(period) if period else None,
