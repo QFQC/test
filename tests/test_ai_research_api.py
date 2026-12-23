@@ -8,6 +8,17 @@ from ashare.data import ai_research_api as api
 
 
 
+@pytest.fixture
+def seed_ai_stock(reset_global_test_database):
+    from ashare.database import SessionLocal, Stock
+
+    with SessionLocal() as session, session.begin():
+        session.add(Stock(
+            code="sh600000", name="浦发银行", market="sh",
+            listing_status="listed", source="test",
+        ))
+
+
 def _payload():
     return api.ResearchAssistantRequest(
         code="sh600000",
@@ -47,7 +58,7 @@ def test_ai_assistant_provider_status_is_owner_scoped_and_non_secret(monkeypatch
     assert missing.value.status_code == 401
 
 
-def test_ai_assistant_returns_grounded_draft_and_only_input_evidence(monkeypatch):
+def test_ai_assistant_returns_grounded_draft_and_only_input_evidence(monkeypatch, seed_ai_stock):
     response = {
         "title": "财务数据解读",
         "summary": "营业收入同比增加 5%。",
@@ -85,7 +96,7 @@ def test_ai_assistant_returns_grounded_draft_and_only_input_evidence(monkeypatch
         "evidence_refs": ["unknown-ref"],
     },
 ])
-def test_ai_assistant_rejects_unsupported_claims(monkeypatch, claim):
+def test_ai_assistant_rejects_unsupported_claims(monkeypatch, claim, seed_ai_stock):
     response = {
         "title": "无效报告", "summary": "内容",
         "claims": [claim], "limitations": [],
@@ -99,7 +110,7 @@ def test_ai_assistant_rejects_unsupported_claims(monkeypatch, claim):
     assert rejected.value.status_code == 502
 
 
-def test_ai_assistant_rejects_invalid_model_output(monkeypatch):
+def test_ai_assistant_rejects_invalid_model_output(monkeypatch, seed_ai_stock):
     monkeypatch.setattr(api, "generate_chat_completion", lambda *args, **kwargs: {
         "content": "not-json", "model": "safe-model", "usage": {},
     })
