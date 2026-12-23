@@ -2059,14 +2059,29 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 continue
             corporate_quantity[application.code] += application.entitlement_quantity
 
+        settled_rights = session.scalars(select(PaperRightsIssueSubscription).where(
+            PaperRightsIssueSubscription.account_id == account_id,
+            PaperRightsIssueSubscription.status != "pending_allotment",
+            PaperRightsIssueSubscription.new_shares_listing_date <= now_shanghai_naive().date(),
+        ).order_by(PaperRightsIssueSubscription.new_shares_listing_date, PaperRightsIssueSubscription.id)).all()
+        rights_quantity = defaultdict(int)
+        for item in settled_rights:
+            if item.allotted_quantity is None or item.allotted_quantity < 0:
+                discrepancies.append({
+                    "code": "rights_allotment_quantity_invalid",
+                    "rights_subscription_id": item.id,
+                    "security_code": item.code,
+                })
+                continue
+            rights_quantity[item.code] += item.allotted_quantity
         fill_net_quantity = defaultdict(int)
         for fill in fills:
             signed_quantity = fill.quantity if fill.side == "buy" else -fill.quantity
             fill_net_quantity[fill.code] += signed_quantity
-        for code in sorted(set(position_by_code) | set(fill_net_quantity) | set(corporate_quantity)):
+        for code in sorted(set(position_by_code) | set(fill_net_quantity) | set(corporate_quantity) | set(rights_quantity)):
             position = position_by_code.get(code)
             stored_quantity = position.quantity if position is not None else 0
-            expected_quantity = fill_net_quantity.get(code, 0) + corporate_quantity.get(code, 0)
+            expected_quantity = fill_net_quantity.get(code, 0) + corporate_quantity.get(code, 0) + rights_quantity.get(code, 0)
             if stored_quantity != expected_quantity:
                 discrepancies.append({
                     "code": "position_fill_quantity_mismatch",
@@ -2074,6 +2089,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "position_quantity": stored_quantity,
                     "fill_quantity": fill_net_quantity.get(code, 0),
                     "corporate_action_quantity": corporate_quantity.get(code, 0),
+                    "rights_allotment_quantity": rights_quantity.get(code, 0),
                     "expected_quantity": expected_quantity,
                 })
 
@@ -2086,7 +2102,11 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         applications_by_code = defaultdict(list)
         for application in corporate_applications:
             applications_by_code[application.code].append(application)
-        for code in sorted(set(position_by_code) | set(fills_by_code) | set(applications_by_code)):
+        rights_by_code = defaultdict(list)
+        for item in settled_rights:
+            if item.allotted_quantity:
+                rights_by_code[item.code].append(item)
+        for code in sorted(set(position_by_code) | set(fills_by_code) | set(applications_by_code) | set(rights_by_code)):
             replay_quantity = 0
             replay_average_cost = Decimal("0")
             replay_valid = True
@@ -2097,10 +2117,26 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 (application.effective_date, 0, application.applied_at,
                  application.id, "corporate_action", application)
                 for application in applications_by_code.get(code, [])
+            ] + [
+                (item.new_shares_listing_date, 0, item.settled_at,
+                 item.id, "rights_allotment", item)
+                for item in rights_by_code.get(code, [])
             ]
             for _, _, _, _, event_kind, event in sorted(
                 replay_events, key=lambda item: item[:4]
             ):
+                if event_kind == "rights_allotment":
+                    entitlement = int(event.allotted_quantity or 0)
+                    if entitlement <= 0 or replay_quantity < 0:
+                        replay_valid = False
+                        break
+                    new_quantity = replay_quantity + entitlement
+                    buy_cost = Decimal(str(event.subscription_price)) * entitlement
+                    replay_average_cost = _money(
+                        (replay_average_cost * replay_quantity + buy_cost) / new_quantity
+                    )
+                    replay_quantity = new_quantity
+                    continue
                 if event_kind == "corporate_action":
                     entitlement = int(event.entitlement_quantity)
                     if entitlement <= 0 or replay_quantity < 0:
@@ -2522,10 +2558,16 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperRightsIssueSubscription.account_id == account_id,
         ).order_by(PaperRightsIssueSubscription.created_at, PaperRightsIssueSubscription.id)).all()
         rights_subscription_keys = {f"rights-subscription:{item.id}" for item in rights_subscriptions}
+        rights_refund_keys = {f"rights-refund:{item.id}" for item in rights_subscriptions if item.refund_amount is not None and _money(item.refund_amount) > 0}
         for application in rights_subscriptions:
             entry = session.scalar(select(PaperLedgerEntry).where(
                 PaperLedgerEntry.account_id == account_id,
                 PaperLedgerEntry.idempotency_key == f"rights-subscription:{application.id}",
+            ))
+            settled = application.status != "pending_allotment"
+            refund_entry = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.account_id == account_id,
+                PaperLedgerEntry.idempotency_key == f"rights-refund:{application.id}",
             ))
             if (entry is None or entry.event_type != "corporate_action"
                     or entry.reference_id != application.id
@@ -2533,7 +2575,23 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     or entry.amount >= 0
                     or application.subscribed_quantity <= 0
                     or application.entitled_quantity != application.subscribed_quantity + application.unsubscribed_quantity
-                    or application.status != "pending_allotment"):
+                    or (not settled and (application.allotted_quantity is not None or application.refund_amount is not None))
+                    or (settled and (
+                        application.allotted_quantity is None
+                        or application.allotted_quantity < 0
+                        or application.allotted_quantity > application.subscribed_quantity
+                        or application.waived_quantity != application.unsubscribed_quantity
+                        or application.refund_amount is None
+                        or _money(application.refund_amount) != _money(
+                            application.subscription_amount - application.subscription_price * application.allotted_quantity
+                        )
+                        or (application.refund_amount > 0 and (
+                            refund_entry is None or refund_entry.event_type != "corporate_action"
+                            or refund_entry.reference_id != application.id
+                            or _money(refund_entry.amount) != _money(application.refund_amount)
+                        ))
+                        or (application.refund_amount == 0 and refund_entry is not None)
+                    ))):
                 discrepancies.append({
                     "code": "rights_subscription_ledger_application_mismatch",
                     "rights_subscription_id": application.id,
@@ -2543,6 +2601,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             if entry.event_type == "corporate_action" and (
                 entry.idempotency_key in dividend_application_keys
                 or entry.idempotency_key in rights_subscription_keys
+                or entry.idempotency_key in rights_refund_keys
             ):
                 continue
             discrepancies.append({
@@ -2573,7 +2632,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for entry in cash_ledger_entries:
             sign = expected_sign.get(entry.event_type)
             if entry.event_type == "corporate_action":
-                sign = (1 if entry.idempotency_key.startswith("cash-dividend:") else -1 if entry.idempotency_key.startswith("rights-subscription:") else None)
+                sign = (1 if entry.idempotency_key.startswith(("cash-dividend:", "rights-refund:")) else -1 if entry.idempotency_key.startswith("rights-subscription:") else None)
             if sign is None or (entry.amount > 0) != (sign > 0):
                 discrepancies.append({
                     "code": "cash_ledger_event_sign_invalid",

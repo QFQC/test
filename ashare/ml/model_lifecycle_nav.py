@@ -243,13 +243,24 @@ def reconstruct_daily_nav(
     rights_subscriptions = session.execute(text("""
         SELECT id,event_id,code,record_date,subscription_start_date,subscription_end_date,
                new_shares_listing_date,entitled_quantity,subscribed_quantity,unsubscribed_quantity,
-               subscription_price,subscription_amount,status,document_sha256,contract_sha256,created_at
+               subscription_price,subscription_amount,status,waived_quantity,allotted_quantity,
+               refund_amount,allotment_fact_id,allotment_review_id,allotment_document_sha256,
+               settled_at,document_sha256,contract_sha256,created_at
         FROM paper_rights_issue_subscriptions
         WHERE account_id=:account AND DATE(created_at)<=:trade_date
         ORDER BY created_at,event_id,id
     """), {"account": account_id, "trade_date": trade_date}).mappings().all()
     rights_subscription_by_key = {
         f"rights-subscription:{row['id']}": row for row in rights_subscriptions
+    }
+    settled_rights = {
+        row["id"]: row for row in rights_subscriptions
+        if row["status"] != "pending_allotment" and row["settled_at"] is not None
+        and _as_date(row["settled_at"]) <= trade_date
+    }
+    rights_refund_by_key = {
+        f"rights-refund:{row['id']}": row for row in settled_rights.values()
+        if Decimal(str(row["refund_amount"] or 0)) > 0
     }
     for key, application in rights_subscription_by_key.items():
         entry = ledger_by_key.get(key)
@@ -259,12 +270,22 @@ def reconstruct_daily_nav(
                    != -Decimal(str(application["subscription_amount"])).quantize(Decimal("0.0001"))
                 or int(application["subscribed_quantity"]) <= 0
                 or int(application["entitled_quantity"]) != int(application["subscribed_quantity"]) + int(application["unsubscribed_quantity"])
-                or application["status"] != "pending_allotment"):
+                or (application["status"] == "pending_allotment" and application["allotted_quantity"] is not None)
+                or (application["status"] != "pending_allotment" and (
+                    application["allotted_quantity"] is None
+                    or int(application["allotted_quantity"]) < 0
+                    or int(application["allotted_quantity"]) > int(application["subscribed_quantity"])
+                    or int(application["waived_quantity"]) != int(application["unsubscribed_quantity"])
+                    or application["refund_amount"] is None
+                    or Decimal(str(application["refund_amount"])).quantize(Decimal("0.0001"))
+                       != (Decimal(str(application["subscription_amount"]))
+                           - Decimal(str(application["subscription_price"])) * int(application["allotted_quantity"])).quantize(Decimal("0.0001"))
+                ))):
             raise ModelLifecycleError("配股认购应用记录与现金账本不一致")
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill", "corporate_action"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
-    supported_corporate_action_keys = set(cash_dividend_by_key) | set(rights_subscription_by_key)
+    supported_corporate_action_keys = set(cash_dividend_by_key) | set(rights_subscription_by_key) | set(rights_refund_by_key)
     unsupported = [
         row["event_type"] for row in ledger
         if row["event_type"] not in supported_events
@@ -281,6 +302,16 @@ def reconstruct_daily_nav(
     if any(key.startswith("rights-subscription:") and key not in rights_subscription_by_key
            for key in ledger_by_key):
         raise ModelLifecycleError("配股认购账本流水缺少对应认购应用记录")
+    if any(key.startswith("rights-refund:") and key not in rights_refund_by_key
+           for key in ledger_by_key):
+        raise ModelLifecycleError("配股退款账本流水缺少对应结算记录")
+    for key, application in rights_refund_by_key.items():
+        entry = ledger_by_key.get(key)
+        if (entry is None or entry["event_type"] != "corporate_action"
+                or str(entry["reference_id"]) != str(application["id"])
+                or Decimal(str(entry["amount"])).quantize(Decimal("0.0001"))
+                   != Decimal(str(application["refund_amount"])).quantize(Decimal("0.0001"))):
+            raise ModelLifecycleError("配股退款应用记录与现金账本不一致")
     cash = sum((Decimal(str(row["amount"])) for row in ledger
                 if row["event_type"] in cash_events), Decimal("0"))
     # Compare with a balance recorded at the latest ledger timestamp in
@@ -421,6 +452,15 @@ def reconstruct_daily_nav(
             quantities.get(str(application["code"]), 0) + entitlement
         )
 
+    for application in settled_rights.values():
+        if application["allotted_quantity"] is None or int(application["allotted_quantity"]) < 0:
+            raise ModelLifecycleError("配股实际获配数量无效")
+        if _as_date(application["new_shares_listing_date"]) <= trade_date:
+            allotted = int(application["allotted_quantity"])
+            if allotted:
+                code = str(application["code"])
+                quantities[code] = quantities.get(code, 0) + allotted
+                holding_start_dates.setdefault(code, _as_date(application["new_shares_listing_date"]))
     actual_fill_ledger: dict[tuple[str, date, str], list[Decimal]] = {}
     for entry in ledger:
         if entry["event_type"] in ("buy_fill", "sell_fill"):
@@ -554,6 +594,11 @@ def reconstruct_daily_nav(
              int(row["entitled_quantity"]), int(row["subscribed_quantity"]),
              int(row["unsubscribed_quantity"]), str(row["subscription_price"]),
              str(row["subscription_amount"]), row["status"],
+              int(row["waived_quantity"]), row["allotted_quantity"],
+              str(row["refund_amount"]) if row["refund_amount"] is not None else None,
+              row["allotment_fact_id"], row["allotment_review_id"],
+              row["allotment_document_sha256"],
+              _as_date(row["settled_at"]).isoformat() if row["settled_at"] is not None else None,
              str(row["document_sha256"]), str(row["contract_sha256"]))
             for row in rights_subscriptions
         ],
