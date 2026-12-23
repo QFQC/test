@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import uuid
 from datetime import timedelta
@@ -131,6 +132,21 @@ def _lease_heartbeat(task_id: int, token: str, stop: threading.Event) -> None:
 def _finish(task_id: int, owner_id: str, token: str, status: str,
             result: dict | None = None, error_code: str | None = None) -> bool:
     now = now_shanghai_naive()
+    if status not in {"succeeded", "failed", "cancelled"}:
+        raise ValueError("训练任务终态无效")
+    if status == "succeeded":
+        digest = result.get("artifact_sha256") if isinstance(result, dict) else None
+        fingerprint = result.get("pipeline_fingerprint") if isinstance(result, dict) else None
+        sample_counts = result.get("sample_counts") if isinstance(result, dict) else None
+        if (not isinstance(result.get("model_version"), str) or not result["model_version"].strip()
+                or not isinstance(result.get("stock_pool_id"), str)
+                or not re.fullmatch(r"[a-f0-9]{16}", result["stock_pool_id"])
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint)
+                or not isinstance(sample_counts, dict) or not sample_counts):
+            raise ValueError("训练成功结果缺少有效模型身份、指纹、样本统计或工件摘要")
+    elif result is not None or not isinstance(error_code, str) or not error_code.strip():
+        raise ValueError("训练失败或取消必须提供错误代码且不得保存成功结果")
     if result is not None:
         keys = ("model_version", "stock_pool_id", "horizon", "train_period",
                 "validation_period", "test_period", "sample_counts",
