@@ -51,7 +51,9 @@ def build_router(current_user_dependency):
             )
             if latest_date is None:
                 return {"trade_date": None, "status": "unavailable",
-                        "items": [], "note": "缺少不复权日线，行业热度不可用。"}
+                        "items": [], "concept_heat": {"status": "unavailable",
+                        "reason": "pit_concept_membership_source_unavailable", "items": []},
+                        "note": "缺少不复权日线，行业热度不可用；概念热度因无 PIT 成分源明确不可用。"}
 
             stocks = session.query(Stock).filter(
                 Stock.listing_status == "listed"
@@ -199,6 +201,12 @@ def build_router(current_user_dependency):
                 "trade_date": latest_date.isoformat(),
                 "status": "available" if items else "unverified",
                 "items": items[:limit],
+                "concept_heat": {
+                    "status": "unavailable",
+                    "reason": "pit_concept_membership_source_unavailable",
+                    "items": [],
+                    "note": "当前没有可信且带生效时间的概念成分数据源；不计算或伪造概念热度。",
+                },
                 "coverage": {
                     "listed_universe": len(stocks),
                     "bars_on_date": len(latest_by_code),
