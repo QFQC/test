@@ -1878,6 +1878,12 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "expected_net_cash_change": str(expected_net_cash),
                     "stored_net_cash_change": str(fill.net_cash_change),
                 })
+            if not isinstance(fill.market_snapshot_id, str) or not fill.market_snapshot_id.strip():
+                discrepancies.append({
+                    "code": "fill_market_snapshot_missing",
+                    "fill_id": fill.id,
+                    "order_id": fill.order_id,
+                })
             linked_order = order_by_id.get(fill.order_id)
             if linked_order is None:
                 discrepancies.append({
@@ -2083,6 +2089,44 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "code": "order_status_quantity_mismatch",
                     "order_id": order.id,
                     "status": order.status,
+                })
+
+        # Every buy order must have exactly its immutable initial reservation
+        # posting. Without this check, a missing reservation event can be hidden
+        # by a coincidentally matching current reserved_cash aggregate.
+        reservation_entries = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.event_type == "buy_reservation",
+        )).all()
+        reservation_by_key = {entry.idempotency_key: entry for entry in reservation_entries}
+        expected_reservation_keys = set()
+        for order in orders:
+            key = f"order-reserve:{order.id}"
+            if order.side != "buy":
+                continue
+            expected_reservation_keys.add(key)
+            entry = reservation_by_key.get(key)
+            if entry is None:
+                discrepancies.append({
+                    "code": "buy_reservation_ledger_missing",
+                    "order_id": order.id,
+                    "expected_idempotency_key": key,
+                })
+            elif entry.reference_id != order.id or entry.amount >= 0:
+                discrepancies.append({
+                    "code": "buy_reservation_ledger_mismatch",
+                    "order_id": order.id,
+                    "ledger_entry_id": entry.id,
+                    "ledger_reference_id": entry.reference_id,
+                    "ledger_amount": str(entry.amount),
+                })
+        for entry in reservation_entries:
+            if entry.idempotency_key not in expected_reservation_keys:
+                discrepancies.append({
+                    "code": "orphan_buy_reservation_ledger",
+                    "ledger_entry_id": entry.id,
+                    "order_id": entry.reference_id,
+                    "idempotency_key": entry.idempotency_key,
                 })
 
         # Each order's immutable fills must agree with its cash ledger postings.
