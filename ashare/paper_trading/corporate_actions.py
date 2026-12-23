@@ -419,7 +419,7 @@ _SUPPORTED_CASH_DIVIDEND_FACTS = {
 }
 _SUPPORTED_RIGHTS_ISSUE_FACTS = {
     "record_date", "subscription_start_date", "subscription_end_date",
-    "new_shares_listing_date", "rights_shares_per_10_shares", "rights_issue_price",
+    "new_shares_listing_date", "rights_shares_per_10_shares", "rights_issue_price_per_share",
 }
 
 
@@ -490,7 +490,7 @@ def _load_confirmed_action_facts(event_id: str, expected_event_type: str, allowe
 def get_confirmed_cash_dividend_contract(event_id: str) -> dict:
     """Assemble a provenance-checked dividend contract without posting cash or tax."""
     event, facts, provenance = _load_confirmed_action_facts(
-        event_id, "cash_dividend", _SUPPORTED_CASH_DIVIDEND_FACTS
+        event_id, "dividend", _SUPPORTED_CASH_DIVIDEND_FACTS
     )
     required = {"record_date", "payment_date", "cash_dividend_per_10_shares"}
     missing = sorted(required - set(facts))
@@ -539,10 +539,10 @@ def get_confirmed_rights_issue_contract(event_id: str) -> dict:
     for name in ("record_date", "subscription_start_date", "subscription_end_date", "new_shares_listing_date"):
         if facts[name]["unit"] != "date":
             raise CorporateActionContractError(f"{name} 必须是 date 单位")
-    ratio, price = facts["rights_shares_per_10_shares"], facts["rights_issue_price"]
+    ratio, price = facts["rights_shares_per_10_shares"], facts["rights_issue_price_per_share"]
     if ratio["unit"] != "share" or ratio["basis"] != "per_10_shares":
         raise CorporateActionContractError("配股比例必须明确为股/每十股")
-    if price["unit"] != "CNY" or price["basis"] != "per_share":
+    if price["unit"] != "CNY_per_share" or price["basis"] != "per_share":
         raise CorporateActionContractError("配股价格必须明确为 CNY/股")
     record_date = _iso_date(facts["record_date"]["value"], "record_date")
     start_date = _iso_date(facts["subscription_start_date"]["value"], "subscription_start_date")
@@ -556,7 +556,7 @@ def get_confirmed_rights_issue_contract(event_id: str) -> dict:
         "subscription_start_date": start_date, "subscription_end_date": end_date,
         "new_shares_listing_date": listing_date,
         "rights_shares_per_10_existing_shares": _positive_decimal(ratio["value"], "rights_shares_per_10_shares"),
-        "subscription_price_cny": _positive_decimal(price["value"], "rights_issue_price"),
+        "subscription_price_cny": _positive_decimal(price["value"], "rights_issue_price_per_share"),
         "default_decision": "waive_unless_explicitly_subscribed",
         "facts": facts, "observation_id": provenance[0], "document_sha256": provenance[1],
         "source": provenance[3], "source_event_id": provenance[4],

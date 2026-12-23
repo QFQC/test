@@ -2624,7 +2624,7 @@ def get_confirmed_corporate_action_contract_api(
             if event is None or event.code != normalized_code:
                 raise LookupError("公开事件不存在")
             event_type = event.event_type
-        if event_type == "cash_dividend":
+        if event_type == "dividend":
             return get_confirmed_cash_dividend_contract(event_id)
         if event_type == "rights_issue":
             return get_confirmed_rights_issue_contract(event_id)

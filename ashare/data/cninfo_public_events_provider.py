@@ -229,7 +229,7 @@ STRUCTURED_FACT_PATTERNS = (
 
 def _normalize_corporate_action_fact(field_name: str, raw_value: str) -> dict:
     """Normalize recognized values without asserting that they are true."""
-    date_fields = {"record_date", "ex_dividend_date", "payment_date", "implementation_date", "new_shares_listing_date"}
+    date_fields = {"record_date", "ex_dividend_date", "payment_date", "implementation_date", "subscription_start_date", "subscription_end_date", "new_shares_listing_date"}
     units = {
         "cash_dividend_per_10_shares": ("CNY", "per_10_shares"),
         "cash_dividend_per_share": ("CNY", "per_share"),
