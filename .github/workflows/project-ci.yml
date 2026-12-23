@@ -1,7 +1,9 @@
 name: Stock1 project-wide isolated CI
 
 on:
-  # CI is deliberately manual: run once after all version work and main review are complete.
+  # All V1.3.0 functional work is integrated; validate each release-candidate main commit.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +15,7 @@ concurrency:
 
 jobs:
   compile-and-test:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -34,14 +36,15 @@ jobs:
             python:3.13-slim bash -lc '
               python -m pip install --upgrade pip &&
               python -m pip install -r requirements-dev.txt &&
-              python -m pip check &&
+              python -m pip check &&\
+              bash -n scripts/apply_v130_mysql_migrations.sh &&
               python -m compileall -q ashare &&
-              # Full V1.2.1 functional suites, including account, MySQL schema, ML lifecycle and paper-trading coverage, are blocking.
+              # Full V1.3.0 functional suites, including owner isolation, AI research, alerts, paper ledger and model lifecycle coverage, are blocking.
               pytest -q tests \
             '
 
   deployment-build:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     timeout-minutes: 45
     runs-on: ubuntu-latest
     services:
@@ -73,13 +76,13 @@ jobs:
           set -euo pipefail
           docker build --pull \
             --build-arg VCS_REF="$GITHUB_SHA" \
-            --build-arg VERSION=1.2.1 \
+            --build-arg VERSION=1.3.0 \
             --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -t stock1:ci .
           image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' stock1:ci)"
           image_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' stock1:ci)"
           test "$image_revision" = "$GITHUB_SHA"
-          test "$image_version" = "1.2.1"
+          test "$image_version" = "1.3.0"
 
       - name: Assert production image defaults to an unprivileged user
         run: |
@@ -108,6 +111,20 @@ jobs:
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_paired_incumbent_comparison_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_paired_order_batch_mysql.sql
           mysql --host=127.0.0.1 --port=3306 --user=root --password=ci-root-password stock1 < sql/v1.2.1_paired_market_input_fingerprint_mysql.sql
+
+          # Apply and replay the complete V1.3.0 migration chain on isolated MySQL 8.
+          cat > /tmp/stock1-ci.cnf <<'MYSQL_CREDENTIALS'
+          [client]
+          host=127.0.0.1
+          port=3306
+          user=root
+          password=ci-root-password
+          MYSQL_CREDENTIALS
+          chmod 600 /tmp/stock1-ci.cnf
+          MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 ./scripts/apply_v130_mysql_migrations.sh
+          MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 ./scripts/apply_v130_mysql_migrations.sh
+          rm -f /tmp/stock1-ci.cnf
+
           docker run --rm -i --network host \
             -e STOCK1_DATABASE_URL="$STOCK1_DATABASE_URL" \
             -e STOCK1_DATABASE_AUTO_INIT=false \

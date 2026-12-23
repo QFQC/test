@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
       args:
         VCS_REF: ${STOCK1_VCS_REF:-unknown}
-        VERSION: ${STOCK1_VERSION:-1.2.1}
+        VERSION: ${STOCK1_VERSION:-1.3.0}
         CREATED: ${STOCK1_CREATED:-unknown}
     image: ${STOCK1_IMAGE:-stock1:local}
     restart: unless-stopped
@@ -69,7 +69,7 @@ services:
       dockerfile: Dockerfile
       args:
         VCS_REF: ${STOCK1_VCS_REF:-unknown}
-        VERSION: ${STOCK1_VERSION:-1.2.1}
+        VERSION: ${STOCK1_VERSION:-1.3.0}
         CREATED: ${STOCK1_CREATED:-unknown}
     image: ${STOCK1_IMAGE:-stock1:local}
     profiles:

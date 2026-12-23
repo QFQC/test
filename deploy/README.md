@@ -17,7 +17,7 @@
 
 ```bash
 export STOCK1_VCS_REF="$(git rev-parse HEAD)"
-export STOCK1_VERSION=1.2.1
+export STOCK1_VERSION=1.3.0
 export STOCK1_CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 docker compose -f compose.yaml -f compose.npm.yaml config --quiet
 docker compose -f compose.yaml -f compose.npm.yaml build
@@ -33,9 +33,9 @@ docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image
 ```
 
 
-V1.2.1 uses the existing MySQL 8 database and does not create a MySQL container, database or user, nor migrate old SQLite business data. For a fresh empty application database, run `sql/v1.2.0_init_mysql.sql` once, then apply all V1.2.1 lifecycle migrations in this exact order: `sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql`、`sql/v1.2.1_rollout_account_source_mysql.sql`、`sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`、`sql/v1.2.1_promotion_observation_mysql.sql`、`sql/v1.2.1_paired_incumbent_comparison_mysql.sql`、`sql/v1.2.1_paired_order_batch_mysql.sql`、`sql/v1.2.1_paired_market_input_fingerprint_mysql.sql`. The candidate-scoped account migration upgrades rollout bindings to candidate-version scope; the remaining four migrations add promotion-observation state, paired incumbent comparison, paired order-batch recovery and shared market-input fingerprints. For an existing V1.2.0 database, apply only migrations not already recorded in `schema_migrations`, preserving this order. Configure the same `STOCK1_DATABASE_URL` for the app and scheduler and keep `STOCK1_DATABASE_AUTO_INIT=false`. These are explicit deployment operations; never run them during read-only inspection or against a live database without approved authorization.
+V1.3.0 uses the existing MySQL 8 database and does not create a MySQL container, database or user, nor migrate old SQLite business data. For a fresh empty application database, run `sql/v1.2.0_init_mysql.sql` once, then apply all V1.3.0 lifecycle migrations in this exact order: `sql/v1.3.0_model_lifecycle_mysql.sql`、`sql/v1.3.0_rollout_nav_mysql.sql`、`sql/v1.3.0_rollout_account_source_mysql.sql`、`sql/v1.3.0_candidate_scoped_rollout_accounts_mysql.sql`、`sql/v1.3.0_promotion_observation_mysql.sql`、`sql/v1.3.0_paired_incumbent_comparison_mysql.sql`、`sql/v1.3.0_paired_order_batch_mysql.sql`、`sql/v1.3.0_paired_market_input_fingerprint_mysql.sql`. The candidate-scoped account migration upgrades rollout bindings to candidate-version scope; the remaining four migrations add promotion-observation state, paired incumbent comparison, paired order-batch recovery and shared market-input fingerprints. For an existing V1.2.0 database, apply only migrations not already recorded in `schema_migrations`, preserving this order. Configure the same `STOCK1_DATABASE_URL` for the app and scheduler and keep `STOCK1_DATABASE_AUTO_INIT=false`. These are explicit deployment operations; never run them during read-only inspection or against a live database without approved authorization.
 
-Because V1.2.1 does not migrate old SQLite business data, the newly initialized MySQL database contains schema only. After the upgraded service is running, refresh the security master and industry classification first:
+Because V1.3.0 does not migrate old SQLite business data, the newly initialized MySQL database contains schema only. After the upgraded service is running, refresh the security master and industry classification first:
 
 ```bash
 docker compose -f compose.yaml -f compose.npm.yaml exec -T stock1 \\
@@ -106,7 +106,7 @@ Market refresh commands can write the configured MySQL database and contact Baos
 
 ### Candidate-model shadow simulation (opt-in)
 
-Automatic candidate-model execution is disabled by default and is not enabled by CI. Only after the complete V1.2.1 software/acceptance gates pass and a separately approved production operation, configure the scheduler with:
+Automatic candidate-model execution is disabled by default and is not enabled by CI. Only after the complete V1.3.0 software/acceptance gates pass and a separately approved production operation, configure the scheduler with:
 
 ```dotenv
 STOCK1_PRICE_LIMIT_REFRESH_ENABLED=true

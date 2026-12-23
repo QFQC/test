@@ -1,6 +1,17 @@
-# Stock1 V1.2.1 · A 股量化研究与模拟交易系统
+# Stock1 V1.3.0 · A 股量化研究与模拟交易系统
 
 Stock1 提供 A 股行情数据管理、技术指标、市场筛选、历史上涨概率模型、个人自选股、模拟交易和浏览器账户系统。它是研究与模拟交易工具，不连接券商，不提交真实订单，也不保证投资收益。
+
+## V1.3.0 功能范围
+
+V1.3.0 完成 14 个批准模块的功能开发，覆盖全局工作区、研究工作台、专业图表、智能选股、自选股、个股研究、AI 研究助手、策略实验室、策略回测、模拟交易、模型管理、智能预警、数据中心和系统设置。
+
+- AI 研究助手支持服务端 Provider 配置/连接检查、有限重试、证据快照核验、事实/计算/推断/建议分类；用户自有证据明确标为未验证。
+- 策略与回测支持版本化参数快照、样本外/WFO 证据、回测任务恢复和可追溯交易归因；缺失证据不伪造。
+- 模拟交易支持 FIFO 成交归因、现金分红持有批次税务、配股认购及实际配发确认结算；不连接券商、不提交真实订单。
+- 智能预警支持多类型规则、PIT/质量门禁、触发快照、规则版本、站内通知偏好和有限失败恢复；没有可信事件源或外部通知 Provider 时明确 unavailable。
+- 数据中心提供公告来源记录、分页扫描摘要、任务详情与安全恢复入口；来源覆盖证明与生产运行证据仍须上线后核验。
+- 所有行情、财务、公告、模型和回测结论遵守来源、采集时间、质量与 PIT 约束；证据不足时失败关闭或明确不可用。
 
 ## V1.2.0 基础功能
 
@@ -63,9 +74,19 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 ```
 
 1. 在现有 MySQL 实例中准备一个专用的空应用数据库和数据库账号。
-2. 在该数据库中执行 `sql/v1.2.0_init_mysql.sql`，随后严格按顺序执行全部 V1.2.1 生命周期迁移：`sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql`、`sql/v1.2.1_rollout_account_source_mysql.sql`、`sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`、`sql/v1.2.1_promotion_observation_mysql.sql`、`sql/v1.2.1_paired_incumbent_comparison_mysql.sql`、`sql/v1.2.1_paired_order_batch_mysql.sql`、`sql/v1.2.1_paired_market_input_fingerprint_mysql.sql`。其中候选账户绑定迁移将模拟账户绑定升级为候选版本级别；后续晋级观察、配对比较、配对订单批次和行情指纹迁移补齐完整晋级/回滚及同期比较结构。已有 V1.2.0 数据库只执行尚未登记的迁移。
-3. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
-4. 构建并升级应用服务。
+2. 空数据库执行 `sql/v1.2.0_init_mysql.sql`；已有 V1.1.0 数据库先执行 `sql/v1.2.0_upgrade_mysql.sql`。随后按顺序执行全部 V1.2.1 生命周期迁移：`sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql`、`sql/v1.2.1_rollout_account_source_mysql.sql`、`sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`、`sql/v1.2.1_promotion_observation_mysql.sql`、`sql/v1.2.1_paired_incumbent_comparison_mysql.sql`、`sql/v1.2.1_paired_order_batch_mysql.sql`、`sql/v1.2.1_paired_market_input_fingerprint_mysql.sql`。已有 V1.2.0 数据库只执行尚未登记的迁移。
+3. 在目标数据库备份完成后，执行 V1.3.0 增量迁移。脚本要求显式数据库名、权限为 600/400 的 MySQL 客户端凭据文件和确认值；会检查 V1.2.1 前置迁移、按 0023–0055 顺序应用缺失迁移、跳过已登记迁移、拒绝部分登记状态并核对全部 33 个版本：
+
+```bash
+MYSQL_DATABASE=stock1 \
+MYSQL_DEFAULTS_EXTRA_FILE=/secure/path/stock1-mysql.cnf \
+STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 \
+  ./scripts/apply_v130_mysql_migrations.sh
+```
+
+凭据文件应仅由数据库维护账号读取，包含 `[client]` 下的 host、user、password、port。已有 V1.2.1 数据库直接执行第 3 步；V1.2.0 数据库须先补齐全部 V1.2.1 迁移。
+4. 配置 `.env` 中的 `STOCK1_DATABASE_URL`。
+5. 构建并升级应用服务。
 
 由于新 MySQL 数据库只有空表结构，升级后先刷新证券主数据和行业分类：
 
@@ -143,7 +164,7 @@ docker compose -f compose.yaml -f compose.npm.yaml up -d
 - Docker 镜像构建、镜像版本标识和非 root 用户；
 - API Key 兼容性、API 鉴权与容器健康检查。
 
-V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0-image.yml`。V1.2.1 发布流程同样为手动触发，见 `.github/workflows/publish-v1.2.1-image.yml`。
+V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0-image.yml`。V1.2.1 发布流程保留为历史版本。V1.3.0 镜像发布在完整 CI 对同一 main commit 成功后手动触发，见 `.github/workflows/publish-v1.3.0-image.yml`；部署使用工作流记录的不可变 digest。
 
 ## 重要边界
 

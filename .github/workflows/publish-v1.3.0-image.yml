@@ -1,0 +1,126 @@
+name: Publish Stock1 V1.3.0 image to GHCR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: stock1-v1.3.0-ghcr-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-candidate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Require successful full CI for this exact commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: "project-ci.yml",
+              branch: "main",
+              head_sha: context.sha,
+              per_page: 100,
+            });
+            const matchingRuns = data.workflow_runs
+              .filter((run) => run.head_sha === context.sha && ["push", "workflow_dispatch"].includes(run.event))
+              .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
+            const latestRun = matchingRuns[0];
+            if (!latestRun || latestRun.status !== "completed" || latestRun.conclusion !== "success") {
+              core.setFailed(`Latest project-ci.yml run for exact main commit ${context.sha} is missing or not successful; refusing to publish.`);
+              return;
+            }
+            core.notice(`Using successful full CI run ${latestRun.id} for ${context.sha}; no second test suite will be run.`);
+
+  publish:
+    needs: verify-candidate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_NAME: ghcr.io/qfqc/test
+      RELEASE_VERSION: 1.3.0
+    steps:
+      - name: Check out the exact main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish versioned and commit-pinned images
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          # BuildKit embeds provenance and SBOM attestations in the published OCI index.
+          # Do not call actions/attest-build-provenance: GitHub does not support
+          # persisted attestations for user-owned private repositories.
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            VERSION=1.3.0
+            CREATED=${{ github.run_started_at }}
+          tags: |
+            ghcr.io/qfqc/test:1.3.0
+            ghcr.io/qfqc/test:sha-${{ github.sha }}
+
+      - name: Record immutable release identity
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$IMAGE_DIGEST"
+          case "$IMAGE_DIGEST" in
+            sha256:*) ;;
+            *) echo "Unexpected registry digest: $IMAGE_DIGEST" >&2; exit 1 ;;
+          esac
+          {
+            echo "Stock1 release: $RELEASE_VERSION"
+            echo "Source commit: $SOURCE_SHA"
+            echo "Registry image: $IMAGE_NAME"
+            echo "Registry digest: $IMAGE_DIGEST"
+            echo "Immutable pull reference: $IMAGE_NAME@$IMAGE_DIGEST"
+            echo "Commit-pinned tag: $IMAGE_NAME:sha-$SOURCE_SHA"
+            echo "Version tag (mutable unless registry policy prevents updates): $IMAGE_NAME:$RELEASE_VERSION"
+            echo "BuildKit provenance: included in the published OCI index (mode=max)"
+            echo "BuildKit SBOM: included in the published OCI index"
+            echo "GitHub persisted attestation: not available for user-owned private repositories"
+          } | tee release-manifest.txt
+          cat release-manifest.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock1-v1.3.0-release-manifest
+          path: release-manifest.txt
+          if-no-files-found: error
+          retention-days: 90
