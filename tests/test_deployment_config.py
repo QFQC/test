@@ -47,7 +47,8 @@ def test_full_docker_regression_runs_on_main_and_supports_manual_dispatch():
     ).read_text(encoding="utf-8")
 
     assert "workflow_dispatch:" in workflow
-    assert "push:" not in workflow
+    assert "push:" in workflow
+    assert "branches: [main]" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "main" in workflow
     assert "docker run --rm" in workflow

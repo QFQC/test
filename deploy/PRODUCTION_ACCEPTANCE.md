@@ -75,3 +75,15 @@ Example Compose validation and image build:
 ## Evidence record
 
 Record the validated main candidate SHA and CI run URL, Docker image labels/digest, MySQL integration result, full test summary, NPM HTTPS/browser-login check, historical data bootstrap status, optional Tushare readiness and any unresolved limitations.
+
+
+V1.3.0 MySQL migration order (apply only versions not already recorded in `schema_migrations`):
+
+- `sql/v1.3.0_model_lifecycle_mysql.sql`
+- `sql/v1.3.0_rollout_nav_mysql.sql`
+- `sql/v1.3.0_rollout_account_source_mysql.sql`
+- `sql/v1.3.0_candidate_scoped_rollout_accounts_mysql.sql`
+- `sql/v1.3.0_promotion_observation_mysql.sql`
+- `sql/v1.3.0_paired_incumbent_comparison_mysql.sql`
+- `sql/v1.3.0_paired_order_batch_mysql.sql`
+- `sql/v1.3.0_paired_market_input_fingerprint_mysql.sql`

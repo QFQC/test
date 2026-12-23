@@ -242,7 +242,7 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
         },
     ])
 
-    monkeypatch.setattr(engine, "_capture_external_csv_inputs", lambda config: ({}, {}))
+    monkeypatch.setattr(engine, "_capture_external_csv_inputs", lambda config, **kwargs: ({}, {}))
     monkeypatch.setattr(engine, "load_backtest_data", lambda *args, **kwargs: bars.copy())
     monkeypatch.setattr(engine, "load_calendar", lambda *args, **kwargs: dates)
     monkeypatch.setattr(

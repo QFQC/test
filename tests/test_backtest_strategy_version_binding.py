@@ -91,7 +91,9 @@ def test_backtest_rejects_parameter_override_of_saved_version(monkeypatch):
         },
     )
     with pytest.raises(HTTPException) as error:
+        config = _config()
+        config.strategy_params = {"lookback": 40}
         web._bind_saved_strategy_version(
-            _config(), _request(strategy_params={"lookback": 40}), {"id": "owner-a"}
+            config, _request(strategy_params={"lookback": 40}), {"id": "owner-a"}
         )
     assert error.value.status_code == 422

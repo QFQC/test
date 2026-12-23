@@ -56,10 +56,12 @@ def test_managed_backtest_cli_runs_deterministic_isolated_baseline(
                                 source="baostock", adjust_type="qfq", session=None,
                                 include_fundamentals=False, **kwargs):
         frame = signal_bars if adjust_type == "qfq" else execution_bars
-        return frame[
+        result = frame[
             (frame["trade_date"].dt.date >= start_date)
             & (frame["trade_date"].dt.date <= end_date)
         ].copy().reset_index(drop=True)
+        result.attrs["data_quality_evidence"] = {"status": "passed"}
+        return result
 
     monkeypatch.setattr(engine, "load_backtest_data", fake_load_backtest_data)
     monkeypatch.setattr(engine, "load_calendar", lambda start, end: calendar)

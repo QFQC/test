@@ -169,3 +169,15 @@ V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0
 ## 重要边界
 
 模型输出是历史数据条件下的概率估计，存在样本外误差；不构成收益保证或投资建议。模拟交易仅用于验证策略和账务，不涉及真实资金。
+
+
+V1.3.0 MySQL migration order (apply only versions not already recorded in `schema_migrations`):
+
+- `sql/v1.3.0_model_lifecycle_mysql.sql`
+- `sql/v1.3.0_rollout_nav_mysql.sql`
+- `sql/v1.3.0_rollout_account_source_mysql.sql`
+- `sql/v1.3.0_candidate_scoped_rollout_accounts_mysql.sql`
+- `sql/v1.3.0_promotion_observation_mysql.sql`
+- `sql/v1.3.0_paired_incumbent_comparison_mysql.sql`
+- `sql/v1.3.0_paired_order_batch_mysql.sql`
+- `sql/v1.3.0_paired_market_input_fingerprint_mysql.sql`

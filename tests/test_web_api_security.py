@@ -981,10 +981,14 @@ def test_backtest_resume_api_rejects_checkpoint_symlink(
         FakeRegistry,
         raising=False,
     )
-    response = TestClient(web.app).post(
-        "/api/v1/backtests/runs/run-123/resume",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/backtests/runs/run-123/resume",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
     assert response.status_code == 409
 
 
@@ -1054,6 +1058,7 @@ def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
     )
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
     try:
+        web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
         response = TestClient(web.app).post(
             "/api/v1/backtests/runs/resume-123/resume",
             headers={"X-API-Key": API_KEY},
@@ -1149,6 +1154,7 @@ def test_backtest_resume_api_reconstructs_saved_multi_strategy_config(
     )
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
     try:
+        web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
         response = TestClient(web.app).post(
             "/api/v1/backtests/runs/resume-multi-123/resume",
             headers={"X-API-Key": API_KEY},
