@@ -85,6 +85,16 @@ def _record_stock_pool_prediction_monitor_event(*, owner_id: str, pool_id: str, 
         session.commit()
 
 
+def _safe_record_stock_pool_prediction_monitor_event(**kwargs) -> None:
+    try:
+        _record_stock_pool_prediction_monitor_event(**kwargs)
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "stock_pool_prediction_monitor_persist_failed",
+            extra={"pool_id": kwargs.get("pool_id"), "status": kwargs.get("status")},
+        )
+
+
 def _append_stock_pool_training_task_log(*, task_id: int, owner_id: str, event: str, message: str) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", event) or not isinstance(message, str) or not message.strip() or len(message) > 240:
         raise ValueError("训练任务日志字段无效")
@@ -896,6 +906,7 @@ def build_router(
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+            _raise_if_stock_pool_training_cancelled(task_id=task_id)
             model["data_source"] = payload.source
             model["adjust_type"] = payload.adjust_type
             model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
@@ -948,7 +959,18 @@ def build_router(
             raise
         except Exception as exc:
             if task_id is not None:
-                _record_stock_pool_training_failure(task_id, type(exc).__name__[:80])
+                if _stock_pool_training_cancel_requested(task_id=task_id):
+                    try:
+                        _finish_stock_pool_training_task(
+                            task_id=task_id, status="cancelled", error_code="user_cancelled",
+                        )
+                    except Exception:
+                        logging.getLogger(__name__).exception(
+                            "stock_pool_training_task_cancel_record_failed",
+                            extra={"training_task_id": task_id},
+                        )
+                else:
+                    _record_stock_pool_training_failure(task_id, type(exc).__name__[:80])
             raise
         finally:
             heartbeat_stop.set()
