@@ -21,6 +21,7 @@ from ashare.database import (
     PaperOrder,
     PaperPosition,
     PaperCorporateActionApplication,
+    PaperCashDividendApplication,
     SessionLocal,
     Stock,
     TradeCalendar,
@@ -2496,7 +2497,12 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(("corporate_action", "fee_adjustment")),
         ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
+        dividend_application_keys = {f"cash-dividend:{item.id}" for item in session.scalars(
+            select(PaperCashDividendApplication).where(PaperCashDividendApplication.account_id == account_id)
+        ).all()}
         for entry in unsupported_adjustment_entries:
+            if entry.event_type == "corporate_action" and entry.idempotency_key in dividend_application_keys:
+                continue
             discrepancies.append({
                 "code": "unsupported_account_adjustment_ledger",
                 "ledger_entry_id": entry.id,
@@ -2512,7 +2518,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         cash_ledger_entries = session.scalars(select(PaperLedgerEntry).where(
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(
-                ("deposit", "withdrawal", "buy_fill", "sell_fill")
+                ("deposit", "withdrawal", "buy_fill", "sell_fill", "corporate_action")
             ),
         ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
         expected_sign = {
@@ -2524,6 +2530,8 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         running_cash_balance = Decimal("0")
         for entry in cash_ledger_entries:
             sign = expected_sign.get(entry.event_type)
+            if entry.event_type == "corporate_action":
+                sign = 1 if entry.idempotency_key.startswith("cash-dividend:") else None
             if sign is None or (entry.amount > 0) != (sign > 0):
                 discrepancies.append({
                     "code": "cash_ledger_event_sign_invalid",

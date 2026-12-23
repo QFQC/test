@@ -279,6 +279,30 @@ class PaperCorporateActionApplication(Base):
     )
 
 
+class PaperCashDividendApplication(Base):
+    """Idempotent gross cash-dividend entitlement credited at the confirmed payment date."""
+    __tablename__ = "paper_cash_dividend_applications"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    event_id: Mapped[str] = mapped_column(ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    record_date: Mapped[date] = mapped_column(Date, nullable=False)
+    payment_date: Mapped[date] = mapped_column(Date, nullable=False)
+    eligible_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    cash_per_share: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    gross_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    applied_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    __table_args__ = (
+        UniqueConstraint("account_id", "event_id", name="uq_paper_cash_dividend_account_event"),
+        CheckConstraint("eligible_quantity > 0 AND cash_per_share > 0 AND gross_amount > 0", name="ck_paper_cash_dividend_amounts"),
+        CheckConstraint("payment_date >= record_date", name="ck_paper_cash_dividend_dates"),
+        Index("idx_paper_cash_dividend_account_payment", "account_id", "payment_date"),
+        Index("idx_paper_cash_dividend_event", "event_id", "code"),
+    )
+
+
 class Stock(Base):
     __tablename__ = "stocks"
 
@@ -1219,6 +1243,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0046_v1_3_0_stock_pool_training_task_queue",
     "0047_v1_3_0_paper_corporate_action_applications",
     "0048_v1_3_0_paper_strategy_signal_linkage",
+    "0049_v1_3_0_paper_cash_dividend_applications",
 })
 
 

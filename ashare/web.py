@@ -2636,6 +2636,27 @@ def get_confirmed_corporate_action_contract_api(
     except CorporateActionContractError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+
+
+@app.post(
+    "/api/v1/paper/accounts/{account_id}/corporate-actions/{event_id}/cash-dividend/apply",
+    dependencies=[Depends(require_user_or_api_key)],
+)
+def apply_paper_cash_dividend_api(
+    account_id: str, event_id: str, user: dict | None = Depends(require_user_or_api_key),
+):
+    if user is None:
+        raise HTTPException(status_code=401, detail="现金分红入账需要本人登录账户")
+    _ensure_paper_account_access(account_id, user)
+    from ashare.database import now_shanghai_naive
+    from ashare.paper_trading.corporate_actions import CorporateActionContractError, apply_confirmed_cash_dividend
+    try:
+        return apply_confirmed_cash_dividend(event_id, now_shanghai_naive().date(), account_id=account_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CorporateActionContractError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 @app.post(
     "/api/v1/paper/accounts/{account_id}/corporate-actions/{event_id}/apply",
     dependencies=[Depends(require_user_or_api_key)],

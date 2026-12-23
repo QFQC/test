@@ -570,3 +570,85 @@ def get_confirmed_rights_issue_contract(event_id: str) -> dict:
         "facts": facts, "observation_id": provenance[0], "document_sha256": provenance[1],
         "source": provenance[3], "source_event_id": provenance[4],
     }
+
+
+def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id: str) -> dict:
+    """Credit gross dividend cash on/after payment date; withholding occurs on disposal."""
+    if type(as_of_date) is not date:
+        raise CorporateActionContractError("as_of_date 必须是纯 date")
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 36:
+        raise CorporateActionContractError("account_id 无效")
+    contract = get_confirmed_cash_dividend_contract(event_id)
+    if as_of_date < contract["payment_date"]:
+        return {"event_id": event_id, "status": "not_payable",
+                "payment_date": contract["payment_date"].isoformat(), "applied_accounts": 0}
+    from ashare.database import PaperCashDividendApplication, PaperLedgerEntry
+    from decimal import ROUND_HALF_UP
+    cash_per_share = contract["cash_cny_per_10_shares"] / Decimal("10")
+    canonical = json.dumps({
+        "event_id": contract["event_id"], "code": contract["code"],
+        "record_date": contract["record_date"].isoformat(),
+        "payment_date": contract["payment_date"].isoformat(),
+        "cash_per_10": str(contract["cash_cny_per_10_shares"]),
+        "document_sha256": contract["document_sha256"],
+        "facts": {k: {"fact_id": v["fact_id"], "review_id": v["review_id"], "value": v["value"]}
+                  for k, v in sorted(contract["facts"].items())},
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    contract_sha256 = sha256(canonical.encode("utf-8")).hexdigest()
+    code, record_date = contract["code"], contract["record_date"]
+    with SessionLocal() as session:
+        session.execute(select(StockPublicEvent).where(StockPublicEvent.id == event_id).with_for_update()).scalar_one()
+        account = session.execute(select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()).scalar_one_or_none()
+        if account is None:
+            raise LookupError("模拟账户不存在")
+        existing = session.execute(select(PaperCashDividendApplication).where(
+            PaperCashDividendApplication.account_id == account_id,
+            PaperCashDividendApplication.event_id == event_id,
+        ).with_for_update()).scalar_one_or_none()
+        if existing is not None:
+            if existing.contract_sha256 != contract_sha256 or existing.document_sha256 != contract["document_sha256"]:
+                raise CorporateActionContractError("已入账现金分红确认事实发生变化，拒绝覆盖历史入账")
+            return {"event_id": event_id, "status": "already_applied",
+                    "application_id": existing.id, "gross_amount": str(existing.gross_amount),
+                    "eligible_quantity": existing.eligible_quantity}
+        fills = session.execute(select(PaperFill.side, PaperFill.quantity).where(
+            PaperFill.account_id == account_id, PaperFill.code == code,
+            PaperFill.trade_date <= record_date,
+        )).all()
+        prior = session.execute(select(PaperCorporateActionApplication.entitlement_quantity).where(
+            PaperCorporateActionApplication.account_id == account_id,
+            PaperCorporateActionApplication.code == code,
+            PaperCorporateActionApplication.effective_date <= record_date,
+        )).scalars().all()
+        eligible_quantity = sum(int(q) if side == "buy" else -int(q) for side, q in fills)
+        eligible_quantity += sum(int(q) for q in prior)
+        if eligible_quantity <= 0:
+            return {"event_id": event_id, "status": "no_entitlement", "eligible_quantity": 0}
+        gross_amount = (cash_per_share * eligible_quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if gross_amount <= 0:
+            raise CorporateActionContractError("现金分红金额舍入后为零，拒绝入账")
+        now, application_id = now_shanghai_naive(), str(uuid4())
+        application = PaperCashDividendApplication(
+            id=application_id, account_id=account_id, event_id=event_id, code=code,
+            record_date=record_date, payment_date=contract["payment_date"],
+            eligible_quantity=eligible_quantity, cash_per_share=cash_per_share,
+            gross_amount=gross_amount, document_sha256=contract["document_sha256"],
+            contract_sha256=contract_sha256, applied_at=now,
+        )
+        account.cash_balance = (Decimal(str(account.cash_balance)) + gross_amount).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        account.version += 1
+        account.updated_at = now
+        session.add(application)
+        session.add(PaperLedgerEntry(
+            id=str(uuid4()), account_id=account_id,
+            idempotency_key=f"cash-dividend:{application_id}",
+            event_type="corporate_action", reference_id=application_id,
+            amount=gross_amount, balance_after=account.cash_balance, created_at=now,
+        ))
+        session.commit()
+    return {"event_id": event_id, "status": "applied", "application_id": application_id,
+            "eligible_quantity": eligible_quantity, "gross_amount": str(gross_amount),
+            "cash_per_share": str(cash_per_share),
+            "payment_date": contract["payment_date"].isoformat(),
+            "tax_policy": contract["tax_policy"], "tax_withholding": "deferred_until_disposal"}
