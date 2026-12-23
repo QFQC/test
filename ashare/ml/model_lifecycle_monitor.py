@@ -757,7 +757,7 @@ def monitor_model_rollouts() -> dict:
                     stats["reconciliation_failed"] = max(
                         stats.get("reconciliation_failed", 0),
                         int(reconciliation is None
-                            or reconciliation.get("status") != "consistent"),
+                            or reconciliation.get("promotion_eligible") is not True),
                     )
                 except Exception:
                     stats["reconciliation_failed"] = 1
@@ -1156,7 +1156,7 @@ def monitor_promoted_champions() -> dict:
                     from ashare.paper_trading.service import reconcile_paper_account
                     reconciliation = reconcile_paper_account(account_id)
                     stats["reconciliation_failed"] = int(
-                        reconciliation is None or reconciliation.get("status") != "consistent"
+                        reconciliation is None or reconciliation.get("promotion_eligible") is not True
                     )
                 except Exception:
                     stats["reconciliation_failed"] = 1

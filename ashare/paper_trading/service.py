@@ -2361,6 +2361,10 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         return {
             "account_id": account_id,
             "status": "consistent" if not discrepancies else "inconsistent",
+            # Lifecycle promotion/observation consumes this explicit gate.
+            # Missing or inconsistent reconciliation must never be interpreted
+            # as permission to promote a candidate.
+            "promotion_eligible": not discrepancies,
             "cash_balance": str(account.cash_balance),
             "reserved_cash": str(account.reserved_cash),
             "expected_reserved_cash": str(_money(expected_reserved_cash)),
