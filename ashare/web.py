@@ -3371,7 +3371,6 @@ def preview_backtest_trades(
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
     _assert_backtest_run_owner(record, user)
-    _assert_backtest_run_owner(record, user)
     _assert_stock_pool_models_in_run_record(record, user)
     if record.get("status") != "completed":
         raise HTTPException(status_code=409, detail="Trade details are available only for completed runs.")

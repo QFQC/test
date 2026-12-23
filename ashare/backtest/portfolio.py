@@ -127,9 +127,11 @@ class Portfolio:
             pos.buy_date = fill.trade_date
         pos.entry_attributions.append({
             "order_id": fill.order_id, "trade_date": fill.trade_date.isoformat(),
-            "quantity": quantity, "price": price, "gross_amount": gross,
+            "quantity": quantity, "remaining_quantity": quantity,
+            "price": price, "gross_amount": gross,
             "commission": commission, "stamp_duty": fill.stamp_duty,
             "transfer_fee": transfer, "slippage": fill.slippage,
+            "remaining_cost_basis": total_cost,
             "attribution": dict(fill.attribution or {}),
         })
         pos.last_price = price
@@ -181,28 +183,78 @@ class Portfolio:
             cost_basis, net_proceeds, new_cash, new_market_value, pnl
         )) or (realized_return is not None and not isfinite(realized_return)):
             raise ValueError("卖出成交后现金/成本/损益无效")
+        source_lots = [dict(item) for item in pos.entry_attributions]
+        lot_total = 0
+        for lot in source_lots:
+            raw_quantity = lot.get("remaining_quantity", lot.get("quantity"))
+            if isinstance(raw_quantity, bool) or not isinstance(raw_quantity, int) or raw_quantity < 0 or raw_quantity > 2**63 - 1:
+                raise ValueError("买入归因批次剩余数量无效")
+            raw_cost = lot.get("remaining_cost_basis")
+            if raw_cost is None:
+                raw_cost = (
+                    float(lot.get("gross_amount", 0))
+                    + float(lot.get("commission", 0))
+                    + float(lot.get("transfer_fee", 0))
+                )
+            lot["remaining_quantity"] = raw_quantity
+            lot["remaining_cost_basis"] = _require_action_number(raw_cost, "买入归因剩余成本", minimum=0)
+            lot_total += raw_quantity
+        lot_allocations = []
+        attribution_status = "available"
+        attribution_reason = None
+        if lot_total != position_quantity or not source_lots:
+            attribution_status = "unavailable"
+            attribution_reason = "acquisition_lots_do_not_reconcile_to_position_quantity"
+        else:
+            remaining_to_allocate = quantity
+            remaining_proceeds = net_proceeds
+            for lot in source_lots:
+                available = lot["remaining_quantity"]
+                if available <= 0 or remaining_to_allocate <= 0:
+                    continue
+                allocated_quantity = min(available, remaining_to_allocate)
+                allocated_cost = lot["remaining_cost_basis"] if allocated_quantity == available else lot["remaining_cost_basis"] * allocated_quantity / available
+                allocated_proceeds = remaining_proceeds if allocated_quantity == remaining_to_allocate else net_proceeds * allocated_quantity / quantity
+                attribution = lot.get("attribution")
+                lot_allocations.append({
+                    "buy_order_id": lot.get("order_id"),
+                    "buy_date": lot.get("trade_date"),
+                    "buy_price": lot.get("price"),
+                    "buy_quantity": allocated_quantity,
+                    "entry_cost_basis": allocated_cost,
+                    "entry_attribution": dict(attribution) if isinstance(attribution, dict) else {},
+                    "sell_order_id": fill.order_id,
+                    "sell_date": fill.trade_date.isoformat(),
+                    "sell_price": price,
+                    "allocated_net_proceeds": allocated_proceeds,
+                    "allocated_pnl": allocated_proceeds - allocated_cost,
+                    "exit_attribution": dict(fill.attribution or {}),
+                })
+                lot["remaining_quantity"] = available - allocated_quantity
+                lot["remaining_cost_basis"] = max(0.0, lot["remaining_cost_basis"] - allocated_cost)
+                remaining_to_allocate -= allocated_quantity
+                remaining_proceeds -= allocated_proceeds
+            if remaining_to_allocate != 0:
+                attribution_status = "unavailable"
+                attribution_reason = "fifo_acquisition_lot_quantity_shortfall"
+                lot_allocations = []
         record = {
-            "code": code,
-            "buy_date": pos.buy_date.isoformat() if pos.buy_date else None,
-            "sell_date": fill.trade_date.isoformat(),
-            "quantity": quantity,
-            "cost_basis": cost_basis,
-            "net_proceeds": net_proceeds,
-            "pnl": pnl,
-            "return": realized_return,
-            "exit_type": "market_sell",
+            "code": code, "buy_date": pos.buy_date.isoformat() if pos.buy_date else None,
+            "sell_date": fill.trade_date.isoformat(), "quantity": quantity,
+            "cost_basis": cost_basis, "net_proceeds": net_proceeds, "pnl": pnl,
+            "return": realized_return, "exit_type": "market_sell",
             "buy_order_refs": list(pos.entry_attributions),
-            "entry_attribution_scope": "position_source_fills_not_exact_per-lot_allocation",
-            "sell_order_id": fill.order_id,
-            "sell_price": price,
-            "gross_proceeds": gross,
-            "commission": commission,
-            "stamp_duty": stamp,
-            "transfer_fee": transfer,
-            "slippage": fill.slippage,
-            "exit_attribution": dict(fill.attribution or {}),
+            "entry_lot_allocations": lot_allocations,
+            "trade_attribution_status": attribution_status,
+            "trade_attribution_unavailable_reason": attribution_reason,
+            "sell_order_id": fill.order_id, "sell_price": price,
+            "gross_proceeds": gross, "commission": commission,
+            "stamp_duty": stamp, "transfer_fee": transfer,
+            "slippage": fill.slippage, "exit_attribution": dict(fill.attribution or {}),
         }
         self.realized_trades.append(record)
+        if attribution_status == "available":
+            pos.entry_attributions = source_lots
         pos.quantity = new_quantity
         pos.sellable_quantity = new_sellable
         self.cash = new_cash
@@ -418,6 +470,21 @@ class Portfolio:
             if (not isinstance(raw_entry_attributions, list)
                     or any(not isinstance(item, dict) for item in raw_entry_attributions)):
                 raise ValueError("Portfolio 快照买入归因批次格式无效")
+            normalized_entry_attributions = []
+            for lot in raw_entry_attributions:
+                normalized_lot = dict(lot)
+                remaining = normalized_lot.get("remaining_quantity")
+                if remaining is not None and (
+                    isinstance(remaining, bool) or not isinstance(remaining, int)
+                    or remaining < 0 or remaining > 2**63 - 1
+                ):
+                    raise ValueError("Portfolio 快照买入归因剩余数量无效")
+                remaining_cost = normalized_lot.get("remaining_cost_basis")
+                if remaining_cost is not None:
+                    normalized_lot["remaining_cost_basis"] = snapshot_number(
+                        "entry_attribution.remaining_cost_basis", remaining_cost, minimum=0
+                    )
+                normalized_entry_attributions.append(normalized_lot)
             restored[code] = Position(
                 code=code, quantity=qty, sellable_quantity=sellable,
                 average_cost=cost, last_price=last, market_value=market_value,
@@ -425,7 +492,7 @@ class Portfolio:
                 buy_date=buy_date, last_price_date=price_date,
                 stale_sessions=stale_sessions,
                 valuation_status=valuation_status,
-                entry_attributions=[dict(item) for item in raw_entry_attributions],
+                entry_attributions=normalized_entry_attributions,
             )
         if any(not isinstance(row, dict) for row in realized):
             raise ValueError("Portfolio 已实现交易记录格式无效")
