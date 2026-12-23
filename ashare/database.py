@@ -791,6 +791,22 @@ class StockPoolTrainingTask(Base):
     )
 
 
+class StockPoolTrainingTaskLog(Base):
+    """Owner-scoped append-only lifecycle events for model training tasks."""
+    __tablename__ = "stock_pool_training_task_logs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    event: Mapped[str] = mapped_column(String(40), nullable=False)
+    message: Mapped[str] = mapped_column(String(240), nullable=False)
+    detail_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    __table_args__ = (
+        Index("idx_stock_pool_training_log_task", "task_id", "id"),
+        Index("idx_stock_pool_training_log_owner", "owner_id", "created_at"),
+    )
+
+
 # 6. 采集任务明细
 class CollectTaskItem(Base):
     __tablename__ = "collect_task_items"
@@ -1082,6 +1098,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0041_v1_3_0_public_event_page_response_digests",
     "0042_v1_3_0_candidate_review_corrections",
     "0043_v1_3_0_stock_pool_training_task_cancellation",
+    "0044_v1_3_0_stock_pool_training_task_logs",
 })
 
 
