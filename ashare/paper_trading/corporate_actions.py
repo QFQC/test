@@ -6,7 +6,7 @@ subscription/allotment remain fail-closed until their complete accounting paths 
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 import json
@@ -623,10 +623,7 @@ def _build_dividend_tax_lots(session, *, account_id: str, application, code: str
         if kind == "rights":
             lots.append({"date": item.new_shares_listing_date, "fill_id": None,
                          "rights_id": item.id, "quantity": int(item.allotted_quantity)})
-        elif item.side == "buy":
-            lots.append({"date": item.trade_date, "fill_id": item.id,
-                         "rights_id": None, "quantity": int(item.quantity)})
-        else:
+        elif item.side == "sell":
             remaining = int(item.quantity)
             for lot in lots:
                 used = min(remaining, lot["quantity"])
@@ -636,6 +633,9 @@ def _build_dividend_tax_lots(session, *, account_id: str, application, code: str
                     break
             if remaining:
                 raise CorporateActionContractError("登记日前卖出数量超过可追踪批次，拒绝计税")
+        else:
+            lots.append({"date": item.trade_date, "fill_id": item.id,
+                         "rights_id": None, "quantity": int(item.quantity)})
     lots = [x for x in lots if x["quantity"] > 0]
     if sum(x["quantity"] for x in lots) != int(application.eligible_quantity):
         raise CorporateActionContractError("分红登记日可追踪批次数量与权益数量不一致，拒绝计税")
@@ -694,7 +694,7 @@ def _allocate_dividend_tax_for_sale(session, *, account_id: str, fill, applicati
 
 def _post_dividend_tax_allocations(session, *, account, allocations, now) -> Decimal:
     total = Decimal("0")
-    for allocation in allocations:
+    for index, allocation in enumerate(allocations):
         amount = Decimal(str(allocation.tax_amount)).quantize(Decimal("0.0001"))
         if amount <= 0:
             continue
@@ -713,7 +713,8 @@ def _post_dividend_tax_allocations(session, *, account, allocations, now) -> Dec
         session.add(PaperLedgerEntry(
             id=str(uuid4()), account_id=account.id, idempotency_key=key,
             event_type="corporate_action", reference_id=allocation.id,
-            amount=-amount, balance_after=account.cash_balance, created_at=now))
+            amount=-amount, balance_after=account.cash_balance,
+            created_at=now + timedelta(microseconds=index + 1)))
         total += amount
     return total
 

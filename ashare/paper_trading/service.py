@@ -22,6 +22,8 @@ from ashare.database import (
     PaperPosition,
     PaperCorporateActionApplication,
     PaperCashDividendApplication,
+    PaperDividendTaxLot,
+    PaperDividendTaxAllocation,
     PaperRightsIssueSubscription,
     SessionLocal,
     Stock,
@@ -1770,9 +1772,6 @@ def execute_paper_orders_for_day(
                     created_at=now,
                 )
                 session.add(fill)
-                if order.side == "sell":
-                    from ashare.paper_trading.corporate_actions import apply_dividend_tax_to_sell_fill
-                    apply_dividend_tax_to_sell_fill(session, account=account, fill=fill)
                 session.add(PaperLedgerEntry(
                     id=str(uuid4()), account_id=account.id,
                     idempotency_key=f"paper-ledger:{order.id}:{trade_date.isoformat()}",
@@ -1780,6 +1779,9 @@ def execute_paper_orders_for_day(
                     amount=_money(cash_change), balance_after=account.cash_balance,
                     created_at=now,
                 ))
+                if order.side == "sell":
+                    from ashare.paper_trading.corporate_actions import apply_dividend_tax_to_sell_fill
+                    apply_dividend_tax_to_sell_fill(session, account=account, fill=fill)
                 session.flush()
                 results.append({
                     "order_id": order.id, "status": order.status,
@@ -2558,6 +2560,53 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "expected_gross_amount": str(application.gross_amount),
                     "ledger_amount": str(entry.amount) if entry is not None else None,
                 })
+        dividend_tax_lots = session.scalars(select(PaperDividendTaxLot).where(
+            PaperDividendTaxLot.account_id == account_id,
+        )).all()
+        dividend_tax_allocations = session.scalars(select(PaperDividendTaxAllocation).where(
+            PaperDividendTaxAllocation.account_id == account_id,
+        )).all()
+        dividend_tax_keys = {f"cash-dividend-tax:{x.id}" for x in dividend_tax_allocations if _money(x.tax_amount) > 0}
+        lots_by_id = {x.id: x for x in dividend_tax_lots}
+        allocations_by_lot = defaultdict(int)
+        lots_by_application = defaultdict(int)
+        for lot in dividend_tax_lots:
+            lots_by_application[lot.application_id] += lot.original_quantity
+        for allocation in dividend_tax_allocations:
+            lot = lots_by_id.get(allocation.tax_lot_id)
+            fill = session.get(PaperFill, allocation.fill_id)
+            application = session.get(PaperCashDividendApplication, allocation.application_id)
+            expected_tax = _money(lot.cash_per_share * allocation.sold_quantity * allocation.tax_rate) if lot else Decimal("-1")
+            if (lot is None or fill is None or application is None
+                    or lot.application_id != allocation.application_id
+                    or lot.account_id != account_id or fill.account_id != account_id
+                    or fill.side != "sell" or fill.code != lot.code
+                    or allocation.sale_date != fill.trade_date
+                    or allocation.sale_date <= application.record_date
+                    or allocation.sold_quantity <= 0
+                    or allocation.tax_rate not in (Decimal("0"), Decimal("0.1"), Decimal("0.2"))
+                    or _money(expected_tax) != _money(allocation.tax_amount)):
+                discrepancies.append({"code": "cash_dividend_fifo_tax_allocation_invalid", "tax_allocation_id": allocation.id})
+            allocations_by_lot[allocation.tax_lot_id] += allocation.sold_quantity
+            tax_entry = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.account_id == account_id,
+                PaperLedgerEntry.idempotency_key == f"cash-dividend-tax:{allocation.id}",
+            ))
+            if allocation.tax_amount > 0 and (
+                tax_entry is None or tax_entry.event_type != "corporate_action"
+                or tax_entry.reference_id != allocation.id
+                or _money(tax_entry.amount) != -_money(allocation.tax_amount)
+            ):
+                discrepancies.append({"code": "cash_dividend_tax_ledger_mismatch", "tax_allocation_id": allocation.id})
+            if allocation.tax_amount == 0 and tax_entry is not None:
+                discrepancies.append({"code": "zero_cash_dividend_tax_has_ledger", "tax_allocation_id": allocation.id})
+        for lot in dividend_tax_lots:
+            if (allocations_by_lot[lot.id] > lot.original_quantity
+                    or lot.remaining_quantity != lot.original_quantity - allocations_by_lot[lot.id]):
+                discrepancies.append({"code": "cash_dividend_fifo_tax_lot_quantity_mismatch", "tax_lot_id": lot.id})
+        for application in cash_dividend_applications:
+            if lots_by_application[application.id] != application.eligible_quantity:
+                discrepancies.append({"code": "cash_dividend_fifo_tax_lot_entitlement_mismatch", "cash_dividend_application_id": application.id})
         rights_subscriptions = session.scalars(select(PaperRightsIssueSubscription).where(
             PaperRightsIssueSubscription.account_id == account_id,
         ).order_by(PaperRightsIssueSubscription.created_at, PaperRightsIssueSubscription.id)).all()
@@ -2604,6 +2653,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for entry in unsupported_adjustment_entries:
             if entry.event_type == "corporate_action" and (
                 entry.idempotency_key in dividend_application_keys
+                or entry.idempotency_key in dividend_tax_keys
                 or entry.idempotency_key in rights_subscription_keys
                 or entry.idempotency_key in rights_refund_keys
             ):
@@ -2636,7 +2686,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for entry in cash_ledger_entries:
             sign = expected_sign.get(entry.event_type)
             if entry.event_type == "corporate_action":
-                sign = (1 if entry.idempotency_key.startswith(("cash-dividend:", "rights-refund:")) else -1 if entry.idempotency_key.startswith("rights-subscription:") else None)
+                sign = (1 if entry.idempotency_key.startswith(("cash-dividend:", "rights-refund:")) else -1 if entry.idempotency_key.startswith(("rights-subscription:", "cash-dividend-tax:")) else None)
             if sign is None or (entry.amount > 0) != (sign > 0):
                 discrepancies.append({
                     "code": "cash_ledger_event_sign_invalid",
