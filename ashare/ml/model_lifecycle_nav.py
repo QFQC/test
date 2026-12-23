@@ -243,9 +243,24 @@ def reconstruct_daily_nav(
     rights_subscriptions = session.execute(text("""
         SELECT id,event_id,code,record_date,subscription_start_date,subscription_end_date,
                new_shares_listing_date,entitled_quantity,subscribed_quantity,unsubscribed_quantity,
-               subscription_price,subscription_amount,status,waived_quantity,allotted_quantity,
-               refund_amount,allotment_fact_id,allotment_review_id,allotment_document_sha256,
-               settled_at,document_sha256,contract_sha256,created_at
+               subscription_price,subscription_amount,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN status ELSE 'pending_allotment' END AS status,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN waived_quantity ELSE 0 END AS waived_quantity,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN allotted_quantity ELSE NULL END AS allotted_quantity,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN refund_amount ELSE NULL END AS refund_amount,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN allotment_fact_id ELSE NULL END AS allotment_fact_id,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN allotment_review_id ELSE NULL END AS allotment_review_id,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN allotment_document_sha256 ELSE NULL END AS allotment_document_sha256,
+               CASE WHEN settled_at IS NOT NULL AND DATE(settled_at)<=:trade_date
+                    THEN settled_at ELSE NULL END AS settled_at,
+               document_sha256,contract_sha256,created_at
         FROM paper_rights_issue_subscriptions
         WHERE account_id=:account AND DATE(created_at)<=:trade_date
         ORDER BY created_at,event_id,id

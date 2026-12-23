@@ -820,7 +820,17 @@ def settle_confirmed_rights_issue_allotment(event_id: str, *, account_id: str, a
             return {"event_id": event_id, "status": sub.status,
                     "subscription_id": sub.id, "allotted_quantity": sub.allotted_quantity,
                     "refund_amount": str(sub.refund_amount), "waived_quantity": sub.waived_quantity}
-        refund = (sub.subscription_amount - contract["subscription_price_cny"] * allotted).quantize(
+        later_fill = session.execute(select(PaperFill.id).where(
+            PaperFill.account_id == account_id,
+            PaperFill.code == sub.code,
+            PaperFill.trade_date >= contract["new_shares_listing_date"],
+        ).limit(1)).first()
+        if later_fill is not None:
+            raise CorporateActionContractError("新增股份上市日后已有成交，拒绝迟到配售补录以免重写持仓和 T+1 历史")
+        allotted_cost = (contract["subscription_price_cny"] * allotted).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        refund = (sub.subscription_amount - allotted_cost).quantize(
             Decimal("0.0001"), rounding=ROUND_HALF_UP
         )
         if refund < 0:
@@ -841,7 +851,7 @@ def settle_confirmed_rights_issue_allotment(event_id: str, *, account_id: str, a
             old_qty = int(position.quantity)
             new_qty = old_qty + allotted
             old_cost = Decimal(str(position.average_cost)) * old_qty
-            new_cost = old_cost + contract["subscription_price_cny"] * allotted
+            new_cost = old_cost + allotted_cost
             position.quantity = new_qty
             position.sellable_quantity = int(position.sellable_quantity) + allotted
             position.average_cost = (new_cost / Decimal(new_qty)).quantize(
