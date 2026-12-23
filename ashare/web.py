@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -29,6 +30,7 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 import pandas as pd
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
 from starlette.requests import Request
 from sqlalchemy import and_, func, or_, text
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
@@ -1184,6 +1186,15 @@ def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | Non
         or model.get("universe_scope") != "user_selected_stock_pool"
     ):
         raise HTTPException(status_code=404, detail="股票池模型不存在")
+
+
+def _assert_backtest_run_owner(record: dict, user: dict | None) -> None:
+    """Expose run records and artifacts only to the account that created them."""
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    metadata = record.get("metadata") if isinstance(record, dict) else None
+    if not isinstance(metadata, dict) or metadata.get("owner_id") != str(user["id"]):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
 
 
 def _assert_stock_pool_models_in_run_record(record: dict, user: dict | None) -> None:
@@ -2932,6 +2943,7 @@ def execute_backtest_api(
             experiment_id=payload.experiment_id,
             tags=payload.tags,
             notes=payload.notes,
+            owner_id=str(user["id"]) if isinstance(user, dict) and user.get("id") else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -3025,6 +3037,7 @@ def execute_multi_strategy_backtest_api(
             experiment_id=payload.experiment_id,
             tags=payload.tags,
             notes=payload.notes,
+            owner_id=str(user["id"]) if isinstance(user, dict) and user.get("id") else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -3226,6 +3239,7 @@ def list_backtest_runs(
     items = []
     for row in rows:
         try:
+            _assert_backtest_run_owner(row, user)
             _assert_stock_pool_models_in_run_record(row, user)
         except HTTPException:
             # API-key-only automation and other accounts never see private
@@ -3281,6 +3295,7 @@ def get_backtest_run_detail(run_id: str, user: dict | None = Depends(require_use
         row = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_backtest_run_owner(row, user)
     _assert_stock_pool_models_in_run_record(row, user)
     config = row.get("config") if isinstance(row.get("config"), dict) else {}
     result = row.get("result") if isinstance(row.get("result"), dict) else {}
@@ -3343,6 +3358,8 @@ def preview_backtest_trades(
         record = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_backtest_run_owner(record, user)
+    _assert_backtest_run_owner(record, user)
     _assert_stock_pool_models_in_run_record(record, user)
     if record.get("status") != "completed":
         raise HTTPException(status_code=409, detail="Trade details are available only for completed runs.")
@@ -3459,6 +3476,7 @@ def execute_backtest_optimization_api(
             notes=payload.notes,
             batch_id=payload.batch_id,
             resume_execution=payload.resume_execution,
+            owner_id=str(user["id"]) if isinstance(user, dict) and user.get("id") else None,
             **options,
         )
     except ValueError as exc:
