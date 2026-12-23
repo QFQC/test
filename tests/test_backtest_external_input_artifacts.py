@@ -8,6 +8,7 @@ from ashare.backtest.engine import (
     _persist_external_input_artifact,
 )
 from ashare.backtest.models import BacktestError
+from ashare.backtest.portable_inputs import MAX_INPUT_BYTES
 
 
 def test_capture_external_csv_persists_exact_content_addressed_bytes(tmp_path):
@@ -234,7 +235,7 @@ def test_content_addressed_verification_rejects_invalid_expected_metadata_before
     tmp_path, monkeypatch, expected_size, digest,
 ):
     import os
-    from ashare.backtest.portable_inputs import MAX_INPUT_BYTES, _matches_content_addressed_file
+    from ashare.backtest.portable_inputs import _matches_content_addressed_file
 
     artifact = tmp_path / "artifact.csv"
     artifact.write_bytes(b"x")

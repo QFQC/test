@@ -179,13 +179,6 @@ def test_provider_rejects_malformed_completion_envelopes(payload):
             opener=lambda *_args, **_kwargs: FakeResponse(payload),
         )
 
-@pytest.mark.parametrize("payload", [
-    b'{"choices":null}',
-    b'{"choices":{}}',
-    b'{"choices":[null]}',
-    b'{"choices":[{"message":null}]}',
-    b'{"choices":[{"message":{"content":"   "}}]}',
-])
 def test_provider_rejects_oversized_completion_content():
     payload = json.dumps({
         "choices": [{"message": {"content": "研究" * 20001}}],
@@ -199,6 +192,13 @@ def test_provider_rejects_oversized_completion_content():
         )
 
 
+@pytest.mark.parametrize("payload", [
+    b'{"choices":null}',
+    b'{"choices":{}}',
+    b'{"choices":[null]}',
+    b'{"choices":[{"message":null}]}',
+    b'{"choices":[{"message":{"content":"   "}}]}',
+])
 def test_provider_rejects_invalid_choice_shapes_and_empty_content(payload):
     with pytest.raises(AIResearchProviderError):
         generate_chat_completion(

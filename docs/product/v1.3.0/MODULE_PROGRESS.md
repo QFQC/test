@@ -789,3 +789,10 @@
 - Python 编译发现 CNINFO 首次采集时间保留函数中三处误写为字面量 `\\n` 的换行，导致语法错误；已定位并修复。
 - MySQL 8 首轮执行 0023–0055 时发现 0047、0049–0052 五个增量 DDL 文件缺少 `schema_migrations` 登记，造成最终登记数 28/33；已补齐五条登记，并增强 runner 为每个迁移执行后立即核对登记数量。
 - 本轮 CI 没有进入 pytest 阶段；测试状态为失败（编译阶段阻断），不是测试用例通过。修复后由新的 main commit 触发一次完整验证。
+
+
+### 发布门禁第二轮反馈（2026-12-23）
+- 第二轮 main push CI 的编译阶段通过，pytest 收集阶段发现 3 处测试定义/导入错误：AI Provider 的 payload 参数化装饰器误挂在无参数的 oversized-content 测试上；回测工件测试在模块级参数表达式使用常量前才在函数体内导入；工作台 UI 测试断言的引号转义导致测试文件语法错误。
+- 已按测试意图修正：将 payload 参数化移动到接受 payload 的 choice-shape 测试；将公开的 MAX_INPUT_BYTES 常量移到模块级导入；使用单引号包裹包含 JavaScript 双引号的断言文本。没有删除测试用例或降低断言。
+- 同一轮 MySQL runner 已执行所有 DDL，但因旧 commit 的五个 migration 文件缺少版本登记而未通过最终 33 项核对；登记修复已在随后 main commit 0c0b3f1 中提交。
+- 第二轮 CI 总体失败；未进入完整 pytest 执行，测试状态为收集失败。以上修复由下一次 main push 触发完整验证。
