@@ -742,8 +742,8 @@ async function loadResearchIndicators(){
   const params=Object.entries(data.indicator_parameters||{}).map(([name,value])=>name+"("+Object.entries(value).filter(([key])=>key!=="formula").map(([key,val])=>key+"="+(Array.isArray(val)?val.join("/"):val)).join(",")+")").join("；");
   const outputUnits=Object.entries(data.indicator_output_units||{}).map(([key,value])=>key+"="+value).join("；");
   $("researchIndicatorMeta").textContent="股票："+code+" · 计算区间："+(data.history_start_date||"—")+" 至 "+(data.history_end_date||data.trade_date||"—")+" · 使用 "+(data.history_rows??"—")+" 条质量通过行情 · 来源："+(data.source||"未知")+" · 复权："+(data.adjustment_semantics||data.adjust_type||"未知")+" · 新鲜度："+freshnessLabel+"（最近行情 "+(freshness.latest_persisted_trade_date||"—")+" / 预期交易日 "+(freshness.expected_latest_trade_date||"—")+"） · 指标参数："+params+" · 输出单位："+outputUnits;
-  const units=data.field_units||{};
-  $("researchValuationMeta").textContent="行情日期："+(data.trade_date||"—")+" · 来源："+(data.source||"未知")+" · 价格："+(units.price||"单位未核实")+" · 成交量："+(units.volume||"单位未核实")+" · 成交额："+(units.amount||"单位未核实")+" · 换手率："+(units.turnover||"单位未核实")+" · 采集时间："+(data.collected_at||"来源未提供")+" · 质量："+(data.quality_status||"unknown");
+  const valuationUnits=data.field_units||{};
+  $("researchValuationMeta").textContent="行情日期："+(data.trade_date||"—")+" · 来源："+(data.source||"未知")+" · 价格："+(valuationUnits.price||"单位未核实")+" · 成交量："+(valuationUnits.volume||"单位未核实")+" · 成交额："+(valuationUnits.amount||"单位未核实")+" · 换手率："+(valuationUnits.turnover||"单位未核实")+" · 采集时间："+(data.collected_at||"来源未提供")+" · 质量："+(data.quality_status||"unknown");
   $("researchMessage").textContent="技术指标及估值快照查询完成。";
  }catch(error){
   $("researchIndicatorMeta").textContent="查询失败；仅质量审计明确通过的行情可用于指标计算。";
