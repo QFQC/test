@@ -278,6 +278,9 @@ def reconstruct_daily_nav(
     if any(key.startswith("cash-dividend:") and key not in cash_dividend_by_key
            for key in ledger_by_key):
         raise ModelLifecycleError("现金分红账本流水缺少对应权益应用记录")
+    if any(key.startswith("rights-subscription:") and key not in rights_subscription_by_key
+           for key in ledger_by_key):
+        raise ModelLifecycleError("配股认购账本流水缺少对应认购应用记录")
     cash = sum((Decimal(str(row["amount"])) for row in ledger
                 if row["event_type"] in cash_events), Decimal("0"))
     # Compare with a balance recorded at the latest ledger timestamp in
