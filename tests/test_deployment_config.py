@@ -237,13 +237,13 @@ def test_v130_mysql_cutover_docs_use_authoritative_runner_and_ordered_records():
     runner = (ROOT / "scripts" / "apply_v130_mysql_migrations.sh").read_text(
         encoding="utf-8"
     )
-    migration_lines = (
-        line for line in runner.splitlines()
-        if line.lstrip().startswith("apply_migration ")
-    )
-    migration_versions = [
-        version
-        for line in migration_lines
-        for version in re.findall(r"(?<!\d)(\d{4})_v1_3_0_", line)
-    ]
+    migration_versions = []
+    for line in runner.splitlines():
+        if not line.lstrip().startswith("apply_migration "):
+            continue
+        arguments = re.match(r"""apply_migration\s+"([^"]+)"\s+\d+\s+""", line)
+        assert arguments is not None, line
+        migration_versions.extend(
+            re.findall(r"(?<!\d)(\d{4})_v1_3_0_", arguments.group(1))
+        )
     assert migration_versions == [f"{version:04d}" for version in range(23, 57)]
