@@ -354,6 +354,10 @@ def build_router(user_dependency) -> APIRouter:
                 )
                 same_response = (
                     baseline.page_response_sha256 == candidate.page_response_sha256
+                    if same_scope
+                    and baseline.page_response_sha256 is not None
+                    and candidate.page_response_sha256 is not None
+                    else None
                 )
 
                 baseline_page_digests, baseline_digest_status = _scan_page_response_digests(baseline)
