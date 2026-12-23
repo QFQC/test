@@ -242,7 +242,7 @@ def apply_confirmed_bonus_share_entitlements(
         ).scalar_one_or_none()
         if event_lock is None:
             raise LookupError("公开事件不存在")
-        account_ids = session.execute(
+        fill_account_ids = session.execute(
             select(PaperFill.account_id)
             .where(
                 PaperFill.account_id == account_id,
@@ -251,6 +251,15 @@ def apply_confirmed_bonus_share_entitlements(
             )
             .distinct()
         ).scalars().all()
+        prior_application_account_ids = session.execute(
+            select(PaperCorporateActionApplication.account_id)
+            .where(
+                PaperCorporateActionApplication.code == code,
+                PaperCorporateActionApplication.effective_date <= record_date,
+            )
+            .distinct()
+        ).scalars().all()
+        account_ids = sorted(set(fill_account_ids) | set(prior_application_account_ids))
         applied = []
         for target_account_id in sorted(set(account_ids)):
             account = session.execute(
@@ -258,6 +267,17 @@ def apply_confirmed_bonus_share_entitlements(
             ).scalar_one_or_none()
             if account is None:
                 continue
+            later_application = session.execute(
+                select(PaperCorporateActionApplication.id).where(
+                    PaperCorporateActionApplication.account_id == target_account_id,
+                    PaperCorporateActionApplication.code == code,
+                    PaperCorporateActionApplication.effective_date > effective_date,
+                ).limit(1)
+            ).scalar_one_or_none()
+            if later_application is not None:
+                raise CorporateActionContractError(
+                    "该账户已应用更晚生效的公司行为，拒绝倒序补录以免破坏持仓成本及权益链"
+                )
             existing = session.execute(
                 select(PaperCorporateActionApplication).where(
                     PaperCorporateActionApplication.account_id == target_account_id,
