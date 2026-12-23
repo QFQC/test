@@ -146,11 +146,16 @@ def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transi
         pytest.skip("the lifecycle concurrency regression requires MySQL")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     owner_id = str(uuid.uuid4())
-    pool_id = uuid.uuid4().hex[:16]
+    from ashare.ml.artifact_store import store_model_artifact
+    from ashare.ml.stock_pool_pipeline import stock_pool_id, stock_pool_pipeline_fingerprint
+
+    pool_codes = ["sh600000"]
+    pool_id = stock_pool_id(pool_codes, owner_id)
     horizon_days = 10
-    artifact = tmp_path / "rollback-model.json"
-    artifact.write_text('{"candidate":"mysql-rollback-concurrency-test"}', encoding="utf-8")
-    artifact_hash = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    pipeline_fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=horizon_days, minimum_samples=100,
+        data_source="baostock", adjust_type="qfq",
+    )
     barrier = threading.Barrier(2)
     local = threading.local()
     original_prior_action = model_lifecycle._prior_action
@@ -161,6 +166,17 @@ def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transi
             ("mysql-rollback-champion-" + uuid.uuid4().hex[:8], "champion"),
             ("mysql-rollback-previous-" + uuid.uuid4().hex[:8], "previous"),
         ):
+            artifact_path, artifact_hash, artifact_version = store_model_artifact({
+                "model_version": model_version,
+                "owner_id": owner_id,
+                "stock_pool_id": pool_id,
+                "stock_pool": pool_codes,
+                "horizon": horizon_days,
+                "minimum_samples": 100,
+                "data_source": "baostock",
+                "adjust_type": "qfq",
+                "pipeline_fingerprint": pipeline_fingerprint,
+            }, owner_id=owner_id, pool_id=pool_id, horizon_days=horizon_days)
             session.execute(text("""
                 INSERT INTO ml_stock_pool_model_versions
                   (owner_id,pool_id,horizon_days,model_version,artifact_path,
@@ -171,8 +187,8 @@ def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transi
                 "owner": owner_id,
                 "pool": pool_id,
                 "horizon": horizon_days,
-                "version": model_version,
-                "path": str(artifact),
+                "version": artifact_version,
+                "path": str(artifact_path),
                 "sha": artifact_hash,
                 "evaluation": "{}",
                 "trades": 35,
