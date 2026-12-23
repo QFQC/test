@@ -38,6 +38,80 @@ FEATURES = (
 )
 
 
+_FEATURE_LABELS = {
+    "return_1d": "近1日收益",
+    "return_5d": "近5日收益",
+    "return_20d": "近20日收益",
+    "ma5_gap": "收盘价相对MA5",
+    "ma20_gap": "收盘价相对MA20",
+    "ma60_gap": "收盘价相对MA60",
+    "volatility_20d": "20日波动率",
+    "volume_ratio_20d": "成交量相对20日均量",
+    "intraday_range": "日内振幅",
+    "turnover_rate": "换手率",
+    "log_pe_ttm": "市盈率",
+    "log_pb_mrq": "市净率",
+    "roe": "净资产收益率",
+    "debt_to_assets": "资产负债率",
+    "revenue_growth": "营收增长率",
+    "profit_growth": "净利润增长率",
+    "gross_margin": "毛利率",
+    "current_ratio": "流动比率",
+    "quick_ratio": "速动比率",
+    "operating_cashflow_to_revenue": "经营现金流/营收",
+    "log_eps": "每股收益",
+    "log_bps": "每股净资产",
+}
+_OPTIONAL_FEATURES = (
+    "turnover_rate", "log_pe_ttm", "log_pb_mrq", "roe",
+    "debt_to_assets", "revenue_growth", "profit_growth", "gross_margin",
+    "current_ratio", "quick_ratio", "operating_cashflow_to_revenue",
+    "log_eps", "log_bps",
+)
+
+
+def feature_catalog() -> dict[str, Any]:
+    """Expose the exact model feature contract without inventing dataset observations."""
+    definitions = []
+    fundamental_features = {
+        "roe", "debt_to_assets", "revenue_growth", "profit_growth",
+        "gross_margin", "current_ratio", "quick_ratio",
+        "operating_cashflow_to_revenue", "log_eps", "log_bps",
+    }
+    valuation_features = {"log_pe_ttm", "log_pb_mrq"}
+    for name in FEATURES:
+        if name in fundamental_features:
+            source = "point_in_time_fundamental"
+            availability = "strictly_before_signal_date"
+        elif name in valuation_features:
+            source = "daily_valuation_input"
+            availability = "signal_date_input; upstream PIT evidence required"
+        elif name == "turnover_rate":
+            source = "daily_market_input"
+            availability = "signal_date_input"
+        else:
+            source = "daily_market_derived"
+            availability = "computed_from_bars_through_signal_date"
+        optional = name in _OPTIONAL_FEATURES
+        definitions.append({
+            "name": name,
+            "label": _FEATURE_LABELS[name],
+            "source": source,
+            "pit_availability": availability,
+            "required": not optional,
+            "missing_value_policy": "zero_fill" if optional else "drop_sample",
+            "missing_rate": None,
+            "missing_rate_status": "requires_dataset_observation",
+        })
+    return {
+        "model_version": MODEL_VERSION,
+        "feature_contract_version": "logistic-baseline-2-features-v1",
+        "feature_count": len(definitions),
+        "features": definitions,
+        "missing_rate_note": "目录不伪造训练集缺失率；缺失率须从具体训练数据快照计算。",
+    }
+
+
 def _feature_frame(bars: pd.DataFrame, horizon: int) -> pd.DataFrame:
     required = {"code", "trade_date", "open", "high", "low", "close", "volume"}
     missing = sorted(required - set(bars.columns))
@@ -170,12 +244,7 @@ def train_probability_model(
     """Train a small logistic baseline with chronological, purged splits."""
     frame = _feature_frame(bars, horizon)
     labeled = frame.copy()
-    optional_features = [
-        "turnover_rate", "log_pe_ttm", "log_pb_mrq", "roe",
-        "debt_to_assets", "revenue_growth", "profit_growth", "gross_margin",
-        "current_ratio", "quick_ratio", "operating_cashflow_to_revenue",
-        "log_eps", "log_bps",
-    ]
+    optional_features = list(_OPTIONAL_FEATURES)
     labeled[optional_features] = labeled[optional_features].fillna(0)
     labeled = labeled.dropna(subset=list(set(FEATURES) - set(optional_features)) + ["target", "target_date"])
     labeled = labeled.sort_values(["trade_date", "code"], kind="stable")
@@ -282,12 +351,7 @@ def predict_candidates(
         raise ValueError("limit 必须为 1–500")
     frame = _feature_frame(bars, int(model["horizon"]))
     latest = frame.sort_values("trade_date").groupby("code", as_index=False).tail(1)
-    optional_features = [
-        "turnover_rate", "log_pe_ttm", "log_pb_mrq", "roe",
-        "debt_to_assets", "revenue_growth", "profit_growth", "gross_margin",
-        "current_ratio", "quick_ratio", "operating_cashflow_to_revenue",
-        "log_eps", "log_bps",
-    ]
+    optional_features = list(_OPTIONAL_FEATURES)
     latest[optional_features] = latest[optional_features].fillna(0)
     latest = latest.dropna(subset=list(set(FEATURES) - set(optional_features)))
     if latest.empty:
@@ -303,30 +367,7 @@ def predict_candidates(
     intercept = float(calibration.get("intercept", 0.0))
     slope = float(calibration.get("slope", 1.0))
     probability = _sigmoid(intercept + slope * logits)
-    feature_labels = {
-        "return_1d": "近1日收益",
-        "return_5d": "近5日收益",
-        "return_20d": "近20日收益",
-        "ma5_gap": "收盘价相对MA5",
-        "ma20_gap": "收盘价相对MA20",
-        "ma60_gap": "收盘价相对MA60",
-        "volatility_20d": "20日波动率",
-        "volume_ratio_20d": "成交量相对20日均量",
-        "intraday_range": "日内振幅",
-        "turnover_rate": "换手率",
-        "log_pe_ttm": "市盈率",
-        "log_pb_mrq": "市净率",
-        "roe": "净资产收益率",
-        "debt_to_assets": "资产负债率",
-        "revenue_growth": "营收增长率",
-        "profit_growth": "净利润增长率",
-        "gross_margin": "毛利率",
-        "current_ratio": "流动比率",
-        "quick_ratio": "速动比率",
-        "operating_cashflow_to_revenue": "经营现金流/营收",
-        "log_eps": "每股收益",
-        "log_bps": "每股净资产",
-    }
+    feature_labels = _FEATURE_LABELS
     contributions = feature_matrix * weights[1:] * slope
     drivers = []
     for values in contributions:

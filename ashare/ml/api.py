@@ -20,7 +20,9 @@ from sqlalchemy import or_, select, text
 from ashare.analysis.indicator_service import calculate_indicators, list_indicators
 from ashare.database import DailyBar, DataQuality, SessionLocal, Stock, TradeCalendar, engine, now_shanghai_naive
 from ashare.config import PROJECT_ROOT
-from ashare.ml.probability_model import predict_candidates, train_probability_model
+from ashare.ml.probability_model import (
+    feature_catalog, predict_candidates, train_probability_model,
+)
 from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
     rolling_training_history,
@@ -953,6 +955,15 @@ def build_router(
                 ),
             })
         return {"items": items, "count": len(items), "limit": limit}
+
+
+    @router.get("/models/stock-pool/features")
+    def stock_pool_feature_catalog(
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="模型特征目录必须使用登录账户")
+        return feature_catalog()
 
 
     @router.get("/predictions/stock-pool")
