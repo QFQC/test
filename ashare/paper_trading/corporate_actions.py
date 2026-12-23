@@ -1,8 +1,8 @@
 """Trusted corporate-action contract assembly from append-only CNINFO reviews.
 
-Only the narrowly supported bonus/capitalization share distribution contract is
-assembled here. Cash dividends and rights issues are deliberately excluded
-until their tax/settlement and subscription semantics are explicitly modeled.
+Confirmed bonus/capitalization share distributions and gross cash-dividend
+payments are supported. Dividend tax withholding at disposal and rights-issue
+subscription/allotment remain fail-closed until their complete accounting paths exist.
 """
 from __future__ import annotations
 
@@ -651,4 +651,4 @@ def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id
             "eligible_quantity": eligible_quantity, "gross_amount": str(gross_amount),
             "cash_per_share": str(cash_per_share),
             "payment_date": contract["payment_date"].isoformat(),
-            "tax_policy": contract["tax_policy"], "tax_withholding": "deferred_until_disposal"}
+            "tax_policy": contract["tax_policy"], "tax_withholding": "not_yet_implemented"}

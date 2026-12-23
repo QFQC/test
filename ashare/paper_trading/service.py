@@ -2497,9 +2497,26 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(("corporate_action", "fee_adjustment")),
         ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
-        dividend_application_keys = {f"cash-dividend:{item.id}" for item in session.scalars(
-            select(PaperCashDividendApplication).where(PaperCashDividendApplication.account_id == account_id)
-        ).all()}
+        cash_dividend_applications = session.scalars(select(PaperCashDividendApplication).where(
+            PaperCashDividendApplication.account_id == account_id,
+        ).order_by(PaperCashDividendApplication.payment_date, PaperCashDividendApplication.event_id)).all()
+        dividend_application_keys = {f"cash-dividend:{item.id}" for item in cash_dividend_applications}
+        for application in cash_dividend_applications:
+            entry = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.account_id == account_id,
+                PaperLedgerEntry.idempotency_key == f"cash-dividend:{application.id}",
+            ))
+            if (entry is None or entry.event_type != "corporate_action"
+                    or entry.reference_id != application.id
+                    or _money(entry.amount) != _money(application.gross_amount)
+                    or entry.amount <= 0):
+                discrepancies.append({
+                    "code": "cash_dividend_ledger_application_mismatch",
+                    "cash_dividend_application_id": application.id,
+                    "ledger_entry_id": entry.id if entry is not None else None,
+                    "expected_gross_amount": str(application.gross_amount),
+                    "ledger_amount": str(entry.amount) if entry is not None else None,
+                })
         for entry in unsupported_adjustment_entries:
             if entry.event_type == "corporate_action" and entry.idempotency_key in dividend_application_keys:
                 continue
