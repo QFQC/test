@@ -804,3 +804,15 @@
 - 已在 main 提交第一批修复（bf191a1）：补齐 runtime manifest 与 pipeline fingerprint 刷新、旧结果可选指标兼容、任务心跳字符串处理、风险 API 时间参数默认值、行业标签双向控制字符检测、指数收益缺少前收盘价时失败关闭，并更新相应测试夹具。
 - 进一步核对发现公司行为事实版本 SQL 文件错误复用了 0043 登记号，但 0043 已用于训练任务取消迁移，事实版本表未进入 0023–0055 runner。现独立更正为 migration 0056，迁移总数更新为 34；此迁移尚未执行。
 - 当前不重跑 CI；待剩余失败根因和 migration/bootstrap 静态契约修复完成后，再集中触发一次完整验证。生产数据库、生产容器及真实业务任务均未操作。
+
+
+## 4.4 2026-12-23 发布前统一验证最新状态
+
+- V1.3.0 批准功能开发全部完成：M01–M14，**14/14（100%）**；本阶段不重开已完成模块。功能开发完成、发布前统一验证和上线后生产验收分别记录。
+- 当前 main 候选：`483bd1e5492f8a6a33afc316e43cb182173ebbec`。CI Run [51322701554](https://github.com/QFQC/test/actions/runs/51322701554) 对该精确 SHA 已完成且成功：`compile-and-test` 为 **2617 passed, 7 skipped, 230 warnings**；`deployment-build` 成功。
+- deployment-build 在隔离 MySQL 8 环境验证 V1.3.0 34 条迁移记录（0023–0056）首次应用、重复执行和关键 DDL 重放；V1.1→V1.2 增量升级保留既有账户/行情数据；模型生命周期迁移、REPEATABLE READ 并发及 MySQL-backed API smoke 均通过。镜像构建、非 root 用户和只读容器安全检查通过。以上均非生产数据库迁移或生产部署证据。
+- 前一候选 `df7774e66811f5510a7f350a916e887fce63aac1` 的 CI Run `51317497572` 曾通过（2617 passed, 7 skipped），仅作历史记录；当前权威结果为 SHA `483bd1e` 的 Run `51322701554`。
+- 正式代码审查已覆盖 release-fix 增量 Diff；发现的策略规则测试边界覆盖问题已在 `483bd1e` 修复，并由本轮 CI 验证。该结论不表示重新审查了整个仓库全部历史代码。
+- 仓库未发现专用浏览器 E2E（Playwright/Selenium/WebDriver/Cypress）测试套件。UI source-contract 与 API TestClient 测试不等于真实浏览器交互验收；浏览器 E2E 仍是发布验证缺口，不得标记通过，也不擅自引入未经批准的测试基础设施。
+- 尚无 V1.3.0 GitHub Release、GHCR 镜像发布或生产部署证据；当前仓库仅 main、开放 PR 为 0。镜像发布工作流 `.github/workflows/publish-v1.3.0-image.yml` 需在 main 精确 SHA 的完整 CI 成功后手动触发。CI 的 deployment image build 不等于推送 GHCR。
+- 仍需完成：同步其余状态文档、处理浏览器 E2E 发布缺口/批准的验收方式、在最终文档 SHA 上取得完整 CI 成功，然后才具备手动发布镜像的条件。生产部署与上线后生产验收仍独立进行，且须另行明确授权；不得触碰生产 DB、容器、数据卷或真实任务。

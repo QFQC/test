@@ -77,13 +77,8 @@ Example Compose validation and image build:
 Record the validated main candidate SHA and CI run URL, Docker image labels/digest, MySQL integration result, full test summary, NPM HTTPS/browser-login check, historical data bootstrap status, optional Tushare readiness and any unresolved limitations.
 
 
-V1.3.0 MySQL migration order (apply only versions not already recorded in `schema_migrations`):
+## V1.3.0 MySQL migrations
 
-- `sql/v1.3.0_model_lifecycle_mysql.sql`
-- `sql/v1.3.0_rollout_nav_mysql.sql`
-- `sql/v1.3.0_rollout_account_source_mysql.sql`
-- `sql/v1.3.0_candidate_scoped_rollout_accounts_mysql.sql`
-- `sql/v1.3.0_promotion_observation_mysql.sql`
-- `sql/v1.3.0_paired_incumbent_comparison_mysql.sql`
-- `sql/v1.3.0_paired_order_batch_mysql.sql`
-- `sql/v1.3.0_paired_market_input_fingerprint_mysql.sql`
+Use `scripts/apply_v130_mysql_migrations.sh` as the sole authoritative migration runner and ordering source. It requires all 10 V1.2.0/V1.2.1 prerequisite migration records and applies the 34 V1.3.0 migration records numbered 0023–0056. The runner owns the exact SQL-file mapping and order, skips fully registered migrations, rejects partial registration and verifies the complete version set; do not copy a second migration filename list into this document.
+
+The release candidate CI has validated first application, idempotent re-execution and DDL-heavy migration replay on an isolated MySQL 8 environment. This does not indicate that any production database has been migrated. Production migration remains a separate operator-controlled action requiring explicit approval and a scheduled change window.

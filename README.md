@@ -171,13 +171,8 @@ V1.2.0 镜像发布流程为手动触发，见 `.github/workflows/publish-v1.2.0
 模型输出是历史数据条件下的概率估计，存在样本外误差；不构成收益保证或投资建议。模拟交易仅用于验证策略和账务，不涉及真实资金。
 
 
-V1.3.0 MySQL migration order (apply only versions not already recorded in `schema_migrations`):
+### V1.3.0 MySQL migrations
 
-- `sql/v1.3.0_model_lifecycle_mysql.sql`
-- `sql/v1.3.0_rollout_nav_mysql.sql`
-- `sql/v1.3.0_rollout_account_source_mysql.sql`
-- `sql/v1.3.0_candidate_scoped_rollout_accounts_mysql.sql`
-- `sql/v1.3.0_promotion_observation_mysql.sql`
-- `sql/v1.3.0_paired_incumbent_comparison_mysql.sql`
-- `sql/v1.3.0_paired_order_batch_mysql.sql`
-- `sql/v1.3.0_paired_market_input_fingerprint_mysql.sql`
+Use only `scripts/apply_v130_mysql_migrations.sh` as the authoritative V1.3.0 migration runner and ordering source. It requires all 10 V1.2.0/V1.2.1 prerequisite migration records, then applies the 34 V1.3.0 records (0023–0056), skipping already registered migrations and rejecting partial registration. Do not maintain or execute a separate copied filename list; the exact file-to-version mapping and order are defined by the runner.
+
+The isolated MySQL 8 CI validation has applied the chain, repeated it idempotently, and replayed the DDL-heavy migrations. This is isolated-environment evidence only; it does not mean the production database has been migrated. Production execution requires separate explicit approval and a controlled operator-led deployment window.
