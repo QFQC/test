@@ -33,13 +33,30 @@ def _table_body(sql: str, table_name: str) -> str:
     assert depth == 0, f"Unclosed CREATE TABLE for {table_name}"
     body = sql[start:index - 1]
     for statement in sql.split(";"):
-        if not re.search(rf"ALTER TABLE\s+{re.escape(table_name)}\b", statement, re.IGNORECASE):
-            continue
-        for column in re.finditer(
-            r"ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?)",
-            statement, re.IGNORECASE,
-        ):
-            body += f"\n{column.group(1)} {column.group(2)}"
+        # Include direct ALTER statements and quoted dynamic DDL guarded by
+        # information_schema/PREPARE in replay-safe migrations.
+        alter_statements = [statement]
+        for quoted_sql in re.findall(r"'((?:''|[^'])*)'", statement):
+            decoded_sql = quoted_sql.replace("''", "'")
+            if re.search(
+                rf"ALTER TABLE\s+{re.escape(table_name)}\b",
+                decoded_sql,
+                re.IGNORECASE,
+            ):
+                alter_statements.append(decoded_sql)
+        for alter_statement in alter_statements:
+            if not re.search(
+                rf"ALTER TABLE\s+{re.escape(table_name)}\b",
+                alter_statement,
+                re.IGNORECASE,
+            ):
+                continue
+            for column in re.finditer(
+                r"ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?)",
+                alter_statement,
+                re.IGNORECASE,
+            ):
+                body += f"\n{column.group(1)} {column.group(2)}"
     return body
 
 

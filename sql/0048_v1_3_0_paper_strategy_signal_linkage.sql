@@ -27,15 +27,34 @@ CREATE TABLE IF NOT EXISTS paper_strategy_signals (
     CONSTRAINT ck_paper_strategy_signal_dates CHECK (execute_date IS NULL OR execute_date >= signal_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- MySQL 8.0.29+ supports IF NOT EXISTS for ADD COLUMN. The release CI
--- deliberately replays this migration, so columns must be safe on replay.
-ALTER TABLE paper_orders
-    ADD COLUMN IF NOT EXISTS strategy_signal_id CHAR(36) NULL;
+-- Use information_schema guards because MySQL 8.0.36 does not support
+-- ADD COLUMN IF NOT EXISTS. The migration is replayed by release CI.
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE paper_orders ADD COLUMN strategy_signal_id CHAR(36) NULL',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'paper_orders'
+      AND column_name = 'strategy_signal_id'
+);
+PREPARE paper_signal_stmt FROM @ddl;
+EXECUTE paper_signal_stmt;
+DEALLOCATE PREPARE paper_signal_stmt;
 
-ALTER TABLE paper_fills
-    ADD COLUMN IF NOT EXISTS strategy_signal_id CHAR(36) NULL;
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE paper_fills ADD COLUMN strategy_signal_id CHAR(36) NULL',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'paper_fills'
+      AND column_name = 'strategy_signal_id'
+);
+PREPARE paper_signal_stmt FROM @ddl;
+EXECUTE paper_signal_stmt;
+DEALLOCATE PREPARE paper_signal_stmt;
 
--- MySQL does not provide IF NOT EXISTS for adding indexes or foreign keys.
 SET @ddl = (
     SELECT IF(COUNT(*) = 0,
         'ALTER TABLE paper_orders ADD KEY idx_paper_orders_strategy_signal (strategy_signal_id)',

@@ -8,17 +8,6 @@ from ashare.data import ai_research_api as api
 
 
 
-@pytest.fixture(autouse=True)
-def _seed_ai_stock(reset_global_test_database):
-    from ashare.database import SessionLocal, Stock
-    with SessionLocal() as session, session.begin():
-        if session.get(Stock, "sh600000") is None:
-            session.add(Stock(
-                code="sh600000", name="浦发银行", market="sh",
-                listing_status="listed", source="test",
-            ))
-
-
 def _payload():
     return api.ResearchAssistantRequest(
         code="sh600000",
@@ -122,8 +111,22 @@ def test_ai_assistant_rejects_invalid_model_output(monkeypatch):
 
 def test_ai_research_draft_can_be_saved_as_owner_scoped_note(monkeypatch):
     class Result:
+        def __init__(self, *, mapping=None, rows=None, scalar="owner-a"):
+            self.mapping = mapping
+            self.rows = rows or []
+            self.scalar = scalar
+
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return self.mapping
+
+        def all(self):
+            return self.rows
+
         def scalar_one_or_none(self):
-            return "owner-a"
+            return self.scalar
 
     class FakeSession:
         def __init__(self):
@@ -137,7 +140,16 @@ def test_ai_research_draft_can_be_saved_as_owner_scoped_note(monkeypatch):
             return False
 
         def execute(self, statement, params=None):
-            self.statements.append((str(statement), params or {}))
+            sql = str(statement)
+            self.statements.append((sql, params or {}))
+            if "FROM stocks WHERE code=:code" in sql:
+                return Result(mapping={
+                    "code": "sh600000", "name": "浦发银行", "market": "sh",
+                    "industry": "银行", "listing_status": "listed",
+                    "source": "test", "updated_at": None,
+                })
+            if "FROM daily_bars" in sql or "FROM financial_statement_snapshots" in sql:
+                return Result(rows=[])
             return Result()
 
         def commit(self):

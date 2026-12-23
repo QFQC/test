@@ -373,7 +373,7 @@ def build_router(user_dependency) -> APIRouter:
             "model": generated["model"],
             "usage": generated.get("usage", {}),
             "status": "draft_unverified",
-            "notice": "AI 草稿；证据由用户提供且未在此接口独立核验。请复核后再保存为研究笔记。",
+            "notice": "AI 草稿；用户提供的证据未独立核验。请复核后再保存为研究笔记。",
         }
 
     @router.post("/save-note", status_code=201)
