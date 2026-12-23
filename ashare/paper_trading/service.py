@@ -225,7 +225,8 @@ def _validate_paired_execution_arguments(run_id, role, model_version_id, *, roll
         raise ValueError("paired_comparison_run_id 无效")
     if role not in {"candidate", "incumbent"}:
         raise ValueError("paired_comparison_role 无效")
-    if (isinstance(model_version_id, bool) or not isinstance(model_version_id, int)\n            or model_version_id <= 0 or model_version_id > 2**63 - 1):
+    if (isinstance(model_version_id, bool) or not isinstance(model_version_id, int)
+            or model_version_id <= 0 or model_version_id > 2**63 - 1):
         raise ValueError("paired_model_version_id 无效")
     return True
 
