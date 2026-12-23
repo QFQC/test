@@ -160,6 +160,7 @@ def _assert_rollback_postconditions(
         SELECT champion_version_id,previous_version_id,candidate_version_id,rollout_state
         FROM ml_stock_pool_model_lifecycle
         WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+        FOR UPDATE
     """), {"owner": str(owner_id), "pool": pool_id,
            "horizon": horizon_days}).mappings().one_or_none()
     if (row is None or row["rollout_state"] != expected_state
