@@ -3535,53 +3535,122 @@ async def import_and_replay_backtest_api(
                 or any(current_runtime.get(key) != source_runtime.get(key) for key in runtime_keys)):
             raise HTTPException(status_code=409, detail="当前代码提交或运行依赖与来源封套不一致，拒绝宣称可复现")
         config_payload = dict(envelope["config"])
-        for field_name in ("start_date", "end_date"):
+        multi_data = config_payload.get("multi_strategy")
+        is_multi_strategy = isinstance(config_payload.get("backtest"), dict) and isinstance(multi_data, dict)
+        if is_multi_strategy:
+            base_data = dict(config_payload["backtest"])
+            for field_name in ("start_date", "end_date"):
+                try:
+                    base_data[field_name] = date.fromisoformat(base_data[field_name])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=422, detail="复现封套中的回测日期无效") from exc
+            from ashare.backtest.models import BacktestConfig
+            config = BacktestConfig(**base_data)
+            from ashare.backtest.multi_strategy import MultiStrategyConfig, StrategySpec
+            specs_data = multi_data.get("strategies")
+            if not isinstance(specs_data, list) or not 2 <= len(specs_data) <= 20:
+                raise HTTPException(status_code=422, detail="复现封套中的多策略列表无效")
             try:
-                config_payload[field_name] = date.fromisoformat(config_payload[field_name])
-            except (KeyError, TypeError, ValueError) as exc:
-                raise HTTPException(status_code=422, detail="复现封套中的回测日期无效") from exc
-        from ashare.backtest.models import BacktestConfig
-        config = BacktestConfig(**config_payload)
+                multi_config = MultiStrategyConfig(
+                    [StrategySpec(**item) for item in specs_data],
+                    conflict_policy=multi_data.get("conflict_policy", "sell_wins"),
+                    allocation_mode=multi_data.get("allocation_mode", "fixed_weight"),
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="复现封套中的多策略配置无效") from exc
+            version_config = {
+                "backtest": config,
+                "multi_strategy": {
+                    "strategies": [
+                        {"name": item.name, "weight": item.weight, "params": item.params,
+                         "stock_pool": item.stock_pool}
+                        for item in multi_config.strategies
+                    ],
+                    "conflict_policy": multi_config.conflict_policy,
+                    "allocation_mode": multi_config.allocation_mode,
+                },
+            }
+        else:
+            for field_name in ("start_date", "end_date"):
+                try:
+                    config_payload[field_name] = date.fromisoformat(config_payload[field_name])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=422, detail="复现封套中的回测日期无效") from exc
+            from ashare.backtest.models import BacktestConfig
+            config = BacktestConfig(**config_payload)
+            multi_config = None
+            version_config = config
         from ashare.backtest.portable_inputs import apply_external_inputs_to_config
         if imported["paths"]:
             config = apply_external_inputs_to_config(config, imported["paths"])
-        current_versions = build_version_manifest(config)
+            if is_multi_strategy:
+                version_config["backtest"] = config
+            else:
+                version_config = config
+        current_versions = build_version_manifest(version_config)
         for key in ("strategy_code", "execution_code", "parameters"):
             if (current_versions.get(key, {}).get("status") != "available"
                     or current_versions.get(key, {}).get("version") != versions.get(key, {}).get("version")):
                 raise HTTPException(status_code=409, detail=f"当前{key}与来源封套不一致，拒绝复现")
-        strategy_ref = config.strategy_version_ref
-        if strategy_ref is not None:
-            if not isinstance(strategy_ref, dict):
-                raise HTTPException(status_code=422, detail="策略版本引用格式无效")
-            from ashare.strategies.strategy_version_service import StrategyVersionError, get_version
-            try:
-                saved = get_version(
-                    str(user["id"]), strategy_ref["strategy_definition_id"],
-                    int(strategy_ref["strategy_version_number"]),
-                )
-            except (KeyError, TypeError, ValueError, StrategyVersionError) as exc:
-                raise HTTPException(status_code=409, detail="来源策略版本不属于当前账户或已不存在") from exc
-            if (saved.get("strategy_key") != config.strategy_name
-                    or saved.get("config_sha256") != strategy_ref.get("config_sha256")
-                    or saved.get("params") != config.strategy_params):
-                raise HTTPException(status_code=409, detail="来源不可变策略版本与复现配置不一致")
-        if config.strategy_name.strip() == "ml_stock_pool":
-            _assert_stock_pool_model_access(
-                (config.strategy_params or {}).get("pool_id"),
-                (config.strategy_params or {}).get("horizon", 5), user,
+        if is_multi_strategy:
+            safe_specs = []
+            for spec in multi_config.strategies:
+                params = dict(spec.params or {})
+                if spec.name.strip() == "ml_stock_pool":
+                    _assert_stock_pool_model_access(
+                        params.get("pool_id"), params.get("horizon", 5), user,
+                    )
+                    params["owner_id"] = str(user["id"])
+                safe_specs.append(StrategySpec(
+                    name=spec.name, weight=spec.weight, params=params,
+                    stock_pool=spec.stock_pool,
+                ))
+            multi_config = MultiStrategyConfig(
+                safe_specs, conflict_policy=multi_config.conflict_policy,
+                allocation_mode=multi_config.allocation_mode,
             )
-            config.strategy_params = {
-                **dict(config.strategy_params or {}), "owner_id": str(user["id"]),
-            }
-        run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(str(root))
-        from ashare.backtest.service import run_backtest_service
-        result = run_backtest_service(
-            config=config, task_store_dir=root, run_id=run_id,
-            checkpoint_path=checkpoint_path, output_dir=output_dir,
-            owner_id=str(user["id"]), tags=["portable-replay"],
-            notes=f"Replay of {manifest['source_run_id']}",
-        )
+            run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(str(root))
+            from ashare.backtest.service import run_multi_strategy_backtest_service
+            result = run_multi_strategy_backtest_service(
+                config=config, multi_strategy_config=multi_config,
+                task_store_dir=root, run_id=run_id,
+                checkpoint_path=checkpoint_path, output_dir=output_dir,
+                owner_id=str(user["id"]), tags=["portable-replay"],
+                notes=f"Replay of {manifest['source_run_id']}",
+            )
+        else:
+            strategy_ref = config.strategy_version_ref
+            if strategy_ref is not None:
+                if not isinstance(strategy_ref, dict):
+                    raise HTTPException(status_code=422, detail="策略版本引用格式无效")
+                from ashare.strategies.strategy_version_service import StrategyVersionError, get_version
+                try:
+                    saved = get_version(
+                        str(user["id"]), strategy_ref["strategy_definition_id"],
+                        int(strategy_ref["strategy_version_number"]),
+                    )
+                except (KeyError, TypeError, ValueError, StrategyVersionError) as exc:
+                    raise HTTPException(status_code=409, detail="来源策略版本不属于当前账户或已不存在") from exc
+                if (saved.get("strategy_key") != config.strategy_name
+                        or saved.get("config_sha256") != strategy_ref.get("config_sha256")
+                        or saved.get("params") != config.strategy_params):
+                    raise HTTPException(status_code=409, detail="来源不可变策略版本与复现配置不一致")
+            if config.strategy_name.strip() == "ml_stock_pool":
+                _assert_stock_pool_model_access(
+                    (config.strategy_params or {}).get("pool_id"),
+                    (config.strategy_params or {}).get("horizon", 5), user,
+                )
+                config.strategy_params = {
+                    **dict(config.strategy_params or {}), "owner_id": str(user["id"]),
+                }
+            run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(str(root))
+            from ashare.backtest.service import run_backtest_service
+            result = run_backtest_service(
+                config=config, task_store_dir=root, run_id=run_id,
+                checkpoint_path=checkpoint_path, output_dir=output_dir,
+                owner_id=str(user["id"]), tags=["portable-replay"],
+                notes=f"Replay of {manifest['source_run_id']}",
+            )
         replay_record = _build_backtest_run_registry(root).get_run(run_id)
         replay_result = replay_record.get("result") or {}
         metric_keys = ("final_equity", "total_return", "annualized_return",
