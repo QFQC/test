@@ -134,7 +134,7 @@ def _finish(task_id: int, owner_id: str, token: str, status: str,
     if result is not None:
         keys = ("model_version", "stock_pool_id", "horizon", "train_period",
                 "validation_period", "test_period", "sample_counts",
-                "validation_metrics", "test_metrics", "artifact_sha256",
+                "validation_metrics", "test_metrics", "feature_missingness", "artifact_sha256",
                 "immutable_artifact_version", "pipeline_fingerprint")
         encoded = json.dumps(
             {key: result[key] for key in keys if key in result},

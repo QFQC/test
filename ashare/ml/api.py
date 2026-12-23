@@ -196,7 +196,7 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
     if result is not None:
         keys = ("model_version", "stock_pool_id", "horizon", "train_period",
                 "validation_period", "test_period", "sample_counts",
-                "validation_metrics", "test_metrics", "artifact_sha256",
+                "validation_metrics", "test_metrics", "feature_missingness", "artifact_sha256",
                 "immutable_artifact_version", "pipeline_fingerprint")
         try:
             result_json = json.dumps(
