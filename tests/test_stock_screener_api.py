@@ -49,7 +49,7 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
             session.add(DailyBar(
                 code=code, trade_date=trade_date, open=10, high=11, low=9,
                 close=10.5, volume=100, amount=1000, pct_chg=2, turn=1.2,
-                pe_ttm=8, pb_mrq=0.8, is_st=0, source="baostock",
+                pe_ttm=8, pb_mrq=0.8, is_st=0, tradestatus=1, source="baostock",
                 adjust_type="qfq",
             ))
             session.add(FinancialStatementSnapshot(

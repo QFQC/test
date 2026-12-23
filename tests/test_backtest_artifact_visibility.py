@@ -218,10 +218,16 @@ def test_completed_backtest_artifacts_remain_downloadable(
         "ashare.backtest.run_registry.BacktestRunRegistry",
         FakeRegistry,
     )
-    response = TestClient(web.app).get(
-        "/api/v1/backtests/runs/run-123/artifacts/summary.json",
-        headers={"X-API-Key": API_KEY},
-    )
+    client = TestClient(web.app)
+    original_overrides = client.app.dependency_overrides.copy()
+    client.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = client.get(
+            "/api/v1/backtests/runs/run-123/artifacts/summary.json",
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+        client.app.dependency_overrides.update(original_overrides)
     assert response.status_code == 200
     assert response.json() == {"complete": True}
 

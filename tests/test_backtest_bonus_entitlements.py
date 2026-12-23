@@ -265,7 +265,7 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
     def fake_strategy(name, context, *, params, apply_risk_filter):
         if context.signal_date == dates[0]:
             signals = [SimpleNamespace(
-                code="sh600000", action="buy", target_weight=0.1,
+                code="sh600000", action="buy", target_weight=0.1, metadata={},
                 signal_date=dates[0], execute_date=dates[1], reason="test entry",
             )]
         else:
