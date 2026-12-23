@@ -69,6 +69,25 @@ class PaperAccount(Base):
     )
 
 
+class StockStrategyDefinition(Base):
+    """ORM metadata for the existing owner-scoped immutable strategy registry."""
+
+    __tablename__ = "stock_strategy_definitions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    strategy_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "name", name="uq_stock_strategy_owner_name"),
+        Index("idx_stock_strategy_owner_updated", "owner_id", "is_archived", "updated_at"),
+    )
+
+
 class PaperStrategySignal(Base):
     """Immutable owner-scoped strategy signal tied to one saved strategy version."""
 
