@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -985,21 +986,33 @@ def build_router(
             rates = observation.get("rates") if isinstance(observation, dict) else None
             sample_count = observation.get("sample_count") if isinstance(observation, dict) else None
             period = observation.get("period") if isinstance(observation, dict) else None
+            expected_features = {feature["name"] for feature in catalog["features"]}
             if (
                 not isinstance(rates, dict)
+                or set(rates) != expected_features
                 or isinstance(sample_count, bool)
                 or not isinstance(sample_count, int)
                 or sample_count < 1
                 or not isinstance(period, list)
                 or len(period) != 2
                 or any(not isinstance(value, str) for value in period)
+                or not isinstance(observation.get("measurement"), str)
+                or observation.get("measurement")
+                    != "before_required_feature_row_filter_and_optional_zero_fill"
             ):
                 raise ValueError("训练任务缺失率观测结构无效")
+            try:
+                period_dates = [date.fromisoformat(value) for value in period]
+            except ValueError as exc:
+                raise ValueError("训练任务缺失率日期范围无效") from exc
+            if period_dates[0] > period_dates[1]:
+                raise ValueError("训练任务缺失率日期范围倒置")
             for feature in catalog["features"]:
-                rate = rates.get(feature["name"])
+                rate = rates[feature["name"]]
                 if (
                     isinstance(rate, bool)
                     or not isinstance(rate, (int, float))
+                    or not math.isfinite(rate)
                     or not 0 <= rate <= 1
                 ):
                     raise ValueError("训练任务缺少有效的逐特征缺失率")
