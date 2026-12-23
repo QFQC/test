@@ -1040,6 +1040,8 @@ def get_task_detail(task_id, *, log_limit=None):
             "logs_truncated": len(logs) < logs_total,
             "task": {
                 "id": task.id,
+                "task_type": task.task_type,
+                "source": task.source,
                 "status": task.status,
                 "total_count": task.total_count,
                 "success_count": task.success_count,

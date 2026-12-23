@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 import json
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import func
 
 from ashare.database import CollectTask, DataQuality, DataSource, SessionLocal, StockPublicEvent, StockPublicEventScan
@@ -66,6 +66,12 @@ def _scan_page_response_digest_metadata(scan):
     }
 
 
+
+def _require_admin(user):
+    from fastapi import HTTPException
+    if not isinstance(user, dict) or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="数据采集任务仅限管理员访问")
+
 def build_router(user_dependency) -> APIRouter:
     router = APIRouter(
         prefix="/api/v1/research/data-center",
@@ -74,7 +80,8 @@ def build_router(user_dependency) -> APIRouter:
     )
 
     @router.get("/sources")
-    def list_sources():
+    def list_sources(user: dict = Depends(user_dependency)):
+        _require_admin(user)
         session = SessionLocal()
         try:
             rows = session.query(DataSource).order_by(DataSource.source.asc()).all()
@@ -94,7 +101,9 @@ def build_router(user_dependency) -> APIRouter:
     def list_tasks(
         status: str | None = Query(default=None, max_length=20),
         limit: int = Query(default=50, ge=1, le=200),
+        user: dict = Depends(user_dependency),
     ):
+        _require_admin(user)
         session = SessionLocal()
         try:
             query = session.query(CollectTask)
@@ -124,15 +133,42 @@ def build_router(user_dependency) -> APIRouter:
     def task_detail(
         task_id: int,
         log_limit: int = Query(default=100, ge=1, le=500),
+        user: dict = Depends(user_dependency),
     ):
         """Read task progress and redacted collection logs without changing task state."""
         from fastapi import HTTPException
         from ashare.data.collection_service import get_task_detail
 
+        _require_admin(user)
         result = get_task_detail(task_id, log_limit=log_limit)
         if result is None:
             raise HTTPException(status_code=404, detail="采集任务不存在")
         return result
+
+
+    @router.post("/tasks/{task_id}/resume", status_code=202)
+    def resume_task(task_id: int, background_tasks: BackgroundTasks,
+                    user: dict = Depends(user_dependency)):
+        """Queue an explicitly requested, administrator-only safe task resume."""
+        from fastapi import HTTPException
+        from ashare.data.collection_service import resume_collect_task
+
+        _require_admin(user)
+        session = SessionLocal()
+        try:
+            task = session.get(CollectTask, task_id)
+            if task is None:
+                raise HTTPException(status_code=404, detail="采集任务不存在")
+            if task.task_type != "daily_bars" or task.source != "baostock":
+                raise HTTPException(status_code=422, detail="当前仅支持恢复 BaoStock 日线采集任务")
+            if task.status not in ("interrupted", "failed", "partial"):
+                raise HTTPException(status_code=409, detail="仅中断、失败或部分失败任务允许恢复")
+        finally:
+            session.close()
+
+        background_tasks.add_task(resume_collect_task, task_id)
+        return {"task_id": task_id, "status": "resume_queued",
+                "message": "恢复请求已提交；任务租约会阻止重复执行器同时认领。"}
 
     @router.get("/coverage")
     def market_coverage(
