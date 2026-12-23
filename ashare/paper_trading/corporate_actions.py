@@ -113,6 +113,17 @@ def get_confirmed_corporate_action_contract(event_id: str) -> dict:
             provenance = identity
         elif provenance != identity:
             raise CorporateActionContractError("权益字段来自不同文档或观察记录，拒绝拼接")
+        if (
+            review_row.event_id != item.event_id
+            or review_row.observation_id != item.observation_id
+            or review_row.code != item.code
+            or review_row.source != item.source
+            or review_row.source_event_id != item.source_event_id
+            or review_row.document_sha256 != item.document_sha256
+            or review_row.candidate_fingerprint_sha256 != item.candidate_fingerprint_sha256
+            or review_row.field_name != item.field_name
+        ):
+            raise CorporateActionContractError("人工确认记录与权益事实身份不一致")
         if item.code != event.code or item.source != event.source or item.source_event_id != event.source_event_id:
             raise CorporateActionContractError("权益事实与公开事件证券/来源身份不一致")
         if item.field_name in selected:
