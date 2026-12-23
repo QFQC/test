@@ -2238,6 +2238,25 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "ledger_cash_change": str(_money(entry.amount)),
                 })
 
+        # Corporate-action and generic fee-adjustment postings are not yet
+        # backed by a paper-account entitlement/application contract. Never
+        # let such entries disappear from the cash reconstruction merely
+        # because the current fill/deposit/withdrawal ledger path cannot
+        # validate their corresponding position and cash effects.
+        unsupported_adjustment_entries = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.event_type.in_(("corporate_action", "fee_adjustment")),
+        ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
+        for entry in unsupported_adjustment_entries:
+            discrepancies.append({
+                "code": "unsupported_account_adjustment_ledger",
+                "ledger_entry_id": entry.id,
+                "event_type": entry.event_type,
+                "reference_id": entry.reference_id,
+                "amount": str(entry.amount),
+                "idempotency_key": entry.idempotency_key,
+            })
+
         # Cash-affecting ledger event types have fixed sign semantics. A
         # corrupted positive withdrawal (or negative deposit) can otherwise
         # preserve the account-wide sum while falsifying the transaction history.
