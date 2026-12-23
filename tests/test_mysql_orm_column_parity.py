@@ -5,12 +5,12 @@ from ashare.database import Base, PROJECT_ROOT
 
 
 def _table_body(sql: str, table_name: str) -> str:
-    match = re.search(
-        rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table_name)}\s*\(",
-        sql,
-        flags=re.IGNORECASE,
-    )
-    assert match is not None, f"MySQL bootstrap is missing table {table_name}"
+    matches = list(re.finditer(
+        rf"CREATE TABLE(?: IF NOT EXISTS)?\s+{re.escape(table_name)}\s*\(",
+        sql, flags=re.IGNORECASE,
+    ))
+    assert matches, f"MySQL migrations are missing table {table_name}"
+    match = matches[-1]
     start = match.end()
     depth = 1
     quote = None
@@ -31,7 +31,16 @@ def _table_body(sql: str, table_name: str) -> str:
             depth -= 1
         index += 1
     assert depth == 0, f"Unclosed CREATE TABLE for {table_name}"
-    return sql[start:index - 1]
+    body = sql[start:index - 1]
+    for statement in sql.split(";"):
+        if not re.search(rf"ALTER TABLE\s+{re.escape(table_name)}\b", statement, re.IGNORECASE):
+            continue
+        for column in re.finditer(
+            r"ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?)",
+            statement, re.IGNORECASE,
+        ):
+            body += f"\n{column.group(1)} {column.group(2)}"
+    return body
 
 
 def _top_level_definitions(body: str) -> list[str]:
@@ -63,7 +72,7 @@ def _top_level_definitions(body: str) -> list[str]:
 
 
 def test_mysql_bootstrap_contains_every_orm_column():
-    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+    sql = "\n".join(path.read_text(encoding="utf-8") for path in sorted((PROJECT_ROOT / "sql").glob("*.sql")))
     constraint_words = {"PRIMARY", "UNIQUE", "KEY", "INDEX", "CONSTRAINT", "FOREIGN", "CHECK"}
     missing = {}
     for table_name, table in Base.metadata.tables.items():

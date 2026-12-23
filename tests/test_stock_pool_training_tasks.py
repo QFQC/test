@@ -211,6 +211,7 @@ def test_training_task_list_preserves_task_when_snapshots_are_corrupt(monkeypatc
         "started_at": datetime(2026, 12, 22, 9),
         "finished_at": datetime(2026, 12, 22, 9, 1),
         "heartbeat_at": datetime(2026, 12, 22, 9, 1),
+        "cancel_requested": False,
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
@@ -515,6 +516,7 @@ def test_training_task_list_rejects_ambiguous_or_non_finite_snapshots(
         "started_at": datetime(2026, 12, 22, 9),
         "finished_at": datetime(2026, 12, 22, 9, 1),
         "heartbeat_at": datetime(2026, 12, 22, 9, 1),
+        "cancel_requested": False,
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}

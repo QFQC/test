@@ -90,6 +90,7 @@ def test_active_champion_loads_verified_immutable_artifact(monkeypatch):
         "owner_id": "account-1",
         "stock_pool_id": pool_id,
         "stock_pool": ["sh600000"],
+        **_pipeline_fields(),
         "horizon": 5,
         "artifact_version": "model-v1-a1b2c3d4e5f60718",
         "model_version": "model-v1",
@@ -218,7 +219,7 @@ def test_champion_artifact_rejects_invalid_deployment_parameters(monkeypatch, de
     ]
     monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value={
         "owner_id": "account-1", "stock_pool_id": pool_id,
-        "stock_pool": ["sh600000"], "horizon": 5,
+        "stock_pool": ["sh600000"], **_pipeline_fields(), "horizon": 5,
         "artifact_version": "model-v1",
         "deployment_params": deployment_params,
     }))

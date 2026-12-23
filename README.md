@@ -75,7 +75,7 @@ STOCK1_PUBLIC_URL=https://your-stock1-domain.example
 
 1. 在现有 MySQL 实例中准备一个专用的空应用数据库和数据库账号。
 2. 空数据库执行 `sql/v1.2.0_init_mysql.sql`；已有 V1.1.0 数据库先执行 `sql/v1.2.0_upgrade_mysql.sql`。随后按顺序执行全部 V1.2.1 生命周期迁移：`sql/v1.2.1_model_lifecycle_mysql.sql`、`sql/v1.2.1_rollout_nav_mysql.sql`、`sql/v1.2.1_rollout_account_source_mysql.sql`、`sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`、`sql/v1.2.1_promotion_observation_mysql.sql`、`sql/v1.2.1_paired_incumbent_comparison_mysql.sql`、`sql/v1.2.1_paired_order_batch_mysql.sql`、`sql/v1.2.1_paired_market_input_fingerprint_mysql.sql`。已有 V1.2.0 数据库只执行尚未登记的迁移。
-3. 在目标数据库备份完成后，执行 V1.3.0 增量迁移。脚本要求显式数据库名、权限为 600/400 的 MySQL 客户端凭据文件和确认值；会检查 V1.2.1 前置迁移、按 0023–0055 顺序应用缺失迁移、跳过已登记迁移、拒绝部分登记状态并核对全部 33 个版本：
+3. 在目标数据库备份完成后，执行 V1.3.0 增量迁移。脚本要求显式数据库名、权限为 600/400 的 MySQL 客户端凭据文件和确认值；会检查 V1.2.1 前置迁移、按 0023–0056 顺序应用缺失迁移、跳过已登记迁移、拒绝部分登记状态并核对全部 34 个版本：
 
 ```bash
 MYSQL_DATABASE=stock1 \

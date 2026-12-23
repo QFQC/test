@@ -2657,6 +2657,13 @@ def paper_account_nav_history_api(
         """), {"account_id": account_id}).scalar_one_or_none()
         if account_created_at is None:
             raise HTTPException(status_code=404, detail="Paper account not found.")
+        if isinstance(account_created_at, str):
+            try:
+                account_created_at = datetime.fromisoformat(account_created_at)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail="Paper account creation timestamp is invalid.") from exc
+        if not isinstance(account_created_at, datetime):
+            raise HTTPException(status_code=409, detail="Paper account creation timestamp is invalid.")
         effective_start_date = max(start_date, account_created_at.date())
         trade_dates = session.execute(text("""
             SELECT trade_date

@@ -102,12 +102,13 @@ apply_migration "'0051_v1_3_0_paper_rights_issue_allotment_settlement'" 1 "sql/0
 apply_migration "'0052_v1_3_0_paper_dividend_fifo_tax'" 1 "sql/0052_v1_3_0_paper_dividend_fifo_tax.sql"
 apply_migration "'0053_v1_3_0_alert_rules_and_preferences'" 1 "sql/0053_v1_3_0_alert_rules_and_preferences.sql"
 apply_migration "'0054_v1_3_0_watchlist_notes_preferences'" 1 "sql/0054_v1_3_0_watchlist_notes_preferences.sql"
-apply_migration "'0055_v1_3_0_research_note_strategy_link'" 1 "sql/0055_v1_3_0_research_note_strategy_link.sql"
+apply_migration "'0055_v1_3_0_research_note_strategy_link','0056_v1_3_0_corporate_action_fact_versions'" 1 "sql/0055_v1_3_0_research_note_strategy_link.sql"
+apply_migration "'0056_v1_3_0_corporate_action_fact_versions'" 1 "sql/0056_v1_3_0_corporate_action_fact_versions.sql"
 
 all_v130_versions="'0023_v1_3_0_stock_money_flows','0024_v1_3_0_price_alert_rules','0025_v1_3_0_strategy_versions','0026_v1_3_0_research_notes','0027_v1_3_0_saved_screener_scans','0028_v1_3_0_screener_run_history','0029_v1_3_0_screener_result_snapshots','0030_v1_3_0_price_alert_delivery_receipts','0031_v1_3_0_paper_fill_attribution','0032_v1_3_0_workspace_layouts','0033_v1_3_0_stock_pool_training_tasks','0034_v1_3_0_stock_public_events','0035_v1_3_0_research_note_lock_version','0036_v1_3_0_public_event_security_identity','0037_v1_3_0_public_event_scan_manifests','0038_v1_3_0_public_event_document_observations','0039_v1_3_0_public_event_candidate_reviews','0040_v1_3_0_public_event_candidate_evidence','0041_v1_3_0_public_event_page_response_digests','0042_v1_3_0_candidate_review_corrections','0043_v1_3_0_stock_pool_training_task_cancellation','0044_v1_3_0_stock_pool_training_task_logs','0045_v1_3_0_stock_pool_prediction_monitoring','0046_v1_3_0_stock_pool_training_task_queue','0047_v1_3_0_paper_corporate_action_applications','0048_v1_3_0_paper_strategy_signal_linkage','0049_v1_3_0_paper_cash_dividend_applications','0050_v1_3_0_paper_rights_issue_subscriptions','0051_v1_3_0_paper_rights_issue_allotment_settlement','0052_v1_3_0_paper_dividend_fifo_tax','0053_v1_3_0_alert_rules_and_preferences','0054_v1_3_0_watchlist_notes_preferences','0055_v1_3_0_research_note_strategy_link'"
 applied_count="$(mysql_cli --batch --skip-column-names "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM schema_migrations WHERE version IN ($all_v130_versions)")"
-if [[ "$applied_count" != "33" ]]; then
-  echo "V1.3.0 migration registry incomplete: expected 33 versions, found $applied_count." >&2
+if [[ "$applied_count" != "34" ]]; then
+  echo "V1.3.0 migration registry incomplete: expected 34 versions, found $applied_count." >&2
   exit 6
 fi
 

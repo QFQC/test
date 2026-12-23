@@ -10,6 +10,7 @@ def _snapshot(code, ann_date, roe=None, **overrides):
     row = {
         "code": code,
         "ann_date": ann_date,
+        "report_period": "2024-03-31",
         "roe": roe,
         "debt_to_assets": None,
         "revenue_growth": None,

@@ -12,6 +12,7 @@ def test_financial_snapshot_is_not_visible_before_announcement_date():
     snapshot = {
         "code": "sh600000",
         "ann_date": pd.Timestamp("2024-04-26"),
+        "report_period": pd.Timestamp("2024-03-31"),
         **{field: 1.0 for field in FINANCIAL_FIELDS},
     }
     joined = attach_point_in_time_fundamentals(bars, pd.DataFrame([snapshot]))
@@ -28,6 +29,7 @@ def test_financial_snapshot_join_is_isolated_by_stock_code():
     snapshots = pd.DataFrame([
         {
             "code": "sh600000", "ann_date": pd.Timestamp("2024-04-01"),
+            "report_period": pd.Timestamp("2023-12-31"),
             **{field: 3.0 for field in FINANCIAL_FIELDS},
         },
     ])

@@ -4,9 +4,48 @@ import re
 from ashare.database import Base, PROJECT_ROOT
 
 
-def test_mysql_init_script_covers_every_orm_table():
-    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
-    created = set(re.findall(r"CREATE TABLE IF NOT EXISTS\s+([a-zA-Z0-9_]+)", sql, re.IGNORECASE))
+def _all_schema_sql() -> str:
+    sql_dir = PROJECT_ROOT / "sql"
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(sql_dir.glob("*.sql")))
+
+
+def _table_definition(sql: str, table_name: str) -> str:
+    matches = list(re.finditer(
+        rf"CREATE TABLE(?: IF NOT EXISTS)?\s+{re.escape(table_name)}\s*\(",
+        sql, re.IGNORECASE,
+    ))
+    assert matches, f"missing MySQL DDL for {table_name}"
+    start = matches[-1].end()
+    depth, quote, index = 1, None, start
+    while index < len(sql) and depth:
+        char = sql[index]
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        index += 1
+    assert depth == 0, f"unclosed CREATE TABLE for {table_name}"
+    body = sql[start:index - 1]
+    for statement in sql.split(";"):
+        if not re.search(rf"ALTER TABLE\s+{re.escape(table_name)}\b", statement, re.IGNORECASE):
+            continue
+        for column in re.finditer(
+            r"ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+([A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?)",
+            statement, re.IGNORECASE,
+        ):
+            body += f"\n{column.group(1)} {column.group(2)}"
+    return body
+
+
+
+def test_mysql_bootstrap_and_migrations_cover_every_orm_table():
+    sql = _all_schema_sql()
+    created = set(re.findall(r"CREATE TABLE(?: IF NOT EXISTS)?\s+([a-zA-Z0-9_]+)", sql, re.IGNORECASE))
     assert set(Base.metadata.tables).issubset(created)
 
 
@@ -33,16 +72,10 @@ def test_mysql_init_script_has_user_account_ownership_constraints():
     assert "REFERENCES app_users(id)" in sql
     assert "REFERENCES paper_accounts(id)" in sql
 
-def test_mysql_init_script_covers_every_orm_column():
-    sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
+def test_mysql_bootstrap_and_migrations_cover_every_orm_column():
+    sql = _all_schema_sql()
     for table_name, table in Base.metadata.tables.items():
-        match = re.search(
-            rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table_name)}\s*\((.*?)\)\s*ENGINE=",
-            sql,
-            re.IGNORECASE | re.DOTALL,
-        )
-        assert match is not None, f"missing DDL for {table_name}"
-        definition = match.group(1)
+        definition = _table_definition(sql, table_name)
         for column in table.columns:
             column_pattern = rf"^\s*{re.escape(column.name)}\s+[A-Z][A-Z0-9_]*(?:\s*\([^)]*\))?"
             assert re.search(column_pattern, definition, re.IGNORECASE | re.MULTILINE), (

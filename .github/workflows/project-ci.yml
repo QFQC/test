@@ -123,6 +123,13 @@ jobs:
           chmod 600 /tmp/stock1-ci.cnf
           MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 ./scripts/apply_v130_mysql_migrations.sh
           MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 ./scripts/apply_v130_mysql_migrations.sh
+          # Replay ALTER-heavy and fact-version DDL to verify SQL-level idempotency.
+          mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0048_v1_3_0_paper_strategy_signal_linkage.sql
+          mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0051_v1_3_0_paper_rights_issue_allotment_settlement.sql
+          mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0053_v1_3_0_alert_rules_and_preferences.sql
+          mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0055_v1_3_0_research_note_strategy_link.sql
+          mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0056_v1_3_0_corporate_action_fact_versions.sql
+          MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 ./scripts/apply_v130_mysql_migrations.sh
           rm -f /tmp/stock1-ci.cnf
 
           docker run --rm -i --network host \

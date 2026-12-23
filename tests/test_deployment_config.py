@@ -71,7 +71,7 @@ def test_ci_runs_main_pushes_and_manual_dispatch_with_docker_without_host_python
     ).read_text(encoding="utf-8")
     assert "workflow_dispatch:" in workflow
     assert "github.event_name == 'workflow_dispatch'" in workflow
-    assert "github.event_name == 'push'" not in workflow
+    assert "github.event_name == 'push'" in workflow
     assert "github.ref == 'refs/heads/development'" not in workflow
     assert "github.ref == 'refs/heads/dev-1.1.0'" not in workflow
     assert "startsWith(github.ref, 'refs/heads/integration/')" not in workflow

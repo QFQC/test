@@ -5,9 +5,10 @@ from ashare.data import price_alert_rules_service as service
 
 
 class _Result:
-    def __init__(self, *, rows=None, rowcount=0, one=None):
+    def __init__(self, *, rows=None, rowcount=0, one=None, lastrowid=1):
         self._rows = rows or []
         self.rowcount = rowcount
+        self.lastrowid = lastrowid
         self._one = one
 
     def mappings(self):

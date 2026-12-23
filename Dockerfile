@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 
 ARG VCS_REF=unknown
-ARG VERSION=1.2.1
+ARG VERSION=1.3.0
 ARG CREATED=unknown
 
 LABEL org.opencontainers.image.title="Stock1" \
