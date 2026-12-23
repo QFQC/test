@@ -144,6 +144,12 @@ def load_backtest_data(start_date, end_date, codes=None,
     if type(start_date) is not date or type(end_date) is not date or start_date > end_date:
         raise ValueError("回测日期范围无效")
 
+    quality_evidence = {
+        "status": "passed", "require_complete": bool(require_complete_quality),
+        "primary": None,
+        "raw_valuation": {"status": "not_required"} if adjust_type == "none" else None,
+    }
+    pit_evidence = {"status": "not_required", "source": None, "rows": 0, "covered_rows": 0}
     with _session_scope(session) as db:
         statement = select(DailyBar).where(
             DailyBar.trade_date >= start_date,
@@ -154,10 +160,17 @@ def load_backtest_data(start_date, end_date, codes=None,
         if codes is not None:
             statement = statement.where(DailyBar.code.in_(codes))
         bars = db.scalars(statement.order_by(DailyBar.trade_date, DailyBar.code)).all()
+        primary_rows = len(bars)
         bars = _quality_approved(
             db, bars, source=source, adjust_type=adjust_type,
             require_complete=require_complete_quality,
         )
+        quality_evidence["primary"] = {
+            "source": source, "adjust_type": adjust_type,
+            "rows": primary_rows, "passed_rows": len(bars),
+            "coverage": (len(bars) / primary_rows) if primary_rows else 0.0,
+            "status": "passed" if primary_rows and len(bars) == primary_rows else "incomplete",
+        }
         if not bars:
             raise ValueError(
                 f"没有行情数据：{start_date} 至 {end_date}, "
@@ -177,10 +190,25 @@ def load_backtest_data(start_date, end_date, codes=None,
             if codes is not None:
                 raw_statement = raw_statement.where(DailyBar.code.in_(codes))
             raw_rows = db.scalars(raw_statement).all()
+            raw_row_count = len(raw_rows)
+            adjusted_keys = {(row.code, row.trade_date) for row in bars}
+            raw_keys = {(row.code, row.trade_date) for row in raw_rows}
+            missing_raw = adjusted_keys - raw_keys
+            if require_complete_quality and missing_raw:
+                raise ValueError(
+                    f"复权行情对应原始估值行情覆盖不完整：缺少 {len(missing_raw)} 条"
+                )
             raw_rows = _quality_approved(
                 db, raw_rows, source=source, adjust_type="none",
                 require_complete=require_complete_quality,
             )
+            quality_evidence["raw_valuation"] = {
+                "source": source, "adjust_type": "none",
+                "rows": raw_row_count, "passed_rows": len(raw_rows),
+                "coverage": (len(raw_rows) / raw_row_count) if raw_row_count else 0.0,
+                "missing_matching_rows": len(missing_raw),
+                "status": "passed" if raw_row_count and not missing_raw and len(raw_rows) == raw_row_count else "incomplete",
+            }
             valuation = {
                 (row.code, row.trade_date): row for row in raw_rows
             }
@@ -207,6 +235,7 @@ def load_backtest_data(start_date, end_date, codes=None,
                     FinancialStatementSnapshot.report_period,
                 )
             ).all()
+            snapshot_count = len(snapshots)
             if snapshots:
                 snapshot_frame = pd.DataFrame([{
                     "code": row.code,
@@ -225,6 +254,20 @@ def load_backtest_data(start_date, end_date, codes=None,
                 } for row in snapshots])
                 from ashare.ml.point_in_time import attach_point_in_time_fundamentals
                 frame = attach_point_in_time_fundamentals(frame, snapshot_frame)
+            else:
+                from ashare.ml.point_in_time import PIT_SNAPSHOT_MARKER
+                frame[PIT_SNAPSHOT_MARKER] = False
+            from ashare.ml.point_in_time import PIT_SNAPSHOT_MARKER
+            covered_rows = int(frame[PIT_SNAPSHOT_MARKER].fillna(False).eq(True).sum())
+            pit_evidence = {
+                "status": "available" if len(frame) and covered_rows == len(frame) else "partial" if covered_rows else "missing",
+                "source": "baostock_financial",
+                "snapshot_count": snapshot_count,
+                "rows": len(frame),
+                "covered_rows": covered_rows,
+                "announcement_date_policy": "ann_date < signal_date",
+                "report_period_policy": "report_period <= signal_date",
+            }
 
     frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
     for col in ("open", "high", "low", "close", "volume", "amount",
@@ -262,7 +305,15 @@ def load_backtest_data(start_date, end_date, codes=None,
     )
     if invalid.any():
         raise ValueError("行情存在不符合 OHLC 关系的记录")
-    return frame.sort_values(["trade_date", "code"]).reset_index(drop=True)
+    result = frame.sort_values(["trade_date", "code"]).reset_index(drop=True)
+    quality_evidence["status"] = (
+        "passed" if quality_evidence["primary"]["status"] == "passed"
+        and quality_evidence["raw_valuation"]["status"] in {"passed", "not_required"}
+        else "incomplete"
+    )
+    result.attrs["data_quality_evidence"] = quality_evidence
+    result.attrs["point_in_time_fundamentals_evidence"] = pit_evidence
+    return result
 
 
 def load_stock_metadata(codes, session=None):
