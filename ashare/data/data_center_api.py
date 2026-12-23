@@ -393,10 +393,12 @@ def build_router(user_dependency) -> APIRouter:
                         for index in range(compared_page_count)
                         if baseline_page_digests[index] != candidate_page_digests[index]
                     ]
-                    page_digest_comparison = (
-                        "page_digest_changed" if changed_page_numbers
-                        else "same_compared_page_digests"
-                    )
+                    if changed_page_numbers:
+                        page_digest_comparison = "page_digest_changed"
+                    elif len(baseline_page_digests) != len(candidate_page_digests):
+                        page_digest_comparison = "page_digest_count_changed"
+                    else:
+                        page_digest_comparison = "same_compared_page_digests"
                 pagination_counts_comparable = bool(
                     same_scope
                     and baseline.reported_total_pages is not None
