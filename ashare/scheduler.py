@@ -788,6 +788,16 @@ def run_price_alert_evaluation_job() -> dict:
     return {"status": "completed", **result}
 
 
+def run_stock_pool_training_queue_job() -> dict:
+    """Claim and process at most one durable model-training task."""
+    from ashare.ml.stock_pool_training_queue import process_one_stock_pool_training_task
+
+    result = process_one_stock_pool_training_task()
+    if result.get("status") == "processed":
+        logger.info("stock_pool_training_task_processed", extra=result)
+    return result
+
+
 def build_scheduler() -> BlockingScheduler:
     refresh_hour = _bounded_int("STOCK1_SCHEDULER_HOUR", 16, 0, 23)
     refresh_minute = _bounded_int("STOCK1_SCHEDULER_MINUTE", 30, 0, 59)
@@ -801,6 +811,19 @@ def build_scheduler() -> BlockingScheduler:
 
     scheduler = BlockingScheduler(timezone=TZ)
     scheduler.add_listener(_job_listener, EVENT_JOB_ERROR | EVENT_JOB_MISSED)
+    training_queue_interval = _bounded_int(
+        "STOCK1_MODEL_TRAINING_QUEUE_INTERVAL_SECONDS", 5, 5, 60
+    )
+    scheduler.add_job(
+        run_stock_pool_training_queue_job,
+        IntervalTrigger(seconds=training_queue_interval, timezone=TZ),
+        id="stock_pool_training_queue",
+        name="股票池模型训练持久化队列 Worker",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=training_queue_interval,
+        replace_existing=True,
+    )
     scheduler.add_job(
         run_market_refresh_job,
         CronTrigger(

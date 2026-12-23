@@ -130,20 +130,21 @@ def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]
             inserted = session.execute(text("""
                 INSERT INTO stock_pool_training_tasks
                   (owner_id,status,source,adjust_type,start_date,end_date,horizon,
-                   stock_pool_id,request_json,created_at,started_at,heartbeat_at)
-                VALUES (:owner,'running',:source,:adjust,:start,:end,:horizon,
-                        :pool,:request,:created,:started,:heartbeat)
+                   stock_pool_id,request_json,created_at,started_at,heartbeat_at,
+                   attempt_count,max_attempts,next_retry_at)
+                VALUES (:owner,'queued',:source,:adjust,:start,:end,:horizon,
+                        :pool,:request,:created,NULL,:heartbeat,0,3,:retry_at)
             """), {
                 "owner": str(owner_id), "source": payload.source, "adjust": payload.adjust_type,
                 "start": payload.start_date, "end": payload.end_date, "horizon": payload.horizon,
                 "pool": stock_pool_id(codes, owner_id),
                 "request": json.dumps(request, ensure_ascii=False, separators=(",", ":")),
-                "created": now, "started": now, "heartbeat": now,
+                "created": now, "started": now, "heartbeat": now, "retry_at": now,
             })
             task_id = inserted.lastrowid
             if task_id is None:
                 raise RuntimeError("训练任务登记未返回主键")
-    _append_stock_pool_training_task_log(task_id=int(task_id), owner_id=str(owner_id), event="started", message="训练任务已开始执行")
+    _append_stock_pool_training_task_log(task_id=int(task_id), owner_id=str(owner_id), event="queued", message="训练任务已进入持久化队列")
     return int(task_id)
 
 
@@ -209,7 +210,8 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
         with session.begin():
             updated = session.execute(text("""
                 UPDATE stock_pool_training_tasks
-                SET status=:status,result_json=:result,error_code=:error,finished_at=:finished
+                SET status=:status,result_json=:result,error_code=:error,finished_at=:finished,
+                    lease_token=NULL,lease_expires_at=NULL
                 WHERE id=:id AND status='running' AND (:status <> 'succeeded' OR cancel_requested=0)
             """), {"status": status, "result": result_json, "error": error_code,
                   "finished": now_shanghai_naive(), "id": task_id})
@@ -864,8 +866,7 @@ def build_router(
         if payload.watchlist_id is None and payload.codes is None:
             raise HTTPException(status_code=422, detail="必须提供 codes 或 watchlist_id")
         if payload.watchlist_id is not None:
-            session = SessionLocal()
-            try:
+            with SessionLocal() as session:
                 owned = session.execute(
                     text("SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id"),
                     {"id": payload.watchlist_id, "user_id": user["id"]},
@@ -876,8 +877,6 @@ def build_router(
                     text("SELECT stock_code FROM user_watchlist_stocks WHERE watchlist_id=:id ORDER BY stock_code"),
                     {"id": payload.watchlist_id},
                 ).scalars().all()
-            finally:
-                session.close()
             if not rows:
                 raise HTTPException(status_code=422, detail="所选自选列表为空")
             if payload.codes is not None:
@@ -890,104 +889,14 @@ def build_router(
                 codes = normalize_stock_pool(payload.codes or [])
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if not _MODEL_TRAIN_LOCK.acquire(blocking=False):
-            raise HTTPException(status_code=503, detail="模型训练任务正在执行，请稍后重试", headers={"Retry-After": "10"})
-        task_id = None
-        heartbeat_stop = threading.Event()
-        heartbeat_thread = None
-        try:
-            task_id = _create_stock_pool_training_task(owner_id=str(user["id"]), payload=payload, codes=codes)
-            heartbeat_thread = threading.Thread(
-                target=_run_stock_pool_training_heartbeat,
-                kwargs={"task_id": task_id, "stop_event": heartbeat_stop},
-                name=f"stock-pool-training-heartbeat-{task_id}",
-                daemon=True,
-            )
-            heartbeat_thread.start()
-            _raise_if_stock_pool_training_cancelled(task_id=task_id)
-            bars = _load_bars(payload.start_date, payload.end_date, payload.source, payload.adjust_type, codes)
-            _raise_if_stock_pool_training_cancelled(task_id=task_id)
-            if bars.empty:
-                raise HTTPException(status_code=422, detail="指定范围内没有匹配的历史行情数据")
-            try:
-                model = train_stock_pool_model(
-                    bars, codes, horizon=payload.horizon,
-                    minimum_samples=payload.minimum_samples, owner_id=str(user["id"]),
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            _raise_if_stock_pool_training_cancelled(task_id=task_id)
-            model["data_source"] = payload.source
-            model["adjust_type"] = payload.adjust_type
-            model["requested_period"] = [payload.start_date.isoformat(), payload.end_date.isoformat()]
-            try:
-                immutable_path, artifact_sha, artifact_version = store_model_artifact(
-                    model, owner_id=str(user["id"]),
-                    pool_id=model["stock_pool_id"], horizon_days=payload.horizon,
-                )
-            except ModelLifecycleError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            model["artifact_version"] = artifact_version
-            artifact = json.dumps(model, ensure_ascii=False, allow_nan=False)
-            path = _stock_pool_model_path(model["stock_pool_id"], payload.horizon)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            descriptor, temporary = tempfile.mkstemp(prefix="pool-model-", suffix=".tmp", dir=path.parent)
-            try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                    stream.write(artifact)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temporary, path)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
-            response = {
-                "model_version": model["model_version"], "stock_pool": model["stock_pool"],
-                "stock_pool_id": model["stock_pool_id"], "horizon": model["horizon"],
-                "trained_at": model["trained_at"], "train_period": model["train_period"],
-                "validation_period": model["validation_period"], "test_period": model["test_period"],
-                "sample_counts": model["sample_counts"],
-                "feature_missingness": model["feature_missingness"],
-                "validation_metrics": model["validation_metrics"],
-                "test_metrics": model["test_metrics"], "model_file": path.name,
-                "immutable_artifact_version": artifact_version, "artifact_sha256": artifact_sha,
-                "pipeline_fingerprint": model["pipeline_fingerprint"],
-                "probability_note": model["probability_note"], "training_task_id": task_id,
-            }
-            _raise_if_stock_pool_training_cancelled(task_id=task_id)
-            _finish_stock_pool_training_task(task_id=task_id, status="succeeded", result=response)
-            return response
-        except HTTPException as exc:
-            if task_id is not None:
-                if _stock_pool_training_cancel_requested(task_id=task_id):
-                    try:
-                        _finish_stock_pool_training_task(task_id=task_id, status="cancelled", error_code="user_cancelled")
-                    except Exception:
-                        logging.getLogger(__name__).exception("stock_pool_training_task_cancel_record_failed",
-                            extra={"training_task_id": task_id})
-                else:
-                    _record_stock_pool_training_failure(task_id, f"http_{exc.status_code}")
-            raise
-        except Exception as exc:
-            if task_id is not None:
-                if _stock_pool_training_cancel_requested(task_id=task_id):
-                    try:
-                        _finish_stock_pool_training_task(
-                            task_id=task_id, status="cancelled", error_code="user_cancelled",
-                        )
-                    except Exception:
-                        logging.getLogger(__name__).exception(
-                            "stock_pool_training_task_cancel_record_failed",
-                            extra={"training_task_id": task_id},
-                        )
-                else:
-                    _record_stock_pool_training_failure(task_id, type(exc).__name__[:80])
-            raise
-        finally:
-            heartbeat_stop.set()
-            if heartbeat_thread is not None:
-                heartbeat_thread.join(timeout=2)
-            _MODEL_TRAIN_LOCK.release()
+        task_id = _create_stock_pool_training_task(
+            owner_id=str(user["id"]), payload=payload, codes=codes,
+        )
+        return {
+            "training_task_id": task_id,
+            "status": "queued",
+            "note": "训练任务已持久化排队；由后台 Worker 领取执行，可在任务列表查看状态。",
+        }
 
     @router.post("/models/stock-pool/training-tasks/{task_id}/cancel")
     def cancel_stock_pool_training_task(task_id: int, user: dict | None = Depends(auth_dependency)):
@@ -995,26 +904,47 @@ def build_router(
             raise HTTPException(status_code=401, detail="取消训练任务必须使用登录账户")
         if isinstance(task_id, bool) or task_id < 1:
             raise HTTPException(status_code=422, detail="训练任务 ID 无效")
+        now = now_shanghai_naive()
         with SessionLocal() as session:
             with session.begin():
                 row = session.execute(text("""
                     SELECT status FROM stock_pool_training_tasks
-                    WHERE id=:id AND owner_id=:owner
+                    WHERE id=:id AND owner_id=:owner FOR UPDATE
                 """), {"id": task_id, "owner": str(user["id"])}).mappings().first()
                 if row is None:
                     raise HTTPException(status_code=404, detail="训练任务不存在")
-                if row["status"] != "running":
-                    raise HTTPException(status_code=409, detail="只有运行中的训练任务可以请求取消")
-                updated = session.execute(text("""
-                    UPDATE stock_pool_training_tasks SET cancel_requested=1
-                    WHERE id=:id AND owner_id=:owner AND status='running' AND cancel_requested=0
-                """), {"id": task_id, "owner": str(user["id"])})
-                if updated.rowcount != 1:
-                    raise HTTPException(status_code=409, detail="训练任务状态已变化，无法取消")
-        _append_stock_pool_training_task_log(task_id=task_id, owner_id=str(user["id"]), event="cancel_requested", message="用户请求取消训练任务")
-        return {"task_id": task_id, "status": "cancellation_requested",
-                "note": "训练将在下一个安全检查点停止；当前正在执行的计算不会被强制中断。"}
-
+                if row["status"] == "queued":
+                    session.execute(text("""
+                        UPDATE stock_pool_training_tasks
+                        SET status='cancelled',cancel_requested=1,error_code='user_cancelled',
+                            finished_at=:finished
+                        WHERE id=:id AND owner_id=:owner AND status='queued'
+                    """), {"id": task_id, "owner": str(user["id"]), "finished": now})
+                    event = "cancelled"
+                    message = "排队中的训练任务已取消"
+                elif row["status"] == "running":
+                    updated = session.execute(text("""
+                        UPDATE stock_pool_training_tasks SET cancel_requested=1
+                        WHERE id=:id AND owner_id=:owner AND status='running' AND cancel_requested=0
+                    """), {"id": task_id, "owner": str(user["id"])})
+                    if updated.rowcount != 1:
+                        raise HTTPException(status_code=409, detail="训练任务已收到取消请求")
+                    event = "cancel_requested"
+                    message = "用户请求取消训练任务"
+                else:
+                    raise HTTPException(status_code=409, detail="只有排队中或运行中的任务可以取消")
+                session.execute(text("""
+                    INSERT INTO stock_pool_training_task_logs
+                      (task_id,owner_id,event,message,detail_json,created_at)
+                    VALUES (:id,:owner,:event,:message,'{}',:created)
+                """), {"id": task_id, "owner": str(user["id"]), "event": event,
+                      "message": message, "created": now})
+        return {
+            "task_id": task_id,
+            "status": "cancelled" if event == "cancelled" else "cancellation_requested",
+            "note": "运行中的训练将在下一个安全检查点停止；当前计算不会被强制中断。"
+                    if event == "cancel_requested" else "排队任务已取消。",
+        }
 
     @router.get("/models/stock-pool/training-tasks/{task_id}/logs")
     def list_stock_pool_training_task_logs(task_id: int, limit: int = Query(default=100, ge=1, le=200),
@@ -1047,7 +977,8 @@ def build_router(
         with SessionLocal() as session:
             rows = session.execute(text("""
                 SELECT id,status,source,adjust_type,start_date,end_date,horizon,
-                       stock_pool_id,request_json,result_json,error_code,created_at,started_at,finished_at,heartbeat_at,cancel_requested
+                       stock_pool_id,request_json,result_json,error_code,created_at,started_at,finished_at,heartbeat_at,cancel_requested,
+                       attempt_count,max_attempts,next_retry_at
                 FROM stock_pool_training_tasks WHERE owner_id=:owner
                 ORDER BY created_at DESC,id DESC LIMIT :limit
             """), {"owner": str(user["id"]), "limit": limit}).mappings().all()
@@ -1086,7 +1017,10 @@ def build_router(
                 if result is not None or not isinstance(error_code, str) or not error_code.strip() or finished_at is None:
                     task_integrity = "invalid"
             elif task_status == "running":
-                if result is not None or error_code is not None or finished_at is not None:
+                if result is not None or finished_at is not None:
+                    task_integrity = "invalid"
+            elif task_status == "queued":
+                if result is not None or finished_at is not None:
                     task_integrity = "invalid"
             else:
                 task_integrity = "invalid"
@@ -1098,6 +1032,8 @@ def build_router(
             items.append({
                 "id": row["id"], "status": task_status, "task_integrity": task_integrity,
                 "cancel_requested": bool(row["cancel_requested"]), "source": row["source"],
+                "attempt_count": int(row["attempt_count"]), "max_attempts": int(row["max_attempts"]),
+                "next_retry_at": row["next_retry_at"].isoformat() if row["next_retry_at"] else None,
                 "adjust_type": row["adjust_type"], "start_date": row["start_date"].isoformat(),
                 "end_date": row["end_date"].isoformat(), "horizon": row["horizon"],
                 "stock_pool_id": row["stock_pool_id"], "stock_count": len(codes),

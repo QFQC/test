@@ -783,9 +783,14 @@ class StockPoolTrainingTask(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
+    next_retry_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (
-        CheckConstraint("status IN ('running','succeeded','failed','cancelled')", name="ck_stock_pool_training_task_status"),
+        CheckConstraint("status IN ('queued','running','succeeded','failed','cancelled')", name="ck_stock_pool_training_task_status"),
         Index("idx_stock_pool_training_owner_created", "owner_id", "created_at"),
         Index("idx_stock_pool_training_status_created", "status", "created_at"),
     )
@@ -1119,6 +1124,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0043_v1_3_0_stock_pool_training_task_cancellation",
     "0044_v1_3_0_stock_pool_training_task_logs",
     "0045_v1_3_0_stock_pool_prediction_monitoring",
+    "0046_v1_3_0_stock_pool_training_task_queue",
 })
 
 
