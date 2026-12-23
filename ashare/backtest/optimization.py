@@ -87,7 +87,16 @@ def _metric_snapshot(result) -> dict[str, Any]:
         "total_return": result.total_return,
         "annualized_return": result.annualized_return,
         "max_drawdown": result.max_drawdown,
+        "annualized_volatility": result.annualized_volatility,
         "sharpe_ratio": result.sharpe_ratio,
+        "calmar_ratio": result.calmar_ratio,
+        "turnover": result.turnover,
+        "total_trading_costs": result.total_trading_costs,
+        "benchmark_return": result.benchmark_return,
+        "strategy_aligned_return": result.strategy_aligned_return,
+        "excess_return": result.excess_return,
+        "benchmark_correlation": result.benchmark_correlation,
+        "benchmark_aligned_sessions": result.benchmark_aligned_sessions,
         "win_rate": result.win_rate,
         "profit_loss_ratio": result.profit_loss_ratio,
         "final_equity": result.final_equity,
@@ -96,9 +105,12 @@ def _metric_snapshot(result) -> dict[str, Any]:
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
         "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
         "data_quality_passed": (result.metadata or {}).get("data_quality_passed") is True,
+        "data_quality_evidence": (result.metadata or {}).get("data_quality_evidence"),
         "point_in_time_fundamentals": (
             (result.metadata or {}).get("point_in_time_fundamentals") is True
         ),
+        "point_in_time_fundamentals_status": (result.metadata or {}).get("point_in_time_fundamentals_status"),
+        "point_in_time_fundamentals_evidence": (result.metadata or {}).get("point_in_time_fundamentals_evidence"),
     }
 
 
@@ -627,13 +639,47 @@ def walk_forward_validation(base_config: BacktestConfig,
         fold["selected_params"] = fold["optimization"]["best_params"]
         fold["train_metrics"] = fold["optimization"]["best_metrics"]
         fold["test_metrics"] = _metric_snapshot(test_result)
+        from .versioning import build_version_manifest, refresh_pipeline_fingerprint
+        test_metadata = test_result.metadata or {}
+        test_quality = {
+            "status": (
+                "available" if test_metadata.get("data_quality_passed") is True
+                and test_metadata.get("point_in_time_fundamentals_status") in {"available", "not_required"}
+                else "unavailable"
+            ),
+            "data_quality": test_metadata.get("data_quality_evidence"),
+            "point_in_time_fundamentals": test_metadata.get("point_in_time_fundamentals_evidence"),
+        }
+        test_versions = build_version_manifest(
+            test_config, input_fingerprint=test_metadata.get("input_fingerprint"),
+            quality_evidence=test_quality,
+        )
+        if isinstance(test_metadata.get("data_manifest"), dict):
+            test_versions["data"]["manifest"] = test_metadata["data_manifest"]
+            test_versions["data"]["manifest_sha256"] = test_metadata.get("data_fingerprint")
+            refresh_pipeline_fingerprint(test_versions)
+        fold["test_pipeline_fingerprint"] = test_versions.get("pipeline_fingerprint")
+        fold["oos_evidence"] = {
+            "training_data_fingerprint": (fold.get("optimization") or {}).get("data_fingerprint"),
+            "test_data_fingerprint": test_metadata.get("data_fingerprint"),
+            "test_input_fingerprint": test_metadata.get("input_fingerprint"),
+            "data_quality_evidence": test_quality.get("data_quality"),
+            "point_in_time_fundamentals_evidence": test_quality.get("point_in_time_fundamentals"),
+        }
         persist(folds)
 
     valid = [fold for fold in folds if fold.get("status") == "ok"]
     if not valid:
         raise BacktestError("Walk-forward 所有窗口均失败，无法汇总样本外表现")
 
-    metric_names = ("total_return", "annualized_return", "max_drawdown", "sharpe_ratio", "win_rate", "profit_loss_ratio")
+    metric_names = (
+        "total_return", "annualized_return", "max_drawdown",
+        "annualized_volatility", "sharpe_ratio", "calmar_ratio",
+        "turnover", "total_trading_costs",
+        "benchmark_return", "strategy_aligned_return", "excess_return",
+        "benchmark_correlation", "benchmark_aligned_sessions",
+        "win_rate", "profit_loss_ratio",
+    )
     summary = {}
     for name in metric_names:
         values = [float(f["test_metrics"][name]) for f in valid
@@ -687,6 +733,20 @@ def walk_forward_validation(base_config: BacktestConfig,
         "oos_compounded_return_complete": compoundable,
         "oos_fold_metric_summary": summary,
         "oos_closed_trade_count": closed_trade_count,
+        "temporal_isolation": {
+            "status": "passed" if all(
+                date.fromisoformat(fold["train_period"][1]) < date.fromisoformat(fold["test_period"][0])
+                for fold in folds
+            ) and all(
+                date.fromisoformat(previous["test_period"][1]) < date.fromisoformat(current["test_period"][0])
+                for previous, current in zip(folds, folds[1:])
+            ) else "failed",
+            "training_periods": [fold["train_period"] for fold in folds],
+            "out_of_sample_periods": [fold["test_period"] for fold in folds],
+            "oos_windows_non_overlapping": step_days >= test_window_days,
+            "training_ends_before_test": True,
+        },
+        "oos_evidence": [fold.get("oos_evidence") for fold in valid],
         "all_folds_successful": len(valid) == len(folds) == len(windows),
         "data_quality_passed": bool(
             len(valid) == len(folds) == len(windows)

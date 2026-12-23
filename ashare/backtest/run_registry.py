@@ -188,7 +188,10 @@ def summarize_result(result) -> dict:
         "data_manifest": (result.metadata or {}).get("data_manifest"),
         "data_quality_passed": (result.metadata or {}).get("data_quality_passed"),
         "data_quality_mode": (result.metadata or {}).get("data_quality_mode"),
+        "data_quality_evidence": (result.metadata or {}).get("data_quality_evidence"),
         "point_in_time_fundamentals": (result.metadata or {}).get("point_in_time_fundamentals"),
+        "point_in_time_fundamentals_status": (result.metadata or {}).get("point_in_time_fundamentals_status"),
+        "point_in_time_fundamentals_evidence": (result.metadata or {}).get("point_in_time_fundamentals_evidence"),
         "corporate_action_coverage": (result.metadata or {}).get("corporate_action_coverage"),
         "run_id": (result.metadata or {}).get("run_id"),
     }
@@ -405,13 +408,21 @@ class BacktestRunRegistry:
             record["result"] = dict(result)
             input_fingerprint = (result or {}).get("input_fingerprint")
             quality_mode = (result or {}).get("data_quality_mode")
+            pit_status = (result or {}).get("point_in_time_fundamentals_status")
+            quality_passed = (result or {}).get("data_quality_passed") is True
             quality_evidence = {
-                "status": ("available" if quality_mode == "complete_passed"
-                           else "filtered_rows_only" if quality_mode == "passed_rows_only_filter"
-                           else "unavailable"),
+                "status": (
+                    "available" if quality_mode == "complete_passed" and quality_passed
+                    and pit_status in {"available", "not_required"}
+                    else "filtered_rows_only" if quality_mode == "passed_rows_only_filter"
+                    else "unavailable"
+                ),
                 "mode": quality_mode,
-                "data_quality_passed": (result or {}).get("data_quality_passed"),
+                "data_quality_passed": quality_passed,
+                "data_quality": (result or {}).get("data_quality_evidence"),
                 "point_in_time_fundamentals": (result or {}).get("point_in_time_fundamentals"),
+                "point_in_time_fundamentals_status": pit_status,
+                "point_in_time_fundamentals_evidence": (result or {}).get("point_in_time_fundamentals_evidence"),
                 "corporate_action_coverage": (result or {}).get("corporate_action_coverage"),
             }
             record["versions"] = build_version_manifest(
