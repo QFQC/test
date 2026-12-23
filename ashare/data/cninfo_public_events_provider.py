@@ -689,6 +689,9 @@ def fetch_cninfo_stock_announcements(
             page_response_digests.append(hashlib.sha256(
                 json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
             ).hexdigest())
+            # Count the page once its response has been received and fingerprinted,
+            # even if later schema/pagination validation rejects its contents.
+            pages_scanned = page
             stage = "response_validation"
             announcements = result.get("announcements")
             if not isinstance(announcements, list):
@@ -709,7 +712,6 @@ def fetch_cninfo_stock_announcements(
                 total_pages = reported_total_pages
             elif reported_total_pages != total_pages:
                 raise ValueError("CNINFO 分页期间 totalpages 发生变化；拒绝将不稳定扫描标记为完整")
-            pages_scanned = page
             if total_pages == 0 and announcements:
                 raise ValueError("CNINFO totalpages 为 0 但仍返回公告记录")
             for item in announcements:
