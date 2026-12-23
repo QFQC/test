@@ -457,6 +457,8 @@ def submit_limit_order(
     paired_comparison_run_id: int | None = None,
     paired_comparison_role: str | None = None,
     paired_model_version_id: int | None = None,
+    strategy_signal_id: str | None = None,
+    strategy_signal_owner_id: str | None = None,
 ) -> dict:
     """Create a simulation-only limit order and reserve its buying power."""
     if not isinstance(client_order_id, str) or not client_order_id.strip() or len(client_order_id.strip()) > 128:
