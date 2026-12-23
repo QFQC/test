@@ -18,7 +18,7 @@ def notes_store(monkeypatch):
         connection.execute(text("""
             CREATE TABLE stock_research_notes (
                 id CHAR(36) PRIMARY KEY, owner_id VARCHAR(64) NOT NULL,
-                code VARCHAR(10) NOT NULL, title VARCHAR(200) NOT NULL,
+                code VARCHAR(10) NOT NULL, strategy_id CHAR(36) NULL, title VARCHAR(200) NOT NULL,
                 body TEXT NOT NULL, tags_json TEXT NOT NULL,
                 evidence_json TEXT NOT NULL, is_archived INTEGER NOT NULL,
                 created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL

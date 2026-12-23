@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from ashare.database import Base, DataQuality, DailyBar, Stock
+from ashare.database import Base, DataQuality, DailyBar, Stock, StockPublicEvent
 from ashare.data import stock_risk_information_api as api
 
 
@@ -13,7 +13,7 @@ from ashare.data import stock_risk_information_api as api
 def risk_store(monkeypatch):
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
-        Stock.__table__, DailyBar.__table__, DataQuality.__table__
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__, StockPublicEvent.__table__
     ])
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(api, "SessionLocal", factory)

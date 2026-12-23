@@ -8,11 +8,12 @@ from .short_ma_alignment import MovingAverageAlignmentStrategy
 from .short_momentum_breakout import MomentumBreakoutStrategy
 from .short_trend_pullback import TrendPullbackStrategy
 from .short_volume_price import VolumePriceResonanceStrategy
+from .strategy_rule_builder import RuleComposerStrategy
 
 _BUILTIN_STRATEGIES = (
     FundamentalTrendStrategy, MultiFactorStrategy, ValuationQualityStrategy,
     MLStockPoolStrategy, MovingAverageAlignmentStrategy, MomentumBreakoutStrategy,
-    TrendPullbackStrategy, VolumePriceResonanceStrategy,
+    TrendPullbackStrategy, VolumePriceResonanceStrategy, RuleComposerStrategy,
 )
 for _strategy_class in _BUILTIN_STRATEGIES:
     if not strategy_registry.contains(_strategy_class.name):

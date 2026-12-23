@@ -440,7 +440,7 @@ def _assert_candidate_order_attribution(
             or order.model_comparison_run_id is not None
             or order.model_comparison_role != "candidate"
         ):
-            raise ValueError("候选模拟账户存在结构化归因缺失/不匹配订单，拒绝候选执行")
+            raise ValueError("候选模拟账户存在未归因订单或结构化归因不匹配订单，拒绝候选执行")
         if not isinstance(order.reason, str) or not order.reason.startswith(
             f"stock-pool-model:{rollout_candidate_version_id};"
         ):

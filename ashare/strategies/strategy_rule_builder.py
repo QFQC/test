@@ -14,6 +14,7 @@ from typing import Any
 
 import pandas as pd
 
+from ashare.strategies.strategy_base import BaseStrategy
 from ashare.strategies.strategy_models import StrategyResult, StrategySignal
 
 MAX_GROUP_DEPTH = 4
@@ -348,3 +349,21 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
             "point_in_time_snapshot": True,
         },
     )
+
+
+class RuleComposerStrategy(BaseStrategy):
+    """Registry adapter for the existing declarative point-in-time rule builder."""
+
+    name = "rule_composer"
+    description = "使用声明式规则组合股票池、入场、退出、仓位与风险约束"
+    category = "custom"
+    default_params = {"rules": None}
+
+    def validate_params(self):
+        super().validate_params()
+        if self.params.get("rules") is None:
+            raise ValueError("规则构建策略必须配置完整规则树")
+        self.params["rules"] = normalize_strategy_rules(self.params["rules"])
+
+    def generate_signals(self, context):
+        return build_rule_strategy_result(context, self.params["rules"])
