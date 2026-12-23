@@ -415,7 +415,7 @@ def apply_confirmed_bonus_share_entitlements(
 
 
 _SUPPORTED_CASH_DIVIDEND_FACTS = {
-    "record_date", "ex_dividend_date", "payment_date", "cash_dividend_per_10_shares",
+    "record_date", "ex_dividend_date", "payment_date", "cash_dividend_per_10_shares", "cash_dividend_per_share",
 }
 _SUPPORTED_RIGHTS_ISSUE_FACTS = {
     "record_date", "subscription_start_date", "subscription_end_date",
@@ -492,16 +492,25 @@ def get_confirmed_cash_dividend_contract(event_id: str) -> dict:
     event, facts, provenance = _load_confirmed_action_facts(
         event_id, "dividend", _SUPPORTED_CASH_DIVIDEND_FACTS
     )
-    required = {"record_date", "payment_date", "cash_dividend_per_10_shares"}
+    required = {"record_date", "payment_date"}
     missing = sorted(required - set(facts))
-    if missing:
-        raise CorporateActionContractError("缺少已确认现金分红事实：" + ", ".join(missing))
+    amount_fields = {"cash_dividend_per_10_shares", "cash_dividend_per_share"} & set(facts)
+    if missing or not amount_fields:
+        details = missing + ([] if amount_fields else ["cash_dividend_per_10_shares 或 cash_dividend_per_share"])
+        raise CorporateActionContractError("缺少已确认现金分红事实：" + ", ".join(details))
+    if len(amount_fields) != 1:
+        raise CorporateActionContractError("现金分红同时存在每股和每十股金额，拒绝自行选择")
     for name in ("record_date", "payment_date"):
         if facts[name]["unit"] != "date":
             raise CorporateActionContractError(f"{name} 必须是 date 单位")
-    amount = facts["cash_dividend_per_10_shares"]
-    if amount["unit"] != "CNY" or amount["basis"] != "per_10_shares":
-        raise CorporateActionContractError("现金分红必须明确为 CNY/每十股")
+    amount_field = next(iter(amount_fields))
+    amount = facts[amount_field]
+    expected_basis = "per_10_shares" if amount_field == "cash_dividend_per_10_shares" else "per_share"
+    if amount["unit"] != "CNY" or amount["basis"] != expected_basis:
+        raise CorporateActionContractError("现金分红金额单位或计量基准不受支持")
+    cash_per_10 = _positive_decimal(amount["value"], amount_field)
+    if amount_field == "cash_dividend_per_share":
+        cash_per_10 *= Decimal("10")
     record_date = _iso_date(facts["record_date"]["value"], "record_date")
     payment_date = _iso_date(facts["payment_date"]["value"], "payment_date")
     ex_date = None
@@ -517,7 +526,7 @@ def get_confirmed_cash_dividend_contract(event_id: str) -> dict:
         "event_id": event.id, "code": event.code, "event_type": event.event_type,
         "action_type": "cash_dividend", "record_date": record_date,
         "ex_dividend_date": ex_date, "payment_date": payment_date,
-        "cash_cny_per_10_shares": _positive_decimal(amount["value"], "cash_dividend_per_10_shares"),
+        "cash_cny_per_10_shares": cash_per_10,
         "tax_policy": "cn_a_share_individual_fifo_withholding_20_10_0",
         "facts": facts, "observation_id": provenance[0], "document_sha256": provenance[1],
         "source": provenance[3], "source_event_id": provenance[4],
