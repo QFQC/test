@@ -28,6 +28,9 @@ from ashare.database import (
     PaperPosition,
     PaperLedgerEntry,
     PaperRightsIssueSubscription,
+    PaperCashDividendApplication,
+    PaperDividendTaxLot,
+    PaperDividendTaxAllocation,
     now_shanghai_naive,
 )
 
@@ -574,6 +577,166 @@ def get_confirmed_rights_issue_contract(event_id: str) -> dict:
     }
 
 
+def _anniversary(value: date, *, months: int = 0, years: int = 0) -> date:
+    import calendar
+    month_index = value.month - 1 + months + years * 12
+    year, month = value.year + month_index // 12, month_index % 12 + 1
+    return date(year, month, min(value.day, calendar.monthrange(year, month)[1]))
+
+
+def _dividend_tax_rate(acquisition_date: date, sale_date: date) -> Decimal:
+    if sale_date < acquisition_date:
+        raise CorporateActionContractError("卖出日期早于原始取得日期，拒绝计税")
+    if sale_date <= _anniversary(acquisition_date, months=1):
+        return Decimal("0.2")
+    if sale_date <= _anniversary(acquisition_date, years=1):
+        return Decimal("0.1")
+    return Decimal("0")
+
+
+def _build_dividend_tax_lots(session, *, account_id: str, application, code: str,
+                             record_date: date, cash_per_share: Decimal) -> list:
+    prior_bonus = session.scalar(select(PaperCorporateActionApplication.id).where(
+        PaperCorporateActionApplication.account_id == account_id,
+        PaperCorporateActionApplication.code == code,
+        PaperCorporateActionApplication.effective_date <= record_date,
+    ).limit(1))
+    if prior_bonus is not None:
+        raise CorporateActionContractError("登记日前存在送转股，缺少原始批次继承关系，拒绝估算分红税")
+    fills = session.scalars(select(PaperFill).where(
+        PaperFill.account_id == account_id, PaperFill.code == code,
+        PaperFill.trade_date <= record_date,
+    ).order_by(PaperFill.trade_date, PaperFill.created_at, PaperFill.id)).all()
+    rights = session.scalars(select(PaperRightsIssueSubscription).where(
+        PaperRightsIssueSubscription.account_id == account_id,
+        PaperRightsIssueSubscription.code == code,
+        PaperRightsIssueSubscription.status != "pending_allotment",
+        PaperRightsIssueSubscription.new_shares_listing_date <= record_date,
+    ).order_by(PaperRightsIssueSubscription.new_shares_listing_date,
+               PaperRightsIssueSubscription.settled_at, PaperRightsIssueSubscription.id)).all()
+    events = [(x.trade_date, 1 if x.side == "buy" else 2, x.created_at, x.id, "fill", x) for x in fills]
+    events += [(x.new_shares_listing_date, 0, x.settled_at, x.id, "rights", x)
+               for x in rights if x.allotted_quantity and x.allotted_quantity > 0]
+    events.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
+    lots = []
+    for _, _, _, _, kind, item in events:
+        if kind == "rights":
+            lots.append({"date": item.new_shares_listing_date, "fill_id": None,
+                         "rights_id": item.id, "quantity": int(item.allotted_quantity)})
+        elif item.side == "buy":
+            lots.append({"date": item.trade_date, "fill_id": item.id,
+                         "rights_id": None, "quantity": int(item.quantity)})
+        else:
+            remaining = int(item.quantity)
+            for lot in lots:
+                used = min(remaining, lot["quantity"])
+                lot["quantity"] -= used
+                remaining -= used
+                if not remaining:
+                    break
+            if remaining:
+                raise CorporateActionContractError("登记日前卖出数量超过可追踪批次，拒绝计税")
+    lots = [x for x in lots if x["quantity"] > 0]
+    if sum(x["quantity"] for x in lots) != int(application.eligible_quantity):
+        raise CorporateActionContractError("分红登记日可追踪批次数量与权益数量不一致，拒绝计税")
+    created = []
+    for item in lots:
+        lot = PaperDividendTaxLot(
+            id=str(uuid4()), account_id=account_id, application_id=application.id,
+            code=code, acquisition_date=item["date"], source_fill_id=item["fill_id"],
+            source_rights_subscription_id=item["rights_id"],
+            original_quantity=item["quantity"], remaining_quantity=item["quantity"],
+            cash_per_share=cash_per_share, created_at=now_shanghai_naive())
+        session.add(lot)
+        created.append(lot)
+    session.flush()
+    return created
+
+
+def _allocate_dividend_tax_for_sale(session, *, account_id: str, fill, application,
+                                    lots: list | None = None) -> list:
+    if fill.side != "sell" or fill.trade_date <= application.record_date:
+        return []
+    existing = session.scalars(select(PaperDividendTaxAllocation).where(
+        PaperDividendTaxAllocation.account_id == account_id,
+        PaperDividendTaxAllocation.application_id == application.id,
+        PaperDividendTaxAllocation.fill_id == fill.id)).all()
+    if existing:
+        return existing
+    if lots is None:
+        lots = session.scalars(select(PaperDividendTaxLot).where(
+            PaperDividendTaxLot.account_id == account_id,
+            PaperDividendTaxLot.application_id == application.id,
+            PaperDividendTaxLot.remaining_quantity > 0).order_by(
+                PaperDividendTaxLot.acquisition_date, PaperDividendTaxLot.id).with_for_update()).all()
+    remaining, allocations = int(fill.quantity), []
+    for lot in lots:
+        if remaining <= 0:
+            break
+        used = min(remaining, int(lot.remaining_quantity))
+        if used <= 0:
+            continue
+        rate = _dividend_tax_rate(lot.acquisition_date, fill.trade_date)
+        amount = (Decimal(str(lot.cash_per_share)) * used * rate).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP)
+        allocation = PaperDividendTaxAllocation(
+            id=str(uuid4()), account_id=account_id, application_id=application.id,
+            tax_lot_id=lot.id, fill_id=fill.id, sale_date=fill.trade_date,
+            sold_quantity=used, tax_rate=rate, tax_amount=amount,
+            created_at=now_shanghai_naive())
+        session.add(allocation)
+        lot.remaining_quantity -= used
+        allocations.append(allocation)
+        remaining -= used
+    session.flush()
+    return allocations
+
+
+def _post_dividend_tax_allocations(session, *, account, allocations, now) -> Decimal:
+    total = Decimal("0")
+    for allocation in allocations:
+        amount = Decimal(str(allocation.tax_amount)).quantize(Decimal("0.0001"))
+        if amount <= 0:
+            continue
+        key = f"cash-dividend-tax:{allocation.id}"
+        existing = session.scalar(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account.id,
+            PaperLedgerEntry.idempotency_key == key))
+        if existing is not None:
+            if existing.reference_id != allocation.id or Decimal(str(existing.amount)) != -amount:
+                raise CorporateActionContractError("分红税款账本与 FIFO 分摊记录不一致")
+            continue
+        if account.cash_balance < amount:
+            raise CorporateActionContractError("现金余额不足以扣缴分红税款，拒绝形成负现金")
+        account.cash_balance = (Decimal(str(account.cash_balance)) - amount).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        session.add(PaperLedgerEntry(
+            id=str(uuid4()), account_id=account.id, idempotency_key=key,
+            event_type="corporate_action", reference_id=allocation.id,
+            amount=-amount, balance_after=account.cash_balance, created_at=now))
+        total += amount
+    return total
+
+
+def apply_dividend_tax_to_sell_fill(session, *, account, fill) -> Decimal:
+    applications = session.scalars(select(PaperCashDividendApplication).where(
+        PaperCashDividendApplication.account_id == account.id,
+        PaperCashDividendApplication.code == fill.code,
+        PaperCashDividendApplication.record_date < fill.trade_date,
+        PaperCashDividendApplication.applied_at <= fill.created_at).order_by(
+            PaperCashDividendApplication.record_date, PaperCashDividendApplication.id)).all()
+    total = Decimal("0")
+    for application in applications:
+        allocations = _allocate_dividend_tax_for_sale(
+            session, account_id=account.id, fill=fill, application=application)
+        total += _post_dividend_tax_allocations(
+            session, account=account, allocations=allocations, now=fill.created_at)
+    if total:
+        account.version += 1
+        account.updated_at = fill.created_at
+    return total
+
+
 def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id: str) -> dict:
     """Credit gross dividend cash on/after payment date; withholding occurs on disposal."""
     if type(as_of_date) is not date:
@@ -622,8 +785,14 @@ def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id
             PaperCorporateActionApplication.code == code,
             PaperCorporateActionApplication.effective_date <= record_date,
         )).scalars().all()
+        rights_prior = session.scalars(select(PaperRightsIssueSubscription).where(
+            PaperRightsIssueSubscription.account_id == account_id,
+            PaperRightsIssueSubscription.code == code,
+            PaperRightsIssueSubscription.status != "pending_allotment",
+            PaperRightsIssueSubscription.new_shares_listing_date <= record_date)).all()
         eligible_quantity = sum(int(q) if side == "buy" else -int(q) for side, q in fills)
         eligible_quantity += sum(int(q) for q in prior)
+        eligible_quantity += sum(int(item.allotted_quantity or 0) for item in rights_prior)
         if eligible_quantity <= 0:
             return {"event_id": event_id, "status": "no_entitlement", "eligible_quantity": 0}
         gross_amount = (cash_per_share * eligible_quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -637,23 +806,39 @@ def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id
             gross_amount=gross_amount, document_sha256=contract["document_sha256"],
             contract_sha256=contract_sha256, applied_at=now,
         )
+        session.add(application)
+        session.flush()
+        lots = _build_dividend_tax_lots(session, account_id=account_id,
+            application=application, code=code, record_date=record_date,
+            cash_per_share=cash_per_share)
+        prior_sales = session.scalars(select(PaperFill).where(
+            PaperFill.account_id == account_id, PaperFill.code == code,
+            PaperFill.side == "sell", PaperFill.trade_date > record_date,
+            PaperFill.trade_date <= as_of_date).order_by(
+                PaperFill.trade_date, PaperFill.created_at, PaperFill.id)).all()
+        allocations = []
+        for fill in prior_sales:
+            allocations.extend(_allocate_dividend_tax_for_sale(
+                session, account_id=account_id, fill=fill,
+                application=application, lots=lots))
         account.cash_balance = (Decimal(str(account.cash_balance)) + gross_amount).quantize(
             Decimal("0.0001"), rounding=ROUND_HALF_UP)
         account.version += 1
         account.updated_at = now
-        session.add(application)
         session.add(PaperLedgerEntry(
             id=str(uuid4()), account_id=account_id,
             idempotency_key=f"cash-dividend:{application_id}",
             event_type="corporate_action", reference_id=application_id,
-            amount=gross_amount, balance_after=account.cash_balance, created_at=now,
-        ))
+            amount=gross_amount, balance_after=account.cash_balance, created_at=now))
+        tax_withheld = _post_dividend_tax_allocations(
+            session, account=account, allocations=allocations, now=now)
         session.commit()
     return {"event_id": event_id, "status": "applied", "application_id": application_id,
             "eligible_quantity": eligible_quantity, "gross_amount": str(gross_amount),
             "cash_per_share": str(cash_per_share),
             "payment_date": contract["payment_date"].isoformat(),
-            "tax_policy": contract["tax_policy"], "tax_withholding": "not_yet_implemented"}
+            "tax_policy": contract["tax_policy"], "tax_withheld": str(tax_withheld),
+            "tax_allocations": len(allocations)}
 
 
 def subscribe_confirmed_rights_issue(

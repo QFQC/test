@@ -222,9 +222,9 @@ def reconstruct_daily_nav(
         SELECT id,event_id,code,record_date,payment_date,eligible_quantity,
                cash_per_share,gross_amount,document_sha256,contract_sha256
         FROM paper_cash_dividend_applications
-        WHERE account_id=:account AND payment_date<=:trade_date
+        WHERE account_id=:account AND payment_date<=:trade_date AND applied_at<=:cutoff
         ORDER BY payment_date,event_id,id
-    """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    """), {"account": account_id, "trade_date": trade_date, "cutoff": cutoff}).mappings().all()
     cash_dividend_by_key = {
         f"cash-dividend:{row['id']}": row for row in cash_dividend_applications
     }
@@ -240,6 +240,34 @@ def reconstruct_daily_nav(
                 or Decimal(str(application["cash_per_share"])) <= 0
                 or _as_date(application["payment_date"]) < _as_date(application["record_date"])):
             raise ModelLifecycleError("现金分红应用记录与现金账本不一致")
+    dividend_tax_allocations = session.execute(text("""
+        SELECT a.id,a.application_id,a.tax_lot_id,a.fill_id,a.sale_date,
+               a.sold_quantity,a.tax_rate,a.tax_amount,a.created_at,
+               l.acquisition_date,l.cash_per_share,l.account_id AS lot_account_id
+        FROM paper_dividend_tax_allocations a
+        JOIN paper_dividend_tax_lots l ON l.id=a.tax_lot_id
+        WHERE a.account_id=:account AND a.sale_date<=:trade_date AND a.created_at<=:cutoff
+        ORDER BY a.sale_date,a.created_at,a.id
+    """), {"account": account_id, "trade_date": trade_date, "cutoff": cutoff}).mappings().all()
+    dividend_tax_by_key = {
+        f"cash-dividend-tax:{row['id']}": row for row in dividend_tax_allocations
+        if Decimal(str(row["tax_amount"])) > 0
+    }
+    for key, allocation in dividend_tax_by_key.items():
+        entry = ledger_by_key.get(key)
+        expected_tax = (Decimal(str(allocation["cash_per_share"])) * int(allocation["sold_quantity"])
+                        * Decimal(str(allocation["tax_rate"]))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if (entry is None or entry["event_type"] != "corporate_action"
+                or str(entry["reference_id"]) != str(allocation["id"])
+                or Decimal(str(entry["amount"])).quantize(Decimal("0.0001"))
+                   != -Decimal(str(allocation["tax_amount"])).quantize(Decimal("0.0001"))
+                or expected_tax != Decimal(str(allocation["tax_amount"])).quantize(Decimal("0.01"))
+                or allocation["lot_account_id"] != account_id
+                or allocation["sale_date"] <= _as_date(allocation["acquisition_date"])):
+            raise ModelLifecycleError("现金分红 FIFO 税款分摊与税款账本不一致")
+    if any(key.startswith("cash-dividend-tax:") and key not in dividend_tax_by_key
+           for key in ledger_by_key):
+        raise ModelLifecycleError("现金分红税款流水缺少对应 FIFO 分摊记录")
     rights_subscriptions = session.execute(text("""
         SELECT id,event_id,code,record_date,subscription_start_date,subscription_end_date,
                new_shares_listing_date,entitled_quantity,subscribed_quantity,unsubscribed_quantity,
@@ -300,7 +328,8 @@ def reconstruct_daily_nav(
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill", "corporate_action"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
-    supported_corporate_action_keys = set(cash_dividend_by_key) | set(rights_subscription_by_key) | set(rights_refund_by_key)
+    supported_corporate_action_keys = (set(cash_dividend_by_key) | set(dividend_tax_by_key)
+                                        | set(rights_subscription_by_key) | set(rights_refund_by_key))
     unsupported = [
         row["event_type"] for row in ledger
         if row["event_type"] not in supported_events
@@ -613,6 +642,13 @@ def reconstruct_daily_nav(
              str(row["shares_per_10"]), str(row["document_sha256"]),
              str(row["contract_sha256"]))
             for row in corporate_applications
+        ],
+        "cash_dividend_tax_allocations": [
+            (str(row["id"]), str(row["application_id"]), str(row["tax_lot_id"]),
+             str(row["fill_id"]), _as_date(row["sale_date"]).isoformat(),
+             int(row["sold_quantity"]), str(row["tax_rate"]), str(row["tax_amount"]),
+             _as_date(row["acquisition_date"]).isoformat(), str(row["cash_per_share"]))
+            for row in dividend_tax_allocations
         ],
         "cash_dividend_applications": [
             (str(row["id"]), str(row["event_id"]), str(row["code"]),

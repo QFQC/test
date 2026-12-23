@@ -303,6 +303,51 @@ class PaperCashDividendApplication(Base):
     )
 
 
+class PaperDividendTaxLot(Base):
+    """Record-date dividend entitlement tied to one immutable acquisition batch."""
+    __tablename__ = "paper_dividend_tax_lots"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    application_id: Mapped[str] = mapped_column(ForeignKey("paper_cash_dividend_applications.id", ondelete="RESTRICT"), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    acquisition_date: Mapped[date] = mapped_column(Date, nullable=False)
+    source_fill_id: Mapped[str | None] = mapped_column(ForeignKey("paper_fills.id", ondelete="RESTRICT"), nullable=True)
+    source_rights_subscription_id: Mapped[str | None] = mapped_column(ForeignKey("paper_rights_issue_subscriptions.id", ondelete="RESTRICT"), nullable=True)
+    original_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    remaining_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    cash_per_share: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    __table_args__ = (
+        CheckConstraint("original_quantity > 0 AND remaining_quantity >= 0 AND remaining_quantity <= original_quantity", name="ck_paper_dividend_tax_lot_quantity"),
+        CheckConstraint("cash_per_share > 0", name="ck_paper_dividend_tax_lot_cash"),
+        CheckConstraint("(source_fill_id IS NOT NULL AND source_rights_subscription_id IS NULL) OR (source_fill_id IS NULL AND source_rights_subscription_id IS NOT NULL)", name="ck_paper_dividend_tax_lot_source"),
+        UniqueConstraint("application_id", "source_fill_id", name="uq_paper_dividend_tax_lot_fill"),
+        UniqueConstraint("application_id", "source_rights_subscription_id", name="uq_paper_dividend_tax_lot_rights"),
+        Index("idx_paper_dividend_tax_lot_fifo", "account_id", "code", "acquisition_date", "application_id"),
+    )
+
+
+class PaperDividendTaxAllocation(Base):
+    """FIFO sale allocation of a dividend-entitled acquisition batch."""
+    __tablename__ = "paper_dividend_tax_allocations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    application_id: Mapped[str] = mapped_column(ForeignKey("paper_cash_dividend_applications.id", ondelete="RESTRICT"), nullable=False)
+    tax_lot_id: Mapped[str] = mapped_column(ForeignKey("paper_dividend_tax_lots.id", ondelete="RESTRICT"), nullable=False)
+    fill_id: Mapped[str] = mapped_column(ForeignKey("paper_fills.id", ondelete="RESTRICT"), nullable=False)
+    sale_date: Mapped[date] = mapped_column(Date, nullable=False)
+    sold_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    tax_rate: Mapped[Decimal] = mapped_column(Numeric(6, 4), nullable=False)
+    tax_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    __table_args__ = (
+        UniqueConstraint("tax_lot_id", "fill_id", name="uq_paper_dividend_tax_allocation_lot_fill"),
+        CheckConstraint("sold_quantity > 0 AND tax_rate IN (0, 0.1, 0.2) AND tax_amount >= 0", name="ck_paper_dividend_tax_allocation_values"),
+        Index("idx_paper_dividend_tax_allocation_account_sale", "account_id", "sale_date"),
+        Index("idx_paper_dividend_tax_allocation_application", "application_id", "fill_id"),
+    )
+
+
 class PaperRightsIssueSubscription(Base):
     """Explicit paper-account rights subscription, pending confirmed allotment."""
     __tablename__ = "paper_rights_issue_subscriptions"
@@ -1286,6 +1331,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0049_v1_3_0_paper_cash_dividend_applications",
     "0050_v1_3_0_paper_rights_issue_subscriptions",
     "0051_v1_3_0_paper_rights_issue_allotment_settlement",
+    "0052_v1_3_0_paper_dividend_fifo_tax",
 })
 
 

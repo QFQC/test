@@ -1755,7 +1755,7 @@ def execute_paper_orders_for_day(
                 order.updated_at = now
                 snapshot_id = f"{order.code}:{trade_date.isoformat()}:{bar_source.strip()}:{limit_source.strip()}"
                 order.market_snapshot_id = snapshot_id
-                session.add(PaperFill(
+                fill = PaperFill(
                     id=str(uuid4()), account_id=account.id, order_id=order.id,
                     idempotency_key=fill_key, code=order.code, side=order.side,
                     trade_date=trade_date, quantity=quantity, price=price,
@@ -1768,7 +1768,11 @@ def execute_paper_orders_for_day(
                     model_comparison_role=order.model_comparison_role,
                     strategy_signal_id=order.strategy_signal_id,
                     created_at=now,
-                ))
+                )
+                session.add(fill)
+                if order.side == "sell":
+                    from ashare.paper_trading.corporate_actions import apply_dividend_tax_to_sell_fill
+                    apply_dividend_tax_to_sell_fill(session, account=account, fill=fill)
                 session.add(PaperLedgerEntry(
                     id=str(uuid4()), account_id=account.id,
                     idempotency_key=f"paper-ledger:{order.id}:{trade_date.isoformat()}",
