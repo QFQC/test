@@ -233,7 +233,7 @@ def test_research_indicator_valuation_units_declaration_is_unique():
     # Regression guard for the browser SyntaxError that prevented the terminal
     # script from executing when loadResearchIndicators declared "units" twice.
     start = TERMINAL_HTML.index("async function loadResearchIndicators")
-    end = TERMINAL_HTML.index("\\nasync function ", start + 1)
+    end = TERMINAL_HTML.index("\nasync function ", start + 1)
     loader = TERMINAL_HTML[start:end]
     assert loader.count("const units=data.field_units||{};") == 1
     assert loader.count("const valuationUnits=data.field_units||{};") == 1
