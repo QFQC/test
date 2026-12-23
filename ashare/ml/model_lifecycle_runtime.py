@@ -45,6 +45,21 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
         raise ModelLifecycleError("模型工件股票池内容无效") from exc
     if calculated_pool_id != pool_id:
         raise ModelLifecycleError("模型工件股票池内容与账户绑定不一致")
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    minimum_samples = model.get("minimum_samples")
+    data_source = model.get("data_source")
+    adjust_type = model.get("adjust_type")
+    if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
+            or not 100 <= minimum_samples <= 2_000_000
+            or not isinstance(data_source, str) or not data_source.strip()
+            or adjust_type not in {"qfq", "hfq", "none"}):
+        raise ModelLifecycleError("模型工件训练管线参数缺失或无效")
+    expected_fingerprint = stock_pool_pipeline_fingerprint(
+        horizon=horizon_days, minimum_samples=minimum_samples,
+        data_source=data_source, adjust_type=adjust_type,
+    )
+    if model.get("pipeline_fingerprint") != expected_fingerprint:
+        raise ModelLifecycleError("模型工件训练/推理 pipeline fingerprint 不匹配")
     deployment_params = model.get("deployment_params")
     if deployment_params is not None:
         if not isinstance(deployment_params, dict):

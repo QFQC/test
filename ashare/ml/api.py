@@ -26,7 +26,7 @@ from ashare.ml.probability_model import (
 )
 from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
-    rolling_training_history,
+    rolling_training_history, stock_pool_pipeline_fingerprint,
 )
 from ashare.ml.artifact_store import store_model_artifact
 from ashare.ml.model_lifecycle import ModelLifecycleError
@@ -192,7 +192,7 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
         keys = ("model_version", "stock_pool_id", "horizon", "train_period",
                 "validation_period", "test_period", "sample_counts",
                 "validation_metrics", "test_metrics", "artifact_sha256",
-                "immutable_artifact_version")
+                "immutable_artifact_version", "pipeline_fingerprint")
         try:
             result_json = json.dumps(
                 {key: result[key] for key in keys if key in result},
@@ -951,6 +951,7 @@ def build_router(
                 "validation_metrics": model["validation_metrics"],
                 "test_metrics": model["test_metrics"], "model_file": path.name,
                 "immutable_artifact_version": artifact_version, "artifact_sha256": artifact_sha,
+                "pipeline_fingerprint": model["pipeline_fingerprint"],
                 "probability_note": model["probability_note"], "training_task_id": task_id,
             }
             _raise_if_stock_pool_training_cancelled(task_id=task_id)
