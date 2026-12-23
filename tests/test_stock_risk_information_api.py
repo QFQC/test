@@ -49,7 +49,7 @@ def test_risk_information_uses_quality_approved_persisted_evidence(risk_store):
     by_code = {item["code"]: item for item in result["risks"]}
     assert by_code["st"]["status"] == "present"
     assert by_code["suspension"]["status"] == "present"
-    assert by_code["major_abnormal_events"]["status"] == "unsupported"
+    assert by_code["major_abnormal_events"]["status"] == "no_records"
 
 
 def test_risk_information_fails_closed_when_quality_is_missing(risk_store):

@@ -405,6 +405,10 @@ def test_monitor_rollouts_does_not_rollback_a_newer_candidate_from_stale_snapsho
     session = Session()
     rollback = Mock()
     monkeypatch.setattr(monitor, "SessionLocal", lambda: session)
+    monkeypatch.setattr(
+        "ashare.paper_trading.service.reconcile_paper_account",
+        lambda account_id: {"promotion_eligible": True}, raising=False,
+    )
     monkeypatch.setattr(monitor, "now_shanghai_naive", lambda: now)
     monkeypatch.setattr(
         monitor, "_cancel_ended_rollout_pending_orders",

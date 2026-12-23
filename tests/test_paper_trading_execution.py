@@ -1200,7 +1200,7 @@ def test_stale_paper_execution_cannot_expire_orders_or_release_reservations(monk
         account.last_execution_date = date(2026, 12, 22)
 
     _seed_paper_execution_calendar(date(2026, 12, 20))
-    with pytest.raises(ValueError, match="拒绝旧日期处理订单到期状态"):
+    with pytest.raises(ValueError, match="拒绝在过期前处理历史日期"):
         execute_paper_orders_for_day(
             date(2026, 12, 20), bar_source="paper_test_bars",
             limit_source="paper_test_limits", account_id=account_id,
@@ -1719,7 +1719,7 @@ def test_paper_execution_rejects_invalid_minimum_commission_as_value_error():
 
 def test_no_limit_ipo_session_ignores_reference_marker_and_allows_daily_bar_fill():
     bar = _bar(
-        open="15.00", high="16.00", low="14.00",
+        open="15.00", high="16.00", low="14.00", close="15.00",
         upper_limit="10.00", lower_limit="10.00",
         security_status="no_limit",
     )
@@ -1733,7 +1733,7 @@ def test_no_limit_ipo_session_ignores_reference_marker_and_allows_daily_bar_fill
 
 def test_no_limit_ipo_one_price_bar_is_not_mistaken_for_locked_limit():
     bar = _bar(
-        open="25.00", high="25.00", low="25.00",
+        open="25.00", high="25.00", low="25.00", close="25.00",
         upper_limit="10.00", lower_limit="10.00",
         security_status="no_limit",
     )

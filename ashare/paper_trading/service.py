@@ -440,7 +440,7 @@ def _assert_candidate_order_attribution(
             or order.model_comparison_run_id is not None
             or order.model_comparison_role != "candidate"
         ):
-            raise ValueError("候选模拟账户存在未归因订单或结构化归因不匹配订单，拒绝候选执行")
+            raise ValueError("候选模拟账户存在结构化归因缺失/不匹配订单，拒绝候选执行")
         if not isinstance(order.reason, str) or not order.reason.startswith(
             f"stock-pool-model:{rollout_candidate_version_id};"
         ):
@@ -1844,14 +1844,15 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 "expected_initial_cash": str(_money(account.initial_cash)),
             })
         if opening_entry is not None:
-            first_ledger_entry = session.scalar(select(PaperLedgerEntry).where(
+            first_ledger_timestamp = session.scalar(select(PaperLedgerEntry.created_at).where(
                 PaperLedgerEntry.account_id == account_id,
-            ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id).limit(1))
-            if first_ledger_entry is not None and first_ledger_entry.id != opening_entry.id:
+            ).order_by(PaperLedgerEntry.created_at).limit(1))
+            if (first_ledger_timestamp is not None
+                    and first_ledger_timestamp != opening_entry.created_at):
                 discrepancies.append({
                     "code": "account_opening_ledger_not_first",
                     "ledger_entry_id": opening_entry.id,
-                    "first_ledger_entry_id": first_ledger_entry.id,
+                    "first_ledger_created_at": first_ledger_timestamp.isoformat(),
                     "expected_idempotency_key": opening_key,
                 })
 

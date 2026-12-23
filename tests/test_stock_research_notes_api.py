@@ -70,7 +70,7 @@ def test_research_notes_are_owner_scoped_and_archiveable(notes_store):
     update = endpoints[("/api/v1/research/notes/{note_id}", "PATCH")]
     changed = update(
         created["id"],
-        ResearchNotePatch(title="银行股跟踪（更新）", tags=["银行", "估值"]),
+        ResearchNotePatch(title="银行股跟踪（更新）", tags=["银行", "估值"], expected_version=created["version"]),
         user={"id": "owner-a"},
     )
     assert changed["title"] == "银行股跟踪（更新）"

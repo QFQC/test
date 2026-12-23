@@ -62,7 +62,7 @@ def _endpoint():
 
 
 def test_breadth_counts_advances_declines_and_unchanged(breadth_store):
-    result = _endpoint()(user={"id": "reader"})
+    result = _endpoint()(as_of=datetime(2026, 12, 22, 1, 30), user={"id": "reader"})
     assert result["trade_date"] == "2026-12-21"
     assert result["counts"]["advancing"] == 1
     assert result["counts"]["declining"] == 1

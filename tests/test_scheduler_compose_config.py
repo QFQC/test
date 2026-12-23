@@ -69,7 +69,7 @@ def test_v121_paper_execution_is_opt_in_and_documented_with_safe_schedule():
     env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
     deployment_guide = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
 
-    assert "STOCK1_VERSION=1.2.1" in env_example
+    assert "STOCK1_VERSION=1.3.0" in env_example
     assert "STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=false" in env_example
     assert "STOCK1_PRICE_LIMIT_REFRESH_ENABLED=false" in env_example
     assert "STOCK1_MODEL_ROLLOUT_AUTO_EXECUTION_ENABLED=true" in deployment_guide

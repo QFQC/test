@@ -105,6 +105,10 @@ def test_champion_promotion_requires_verified_twenty_day_nav_evidence(observatio
 
 def test_rollback_does_not_mutate_a_newer_candidate_rollout(monkeypatch):
     from ashare.ml import model_lifecycle
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda *args, **kwargs: {"artifact_version": "v101"}, raising=False,
+    )
 
     monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(
@@ -423,6 +427,10 @@ def test_shadow_start_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
 def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
     import json
     from ashare.ml import model_lifecycle
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda *args, **kwargs: {"artifact_version": "v101"}, raising=False,
+    )
 
     calls = iter([
         None,
@@ -468,7 +476,8 @@ def test_rollback_rechecks_idempotency_after_lifecycle_lock(monkeypatch):
     session.execute.assert_called_once()
     statement = str(session.execute.call_args.args[0])
     assert "SELECT champion_version_id,previous_version_id,candidate_version_id,rollout_state" in statement
-    assert "UPDATE" not in statement.upper()
+    assert statement.lstrip().upper().startswith("SELECT ")
+    assert "FOR UPDATE" in statement.upper()
 
 
 def test_prior_action_current_read_uses_locking_read():
@@ -616,6 +625,15 @@ def test_first_champion_active_rollback_enters_safe_disabled(monkeypatch):
     monkeypatch.setattr(lifecycle, "_audit", lambda *args, **kwargs: None)
     class Result:
         rowcount = 1
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "rollout_state": "safe_disabled",
+                "champion_version_id": None,
+                "previous_version_id": None,
+                "candidate_version_id": None,
+            }
     class Session:
         def execute(self, *args, **kwargs):
             return Result()

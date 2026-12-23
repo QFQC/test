@@ -312,13 +312,19 @@ def test_paired_comparison_metrics_hide_other_users_runs(monkeypatch):
 
 def test_paired_comparison_metrics_requires_valid_date_and_positive_run_id():
     client = TestClient(web.app)
-    missing_date = client.get("/api/v1/models/stock-pool/paired-comparisons/0/metrics")
-    malformed_date = client.get(
-        "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
-        params={"through_trade_date": "not-a-date"},
-    )
-    assert missing_date.status_code == 422
-    assert malformed_date.status_code == 422
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a", "role": "user"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a", "role": "user"}
+    try:
+        missing_date = client.get("/api/v1/models/stock-pool/paired-comparisons/0/metrics")
+        malformed_date = client.get(
+            "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
+            params={"through_trade_date": "not-a-date"},
+        )
+        assert missing_date.status_code == 422
+        assert malformed_date.status_code == 422
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
 
 def test_list_paired_comparison_runs_is_scoped_to_signed_in_owner(monkeypatch):
     from datetime import date

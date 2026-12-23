@@ -12,6 +12,7 @@ def test_scheduled_jobs_are_single_instance_and_coalesce(monkeypatch):
         "daily_market_refresh",
         "recover_stale_market_refreshes",
         "model_lifecycle_rollout_monitor",
+        "stock_pool_training_queue",
     }
     jobs = {job.id: job for job in built.get_jobs()}
     assert set(jobs) == expected

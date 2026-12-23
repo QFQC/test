@@ -92,7 +92,7 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "/api/v1/research/data-center/coverage" in response.text
     assert "/api/v1/auth/me" in response.text
     assert "/api/v1/auth/change-password" in response.text
-    assert "AI 对话、引用溯源" in response.text
+    assert "AI 研究助手" in response.text
     assert "尚未配置可调用的生成式 AI" in response.text
     assert "当前质量汇总中没有非通过状态记录" in response.text
     assert "/api/v1/stocks/" in response.text and "/fundamentals" in response.text
@@ -115,7 +115,7 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "演示" not in response.text
 
 
-def test_stock_universe_returns_only_explicitly_passed_latest_unadjusted_bars(monkeypatch):
+def test_stock_universe_returns_listed_stocks_with_quality_status(monkeypatch):
     from datetime import date
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
@@ -185,7 +185,9 @@ def test_data_center_router_requires_authenticated_dependency():
         "/api/v1/research/data-center/quality",
         "/api/v1/research/data-center/coverage",
     }.issubset(paths)
-    assert all("GET" in item.methods for item in router.routes)
+    resume_route = next(item for item in router.routes if item.path.endswith("/tasks/{task_id}/resume"))
+    assert "POST" in resume_route.methods
+    assert all("GET" in item.methods for item in router.routes if item is not resume_route)
 
 
 def test_data_center_endpoints_require_authentication(monkeypatch):

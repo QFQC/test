@@ -61,6 +61,8 @@ class _Session:
             return _Result(rowcount=self.update_rowcount)
         if "INSERT IGNORE INTO stock_price_alert_events" in sql:
             return _Result(rowcount=self.insert_rowcount)
+        if "SELECT id FROM stock_price_alert_events" in sql:
+            return _Result(rowcount=1, one=99)
         return _Result(rowcount=1)
 
     def commit(self):
