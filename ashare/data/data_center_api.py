@@ -358,13 +358,27 @@ def build_router(user_dependency) -> APIRouter:
 
                 baseline_page_digests, baseline_digest_status = _scan_page_response_digests(baseline)
                 candidate_page_digests, candidate_digest_status = _scan_page_response_digests(candidate)
-                if (
-                    same_scope
-                    and isinstance(baseline_page_digests, list)
-                    and isinstance(candidate_page_digests, list)
-                    and baseline_page_digests
-                    and candidate_page_digests
-                ):
+                if not same_scope:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "different_query_scope"
+                elif "unavailable" in {baseline_digest_status, candidate_digest_status}:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "page_digests_unavailable"
+                elif "invalid" in {baseline_digest_status, candidate_digest_status}:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "page_digests_invalid"
+                elif "count_mismatch" in {baseline_digest_status, candidate_digest_status}:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "page_digests_incomplete"
+                elif not baseline_page_digests and not candidate_page_digests:
+                    compared_page_count = 0
+                    changed_page_numbers = []
+                    page_digest_comparison = "no_page_responses_to_compare"
+                else:
                     compared_page_count = min(
                         len(baseline_page_digests), len(candidate_page_digests)
                     )
@@ -377,14 +391,6 @@ def build_router(user_dependency) -> APIRouter:
                         "page_digest_changed" if changed_page_numbers
                         else "same_compared_page_digests"
                     )
-                elif same_scope:
-                    compared_page_count = 0
-                    changed_page_numbers = []
-                    page_digest_comparison = "page_digests_unavailable"
-                else:
-                    compared_page_count = 0
-                    changed_page_numbers = []
-                    page_digest_comparison = "different_query_scope"
                 pagination_counts_comparable = bool(
                     same_scope
                     and baseline.reported_total_pages is not None
