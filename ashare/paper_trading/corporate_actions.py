@@ -1,8 +1,8 @@
-"""Trusted corporate-action contract assembly from append-only CNINFO reviews.
+"""Trusted corporate-action contracts and paper-account accounting.
 
-Confirmed bonus/capitalization share distributions and gross cash-dividend
-payments are supported. Dividend tax withholding at disposal and rights-issue
-subscription/allotment remain fail-closed until their complete accounting paths exist.
+Confirmed bonus/capitalization shares, gross cash dividends with FIFO tax
+withholding, and explicitly subscribed rights issues with confirmed allotment
+are supported through source-bound, idempotent ledger transactions.
 """
 from __future__ import annotations
 
@@ -614,6 +614,9 @@ def _build_dividend_tax_lots(session, *, account_id: str, application, code: str
         PaperRightsIssueSubscription.new_shares_listing_date <= record_date,
     ).order_by(PaperRightsIssueSubscription.new_shares_listing_date,
                PaperRightsIssueSubscription.settled_at, PaperRightsIssueSubscription.id)).all()
+    if any(item.settled_at is None or item.allotted_quantity is None
+           or item.allotted_quantity < 0 for item in rights):
+        raise CorporateActionContractError("登记日前配股批次缺少可信结算数量或结算时间，拒绝计税")
     events = [(x.trade_date, 2 if x.side == "buy" else 1, x.created_at, x.id, "fill", x) for x in fills]
     events += [(x.new_shares_listing_date, 0, x.settled_at, x.id, "rights", x)
                for x in rights if x.allotted_quantity and x.allotted_quantity > 0]
@@ -810,6 +813,9 @@ def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id
             PaperRightsIssueSubscription.code == code,
             PaperRightsIssueSubscription.status != "pending_allotment",
             PaperRightsIssueSubscription.new_shares_listing_date <= record_date)).all()
+        if any(item.settled_at is None or item.allotted_quantity is None
+               or item.allotted_quantity < 0 for item in rights_prior):
+            raise CorporateActionContractError("登记日前配股批次缺少可信结算数量或结算时间，拒绝计税")
         eligible_quantity = sum(int(q) if side == "buy" else -int(q) for side, q in fills)
         eligible_quantity += sum(int(q) for q in prior)
         eligible_quantity += sum(int(item.allotted_quantity or 0) for item in rights_prior)

@@ -263,7 +263,10 @@ def reconstruct_daily_nav(
                    != -Decimal(str(allocation["tax_amount"])).quantize(Decimal("0.0001"))
                 or expected_tax != Decimal(str(allocation["tax_amount"])).quantize(Decimal("0.01"))
                 or allocation["lot_account_id"] != account_id
-                or allocation["sale_date"] <= _as_date(allocation["acquisition_date"])):
+                or allocation["sale_date"] <= _as_date(allocation["acquisition_date"])
+                or not any(str(app["id"]) == str(allocation["application_id"])
+                           and bool(app["tax_lots_initialized"])
+                           for app in cash_dividend_applications)):
             raise ModelLifecycleError("现金分红 FIFO 税款分摊与税款账本不一致")
     if any(key.startswith("cash-dividend-tax:") and key not in dividend_tax_by_key
            for key in ledger_by_key):

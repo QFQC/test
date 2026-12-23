@@ -2531,11 +2531,8 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "idempotency_key": entry.idempotency_key,
                 })
 
-        # Corporate-action and generic fee-adjustment postings are not yet
-        # backed by a paper-account entitlement/application contract. Never
-        # let such entries disappear from the cash reconstruction merely
-        # because the current fill/deposit/withdrawal ledger path cannot
-        # validate their corresponding position and cash effects.
+        # Only explicitly supported corporate-action applications may pass
+        # the account reconciliation below; all other adjustments fail closed.
         unsupported_adjustment_entries = session.scalars(select(PaperLedgerEntry).where(
             PaperLedgerEntry.account_id == account_id,
             PaperLedgerEntry.event_type.in_(("corporate_action", "fee_adjustment")),
@@ -2578,6 +2575,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             application = session.get(PaperCashDividendApplication, allocation.application_id)
             expected_tax = _money(lot.cash_per_share * allocation.sold_quantity * allocation.tax_rate) if lot else Decimal("-1")
             if (lot is None or fill is None or application is None
+                    or not application.tax_lots_initialized
                     or lot.application_id != allocation.application_id
                     or lot.account_id != account_id or fill.account_id != account_id
                     or fill.side != "sell" or fill.code != lot.code
