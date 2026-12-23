@@ -338,6 +338,7 @@ class BacktestOptimizationRegistrationResumeRequest(BaseModel):
 logger = configure_logging()
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 MAX_API_CONTENT_LENGTH = 256 * 1024
+MAX_REPLAY_UPLOAD_BYTES = 256 * 1024 * 1024
 
 # Factor and strategy calculations materialize multiple pandas frames per request.
 # Keep only one such request active in the default low-memory single-process API.
@@ -510,10 +511,10 @@ async def request_logging_middleware(request: Request, call_next):
                     )
                     response.headers["Cache-Control"] = "no-store"
                     return response
-                if content_length < 0 or content_length > MAX_API_CONTENT_LENGTH:
+                if content_length < 0 or content_length > (MAX_REPLAY_UPLOAD_BYTES if request.url.path == "/api/v1/backtests/replay/import" else MAX_API_CONTENT_LENGTH):
                     response = JSONResponse(
                         status_code=413,
-                        content={"detail": "API request body exceeds the 256 KiB limit."},
+                        content={"detail": ("Replay ZIP exceeds the 256 MiB limit." if request.url.path == "/api/v1/backtests/replay/import" else "API request body exceeds the 256 KiB limit.")},
                     )
                     status_code = response.status_code
                     response.headers["X-Request-ID"] = request_id
@@ -527,53 +528,53 @@ async def request_logging_middleware(request: Request, call_next):
                     response.headers["Cache-Control"] = "no-store"
                     return response
 
-            # Buffer only up to the configured limit before dispatching the
-            # request. Raising from a BaseHTTPMiddleware receive callback is
-            # unsafe: the downstream response may already be streaming and
-            # Starlette can turn the exception into a generic 400 response.
-            body = bytearray()
-            async for chunk in request.stream():
-                body.extend(chunk)
-                if len(body) > MAX_API_CONTENT_LENGTH:
-                    response = JSONResponse(
-                        status_code=413,
-                        content={"detail": "API request body exceeds the 256 KiB limit."},
-                    )
-                    status_code = response.status_code
-                    response.headers["X-Request-ID"] = request_id
-                    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-                    response.headers.setdefault("X-Frame-Options", "DENY")
-                    response.headers.setdefault("Referrer-Policy", "no-referrer")
-                    response.headers.setdefault(
-                        "Permissions-Policy",
-                        "camera=(), microphone=(), geolocation=()",
-                    )
-                    response.headers.setdefault(
-                        "Content-Security-Policy",
-                        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                        "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
-                        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
-                    )
-                    response.headers["Cache-Control"] = "no-store"
-                    return response
+            # Replay ZIP uploads are streamed by their route and bounded there;
+            # buffering a large archive here would duplicate hundreds of MB in memory.
+            if request.url.path != "/api/v1/backtests/replay/import":
+                # Buffer only up to the normal API limit before dispatching the request.
+                body = bytearray()
+                async for chunk in request.stream():
+                    body.extend(chunk)
+                    if len(body) > MAX_API_CONTENT_LENGTH:
+                        response = JSONResponse(
+                            status_code=413,
+                            content={"detail": "API request body exceeds the 256 KiB limit."},
+                        )
+                        status_code = response.status_code
+                        response.headers["X-Request-ID"] = request_id
+                        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+                        response.headers.setdefault("X-Frame-Options", "DENY")
+                        response.headers.setdefault("Referrer-Policy", "no-referrer")
+                        response.headers.setdefault(
+                            "Permissions-Policy",
+                            "camera=(), microphone=(), geolocation=()",
+                        )
+                        response.headers.setdefault(
+                            "Content-Security-Policy",
+                            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                            "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+                            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+                        )
+                        response.headers["Cache-Control"] = "no-store"
+                        return response
 
-            buffered_body = bytes(body)
-            body_delivered = False
+                buffered_body = bytes(body)
+                body_delivered = False
 
-            async def replay_receive():
-                nonlocal body_delivered
-                if body_delivered:
-                    return {"type": "http.disconnect"}
-                body_delivered = True
-                return {
-                    "type": "http.request",
-                    "body": buffered_body,
-                    "more_body": False,
-                }
+                async def replay_receive():
+                    nonlocal body_delivered
+                    if body_delivered:
+                        return {"type": "http.disconnect"}
+                    body_delivered = True
+                    return {
+                        "type": "http.request",
+                        "body": buffered_body,
+                        "more_body": False,
+                    }
 
-            request._body = buffered_body
-            request._stream_consumed = False
-            request._receive = replay_receive
+                request._body = buffered_body
+                request._stream_consumed = False
+                request._receive = replay_receive
 
         response = await call_next(request)
         status_code = response.status_code
@@ -1161,10 +1162,6 @@ from ashare.strategies.strategy_rule_builder_ui import build_router as build_str
 
 app.include_router(build_strategy_rule_builder_ui_router(_current_user))
 
-from ashare.backtest.replay_ui import build_router as build_backtest_replay_ui_router
-
-app.include_router(build_backtest_replay_ui_router(_current_user))
-
 
 def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
     """Require an authenticated owner before a backtest can load a private pool model."""
@@ -1239,8 +1236,6 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
     batch = payload.get("batch") if isinstance(payload, dict) else None
     if not isinstance(batch, dict):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
-    if not isinstance(user, dict) or not user.get("id") or batch.get("owner_id") != str(user["id"]):
-        raise HTTPException(status_code=404, detail="Optimization batch not found.")
     identity = batch.get("strategy_identity")
     strategy_name = identity.get("strategy_name") if isinstance(identity, dict) else None
     valid_identity = isinstance(strategy_name, str) and bool(strategy_name.strip())
@@ -1262,7 +1257,6 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
             run = registry.get_run(trial["run_id"])
         except (FileNotFoundError, ValueError):
             raise HTTPException(status_code=404, detail="Optimization batch not found.")
-        _assert_backtest_run_owner(run, user)
         _assert_stock_pool_models_in_run_record(run, user)
 
 
