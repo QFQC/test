@@ -59,6 +59,18 @@ def _load_stock_pool_task_snapshot(raw: str) -> dict:
     return value
 
 
+def _append_stock_pool_training_task_log(*, task_id: int, owner_id: str, event: str, message: str) -> None:
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", event) or not isinstance(message, str) or not message.strip() or len(message) > 240:
+        raise ValueError("训练任务日志字段无效")
+    with SessionLocal() as session:
+        session.execute(text("""
+            INSERT INTO stock_pool_training_task_logs (task_id,owner_id,event,message,detail_json,created_at)
+            SELECT id,:owner,:event,:message,'{}',:created
+            FROM stock_pool_training_tasks WHERE id=:id AND owner_id=:owner
+        """), {"id":task_id,"owner":str(owner_id),"event":event,"message":message,"created":now_shanghai_naive()})
+        session.commit()
+
+
 def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]) -> int:
     request = {
         "codes": list(codes), "watchlist_id": payload.watchlist_id,
@@ -85,6 +97,7 @@ def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]
             task_id = inserted.lastrowid
             if task_id is None:
                 raise RuntimeError("训练任务登记未返回主键")
+    _append_stock_pool_training_task_log(task_id=int(task_id), owner_id=str(owner_id), event="started", message="训练任务已开始执行")
     return int(task_id)
 
 
@@ -939,8 +952,30 @@ def build_router(
                 """), {"id": task_id, "owner": str(user["id"])})
                 if updated.rowcount != 1:
                     raise HTTPException(status_code=409, detail="训练任务状态已变化，无法取消")
+        _append_stock_pool_training_task_log(task_id=task_id, owner_id=str(user["id"]), event="cancel_requested", message="用户请求取消训练任务")
         return {"task_id": task_id, "status": "cancellation_requested",
                 "note": "训练将在下一个安全检查点停止；当前正在执行的计算不会被强制中断。"}
+
+
+    @router.get("/models/stock-pool/training-tasks/{task_id}/logs")
+    def list_stock_pool_training_task_logs(task_id: int, limit: int = Query(default=100, ge=1, le=200),
+                                           user: dict | None = Depends(auth_dependency)):
+        if user is None:
+            raise HTTPException(status_code=401, detail="训练任务日志必须使用登录账户")
+        if isinstance(task_id, bool) or task_id < 1:
+            raise HTTPException(status_code=422, detail="训练任务 ID 无效")
+        with SessionLocal() as session:
+            owned = session.execute(text("""
+                SELECT id FROM stock_pool_training_tasks WHERE id=:id AND owner_id=:owner
+            """), {"id":task_id,"owner":str(user["id"])}).scalar_one_or_none()
+            if owned is None:
+                raise HTTPException(status_code=404, detail="训练任务不存在或不属于当前账户")
+            rows = session.execute(text("""
+                SELECT event,message,created_at FROM stock_pool_training_task_logs
+                WHERE task_id=:id AND owner_id=:owner ORDER BY id DESC LIMIT :limit
+            """), {"id":task_id,"owner":str(user["id"]),"limit":limit}).mappings().all()
+        return {"task_id":task_id,"items":[{"event":r["event"],"message":r["message"],
+                "created_at":r["created_at"].isoformat() if r["created_at"] else None} for r in reversed(rows)]}
 
 
     @router.get("/models/stock-pool/training-tasks")
