@@ -80,7 +80,7 @@ def _claim_one_task():
         with session.begin():
             _recover_expired_claims(session, now)
             row = session.execute(text("""
-                SELECT id,owner_id,request_json,attempt_count,max_attempts
+                SELECT id,owner_id,stock_pool_id,request_json,attempt_count,max_attempts
                 FROM stock_pool_training_tasks
                 WHERE status='queued' AND next_retry_at<=:now
                   AND attempt_count < max_attempts
@@ -104,6 +104,7 @@ def _claim_one_task():
                         "Worker 已领取训练任务并开始执行", now)
             return {
                 "task_id": task_id, "owner_id": owner_id,
+                "stock_pool_id": row["stock_pool_id"],
                 "request_json": row["request_json"], "lease_token": token,
                 "attempt_count": int(row["attempt_count"]) + 1,
                 "max_attempts": int(row["max_attempts"]),
@@ -209,18 +210,22 @@ def _retry_or_fail(task: dict, error_code: str, retryable: bool) -> None:
 
 def _execute_task(task: dict) -> None:
     from ashare.ml.api import (
-        StockPoolModelTrainRequest, _load_bars, _raise_if_stock_pool_training_cancelled,
-        _stock_pool_model_path,
+        StockPoolModelTrainRequest, _load_bars, _load_stock_pool_task_snapshot,
+        _raise_if_stock_pool_training_cancelled, _stock_pool_model_path,
     )
+    from ashare.ml.stock_pool_pipeline import normalize_stock_pool, stock_pool_id
     task_id, owner_id = task["task_id"], task["owner_id"]
     try:
-        request = json.loads(task["request_json"])
-        if not isinstance(request, dict) or not isinstance(request.get("codes"), list):
+        request = _load_stock_pool_task_snapshot(task["request_json"])
+        if not isinstance(request.get("codes"), list):
             raise ValueError("训练任务请求快照无效")
         payload = StockPoolModelTrainRequest(**request)
         codes = request["codes"]
         if not codes or any(not isinstance(code, str) for code in codes):
             raise ValueError("训练任务股票池快照无效")
+        normalized_codes = normalize_stock_pool(codes)
+        if normalized_codes != codes or stock_pool_id(codes, owner_id) != task["stock_pool_id"]:
+            raise ValueError("训练任务股票池快照与持久化身份不一致")
         _raise_if_stock_pool_training_cancelled(task_id=task_id)
         bars = _load_bars(payload.start_date, payload.end_date, payload.source,
                           payload.adjust_type, codes)
