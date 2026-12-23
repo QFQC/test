@@ -132,6 +132,7 @@ def test_mysql_repeatable_read_concurrent_shadow_start_replays_idempotently(tmp_
     reason="STOCK1_TEST_MYSQL_URL is not configured",
 )
 def test_mysql_repeatable_read_concurrent_rollback_replays_without_second_transition(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("STOCK1_MODEL_DIR", str(tmp_path))
     url = os.environ["STOCK1_TEST_MYSQL_URL"]
     engine = create_engine(
         url,

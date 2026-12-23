@@ -197,6 +197,7 @@ def test_paper_nav_history_fails_closed_without_partial_curve(
             account_id,
             start_date=trade_day,
             end_date=trade_day,
+            limit=252,
             user=None,
         )
     assert error.value.status_code == 409

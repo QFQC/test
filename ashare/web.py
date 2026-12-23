@@ -2681,6 +2681,11 @@ def paper_account_nav_history_api(
         selected_dates = list(reversed(trade_dates[:limit]))
         items = []
         for trade_day in selected_dates:
+            if isinstance(trade_day, str):
+                try:
+                    trade_day = date.fromisoformat(trade_day)
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail="交易日历日期无效。") from exc
             try:
                 snapshot = reconstruct_daily_nav(
                     session,
