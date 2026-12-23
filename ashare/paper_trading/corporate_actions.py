@@ -8,6 +8,11 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+from uuid import uuid4
+
+from sqlalchemy import select
 
 from sqlalchemy import exists, select
 
@@ -17,6 +22,11 @@ from ashare.database import (
     StockPublicEventCandidateEvidence,
     StockPublicEventCandidateReview,
     StockPublicEventCorporateActionFact,
+    PaperAccount,
+    PaperCorporateActionApplication,
+    PaperFill,
+    PaperPosition,
+    now_shanghai_naive,
 )
 
 
@@ -179,4 +189,162 @@ def get_confirmed_corporate_action_contract(event_id: str) -> dict:
         "document_sha256": provenance[1],
         "source": provenance[3],
         "source_event_id": provenance[4],
+    }
+
+
+
+def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) -> dict:
+    """Apply whole-share bonus/capitalization entitlements once the listing date arrives.
+
+    Fractional entitlements are rejected rather than rounded. The account/event
+    unique key and row locks make retries idempotent. This operation changes
+    positions only; it never fabricates a cash ledger entry.
+    """
+    if type(as_of_date) is not date:
+        raise CorporateActionContractError("as_of_date 必须是纯 date")
+    contract = get_confirmed_corporate_action_contract(event_id)
+    if as_of_date < contract["effective_date"]:
+        return {
+            "event_id": event_id, "status": "not_effective",
+            "effective_date": contract["effective_date"].isoformat(),
+            "applied_accounts": 0,
+        }
+
+    canonical = json.dumps({
+        "event_id": contract["event_id"],
+        "code": contract["code"],
+        "record_date": contract["record_date"].isoformat(),
+        "effective_date": contract["effective_date"].isoformat(),
+        "shares_per_10": str(contract["new_shares_per_10_existing_shares"]),
+        "document_sha256": contract["document_sha256"],
+        "facts": {
+            key: {
+                "fact_id": value["fact_id"],
+                "review_id": value["review_id"],
+                "value": value["value"],
+            }
+            for key, value in sorted(contract["facts"].items())
+        },
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    contract_sha256 = sha256(canonical.encode("utf-8")).hexdigest()
+    record_date = contract["record_date"]
+    effective_date = contract["effective_date"]
+    code = contract["code"]
+    ratio = contract["new_shares_per_10_existing_shares"]
+
+    with SessionLocal() as session:
+        event_lock = session.execute(
+            select(StockPublicEvent).where(StockPublicEvent.id == event_id).with_for_update()
+        ).scalar_one_or_none()
+        if event_lock is None:
+            raise LookupError("公开事件不存在")
+        account_ids = session.execute(
+            select(PaperFill.account_id)
+            .where(PaperFill.code == code, PaperFill.trade_date <= record_date)
+            .distinct()
+        ).scalars().all()
+        applied = []
+        for account_id in sorted(set(account_ids)):
+            account = session.execute(
+                select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()
+            ).scalar_one_or_none()
+            if account is None:
+                continue
+            existing = session.execute(
+                select(PaperCorporateActionApplication).where(
+                    PaperCorporateActionApplication.account_id == account_id,
+                    PaperCorporateActionApplication.event_id == event_id,
+                ).with_for_update()
+            ).scalar_one_or_none()
+            if existing is not None:
+                if (existing.contract_sha256 != contract_sha256
+                        or existing.document_sha256 != contract["document_sha256"]):
+                    raise CorporateActionContractError(
+                        "已入账公司行为的确认事实发生变化；禁止静默重算或覆盖历史入账"
+                    )
+                applied.append(existing.entitlement_quantity)
+                continue
+
+            fills = session.execute(
+                select(PaperFill.side, PaperFill.quantity).where(
+                    PaperFill.account_id == account_id,
+                    PaperFill.code == code,
+                    PaperFill.trade_date <= record_date,
+                )
+            ).all()
+            record_quantity = sum(
+                int(quantity) if side == "buy" else -int(quantity)
+                for side, quantity in fills
+            )
+            prior_entitlements = session.execute(
+                select(PaperCorporateActionApplication.entitlement_quantity).where(
+                    PaperCorporateActionApplication.account_id == account_id,
+                    PaperCorporateActionApplication.code == code,
+                    PaperCorporateActionApplication.effective_date <= record_date,
+                )
+            ).scalars().all()
+            record_quantity += sum(int(value) for value in prior_entitlements)
+            if record_quantity <= 0:
+                continue
+            raw_entitlement = Decimal(record_quantity) * ratio / Decimal("10")
+            if raw_entitlement != raw_entitlement.to_integral_value():
+                raise CorporateActionContractError(
+                    f"账户 {account_id} 的权益数量为非整数股，缺少经批准的零股处理规则，拒绝入账"
+                )
+            entitlement = int(raw_entitlement)
+            if entitlement <= 0:
+                continue
+
+            position = session.execute(
+                select(PaperPosition).where(
+                    PaperPosition.account_id == account_id,
+                    PaperPosition.code == code,
+                ).with_for_update()
+            ).scalar_one_or_none()
+            if position is None:
+                position = PaperPosition(
+                    account_id=account_id, code=code, quantity=0,
+                    sellable_quantity=0, average_cost=Decimal("0"),
+                    version=1, updated_at=now_shanghai_naive(),
+                )
+                session.add(position)
+                current_quantity = 0
+                current_sellable = 0
+                current_cost = Decimal("0")
+            else:
+                current_quantity = int(position.quantity)
+                current_sellable = int(position.sellable_quantity)
+                current_cost = Decimal(str(position.average_cost))
+            new_quantity = current_quantity + entitlement
+            if new_quantity <= 0 or current_sellable + entitlement > new_quantity:
+                raise CorporateActionContractError("公司行为入账将产生非法持仓或可卖数量")
+            total_cost = current_cost * current_quantity
+            position.quantity = new_quantity
+            position.sellable_quantity = current_sellable + entitlement
+            position.average_cost = (
+                (total_cost / Decimal(new_quantity)).quantize(Decimal("0.0001"))
+                if new_quantity else Decimal("0")
+            )
+            position.version += 1
+            position.updated_at = now_shanghai_naive()
+            application = PaperCorporateActionApplication(
+                id=str(uuid4()), account_id=account_id, event_id=event_id,
+                code=code, record_date=record_date, effective_date=effective_date,
+                record_date_quantity=record_quantity,
+                entitlement_quantity=entitlement, shares_per_10=ratio,
+                document_sha256=contract["document_sha256"],
+                contract_sha256=contract_sha256, applied_at=now_shanghai_naive(),
+            )
+            session.add(application)
+            session.flush()
+            applied.append(entitlement)
+        session.commit()
+
+    return {
+        "event_id": event_id,
+        "status": "applied",
+        "effective_date": effective_date.isoformat(),
+        "applied_accounts": len(applied),
+        "total_entitlement_shares": sum(applied),
+        "contract_sha256": contract_sha256,
     }

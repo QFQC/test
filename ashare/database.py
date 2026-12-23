@@ -187,6 +187,37 @@ class PaperPosition(Base):
     )
 
 
+class PaperCorporateActionApplication(Base):
+    """Idempotent account-level application of confirmed bonus/capitalization shares."""
+
+    __tablename__ = "paper_corporate_action_applications"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(
+        ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False
+    )
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    record_date: Mapped[date] = mapped_column(Date, nullable=False)
+    effective_date: Mapped[date] = mapped_column(Date, nullable=False)
+    record_date_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    entitlement_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    shares_per_10: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    applied_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "event_id", name="uq_paper_corporate_action_account_event"),
+        CheckConstraint("record_date_quantity > 0 AND entitlement_quantity > 0", name="ck_paper_corporate_action_quantities"),
+        CheckConstraint("effective_date >= record_date AND shares_per_10 > 0", name="ck_paper_corporate_action_dates_ratio"),
+        Index("idx_paper_corporate_action_account_effective", "account_id", "effective_date"),
+        Index("idx_paper_corporate_action_event", "event_id", "code"),
+    )
+
+
 class Stock(Base):
     __tablename__ = "stocks"
 
@@ -1125,6 +1156,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0044_v1_3_0_stock_pool_training_task_logs",
     "0045_v1_3_0_stock_pool_prediction_monitoring",
     "0046_v1_3_0_stock_pool_training_task_queue",
+    "0047_v1_3_0_paper_corporate_action_applications",
 })
 
 

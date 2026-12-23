@@ -351,6 +351,22 @@ def reconstruct_daily_nav(
             if holding_start is not None:
                 holding_intervals.setdefault(code, []).append((holding_start, fill_date))
         quantities[code] = next_quantity
+    corporate_applications = session.execute(text("""
+        SELECT id,event_id,code,record_date,effective_date,record_date_quantity,
+               entitlement_quantity,shares_per_10,document_sha256,contract_sha256
+        FROM paper_corporate_action_applications
+        WHERE account_id=:account AND effective_date<=:trade_date
+        ORDER BY effective_date,event_id,id
+    """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    for application in corporate_applications:
+        entitlement = int(application["entitlement_quantity"])
+        if (entitlement <= 0 or int(application["record_date_quantity"]) <= 0
+                or application["effective_date"] < application["record_date"]):
+            raise ModelLifecycleError("公司行为权益入账记录无效")
+        quantities[str(application["code"])] = (
+            quantities.get(str(application["code"]), 0) + entitlement
+        )
+
     actual_fill_ledger: dict[tuple[str, date, str], list[Decimal]] = {}
     for entry in ledger:
         if entry["event_type"] in ("buy_fill", "sell_fill"):
@@ -459,6 +475,14 @@ def reconstruct_daily_nav(
     ledger_evidence = {
         "account_id": account_id,
         "trade_date": trade_date.isoformat(),
+        "corporate_action_applications": [
+            (str(row["id"]), str(row["event_id"]), str(row["code"]),
+             row["record_date"].isoformat(), row["effective_date"].isoformat(),
+             int(row["record_date_quantity"]), int(row["entitlement_quantity"]),
+             str(row["shares_per_10"]), str(row["document_sha256"]),
+             str(row["contract_sha256"]))
+            for row in corporate_applications
+        ],
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),
              row["side"], int(row["quantity"]), row["trade_date"].isoformat(),
