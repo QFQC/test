@@ -121,13 +121,13 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
     reset_global_test_database, monkeypatch,
 ):
     from datetime import date, timedelta
-    from ashare.database import SessionLocal, TradeCalendar
+    from ashare.database import SessionLocal, TradeCalendar, now_shanghai_naive
     from ashare.ml import model_lifecycle_nav
     from ashare.paper_trading.service import create_account
     from ashare.web import paper_account_nav_history_api
 
     account_id = create_account("nav-history", "10000")["account_id"]
-    trade_day = date.today()
+    trade_day = now_shanghai_naive().date()
     with SessionLocal() as session, session.begin():
         session.add_all([
             TradeCalendar(market="cn", trade_date=trade_day, is_open=1, source="test"),
@@ -171,14 +171,14 @@ def test_paper_nav_history_fails_closed_without_partial_curve(
     from datetime import date
     import pytest
     from fastapi import HTTPException
-    from ashare.database import SessionLocal, TradeCalendar
+    from ashare.database import SessionLocal, TradeCalendar, now_shanghai_naive
     from ashare.ml import model_lifecycle_nav
     from ashare.ml.model_lifecycle import ModelLifecycleError
     from ashare.paper_trading.service import create_account
     from ashare.web import paper_account_nav_history_api
 
     account_id = create_account("nav-history-fail-closed", "10000")["account_id"]
-    trade_day = date.today()
+    trade_day = now_shanghai_naive().date()
     with SessionLocal() as session, session.begin():
         session.add(TradeCalendar(
             market="cn", trade_date=trade_day, is_open=1, source="test",
