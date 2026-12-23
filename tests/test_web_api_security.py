@@ -680,7 +680,7 @@ def test_heavy_research_routes_require_bounded_compute_slot():
         dependency_calls = {
             dependency.call for dependency in route.dependant.dependencies
         }
-        assert web.require_api_key in dependency_calls
+        assert web.require_user_or_api_key in dependency_calls
         assert web.require_compute_slot in dependency_calls
 
 
@@ -939,10 +939,14 @@ def test_backtest_resume_api_requires_failed_run_and_safe_checkpoint(
         FakeRegistry,
         raising=False,
     )
-    response = TestClient(web.app).post(
-        "/api/v1/backtests/runs/run-123/resume",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/backtests/runs/run-123/resume",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
     assert response.status_code == 409
 
 
@@ -1045,10 +1049,14 @@ def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
         fake_run_backtest_service,
         raising=False,
     )
-    response = TestClient(web.app).post(
-        "/api/v1/backtests/runs/resume-123/resume",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/backtests/runs/resume-123/resume",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 200
     assert response.json()["run_id"] == "resume-123"
@@ -1136,10 +1144,14 @@ def test_backtest_resume_api_reconstructs_saved_multi_strategy_config(
         fake_run_multi_strategy_service,
         raising=False,
     )
-    response = TestClient(web.app).post(
-        "/api/v1/backtests/runs/resume-multi-123/resume",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = TestClient(web.app).post(
+            "/api/v1/backtests/runs/resume-multi-123/resume",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 200
     assert response.json()["run_id"] == "resume-multi-123"
@@ -1450,10 +1462,14 @@ def test_strategy_catalog_is_authenticated_and_returns_sorted_metadata(monkeypat
     client = TestClient(web.app)
 
     assert client.get("/api/v1/strategies").status_code == 401
-    response = client.get(
-        "/api/v1/strategies?category=short",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = client.get(
+            "/api/v1/strategies?category=short",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 200
     payload = response.json()

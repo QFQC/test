@@ -1254,10 +1254,14 @@ def test_completed_backtest_trade_preview_is_bounded_and_owner_checked(
     )
     monkeypatch.setattr(web, "_assert_stock_pool_models_in_run_record", lambda record, user: None)
     client = TestClient(web.app)
-    response = client.get(
-        "/api/v1/backtests/runs/run-456/trade-preview?artifact_name=trades.csv&offset=1&limit=1",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = client.get(
+            "/api/v1/backtests/runs/run-456/trade-preview?artifact_name=trades.csv&offset=1&limit=1",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
     assert response.status_code == 200
     payload = response.json()
     assert payload["headers"] == ["code", "side", "quantity", "price", "commission"]
@@ -1291,10 +1295,14 @@ def test_backtest_trade_preview_rejects_incomplete_runs(
         FakeRegistry,
     )
     monkeypatch.setattr(web, "_assert_stock_pool_models_in_run_record", lambda record, user: None)
-    response = TestClient(web.app).get(
-        "/api/v1/backtests/runs/run-789/trade-preview",
-        headers={"X-API-Key": API_KEY},
-    )
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
+    try:
+        response = TestClient(web.app).get(
+            "/api/v1/backtests/runs/run-789/trade-preview",
+            headers={"X-API-Key": API_KEY},
+        )
+    finally:
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
     assert response.status_code == 409
 
 
