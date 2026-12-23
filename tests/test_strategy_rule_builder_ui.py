@@ -44,6 +44,6 @@ def test_strategy_rule_builder_ui_supports_recursive_groups_without_dropping_nes
     assert "添加子组" in _RULE_BUILDER_HTML
     assert _RULE_BUILDER_HTML.count("data-add-group=") == 3
     assert "makeRow(button.dataset.add,$(button.dataset.add+\"Rows\"))" in _RULE_BUILDER_HTML
-    assert "规则分组最多 4 层" in _RULE_BUILDER_HTML
+    assert "规则分组最多嵌套 4 层" in _RULE_BUILDER_HTML
     assert "规则条件总数不能超过 40" in _RULE_BUILDER_HTML
     assert "该版本包含更深层嵌套规则" not in _RULE_BUILDER_HTML

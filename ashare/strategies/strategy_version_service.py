@@ -69,6 +69,8 @@ def _decode_and_verify_version(params_json: Any, expected_digest: str) -> dict:
             json.loads(params_json, object_pairs_hook=reject_duplicate_keys)
             if isinstance(params_json, str) else params_json
         )
+    except StrategyVersionError:
+        raise
     except (TypeError, ValueError) as exc:
         raise StrategyVersionError("策略版本参数快照损坏，拒绝使用") from exc
     if not isinstance(params, dict):

@@ -25,14 +25,14 @@ def _latest_quality_passed_bars(session, source: str):
         DataQuality.source == DailyBar.source,
         DataQuality.adjust_type == DailyBar.adjust_type,
         DataQuality.quality_status == "passed",
-    ).exists()
+    ).correlate(DailyBar).exists()
     failed = session.query(DataQuality.id).filter(
         DataQuality.code == DailyBar.code,
         DataQuality.trade_date == DailyBar.trade_date,
         DataQuality.source == DailyBar.source,
         DataQuality.adjust_type == DailyBar.adjust_type,
         DataQuality.quality_status != "passed",
-    ).exists()
+    ).correlate(DailyBar).exists()
     return (
         session.query(
             DailyBar.code.label("code"),

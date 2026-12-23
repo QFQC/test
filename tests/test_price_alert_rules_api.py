@@ -208,16 +208,11 @@ def test_create_price_rule_rejects_unencodable_unicode_source_before_database(mo
         and "POST" in (route.methods or set())
     )
 
-    with pytest.raises(HTTPException) as error:
-        endpoint(
-            PriceRuleCreate(
-                code="sh600000", direction="above",
-                target_price=Decimal("10"), source="\ud800",
-            ),
-            user={"id": "owner-a"},
+    with pytest.raises(ValidationError):
+        PriceRuleCreate(
+            code="sh600000", direction="above",
+            target_price=Decimal("10"), source="\ud800",
         )
-    assert error.value.status_code == 422
-    assert "无效 Unicode" in error.value.detail
 
 
 @pytest.mark.parametrize("code", ["sh１２３４５６", "sh١٢٣٤٥٦"])

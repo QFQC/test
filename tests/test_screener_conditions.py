@@ -127,7 +127,7 @@ def test_nested_condition_tree_rejects_c1_unicode_control_characters(value):
     assert "控制字符" in error.value.detail
 
 
-@pytest.mark.parametrize("value", ["bank\\u202e偽装", "bank\\u2066hidden\\u2069"])
+@pytest.mark.parametrize("value", ["bank\u202e偽装", "bank\u2066hidden\u2069"])
 def test_nested_condition_tree_rejects_bidirectional_text_controls(value):
     tree = {"field": "industry", "operator": "contains", "value": value}
 
@@ -149,5 +149,5 @@ def test_contains_operator_escapes_like_wildcards_as_literal_text():
         {"industry": column("industry")},
     )
 
-    assert expression.right.value == r"%bank\%\_\\name%"
+    assert expression.right.value == r"%bank\%\_\\\\name%"
     assert expression.modifiers["escape"] == "\\"

@@ -1,35 +1,21 @@
-﻿from ashare.strategies.strategy_base import BaseStrategy
-from ashare.strategies.strategy_context import StrategyContext
-from ashare.strategies.strategy_models import (
-    StrategySignal,
-    StrategyResult,
+"""Built-in strategy package and registry bootstrap."""
+from .strategy_registry import strategy_registry
+from .mid_fundamental_trend import FundamentalTrendStrategy
+from .mid_multi_factor import MultiFactorStrategy
+from .mid_valuation_quality import ValuationQualityStrategy
+from .ml_stock_pool import MLStockPoolStrategy
+from .short_ma_alignment import MovingAverageAlignmentStrategy
+from .short_momentum_breakout import MomentumBreakoutStrategy
+from .short_trend_pullback import TrendPullbackStrategy
+from .short_volume_price import VolumePriceResonanceStrategy
+
+_BUILTIN_STRATEGIES = (
+    FundamentalTrendStrategy, MultiFactorStrategy, ValuationQualityStrategy,
+    MLStockPoolStrategy, MovingAverageAlignmentStrategy, MomentumBreakoutStrategy,
+    TrendPullbackStrategy, VolumePriceResonanceStrategy,
 )
-from ashare.strategies.strategy_registry import (
-    strategy_registry,
-    register_strategy,
-)
+for _strategy_class in _BUILTIN_STRATEGIES:
+    if not strategy_registry.contains(_strategy_class.name):
+        strategy_registry.register(_strategy_class)
 
-
-__all__ = [
-    "BaseStrategy",
-    "StrategyContext",
-    "StrategySignal",
-    "StrategyResult",
-    "strategy_registry",
-    "register_strategy",
-]
-
-# 具体策略导入时自动完成注册
-from ashare.strategies.short_momentum_breakout import MomentumBreakoutStrategy
-from ashare.strategies.short_ma_alignment import MovingAverageAlignmentStrategy
-from ashare.strategies.short_volume_price import VolumePriceResonanceStrategy
-from ashare.strategies.short_trend_pullback import TrendPullbackStrategy
-from ashare.strategies.mid_multi_factor import MultiFactorStrategy
-from ashare.strategies.mid_fundamental_trend import FundamentalTrendStrategy
-
-from ashare.strategies.mid_valuation_quality import ValuationQualityStrategy
-from ashare.strategies.ml_stock_pool import MLStockPoolStrategy
-
-strategy_registry.register(MLStockPoolStrategy)
-
-from ashare.strategies.rule_composer import RuleComposerStrategy
+__all__ = ["strategy_registry"]

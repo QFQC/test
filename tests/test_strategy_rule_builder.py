@@ -118,6 +118,7 @@ def test_rule_composer_fingerprint_is_canonical():
 def test_rule_composer_rejects_unknown_boolean_st_value():
     context = _context()
     context.market_data["is_st"] = context.market_data["is_st"].astype(object)
+    context.market_data["is_st"] = context.market_data["is_st"].astype(object)
     context.market_data.loc[context.market_data["code"] == "sh600001", "is_st"] = "unknown"
     result = build_rule_strategy_result(context, _rules())
     assert "sh600001" not in result.selected_codes
@@ -203,11 +204,19 @@ def test_rule_composer_enforces_condition_count_boundary():
     rules["entry"] = {
         "logic": "and",
         "conditions": [
-            {"field": "close", "operator": "gt", "value": index}
-            for index in range(40)
+            {"logic": "and", "conditions": [
+                {"field": "close", "operator": "gt", "value": index}
+                for index in range(start, start + 20)
+            ]}
+            for start in (0, 20)
         ],
     }
     normalize_strategy_rules(rules)
+    rules["entry"]["conditions"][1]["conditions"].append(
+        {"field": "close", "operator": "gt", "value": 40}
+    )
+    with pytest.raises(ValueError, match="条件总数不能超过 40"):
+        normalize_strategy_rules(rules)
 
     rules["entry"]["conditions"].append(
         {"field": "close", "operator": "gt", "value": 41}

@@ -180,7 +180,7 @@ def test_industry_heat_uses_latest_quality_check_after_historical_failure(indust
 def test_industry_heat_ignores_future_dated_bars_when_selecting_snapshot_date(industry_store):
     session = api.SessionLocal()
     session.add(DailyBar(
-        code="sh600000", trade_date=date(2026, 12, 23), open=10, high=12,
+        code="sh600000", trade_date=date(2026, 12, 24), open=10, high=12,
         low=9, close=11, volume=100, amount=1000, preclose=10,
         pct_chg=10, source="baostock", adjust_type="none",
         quality_status="passed",

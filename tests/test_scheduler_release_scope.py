@@ -16,6 +16,7 @@ def test_v1_scheduler_preserves_market_refresh_and_recovery_jobs(monkeypatch):
         "daily_market_refresh",
         "recover_stale_market_refreshes",
         "model_lifecycle_rollout_monitor",
+        "stock_pool_training_queue",
     }
 
 

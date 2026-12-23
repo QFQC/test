@@ -6,16 +6,14 @@ from ashare.web import PaperAccountCreateRequest, create_paper_account_api
 
 
 def test_create_paper_account_claims_returned_account_id(monkeypatch):
-    claimed = []
+    created = []
     monkeypatch.setattr(
         paper_service,
         "create_account",
-        lambda name, initial_cash, **_kwargs: {"account_id": "paper-123", "name": name},
-    )
-    monkeypatch.setattr(
-        auth_service,
-        "claim_paper_account",
-        lambda **kwargs: claimed.append(kwargs),
+        lambda name, initial_cash, **kwargs: (
+            created.append({"name": name, "initial_cash": initial_cash, **kwargs})
+            or {"account_id": "paper-123", "name": name}
+        ),
     )
 
     result = create_paper_account_api(
@@ -24,7 +22,7 @@ def test_create_paper_account_claims_returned_account_id(monkeypatch):
     )
 
     assert result["account_id"] == "paper-123"
-    assert claimed == [{"account_id": "paper-123", "user_id": "user-123"}]
+    assert created == [{"name": "My strategy", "initial_cash": Decimal("10000"), "owner_id": "user-123"}]
 
 
 
@@ -152,6 +150,7 @@ def test_paper_nav_history_rebuilds_only_calendar_days_and_returns_evidence(
         account_id,
         start_date=trade_day - timedelta(days=2),
         end_date=trade_day,
+        limit=252,
         user=None,
     )
 

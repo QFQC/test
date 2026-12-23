@@ -397,7 +397,7 @@ def _order_attribution_matches(
                 or role not in {"candidate", "incumbent"}):
             return False
         if run_id is not None and (
-            isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0
+            isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0 or run_id > 2**63 - 1
         ):
             return False
         if run_id is None and role != "candidate":

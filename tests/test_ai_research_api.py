@@ -63,8 +63,8 @@ def test_ai_assistant_returns_grounded_draft_and_only_input_evidence(monkeypatch
         "title": "财务数据解读",
         "summary": "营业收入同比增加 5%。",
         "claims": [{
-            "category": "fact",
-            "statement": "营业收入同比增加 5%。",
+            "category": "inference",
+            "statement": "用户提供的三季报摘要称营业收入同比增加 5%，尚未独立核验。",
             "evidence_refs": ["fin-2026-q3"],
         }, {
             "category": "inference",
@@ -152,8 +152,8 @@ def test_ai_research_draft_can_be_saved_as_owner_scoped_note(monkeypatch):
             "title": "AI 财务研究草稿",
             "summary": "收入同比增长 5%。",
             "claims": [{
-                "category": "fact",
-                "statement": "营业收入同比增加 5%。",
+                "category": "inference",
+                "statement": "用户提供材料称营业收入同比增加 5%，尚未独立核验。",
                 "evidence_refs": ["fin-2026-q3"],
             }],
             "limitations": ["未提供现金流数据。"],
@@ -198,7 +198,7 @@ def test_ai_research_note_save_requires_authenticated_owner():
         report={
             "title": "报告", "summary": "摘要",
             "claims": [{
-                "category": "fact", "statement": "有证据的事实",
+                "category": "inference", "statement": "用户提供材料称有此信息，尚未独立核验",
                 "evidence_refs": ["fin-2026-q3"],
             }],
             "limitations": [],

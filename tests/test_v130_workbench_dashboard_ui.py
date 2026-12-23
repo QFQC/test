@@ -7,7 +7,7 @@ def test_workbench_dashboard_wires_quality_gated_market_summaries():
     assert 'id="dashIndustries"' in TERMINAL_HTML
     assert '"/api/v1/market/indices"' in TERMINAL_HTML
     assert '"/api/v1/market/breadth"' in TERMINAL_HTML
-    assert '"/api/v1/market/industry-heat?limit=6"' in TERMINAL_HTML
+    assert '"/api/v1/market/industry-heat?limit=30"' in TERMINAL_HTML
     assert "成员等权平均涨跌幅，不代表官方行业指数" in TERMINAL_HTML
 
 
@@ -16,7 +16,7 @@ def test_workbench_dashboard_uses_owner_scoped_watchlist_and_alert_endpoints():
     assert '"/api/v1/watchlists/"+encodeURIComponent(id)+"/summary"' in TERMINAL_HTML
     assert '"/api/v1/workspace/task-alert-summary?limit=6"' in TERMINAL_HTML
     assert 'id="dashTrainingTasks"' in TERMINAL_HTML
-    assert '"/api/v1/models/stock-pool/training-tasks?limit=6"' in TERMINAL_HTML
+    assert "trainingData=data.training||{}" in TERMINAL_HTML
     assert "预警仅查询当前用户" not in TERMINAL_HTML  # API response owns this scope declaration.
     assert "未使用演示数据" in TERMINAL_HTML
 
@@ -183,7 +183,7 @@ def test_industry_heat_supports_sorting_and_verified_constituent_research_links(
     assert 'value="advance"' in TERMINAL_HTML
     assert 'value="members"' in TERMINAL_HTML
     assert 'item.constituents||[]' in TERMINAL_HTML
-    assert '"/research?code="+encodeURIComponent(stock.code)' in TERMINAL_HTML
+    assert "research?code='+encodeURIComponent(stock.code)" in TERMINAL_HTML
     assert 'dashIndustrySort").addEventListener("change",loadDashboardIndustries)' in TERMINAL_HTML
 
 

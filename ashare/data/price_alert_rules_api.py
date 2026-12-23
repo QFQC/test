@@ -20,7 +20,7 @@ from ashare.database import SessionLocal, now_shanghai_naive
 class PriceRuleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=1, max_length=10)
-    direction: str
+    direction: str = Field(pattern="^(above|below)$")
     target_price: Decimal = Field(gt=0, le=Decimal("9999999.9999"))
     source: str = Field(default="baostock", min_length=1, max_length=30)
 
