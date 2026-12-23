@@ -64,6 +64,11 @@ apply_migration() {
   fi
   echo "Applying $migration to $MYSQL_DATABASE"
   mysql_cli "$MYSQL_DATABASE" < "$ROOT_DIR/$migration"
+  applied="$(mysql_cli --batch --skip-column-names "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM schema_migrations WHERE version IN ($versions)")"
+  if [[ "$applied" != "$expected" ]]; then
+    echo "Migration $migration did not register all expected versions ($applied of $expected)." >&2
+    exit 7
+  fi
 }
 
 apply_migration "'0023_v1_3_0_stock_money_flows'" 1 "sql/v1.3.0_stock_money_flows_mysql.sql"

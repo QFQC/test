@@ -36,3 +36,6 @@ CREATE TABLE IF NOT EXISTS paper_rights_issue_subscriptions (
                AND subscription_end_date <= new_shares_listing_date),
     CONSTRAINT ck_paper_rights_subscription_status CHECK (status = 'pending_allotment')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO schema_migrations(version, checksum)
+VALUES ('0050_v1_3_0_paper_rights_issue_subscriptions', REPEAT('0', 64));

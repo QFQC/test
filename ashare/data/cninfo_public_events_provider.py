@@ -516,13 +516,16 @@ def _preserve_first_seen_availability(rows: list[dict]) -> None:
     """Keep immutable first-observed timestamps for previously ingested events."""
     if not rows:
         return
-    identities = [(row["source_event_id"], row["code"]) for row in rows]\n    source_event_ids = sorted({item[0] for item in identities})\n    codes = sorted({item[1] for item in identities})
+    identities = [(row["source_event_id"], row["code"]) for row in rows]
+    source_event_ids = sorted({item[0] for item in identities})
+    codes = sorted({item[1] for item in identities})
     session = SessionLocal()
     try:
         existing = session.scalars(
             select(StockPublicEvent).where(
                 StockPublicEvent.source == SOURCE,
-                StockPublicEvent.source_event_id.in_(source_event_ids),\n                StockPublicEvent.code.in_(codes),
+                StockPublicEvent.source_event_id.in_(source_event_ids),
+                StockPublicEvent.code.in_(codes),
             )
         ).all()
         first_seen = {(item.source_event_id, item.code): item.available_at for item in existing}

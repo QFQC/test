@@ -34,3 +34,6 @@ CREATE TABLE IF NOT EXISTS paper_dividend_tax_allocations (
  CONSTRAINT fk_paper_dividend_tax_allocation_fill FOREIGN KEY (fill_id) REFERENCES paper_fills(id) ON DELETE RESTRICT,
  CONSTRAINT ck_paper_dividend_tax_allocation_values CHECK (sold_quantity > 0 AND tax_rate IN (0,0.1,0.2) AND tax_amount >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO schema_migrations(version, checksum)
+VALUES ('0052_v1_3_0_paper_dividend_fifo_tax', REPEAT('0', 64));

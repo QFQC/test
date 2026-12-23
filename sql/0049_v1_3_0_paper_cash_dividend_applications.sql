@@ -24,3 +24,6 @@ CREATE TABLE IF NOT EXISTS paper_cash_dividend_applications (
         CHECK (eligible_quantity > 0 AND cash_per_share > 0 AND gross_amount > 0),
     CONSTRAINT ck_paper_cash_dividend_dates CHECK (payment_date >= record_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO schema_migrations(version, checksum)
+VALUES ('0049_v1_3_0_paper_cash_dividend_applications', REPEAT('0', 64));

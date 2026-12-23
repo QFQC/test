@@ -25,3 +25,6 @@ CREATE TABLE IF NOT EXISTS paper_corporate_action_applications (
     CONSTRAINT ck_paper_corporate_action_dates_ratio
         CHECK (effective_date >= record_date AND shares_per_10 > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT IGNORE INTO schema_migrations(version, checksum)
+VALUES ('0047_v1_3_0_paper_corporate_action_applications', REPEAT('0', 64));

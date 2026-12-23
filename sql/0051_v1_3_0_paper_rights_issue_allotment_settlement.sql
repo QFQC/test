@@ -22,3 +22,6 @@ ALTER TABLE paper_rights_issue_subscriptions
              AND refund_amount IS NOT NULL AND refund_amount >= 0
              AND settled_at IS NOT NULL AND waived_quantity = unsubscribed_quantity)
         );
+
+INSERT IGNORE INTO schema_migrations(version, checksum)
+VALUES ('0051_v1_3_0_paper_rights_issue_allotment_settlement', REPEAT('0', 64));
