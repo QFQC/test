@@ -1734,6 +1734,8 @@ def run_strategy_api(
             raise HTTPException(status_code=404, detail="策略定义或不可变版本不存在或无权访问。") from exc
         if strategy_snapshot["strategy_key"] != request.strategy_name.strip().lower():
             raise HTTPException(status_code=422, detail="策略版本与执行策略类型不一致。")
+        if request.execute_date is None or request.execute_date <= request.signal_date:
+            raise HTTPException(status_code=422, detail="持久化策略信号必须提供晚于信号日期的执行日期。")
         if request.params and request.params != strategy_snapshot["params"]:
             raise HTTPException(status_code=422, detail="执行参数与指定不可变策略版本不一致。")
         request.params = dict(strategy_snapshot["params"])
