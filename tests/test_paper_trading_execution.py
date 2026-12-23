@@ -1977,10 +1977,10 @@ def test_candidate_executor_rejects_unattributed_order():
     ):
         with pytest.raises(ValueError, match="未归因订单"):
             _assert_candidate_order_attribution(
-                SimpleNamespace(reason=reason), 123,
+                SimpleNamespace(reason=reason, model_version_id=None, model_comparison_run_id=None, model_comparison_role=None), 123,
             )
     _assert_candidate_order_attribution(
-        SimpleNamespace(reason="stock-pool-model:123; automated candidate rebalance"),
+        SimpleNamespace(reason="stock-pool-model:123; automated candidate rebalance", model_version_id=123, model_comparison_run_id=None, model_comparison_role="candidate"),
         123,
     )
 
@@ -2038,7 +2038,8 @@ def test_concurrent_duplicate_order_is_replayed_after_account_lock(monkeypatch):
     existing = SimpleNamespace(
         code="sh600000", side="buy", quantity=100,
         limit_price=Decimal("10.0000"), order_type="limit",
-        reason="", expires_on=None,
+        reason="", expires_on=None, model_version_id=None,
+        model_comparison_run_id=None, model_comparison_role=None, strategy_signal_id=None,
     )
     scalar_calls = []
     class Session:
@@ -2539,6 +2540,10 @@ def test_historical_replay_checks_execution_watermark_before_expiring_orders(mon
 
         def __exit__(self, *args):
             return False
+
+        def get_bind(self):
+            from types import SimpleNamespace
+            return SimpleNamespace(dialect=SimpleNamespace(name='sqlite'))
 
         def scalar(self, statement):
             sql = str(statement)

@@ -20,6 +20,9 @@ class _Result:
     def one_or_none(self):
         return self._one
 
+    def scalar_one_or_none(self):
+        return self._one
+
 
 class _Session:
     def __init__(self, *, close, insert_rowcount=1, update_rowcount=1, direction="above", bar_count=1):

@@ -21,6 +21,19 @@ class _Rows:
     def all(self):
         return self._rows
 
+    def one_or_none(self):
+        return self._rows[0] if self._rows else None
+
+    def scalar_one_or_none(self):
+        row = self.one_or_none()
+        return next(iter(row.values())) if isinstance(row, dict) and row else row
+
+    def scalar_one(self):
+        value = self.scalar_one_or_none()
+        if value is None:
+            raise AssertionError('expected one scalar result')
+        return value
+
 
 class _Session:
     def __init__(self, calls, rows=None, lastrowid=17, rowcount=1):
@@ -48,8 +61,11 @@ class _Session:
 
     def execute(self, statement, params):
         self.calls.append((str(statement), params))
-        if "SELECT id,status,source" in str(statement):
+        sql = str(statement)
+        if "SELECT id,status,source" in sql:
             return _Rows(self.rows)
+        if "SELECT owner_id FROM stock_pool_training_tasks" in sql:
+            return _Rows([{"owner_id": "owner-a"}])
         result = type("Result", (), {})()
         result.lastrowid = self.lastrowid
         result.rowcount = self.rowcount
@@ -212,6 +228,7 @@ def test_training_task_list_preserves_task_when_snapshots_are_corrupt(monkeypatc
         "finished_at": datetime(2026, 12, 22, 9, 1),
         "heartbeat_at": datetime(2026, 12, 22, 9, 1),
         "cancel_requested": False,
+        "attempt_count": 1, "max_attempts": 3, "next_retry_at": None,
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
@@ -276,6 +293,7 @@ def test_training_task_list_hides_result_when_terminal_lifecycle_snapshot_is_inc
         "started_at": datetime(2026, 12, 22, 9),
         # A succeeded task without finished_at is an inconsistent terminal record.
         "finished_at": None, "heartbeat_at": datetime(2026, 12, 22, 9, 1),
+        "cancel_requested": False, "attempt_count": 1, "max_attempts": 3, "next_retry_at": None,
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}

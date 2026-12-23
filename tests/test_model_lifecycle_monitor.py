@@ -716,6 +716,9 @@ def test_shadow_monitor_waits_for_minimum_nav_days_without_post_promotion_timest
         def one(self):
             return self.one_value
 
+        def one_or_none(self):
+            return self.one_value
+
         def scalar_one_or_none(self):
             return self.scalar
 
