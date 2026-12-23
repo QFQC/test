@@ -412,3 +412,152 @@ def apply_confirmed_bonus_share_entitlements(
         "total_entitlement_shares": sum(applied),
         "contract_sha256": contract_sha256,
     }
+
+
+_SUPPORTED_CASH_DIVIDEND_FACTS = {
+    "record_date", "ex_dividend_date", "payment_date", "cash_dividend_per_10_shares",
+}
+_SUPPORTED_RIGHTS_ISSUE_FACTS = {
+    "record_date", "subscription_start_date", "subscription_end_date",
+    "new_shares_listing_date", "rights_shares_per_10_shares", "rights_issue_price",
+}
+
+
+def _load_confirmed_action_facts(event_id: str, expected_event_type: str, allowed_fields: set[str]):
+    """Load one coherent set of current manually confirmed facts for an action."""
+    if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 64:
+        raise CorporateActionContractError("event_id 无效")
+    with SessionLocal() as session:
+        event = session.get(StockPublicEvent, event_id)
+        if event is None:
+            raise LookupError("公开事件不存在")
+        if event.event_type != expected_event_type:
+            raise CorporateActionContractError(f"事件类型必须为 {expected_event_type}")
+        review = StockPublicEventCandidateReview
+        fact = StockPublicEventCorporateActionFact
+        evidence = StockPublicEventCandidateEvidence
+        active_review = ~exists(select(1).where(review.supersedes_review_id == review.id))
+        active_fact = ~exists(select(1).where(fact.supersedes_fact_id == fact.id))
+        rows = session.execute(
+            select(fact, review).join(review, review.id == fact.review_id).join(
+                evidence,
+                (evidence.event_id == fact.event_id)
+                & (evidence.observation_id == fact.observation_id)
+                & (evidence.candidate_fingerprint_sha256 == fact.candidate_fingerprint_sha256)
+                & (evidence.field_name == fact.field_name),
+            ).where(
+                fact.event_id == event_id, review.event_id == event_id,
+                review.decision == "confirmed_in_document", active_review, active_fact,
+            ).order_by(fact.recorded_at, fact.id)
+        ).all()
+    selected, provenance = {}, None
+    for item, review_row in rows:
+        if item.field_name not in allowed_fields:
+            continue
+        identity = (item.observation_id, item.document_sha256, item.code, item.source, item.source_event_id)
+        if provenance is None:
+            provenance = identity
+        elif provenance != identity:
+            raise CorporateActionContractError("权益字段来自不同文档或观察记录，拒绝拼接")
+        if (
+            review_row.event_id != item.event_id
+            or review_row.observation_id != item.observation_id
+            or review_row.code != item.code
+            or review_row.source != item.source
+            or review_row.source_event_id != item.source_event_id
+            or review_row.document_sha256 != item.document_sha256
+            or review_row.candidate_fingerprint_sha256 != item.candidate_fingerprint_sha256
+            or review_row.field_name != item.field_name
+            or item.code != event.code
+            or item.source != event.source
+            or item.source_event_id != event.source_event_id
+        ):
+            raise CorporateActionContractError("人工确认事实与公开事件身份不一致")
+        if item.field_name in selected:
+            raise CorporateActionContractError(f"存在多个当前有效的 {item.field_name} 确认事实")
+        if not str(item.normalized_value or "").strip():
+            raise CorporateActionContractError(f"{item.field_name} 缺少规范化值")
+        selected[item.field_name] = {
+            "value": str(item.normalized_value), "unit": item.unit, "basis": item.basis,
+            "fact_id": item.id, "review_id": review_row.id,
+            "reviewer_user_id": item.reviewer_user_id, "recorded_at": item.recorded_at.isoformat(),
+        }
+    if not selected or provenance is None:
+        raise CorporateActionContractError("没有完整的人工确认权益事实")
+    return event, selected, provenance
+
+
+def get_confirmed_cash_dividend_contract(event_id: str) -> dict:
+    """Assemble a provenance-checked dividend contract without posting cash or tax."""
+    event, facts, provenance = _load_confirmed_action_facts(
+        event_id, "cash_dividend", _SUPPORTED_CASH_DIVIDEND_FACTS
+    )
+    required = {"record_date", "payment_date", "cash_dividend_per_10_shares"}
+    missing = sorted(required - set(facts))
+    if missing:
+        raise CorporateActionContractError("缺少已确认现金分红事实：" + ", ".join(missing))
+    for name in ("record_date", "payment_date"):
+        if facts[name]["unit"] != "date":
+            raise CorporateActionContractError(f"{name} 必须是 date 单位")
+    amount = facts["cash_dividend_per_10_shares"]
+    if amount["unit"] != "CNY" or amount["basis"] != "per_10_shares":
+        raise CorporateActionContractError("现金分红必须明确为 CNY/每十股")
+    record_date = _iso_date(facts["record_date"]["value"], "record_date")
+    payment_date = _iso_date(facts["payment_date"]["value"], "payment_date")
+    ex_date = None
+    if "ex_dividend_date" in facts:
+        if facts["ex_dividend_date"]["unit"] != "date":
+            raise CorporateActionContractError("ex_dividend_date 必须是 date 单位")
+        ex_date = _iso_date(facts["ex_dividend_date"]["value"], "ex_dividend_date")
+        if ex_date < record_date:
+            raise CorporateActionContractError("除息日不得早于股权登记日")
+    if payment_date < record_date:
+        raise CorporateActionContractError("派息日不得早于股权登记日")
+    return {
+        "event_id": event.id, "code": event.code, "event_type": event.event_type,
+        "action_type": "cash_dividend", "record_date": record_date,
+        "ex_dividend_date": ex_date, "payment_date": payment_date,
+        "cash_cny_per_10_shares": _positive_decimal(amount["value"], "cash_dividend_per_10_shares"),
+        "tax_policy": "cn_a_share_individual_fifo_withholding_20_10_0",
+        "facts": facts, "observation_id": provenance[0], "document_sha256": provenance[1],
+        "source": provenance[3], "source_event_id": provenance[4],
+    }
+
+
+def get_confirmed_rights_issue_contract(event_id: str) -> dict:
+    """Assemble a provenance-checked rights contract without subscribing or debiting cash."""
+    event, facts, provenance = _load_confirmed_action_facts(
+        event_id, "rights_issue", _SUPPORTED_RIGHTS_ISSUE_FACTS
+    )
+    required = {
+        "record_date", "subscription_start_date", "subscription_end_date",
+        "new_shares_listing_date", "rights_shares_per_10_shares", "rights_issue_price",
+    }
+    missing = sorted(required - set(facts))
+    if missing:
+        raise CorporateActionContractError("缺少已确认配股事实：" + ", ".join(missing))
+    for name in ("record_date", "subscription_start_date", "subscription_end_date", "new_shares_listing_date"):
+        if facts[name]["unit"] != "date":
+            raise CorporateActionContractError(f"{name} 必须是 date 单位")
+    ratio, price = facts["rights_shares_per_10_shares"], facts["rights_issue_price"]
+    if ratio["unit"] != "share" or ratio["basis"] != "per_10_shares":
+        raise CorporateActionContractError("配股比例必须明确为股/每十股")
+    if price["unit"] != "CNY" or price["basis"] != "per_share":
+        raise CorporateActionContractError("配股价格必须明确为 CNY/股")
+    record_date = _iso_date(facts["record_date"]["value"], "record_date")
+    start_date = _iso_date(facts["subscription_start_date"]["value"], "subscription_start_date")
+    end_date = _iso_date(facts["subscription_end_date"]["value"], "subscription_end_date")
+    listing_date = _iso_date(facts["new_shares_listing_date"]["value"], "new_shares_listing_date")
+    if not record_date <= start_date <= end_date <= listing_date:
+        raise CorporateActionContractError("配股登记日、认购期和新增股份上市日顺序无效")
+    return {
+        "event_id": event.id, "code": event.code, "event_type": event.event_type,
+        "action_type": "rights_issue", "record_date": record_date,
+        "subscription_start_date": start_date, "subscription_end_date": end_date,
+        "new_shares_listing_date": listing_date,
+        "rights_shares_per_10_existing_shares": _positive_decimal(ratio["value"], "rights_shares_per_10_shares"),
+        "subscription_price_cny": _positive_decimal(price["value"], "rights_issue_price"),
+        "default_decision": "waive_unless_explicitly_subscribed",
+        "facts": facts, "observation_id": provenance[0], "document_sha256": provenance[1],
+        "source": provenance[3], "source_event_id": provenance[4],
+    }

@@ -2602,6 +2602,40 @@ def list_paper_ledger_api(
     return {"items": items}
 
 
+
+
+@app.get(
+    "/api/v1/stocks/{code}/public-events/{event_id}/confirmed-corporate-action-contract",
+    dependencies=[Depends(require_user_or_api_key)],
+)
+def get_confirmed_corporate_action_contract_api(
+    code: str, event_id: str, user: dict | None = Depends(require_user_or_api_key),
+):
+    """Read a provenance-checked corporate-action contract without posting it."""
+    from ashare.paper_trading.corporate_actions import (
+        CorporateActionContractError, get_confirmed_cash_dividend_contract,
+        get_confirmed_rights_issue_contract, get_confirmed_corporate_action_contract,
+    )
+    normalized_code = _normalize_browser_stock_code(code)
+    try:
+        from ashare.database import SessionLocal, StockPublicEvent
+        with SessionLocal() as session:
+            event = session.get(StockPublicEvent, event_id)
+            if event is None or event.code != normalized_code:
+                raise LookupError("公开事件不存在")
+            event_type = event.event_type
+        if event_type == "cash_dividend":
+            return get_confirmed_cash_dividend_contract(event_id)
+        if event_type == "rights_issue":
+            return get_confirmed_rights_issue_contract(event_id)
+        if event_type == "bonus_issue":
+            return get_confirmed_corporate_action_contract(event_id)
+        raise CorporateActionContractError("当前事件类型没有可执行的权益契约")
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CorporateActionContractError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
 @app.post(
     "/api/v1/paper/accounts/{account_id}/corporate-actions/{event_id}/apply",
     dependencies=[Depends(require_user_or_api_key)],
