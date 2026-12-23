@@ -218,15 +218,44 @@ def reconstruct_daily_nav(
     )
     if external_cash_flow_count:
         raise ModelLifecycleError("模拟账户存在非开户资金变动，净值核算失败关闭")
-    cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill"}
+    cash_dividend_applications = session.execute(text("""
+        SELECT id,event_id,code,record_date,payment_date,eligible_quantity,
+               cash_per_share,gross_amount,document_sha256,contract_sha256
+        FROM paper_cash_dividend_applications
+        WHERE account_id=:account AND payment_date<=:trade_date
+        ORDER BY payment_date,event_id,id
+    """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    cash_dividend_by_key = {
+        f"cash-dividend:{row['id']}": row for row in cash_dividend_applications
+    }
+    ledger_by_key = {row["idempotency_key"]: row for row in ledger}
+    for key, application in cash_dividend_by_key.items():
+        entry = ledger_by_key.get(key)
+        if (entry is None or entry["event_type"] != "corporate_action"
+                or str(entry["reference_id"]) != str(application["id"])
+                or Decimal(str(entry["amount"])).quantize(Decimal("0.0001"))
+                   != Decimal(str(application["gross_amount"])).quantize(Decimal("0.0001"))
+                or Decimal(str(application["gross_amount"])) <= 0
+                or int(application["eligible_quantity"]) <= 0
+                or Decimal(str(application["cash_per_share"])) <= 0
+                or _as_date(application["payment_date"]) < _as_date(application["record_date"])):
+            raise ModelLifecycleError("现金分红应用记录与现金账本不一致")
+    cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill", "corporate_action"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
-    unsupported = [row["event_type"] for row in ledger
-                   if row["event_type"] not in supported_events]
+    unsupported = [
+        row["event_type"] for row in ledger
+        if row["event_type"] not in supported_events
+        or (row["event_type"] == "corporate_action"
+            and row["idempotency_key"] not in cash_dividend_by_key)
+    ]
     if unsupported:
         raise ModelLifecycleError(
             "账户存在尚未支持的公司行动或账务调整，净值核算失败关闭"
         )
+    if any(key.startswith("cash-dividend:") and key not in cash_dividend_by_key
+           for key in ledger_by_key):
+        raise ModelLifecycleError("现金分红账本流水缺少对应权益应用记录")
     cash = sum((Decimal(str(row["amount"])) for row in ledger
                 if row["event_type"] in cash_events), Decimal("0"))
     # Compare with a balance recorded at the latest ledger timestamp in
@@ -482,6 +511,14 @@ def reconstruct_daily_nav(
              str(row["shares_per_10"]), str(row["document_sha256"]),
              str(row["contract_sha256"]))
             for row in corporate_applications
+        ],
+        "cash_dividend_applications": [
+            (str(row["id"]), str(row["event_id"]), str(row["code"]),
+             _as_date(row["record_date"]).isoformat(), _as_date(row["payment_date"]).isoformat(),
+             int(row["eligible_quantity"]), str(row["cash_per_share"]),
+             str(row["gross_amount"]), str(row["document_sha256"]),
+             str(row["contract_sha256"]))
+            for row in cash_dividend_applications
         ],
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),
