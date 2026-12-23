@@ -44,7 +44,7 @@ def test_optimization_registration_persists_intermediate_status():
 
 def test_result_summary_preserves_config_independent_data_fingerprint():
     body = _function_source("summarize_result")
-    assert '"data_fingerprint": (result.metadata or {}).get("data_fingerprint")' in body
+    assert '"data_fingerprint": metadata.get("data_fingerprint")' in body
 
 
 

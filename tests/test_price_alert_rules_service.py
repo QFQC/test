@@ -63,6 +63,8 @@ class _Session:
             return _Result(rowcount=self.insert_rowcount)
         if "SELECT id FROM stock_price_alert_events" in sql:
             return _Result(rowcount=1, one=99)
+        if "SELECT id,status FROM stock_price_alert_deliveries" in sql:
+            return _Result(one={"id": 100, "status": "delivered"})
         return _Result(rowcount=1)
 
     def commit(self):

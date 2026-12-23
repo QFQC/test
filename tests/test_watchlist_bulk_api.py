@@ -80,7 +80,7 @@ def test_watchlist_bulk_add_validates_all_codes_before_writing(monkeypatch):
         )
         with pytest.raises(HTTPException) as exc:
             _bulk_endpoint()(watchlist_id=1, payload=payload, user={"id": "u1"})
-        assert exc.value.status_code == 404
+        assert exc.value.status_code == 422
         session = factory()
         rows = session.execute(text(
             "SELECT stock_code FROM user_watchlist_stocks WHERE watchlist_id=1"

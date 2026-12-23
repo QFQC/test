@@ -962,13 +962,13 @@ function renderStrategyParamFields(params){
   const title=document.createElement("span");title.textContent=name;
   let control;
   if(typeof value==="boolean"){
-   control=document.createElement("input");control.type="checkbox";control.checked=value;control.dataset.paramType="boolean";
+   control=document.createElement("input");control.type="checkbox";control.checked=value;control.setAttribute("data-param-type","boolean");
   }else if(typeof value==="number"){
-   control=document.createElement("input");control.type="number";control.step=Number.isInteger(value)?"1":"any";control.value=String(value);control.dataset.paramType="number";
+   control=document.createElement("input");control.type="number";control.step=Number.isInteger(value)?"1":"any";control.value=String(value);control.setAttribute("data-param-type","number");
   }else if(typeof value==="string"){
-   control=document.createElement("input");control.type="text";control.value=value;control.dataset.paramType="string";
+   control=document.createElement("input");control.type="text";control.value=value;control.setAttribute("data-param-type","string");
   }else{
-   control=document.createElement("textarea");control.rows=3;control.value=JSON.stringify(value,null,2);control.dataset.paramType="json";
+   control=document.createElement("textarea");control.rows=3;control.value=JSON.stringify(value,null,2);control.setAttribute("data-param-type","json");
   }
   control.dataset.paramName=name;
   control.addEventListener("input",()=>{try{syncStrategyParamFields()}catch(error){$("strategyEditorMessage").textContent=error.message}});

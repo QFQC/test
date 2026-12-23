@@ -115,7 +115,7 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "演示" not in response.text
 
 
-def test_stock_universe_returns_listed_stocks_with_quality_status(monkeypatch):
+def test_stock_universe_returns_only_explicitly_passed_latest_unadjusted_bars(monkeypatch):
     from datetime import date
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker

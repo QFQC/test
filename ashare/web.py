@@ -1790,7 +1790,7 @@ def daily_bars(
 
 @app.post(
     "/api/v1/analysis/factors/calculate",
-    dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
+    dependencies=[Depends(require_user_or_api_key), Depends(require_compute_slot)],
 )
 def calculate_factor_api(request: FactorCalculationRequest):
     normalized, market_data = _load_market_frame(
