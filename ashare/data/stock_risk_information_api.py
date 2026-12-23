@@ -76,10 +76,11 @@ def build_router(current_user_dependency):
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
 
-        request_as_of = as_of or now_shanghai_naive()
+        now = now_shanghai_naive()
+        request_as_of = as_of or now
         if request_as_of.tzinfo is not None:
             raise HTTPException(status_code=422, detail="as_of 必须使用无时区的上海本地时间")
-        if request_as_of > now_shanghai_naive():
+        if request_as_of > now:
             raise HTTPException(status_code=422, detail="as_of 不得晚于当前时间")
         as_of_date = request_as_of.date()
         session = SessionLocal()

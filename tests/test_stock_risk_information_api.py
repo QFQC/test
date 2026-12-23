@@ -17,13 +17,15 @@ def risk_store(monkeypatch):
     ])
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(api, "SessionLocal", factory)
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 23, 0, 0))
     session = factory()
     session.add(Stock(code="sh600000", name="浦发银行", market="sh",
                       listing_status="active"))
     session.add(DailyBar(code="sh600000", trade_date=date(2026, 12, 21),
                          open=10, high=10, low=9, close=9.5, volume=100,
                          amount=950, source="baostock", adjust_type="none",
-                         quality_status="passed", is_st=1, tradestatus=0))
+                         quality_status="passed", collected_at=datetime(2026, 12, 22),
+                         is_st=1, tradestatus=0))
     session.add(DataQuality(code="sh600000", trade_date=date(2026, 12, 21),
                             source="baostock", adjust_type="none",
                             quality_status="passed", checked_at=datetime(2026, 12, 22)))
@@ -42,7 +44,7 @@ def _endpoint():
 def test_risk_information_uses_quality_approved_persisted_evidence(risk_store):
     result = _endpoint()("sh600000", user={"id": "owner-a"})
     assert result["code"] == "sh600000"
-    assert result["as_of"] == "2026-12-21"
+    assert result["latest_market_trade_date"] == "2026-12-21"
     assert result["complete"] is False  # major abnormal-event source is unsupported
     by_code = {item["code"]: item for item in result["risks"]}
     assert by_code["st"]["status"] == "present"
@@ -121,7 +123,8 @@ def test_risk_information_requires_auth_and_known_stock(risk_store):
 
 
 
-def test_risk_information_excludes_future_dated_market_bars(risk_store):
+def test_risk_information_excludes_future_dated_market_bars(risk_store, monkeypatch):
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 23, 59))
     session = api.SessionLocal()
     session.add(DailyBar(code="sh600000", trade_date=date(2026, 12, 23),
                          open=20, high=21, low=19, close=20.5, volume=200,
@@ -149,7 +152,8 @@ def test_risk_information_uses_one_point_in_time_cutoff_per_request(risk_store, 
     monkeypatch.setattr(api, "now_shanghai_naive", clock)
     result = _endpoint()("sh600000", user={"id": "owner-a"})
 
-    assert result["as_of"] == "2026-12-21"
+    assert result["as_of"] == "2026-12-22T23:59:00"
+    assert result["latest_market_trade_date"] == "2026-12-21"
     assert len(calls) == 1
 
 

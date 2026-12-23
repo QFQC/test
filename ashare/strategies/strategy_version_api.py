@@ -60,7 +60,7 @@ def build_router(user_dependency):
         _owner(user)
         return {"items": list_templates()}
 
-    @router.get("")
+    @router.get("/mine")
     def strategies(include_archived: bool = False, user=Depends(user_dependency)):
         owner = _owner(user)
         items = list_user_strategies(owner)

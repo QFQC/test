@@ -110,6 +110,12 @@ def _iso_value(value):
         return None
     if hasattr(value, "isoformat"):
         return value.isoformat()
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+        return parsed.isoformat() if " " in value else value
     return str(value)
 
 def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None = None) -> bool:
@@ -232,7 +238,7 @@ def build_router(current_user_dependency):
                         "created_at": _iso_value(row["created_at"]),
                         "started_at": _iso_value(row["started_at"]),
                         "finished_at": _iso_value(row["finished_at"]),
-                        "heartbeat_at": row["heartbeat_at"].isoformat() if hasattr(row["heartbeat_at"], "isoformat") else (str(row["heartbeat_at"]) if row["heartbeat_at"] else None),
+                        "heartbeat_at": _iso_value(row["heartbeat_at"]),
                         "is_stale": _training_task_is_stale(
                             status=row["status"], heartbeat_at=row["heartbeat_at"],
                         ),

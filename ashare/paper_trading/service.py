@@ -2688,27 +2688,74 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             "sell_fill": 1,
         }
         running_cash_balance = Decimal("0")
-        for entry in cash_ledger_entries:
-            sign = expected_sign.get(entry.event_type)
-            if entry.event_type == "corporate_action":
-                sign = (1 if entry.idempotency_key.startswith(("cash-dividend:", "rights-refund:")) else -1 if entry.idempotency_key.startswith(("rights-subscription:", "cash-dividend-tax:")) else None)
-            if sign is None or (entry.amount > 0) != (sign > 0):
-                discrepancies.append({
-                    "code": "cash_ledger_event_sign_invalid",
-                    "ledger_entry_id": entry.id,
-                    "event_type": entry.event_type,
-                    "amount": str(entry.amount),
-                })
-            running_cash_balance += entry.amount
-            expected_entry_balance = _money(running_cash_balance)
-            if _money(entry.balance_after) != expected_entry_balance:
-                discrepancies.append({
-                    "code": "cash_ledger_running_balance_mismatch",
-                    "ledger_entry_id": entry.id,
-                    "event_type": entry.event_type,
-                    "stored_balance_after": str(entry.balance_after),
-                    "expected_balance_after": str(expected_entry_balance),
-                })
+        # Equal timestamps do not establish posting order. Reconstruct each
+        # timestamp group only when its immutable balance_after chain is unique;
+        # otherwise fail closed rather than ordering UUIDs as if they were time.
+        index = 0
+        while index < len(cash_ledger_entries):
+            timestamp = cash_ledger_entries[index].created_at
+            group = []
+            while (index < len(cash_ledger_entries)
+                   and cash_ledger_entries[index].created_at == timestamp):
+                group.append(cash_ledger_entries[index])
+                index += 1
+            remaining = list(group)
+            group_balance = running_cash_balance
+            while remaining:
+                candidates = [
+                    entry for entry in remaining
+                    if _money(group_balance + entry.amount) == _money(entry.balance_after)
+                ]
+                if len(candidates) != 1:
+                    discrepancy_code = (
+                        "cash_ledger_order_ambiguous" if len(candidates) > 1
+                        else "cash_ledger_running_balance_mismatch"
+                    )
+                    for entry in remaining:
+                        sign = expected_sign.get(entry.event_type)
+                        if entry.event_type == "corporate_action":
+                            sign = (
+                                1 if entry.idempotency_key.startswith(("cash-dividend:", "rights-refund:"))
+                                else -1 if entry.idempotency_key.startswith(("rights-subscription:", "cash-dividend-tax:"))
+                                else None
+                            )
+                        if sign is None or (entry.amount > 0) != (sign > 0):
+                            discrepancies.append({
+                                "code": "cash_ledger_event_sign_invalid",
+                                "ledger_entry_id": entry.id,
+                                "event_type": entry.event_type,
+                                "amount": str(entry.amount),
+                            })
+                        discrepancies.append({
+                            "code": discrepancy_code,
+                            "ledger_entry_id": entry.id,
+                            "event_type": entry.event_type,
+                            "stored_balance_after": str(entry.balance_after),
+                            "expected_balance_after": None,
+                        })
+                    group_balance = _money(
+                        group_balance + sum((entry.amount for entry in remaining), Decimal("0"))
+                    )
+                    remaining.clear()
+                    break
+                entry = candidates[0]
+                sign = expected_sign.get(entry.event_type)
+                if entry.event_type == "corporate_action":
+                    sign = (
+                        1 if entry.idempotency_key.startswith(("cash-dividend:", "rights-refund:"))
+                        else -1 if entry.idempotency_key.startswith(("rights-subscription:", "cash-dividend-tax:"))
+                        else None
+                    )
+                if sign is None or (entry.amount > 0) != (sign > 0):
+                    discrepancies.append({
+                        "code": "cash_ledger_event_sign_invalid",
+                        "ledger_entry_id": entry.id,
+                        "event_type": entry.event_type,
+                        "amount": str(entry.amount),
+                    })
+                group_balance = _money(group_balance + entry.amount)
+                remaining.remove(entry)
+            running_cash_balance = group_balance
 
         # Rebuild cash from immutable cash-affecting ledger entries. Reservation
         # events deliberately do not change cash_balance and are excluded.

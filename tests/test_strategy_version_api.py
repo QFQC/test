@@ -41,7 +41,7 @@ def test_strategy_api_exposes_owner_scoped_editor_and_version_routes():
     router = build_router(lambda: {"id": "owner-a"})
     paths = {(route.path, tuple(sorted(route.methods or []))) for route in router.routes}
     assert ("/api/v1/strategies/templates", ("GET",)) in paths
-    assert ("/api/v1/strategies", ("GET",)) in paths
+    assert ("/api/v1/strategies/mine", ("GET",)) in paths
     assert ("/api/v1/strategies", ("POST",)) in paths
     assert ("/api/v1/strategies/{strategy_id}/versions", ("GET",)) in paths
     assert ("/api/v1/strategies/{strategy_id}/versions", ("POST",)) in paths
