@@ -303,10 +303,20 @@ def build_router(user_dependency) -> APIRouter:
                 },
                 "pagination": {"offset": offset, "limit": limit, "total": total, "next_offset": next_offset},
                 "failure_summary": {
-                    "failed_scan_count": sum(int(row.failure_count) for row in failure_stage_rows),
+                    "failed_scan_count": query.filter(
+                        StockPublicEventScan.page_scan_status == "failed"
+                    ).count(),
                     "by_stage": {row.failure_stage: int(row.failure_count) for row in failure_stage_rows},
                     "by_type": {row.failure_type: int(row.failure_count) for row in failure_type_rows},
-                    "note": "按当前筛选范围统计失败扫描次数；单次扫描只记录最先失败的阶段，不代表该阶段内部所有错误数量。",
+                    "failed_scans_without_stage": query.filter(
+                        StockPublicEventScan.page_scan_status == "failed",
+                        StockPublicEventScan.failure_stage.is_(None),
+                    ).count(),
+                    "failed_scans_without_type": query.filter(
+                        StockPublicEventScan.page_scan_status == "failed",
+                        StockPublicEventScan.failure_type.is_(None),
+                    ).count(),
+                    "note": "按当前筛选范围统计失败扫描总数；阶段/类型分组分别只统计对应字段非空的失败记录，单次扫描只记录最先失败的阶段。",
                 },
                 "items": [{
                     "id": row.id,
