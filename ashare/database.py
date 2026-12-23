@@ -781,9 +781,10 @@ class StockPoolTrainingTask(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     __table_args__ = (
-        CheckConstraint("status IN ('running','succeeded','failed')", name="ck_stock_pool_training_task_status"),
+        CheckConstraint("status IN ('running','succeeded','failed','cancelled')", name="ck_stock_pool_training_task_status"),
         Index("idx_stock_pool_training_owner_created", "owner_id", "created_at"),
         Index("idx_stock_pool_training_status_created", "status", "created_at"),
     )
