@@ -75,7 +75,7 @@ class StockStrategyDefinition(Base):
 
     __tablename__ = "stock_strategy_definitions"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    id: Mapped[str] = mapped_column(CHAR(36), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     strategy_key: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -94,7 +94,7 @@ class PaperStrategySignal(Base):
 
     __tablename__ = "paper_strategy_signals"
 
-    signal_signal_id: Mapped[str] = mapped_column(CHAR(36), primary_key=True)
+    signal_id: Mapped[str] = mapped_column(CHAR(36), primary_key=True)
     signal_run_id: Mapped[str] = mapped_column(CHAR(36), nullable=False)
     owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
     strategy_definition_id: Mapped[str] = mapped_column(
