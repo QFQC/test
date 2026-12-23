@@ -59,6 +59,32 @@ def _load_stock_pool_task_snapshot(raw: str) -> dict:
     return value
 
 
+def _record_stock_pool_prediction_monitor_event(*, owner_id: str, pool_id: str, horizon: int,
+                                               model_version: str, status: str,
+                                               feature_missingness: dict | None = None,
+                                               input_drift: dict | None = None,
+                                               prediction_distribution: dict | None = None,
+                                               error_code: str | None = None) -> None:
+    if status not in {"succeeded", "failed"} or not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+        raise ValueError("预测监控事件身份无效")
+    if not isinstance(model_version, str) or not model_version.strip() or len(model_version) > 120:
+        raise ValueError("预测监控模型版本无效")
+    payloads = [feature_missingness or {}, input_drift or {}, prediction_distribution or {}]
+    encoded = [json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")) for value in payloads]
+    if any(len(value.encode("utf-8")) > 32768 for value in encoded):
+        raise ValueError("预测监控快照超过大小限制")
+    with SessionLocal() as session:
+        session.execute(text("""
+            INSERT INTO ml_stock_pool_prediction_monitor_events
+              (owner_id,pool_id,horizon_days,model_version,status,error_code,
+               feature_missingness_json,input_drift_json,prediction_distribution_json,created_at)
+            VALUES (:owner,:pool,:horizon,:version,:status,:error,:missing,:drift,:prediction,:created)
+        """), {"owner":str(owner_id),"pool":pool_id,"horizon":horizon,"version":model_version,
+              "status":status,"error":error_code,"missing":encoded[0],"drift":encoded[1],
+              "prediction":encoded[2],"created":now_shanghai_naive()})
+        session.commit()
+
+
 def _append_stock_pool_training_task_log(*, task_id: int, owner_id: str, event: str, message: str) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", event) or not isinstance(message, str) or not message.strip() or len(message) > 240:
         raise ValueError("训练任务日志字段无效")
@@ -1124,6 +1150,52 @@ def build_router(
         return catalog
 
 
+    @router.get("/models/stock-pool/monitoring")
+    def stock_pool_prediction_monitoring(
+        pool_id: str = Query(..., min_length=16, max_length=16),
+        horizon: int = Query(default=5, ge=1, le=60),
+        limit: int = Query(default=30, ge=1, le=100),
+        user: dict | None = Depends(auth_dependency),
+    ):
+        if user is None:
+            raise HTTPException(status_code=401, detail="模型监控必须使用登录账户")
+        if not re.fullmatch(r"[a-f0-9]{16}", pool_id):
+            raise HTTPException(status_code=422, detail="股票池模型标识无效")
+        with SessionLocal() as session:
+            rows = session.execute(text("""
+                SELECT model_version,status,error_code,feature_missingness_json,input_drift_json,
+                       prediction_distribution_json,created_at
+                FROM ml_stock_pool_prediction_monitor_events
+                WHERE owner_id=:owner AND pool_id=:pool AND horizon_days=:horizon
+                ORDER BY id DESC LIMIT :limit
+            """), {"owner":str(user["id"]),"pool":pool_id,"horizon":horizon,"limit":limit}).mappings().all()
+        items = []
+        for row in reversed(rows):
+            try:
+                missing = _load_stock_pool_task_snapshot(row["feature_missingness_json"])
+                drift = _load_stock_pool_task_snapshot(row["input_drift_json"])
+                distribution = _load_stock_pool_task_snapshot(row["prediction_distribution_json"])
+            except (TypeError, ValueError):
+                missing, drift, distribution = {}, {}, {}
+            items.append({"model_version":row["model_version"],"status":row["status"],
+                          "error_code":row["error_code"],"feature_missingness":missing,
+                          "input_drift":drift,"prediction_distribution":distribution,
+                          "created_at":row["created_at"].isoformat() if row["created_at"] else None})
+        successful = [item for item in items if item["status"] == "succeeded"
+                      and isinstance(item["prediction_distribution"].get("mean"), (int,float))]
+        prior = successful[:-1][-20:]
+        baseline_mean = sum(item["prediction_distribution"]["mean"] for item in prior) / len(prior) if prior else None
+        if successful:
+            current = successful[-1]["prediction_distribution"].get("mean")
+            items[-1]["prediction_drift"] = {
+                "baseline_observations":len(prior),"baseline_mean_probability":baseline_mean,
+                "current_mean_probability":current,
+                "mean_probability_delta":current-baseline_mean if baseline_mean is not None and current is not None else None,
+                "measurement":"rolling_prior_successful_inference_observations",
+            }
+        return {"pool_id":pool_id,"horizon":horizon,"items":items,"count":len(items)}
+
+
     @router.get("/predictions/stock-pool")
     def stock_pool_predictions(
         pool_id: str = Query(min_length=16, max_length=16),
@@ -1193,10 +1265,53 @@ def build_router(
                 serving_history, serving_model, limit=effective_limit,
                 min_probability=effective_threshold,
             )
+        except HTTPException as exc:
+            _record_stock_pool_prediction_monitor_event(
+                owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
+                model_version=str(model.get("model_version", "unknown")),
+                status="failed", error_code=f"http_{exc.status_code}",
+            )
+            raise
         except ValueError as exc:
+            _record_stock_pool_prediction_monitor_event(
+                owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
+                model_version=str(model.get("model_version", "unknown")),
+                status="failed", error_code=type(exc).__name__[:80],
+            )
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         for item in items:
             item.update(metadata.get(item["code"], {}))
+        probabilities = [float(item["up_probability"]) for item in items
+                         if isinstance(item.get("up_probability"), (int, float))
+                         and math.isfinite(float(item["up_probability"]))]
+        input_drift = {}
+        reference_means, reference_scales = model.get("means"), model.get("scales")
+        current_means = serving_model.get("means")
+        if all(isinstance(value, dict) for value in (reference_means, reference_scales, current_means)):
+            shifts = {}
+            for feature in serving_model.get("features", []):
+                base, scale, current = reference_means.get(feature), reference_scales.get(feature), current_means.get(feature)
+                if all(isinstance(value, (int, float)) and math.isfinite(float(value)) for value in (base, scale, current)) and abs(float(scale)) > 1e-12:
+                    shifts[feature] = (float(current) - float(base)) / abs(float(scale))
+            if shifts:
+                input_drift = {
+                    "measurement":"rolling_serving_window_mean_vs_champion_training_mean_in_champion_training_std",
+                    "feature_standardized_mean_shift":shifts,
+                    "mean_absolute_shift":sum(abs(value) for value in shifts.values())/len(shifts),
+                    "max_absolute_shift":max(abs(value) for value in shifts.values()),
+                }
+        distribution = {
+            "count":len(probabilities),
+            "mean":sum(probabilities)/len(probabilities) if probabilities else None,
+            "minimum":min(probabilities) if probabilities else None,
+            "maximum":max(probabilities) if probabilities else None,
+        }
+        _record_stock_pool_prediction_monitor_event(
+            owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
+            model_version=str(model.get("model_version", "unknown")), status="succeeded",
+            feature_missingness=serving_model.get("feature_missingness") or {},
+            input_drift=input_drift, prediction_distribution=distribution,
+        )
         return {
             "stock_pool": model["stock_pool"],
             "stock_pool_id": pool_id,
