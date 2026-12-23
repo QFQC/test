@@ -212,10 +212,13 @@ def test_rule_composer_enforces_condition_count_boundary():
                 {"field": "volume", "operator": "gt", "value": index}
                 for index in range(20)
             ]},
-            {"logic": "and", "conditions": [
-                {"field": "turnover", "operator": "gt", "value": 1}
-            ]},
         ],
     }
+    # Exactly 40 nested conditions remain valid.
+    normalize_strategy_rules(rules)
+    # The first condition beyond the documented limit is rejected.
+    rules["entry"]["conditions"][1]["conditions"].append(
+        {"field": "turnover", "operator": "gt", "value": 1}
+    )
     with pytest.raises(ValueError, match="条件总数不能超过 40"):
         normalize_strategy_rules(rules)
