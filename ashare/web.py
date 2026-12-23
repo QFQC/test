@@ -3844,6 +3844,7 @@ def resume_backtest_optimization_registration_api(
         if batch.get("registration_status") != "registering" or not isinstance(result, dict):
             raise HTTPException(status_code=409, detail="Optimization batch is not resumable.")
         base_config = payload.backtest.to_backtest_config()
+        _bind_saved_strategy_version(base_config, payload.backtest, user)
         if is_stock_pool_model:
             base_config.strategy_params = {
                 **dict(base_config.strategy_params or {}),
@@ -3856,6 +3857,7 @@ def resume_backtest_optimization_registration_api(
             batch_id=batch_id,
             tags=payload.tags,
             notes=payload.notes,
+            owner_id=str(user["id"]),
         )
         return _json_safe({"batch": completed, "resumed": True})
     except HTTPException:
