@@ -226,6 +226,7 @@ STRUCTURED_FACT_PATTERNS = (
     ("capitalization_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?转增\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
     ("rights_shares_per_10_shares", re.compile(r"每\s*10\s*股.{0,16}?配售\s*(?P<value>\d+(?:\.\d+)?)\s*股")),
     ("rights_issue_price_per_share", re.compile(r"配股价格(?:为|：|:)?\s*(?P<value>\d+(?:\.\d+)?)\s*元\s*/\s*股")),
+    ("actual_allotted_quantity", re.compile(r"(?:实际配售数量|实际获配数量|最终获配数量|获配股数|实际配售股数)\s*[:：]?\s*(?P<value>[\d,，]+)\s*股")),
 )
 
 
@@ -239,6 +240,7 @@ def _normalize_corporate_action_fact(field_name: str, raw_value: str) -> dict:
         "capitalization_shares_per_10_shares": ("share", "per_10_shares"),
         "rights_shares_per_10_shares": ("share", "per_10_shares"),
         "rights_issue_price_per_share": ("CNY_per_share", "per_share"),
+        "actual_allotted_quantity": ("share", "total_quantity"),
     }
     if field_name in date_fields:
         candidate = raw_value.strip().replace("年", "-").replace("月", "-").replace("日", "").replace("/", "-").replace(".", "-")

@@ -769,3 +769,112 @@ def subscribe_confirmed_rights_issue(
         "new_shares_listing_date": contract["new_shares_listing_date"].isoformat(),
         "allotment": "awaiting_confirmed_result",
     }
+
+
+def settle_confirmed_rights_issue_allotment(event_id: str, *, account_id: str, as_of_date: date) -> dict:
+    """Settle a rights subscription only from a current manually confirmed allotment fact."""
+    if type(as_of_date) is not date:
+        raise CorporateActionContractError("as_of_date 必须是纯 date")
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 36:
+        raise CorporateActionContractError("account_id 无效")
+    contract = get_confirmed_rights_issue_contract(event_id)
+    event, facts, provenance = _load_confirmed_action_facts(
+        event_id, "rights_issue", {"actual_allotted_quantity"}
+    )
+    fact = facts["actual_allotted_quantity"]
+    if fact["unit"] != "share" or fact["basis"] != "total_quantity":
+        raise CorporateActionContractError("实际配售数量必须是 share/total_quantity")
+    try:
+        value = Decimal(fact["value"])
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise CorporateActionContractError("实际配售数量无效") from exc
+    if not value.is_finite() or value < 0 or value != value.to_integral_value():
+        raise CorporateActionContractError("实际配售数量必须是非负整数")
+    allotted = int(value)
+    if as_of_date < contract["new_shares_listing_date"]:
+        raise CorporateActionContractError("新增股份上市日之前不得入账配售股份")
+    from decimal import ROUND_HALF_UP
+    with SessionLocal() as session:
+        session.execute(select(StockPublicEvent).where(
+            StockPublicEvent.id == event_id
+        ).with_for_update()).scalar_one()
+        account = session.execute(select(PaperAccount).where(
+            PaperAccount.id == account_id
+        ).with_for_update()).scalar_one_or_none()
+        if account is None:
+            raise LookupError("模拟账户不存在")
+        sub = session.execute(select(PaperRightsIssueSubscription).where(
+            PaperRightsIssueSubscription.account_id == account_id,
+            PaperRightsIssueSubscription.event_id == event_id,
+        ).with_for_update()).scalar_one_or_none()
+        if sub is None:
+            raise LookupError("本人账户不存在该事件的配股认购记录")
+        if sub.code != event.code or allotted > sub.subscribed_quantity:
+            raise CorporateActionContractError("实际配售证券或数量与本人认购记录不匹配")
+        if sub.status != "pending_allotment":
+            if (sub.allotment_fact_id != fact["fact_id"]
+                    or sub.allotment_review_id != fact["review_id"]
+                    or sub.allotment_document_sha256 != provenance[1]
+                    or sub.allotted_quantity != allotted):
+                raise CorporateActionContractError("已结算配售事实发生变化，拒绝覆盖历史结算")
+            return {"event_id": event_id, "status": sub.status,
+                    "subscription_id": sub.id, "allotted_quantity": sub.allotted_quantity,
+                    "refund_amount": str(sub.refund_amount), "waived_quantity": sub.waived_quantity}
+        refund = (sub.subscription_amount - contract["subscription_price_cny"] * allotted).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        if refund < 0:
+            raise CorporateActionContractError("确认配售金额超过已扣认购款，拒绝结算")
+        now = now_shanghai_naive()
+        if allotted:
+            position = session.execute(select(PaperPosition).where(
+                PaperPosition.account_id == account_id,
+                PaperPosition.code == sub.code,
+            ).with_for_update()).scalar_one_or_none()
+            if position is None:
+                position = PaperPosition(
+                    account_id=account_id, code=sub.code, quantity=0,
+                    sellable_quantity=0, average_cost=Decimal("0"),
+                    version=1, updated_at=now,
+                )
+                session.add(position)
+            old_qty = int(position.quantity)
+            new_qty = old_qty + allotted
+            old_cost = Decimal(str(position.average_cost)) * old_qty
+            new_cost = old_cost + contract["subscription_price_cny"] * allotted
+            position.quantity = new_qty
+            position.sellable_quantity = int(position.sellable_quantity) + allotted
+            position.average_cost = (new_cost / Decimal(new_qty)).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
+            position.version += 1
+            position.updated_at = now
+        if refund:
+            account.cash_balance = (Decimal(str(account.cash_balance)) + refund).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
+            session.add(PaperLedgerEntry(
+                id=str(uuid4()), account_id=account_id,
+                idempotency_key=f"rights-refund:{sub.id}",
+                event_type="corporate_action", reference_id=sub.id,
+                amount=refund, balance_after=account.cash_balance, created_at=now,
+            ))
+        account.version += 1
+        account.updated_at = now
+        sub.allotted_quantity = allotted
+        sub.refund_amount = refund
+        sub.waived_quantity = sub.unsubscribed_quantity
+        sub.allotment_fact_id = fact["fact_id"]
+        sub.allotment_review_id = fact["review_id"]
+        sub.allotment_document_sha256 = provenance[1]
+        sub.settled_at = now
+        sub.status = ("not_allotted" if allotted == 0 else
+                      "allotted" if allotted == sub.subscribed_quantity else
+                      "partially_allotted")
+        session.commit()
+    return {"event_id": event_id, "status": sub.status,
+            "subscription_id": sub.id, "allotted_quantity": allotted,
+            "subscribed_quantity": sub.subscribed_quantity,
+            "waived_quantity": sub.waived_quantity, "refund_amount": str(refund),
+            "new_shares_listing_date": contract["new_shares_listing_date"].isoformat(),
+            "allotment_fact_id": fact["fact_id"]}

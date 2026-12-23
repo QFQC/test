@@ -320,6 +320,13 @@ class PaperRightsIssueSubscription(Base):
     subscription_price: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
     subscription_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_allotment")
+    waived_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    allotted_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4), nullable=True)
+    allotment_fact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    allotment_review_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    allotment_document_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
@@ -328,7 +335,9 @@ class PaperRightsIssueSubscription(Base):
         CheckConstraint("entitled_quantity > 0 AND subscribed_quantity > 0 AND unsubscribed_quantity >= 0 AND subscribed_quantity + unsubscribed_quantity = entitled_quantity", name="ck_paper_rights_subscription_quantities"),
         CheckConstraint("subscription_price > 0 AND subscription_amount > 0", name="ck_paper_rights_subscription_amounts"),
         CheckConstraint("record_date <= subscription_start_date AND subscription_start_date <= subscription_end_date AND subscription_end_date <= new_shares_listing_date", name="ck_paper_rights_subscription_dates"),
-        CheckConstraint("status IN ('pending_allotment')", name="ck_paper_rights_subscription_status"),
+        CheckConstraint("status IN ('pending_allotment','allotted','partially_allotted','not_allotted')", name="ck_paper_rights_subscription_status"),
+        CheckConstraint("waived_quantity >= 0 AND waived_quantity <= unsubscribed_quantity", name="ck_paper_rights_subscription_waived"),
+        CheckConstraint("(status = 'pending_allotment' AND allotted_quantity IS NULL AND refund_amount IS NULL AND settled_at IS NULL) OR (status != 'pending_allotment' AND allotted_quantity IS NOT NULL AND allotted_quantity >= 0 AND allotted_quantity <= subscribed_quantity AND refund_amount IS NOT NULL AND refund_amount >= 0 AND settled_at IS NOT NULL AND waived_quantity = unsubscribed_quantity)", name="ck_paper_rights_subscription_settlement"),
         Index("idx_paper_rights_subscription_account_window", "account_id", "subscription_end_date"),
         Index("idx_paper_rights_subscription_event", "event_id", "code"),
     )
@@ -1276,6 +1285,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0048_v1_3_0_paper_strategy_signal_linkage",
     "0049_v1_3_0_paper_cash_dividend_applications",
     "0050_v1_3_0_paper_rights_issue_subscriptions",
+    "0051_v1_3_0_paper_rights_issue_allotment_settlement",
 })
 
 
