@@ -75,6 +75,36 @@ def _signal_order_attribution(signal, *, strategy_names, strategy_version_ref=No
     }
 
 
+
+_PIT_RULE_FIELDS = {"roe", "revenue_growth", "profit_growth", "debt_ratio"}
+
+
+def _rule_tree_uses_pit_fundamentals(node) -> bool:
+    if isinstance(node, dict):
+        if node.get("field") in _PIT_RULE_FIELDS:
+            return True
+        return any(_rule_tree_uses_pit_fundamentals(value) for value in node.values())
+    if isinstance(node, (list, tuple)):
+        return any(_rule_tree_uses_pit_fundamentals(value) for value in node)
+    return False
+
+
+def _config_requires_pit_fundamentals(config, multi_strategy_config) -> bool:
+    if config.strategy_name == "ml_stock_pool":
+        return True
+    if config.strategy_name == "rule_composer":
+        return _rule_tree_uses_pit_fundamentals((config.strategy_params or {}).get("rules", {}))
+    if multi_strategy_config is not None:
+        for spec in multi_strategy_config.strategies:
+            if spec.name == "ml_stock_pool":
+                return True
+            if spec.name == "rule_composer" and _rule_tree_uses_pit_fundamentals(
+                (spec.params or {}).get("rules", {})
+            ):
+                return True
+    return False
+
+
 _EXTERNAL_CSV_FIELDS = (
     "factor_data_path", "security_status_path", "corporate_actions_path",
     "delisting_settlements_path", "security_reorganizations_path",
@@ -768,6 +798,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     ):
         from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
         clear_walk_forward_model_cache()
+    uses_pit_fundamentals = _config_requires_pit_fundamentals(config, multi_strategy_config)
     history_start = config.start_date - timedelta(days=365 * 5 if uses_ml_stock_pool else 400)
     external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(
         config, artifact_root=external_input_artifact_dir,
@@ -780,14 +811,24 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         signal_data = load_backtest_data(
             history_start, config.end_date, config.codes,
             config.source, config.signal_adjust_type,
-            include_fundamentals=uses_ml_stock_pool,
-            require_complete_quality=uses_ml_stock_pool,
+            include_fundamentals=uses_pit_fundamentals,
+            require_complete_quality=True,
         )
         execution_data = load_backtest_data(
             history_start, config.end_date, config.codes,
             config.source, config.execution_adjust_type,
-            require_complete_quality=uses_ml_stock_pool,
+            require_complete_quality=True,
         )
+        signal_quality_evidence = signal_data.attrs.get("data_quality_evidence", {})
+        execution_quality_evidence = execution_data.attrs.get("data_quality_evidence", {})
+        pit_fundamental_evidence = signal_data.attrs.get(
+            "point_in_time_fundamentals_evidence", {"status": "not_required"}
+        )
+        if (signal_quality_evidence.get("status") != "passed"
+                or execution_quality_evidence.get("status") != "passed"):
+            raise BacktestError("信号或执行行情缺少完整通过的数据质量证据，拒绝回测")
+        if uses_pit_fundamentals and pit_fundamental_evidence.get("status") != "available":
+            raise BacktestError("策略依赖的财务因子缺少完整 PIT 公告日期/报告期证据，拒绝回测")
         codes = sorted(set(signal_data["code"]) & set(execution_data["code"]))
         if not codes:
             raise BacktestError("信号行情与执行行情没有共同股票")
@@ -797,16 +838,16 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         calendar = load_calendar(config.start_date, config.end_date)
         metadata = load_stock_metadata(codes)
         benchmark_data = None
+        benchmark_quality_evidence = {"status": "not_required"}
         if config.benchmark_code:
-            try:
-                benchmark_data = load_backtest_data(
-                    config.start_date, config.end_date, [config.benchmark_code],
-                    config.source, config.signal_adjust_type,
-                )
-                if benchmark_data.empty:
-                    benchmark_data = None
-            except (ValueError, FileNotFoundError):
-                benchmark_data = None
+            benchmark_data = load_backtest_data(
+                config.start_date, config.end_date, [config.benchmark_code],
+                config.source, config.signal_adjust_type,
+                require_complete_quality=True,
+            )
+            benchmark_quality_evidence = benchmark_data.attrs.get("data_quality_evidence", {})
+            if benchmark_data.empty or benchmark_quality_evidence.get("status") != "passed":
+                raise BacktestError("指定基准缺少完整行情或数据质量证据，拒绝计算基准/超额收益")
     # Master listing/delisting dates bound signal and execution observations.
     signal_data = _filter_listing_lifecycle(signal_data, metadata)
     execution_data = _filter_listing_lifecycle(execution_data, metadata)
@@ -919,8 +960,20 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 for spec in multi_strategy_config.strategies
             ],
         }
+    data_quality_evidence = {
+        "status": "passed",
+        "signal": signal_quality_evidence,
+        "execution": execution_quality_evidence,
+        "benchmark": benchmark_quality_evidence,
+    }
+    point_in_time_fundamentals_evidence = (
+        pit_fundamental_evidence if uses_pit_fundamentals
+        else {"status": "not_required", "reason": "所选策略规则未引用财务基本面字段"}
+    )
     data_manifest = {
         "external_csv_inputs": external_csv_manifest,
+        "data_quality_evidence": data_quality_evidence,
+        "point_in_time_fundamentals_evidence": point_in_time_fundamentals_evidence,
         "signal_data": _frame_fingerprint(signal_data),
         "execution_data": _frame_fingerprint(execution_data),
         "calendar": [d.isoformat() for d in calendar],
@@ -2080,23 +2133,20 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "input_fingerprint": input_fingerprint,
             "data_fingerprint": data_fingerprint,
             "data_manifest": data_manifest,
-            # ML promotion evidence is emitted only after the loader's
-            # strict mode has verified that every loaded signal/execution bar
-            # has exactly one passed DataQuality record. Ordinary backtests
-            # retain the historical filter-only behavior.
-            "data_quality_passed": bool(
-                uses_ml_stock_pool and not signal_data.empty and not execution_data.empty
+            "data_quality_passed": True,
+            "data_quality_mode": "complete_passed",
+            "data_quality_evidence": data_quality_evidence,
+            "point_in_time_fundamentals": (
+                not uses_pit_fundamentals
+                or (
+                    not signal_data.empty
+                    and "_pit_fundamental_snapshot_available" in signal_data.columns
+                    and signal_data["_pit_fundamental_snapshot_available"]
+                        .fillna(False).eq(True).all()
+                )
             ),
-            "data_quality_mode": (
-                "complete_passed" if uses_ml_stock_pool else "passed_rows_only_filter"
-            ),
-            "point_in_time_fundamentals": bool(
-                uses_ml_stock_pool
-                and not signal_data.empty
-                and "_pit_fundamental_snapshot_available" in signal_data.columns
-                and signal_data["_pit_fundamental_snapshot_available"]
-                    .fillna(False).eq(True).all()
-            ),
+            "point_in_time_fundamentals_status": point_in_time_fundamentals_evidence["status"],
+            "point_in_time_fundamentals_evidence": point_in_time_fundamentals_evidence,
             "external_input_manifest": external_csv_manifest,
             "ending_cash": float(portfolio.cash),
             "ending_dividend_receivables": float(portfolio.total_dividend_receivables),
