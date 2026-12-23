@@ -2303,6 +2303,36 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 "ledger_rebuilt_balance": str(expected_cash_balance),
             })
 
+        # Add stable entity context to every discrepancy so the terminal can
+        # locate the affected security, order/fill attribution, and ledger row
+        # without parsing human-readable reason text.
+        fills_by_id = {item.id: item for item in fills}
+        ledger_by_id = {
+            item.id: item
+            for item in session.scalars(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.account_id == account_id
+            )).all()
+        }
+        for discrepancy in discrepancies:
+            order = order_by_id.get(discrepancy.get("order_id"))
+            fill = fills_by_id.get(discrepancy.get("fill_id"))
+            ledger = ledger_by_id.get(discrepancy.get("ledger_entry_id"))
+            if fill is not None:
+                order = order or order_by_id.get(fill.order_id)
+                discrepancy.setdefault("fill_security_code", fill.code)
+                discrepancy.setdefault("fill_model_version_id", fill.model_version_id)
+                discrepancy.setdefault("fill_model_comparison_run_id", fill.model_comparison_run_id)
+                discrepancy.setdefault("fill_model_comparison_role", fill.model_comparison_role)
+            if order is not None:
+                discrepancy.setdefault("security_code", order.code)
+                discrepancy.setdefault("order_model_version_id", order.model_version_id)
+                discrepancy.setdefault("order_model_comparison_run_id", order.model_comparison_run_id)
+                discrepancy.setdefault("order_model_comparison_role", order.model_comparison_role)
+            if ledger is not None:
+                discrepancy.setdefault("ledger_event_type", ledger.event_type)
+                discrepancy.setdefault("idempotency_key", ledger.idempotency_key)
+                discrepancy.setdefault("ledger_reference_id", ledger.reference_id)
+
         return {
             "account_id": account_id,
             "status": "consistent" if not discrepancies else "inconsistent",
