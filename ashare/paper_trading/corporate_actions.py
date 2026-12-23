@@ -309,7 +309,7 @@ def apply_confirmed_bonus_share_entitlements(
             raw_entitlement = Decimal(record_quantity) * ratio / Decimal("10")
             if raw_entitlement != raw_entitlement.to_integral_value():
                 raise CorporateActionContractError(
-                    f"账户 {target_account_id 的权益数量为非整数股，缺少经批准的零股处理规则，拒绝入账"
+                    f"账户 {target_account_id} 的权益数量为非整数股，缺少经批准的零股处理规则，拒绝入账"
                 )
             entitlement = int(raw_entitlement)
             if entitlement <= 0:
