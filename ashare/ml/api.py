@@ -1246,6 +1246,11 @@ def build_router(
                     pool_id=pool_id, horizon_days=horizon,
                 )
             except ModelLifecycleError as exc:
+                _safe_record_stock_pool_prediction_monitor_event(
+                    owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
+                    model_version="unavailable", status="failed",
+                    error_code="model_lifecycle_unavailable",
+                )
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             if model is None:
                 path = _stock_pool_model_path(pool_id, horizon)
@@ -1254,6 +1259,11 @@ def build_router(
                 try:
                     model = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError) as exc:
+                    _safe_record_stock_pool_prediction_monitor_event(
+                        owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
+                        model_version="unavailable", status="failed",
+                        error_code="model_artifact_unavailable",
+                    )
                     raise HTTPException(status_code=500, detail="股票池模型文件无法读取") from exc
                 if model.get("stock_pool_id") != pool_id:
                     raise HTTPException(status_code=409, detail="模型股票池标识不匹配")
