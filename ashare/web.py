@@ -45,6 +45,7 @@ from ashare.database import (
     Stock,
     engine,
     assert_schema_migrated,
+    now_shanghai_naive,
 )
 from ashare.data.market_query_service import get_daily_bars, get_daily_bar_coverage
 from ashare.observability import configure_logging, request_id_context
@@ -697,6 +698,17 @@ class WatchlistBulkStockRequest(BaseModel):
     codes: list[str] = Field(min_length=1, max_length=100)
 
 
+class WatchlistNoteRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    note: str = Field(max_length=500)
+
+
+class WatchlistPreferencesRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    sort_by: Literal["code-asc", "code-desc", "name-asc", "added-desc"]
+    visible_columns: list[Literal["name", "added", "note"]] = Field(max_length=3)
+
+
 def _current_user(stock1_session: str | None = Cookie(default=None)):
     from ashare.auth.service import get_session_user
     user = get_session_user(stock1_session or "")
@@ -843,14 +855,131 @@ def list_user_watchlist_stocks(watchlist_id: int, user: dict = Depends(_current_
         if owned is None:
             raise HTTPException(status_code=404, detail="自选股列表不存在")
         rows = session.execute(text("""
-            SELECT s.stock_code AS code, st.name, s.created_at
+            SELECT s.stock_code AS code, st.name, s.created_at, COALESCE(n.note,'') AS note
             FROM user_watchlist_stocks s
             LEFT JOIN stocks st ON st.code=s.stock_code
+            LEFT JOIN user_watchlist_stock_notes n
+              ON n.watchlist_id=s.watchlist_id AND n.stock_code=s.stock_code
             WHERE s.watchlist_id=:id ORDER BY s.created_at DESC, s.stock_code
         """), {"id": watchlist_id}).mappings().all()
         return {"items": [dict(row) for row in rows]}
     finally:
         session.close()
+
+
+@app.get("/api/v1/watchlists/{watchlist_id}/preferences", tags=["watchlists"])
+def get_user_watchlist_preferences(watchlist_id: int, user: dict = Depends(_current_user)):
+    with SessionLocal() as session:
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id"
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        row = session.execute(text("""
+            SELECT sort_by,visible_columns_json FROM user_watchlist_preferences
+            WHERE watchlist_id=:id
+        """), {"id": watchlist_id}).mappings().one_or_none()
+    if row is None:
+        return {"watchlist_id": watchlist_id, "sort_by": "code-asc",
+                "visible_columns": ["name", "added", "note"]}
+    try:
+        visible = json.loads(row["visible_columns_json"])
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=409, detail="自选列偏好数据损坏，拒绝应用")
+    allowed = {"name", "added", "note"}
+    if not isinstance(visible, list) or any(item not in allowed for item in visible) or len(set(visible)) != len(visible):
+        raise HTTPException(status_code=409, detail="自选列偏好数据无效，拒绝应用")
+    return {"watchlist_id": watchlist_id, "sort_by": row["sort_by"],
+            "visible_columns": visible}
+
+
+@app.put("/api/v1/watchlists/{watchlist_id}/preferences", tags=["watchlists"])
+def save_user_watchlist_preferences(watchlist_id: int, payload: WatchlistPreferencesRequest,
+                                    user: dict = Depends(_current_user)):
+    visible = list(dict.fromkeys(payload.visible_columns))
+    if len(visible) != len(payload.visible_columns):
+        raise HTTPException(status_code=422, detail="可见列不能重复")
+    now = now_shanghai_naive()
+    with SessionLocal() as session:
+        lock = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        exists = session.execute(text(
+            "SELECT watchlist_id FROM user_watchlist_preferences WHERE watchlist_id=:id"
+        ), {"id": watchlist_id}).scalar_one_or_none()
+        values = {"id": watchlist_id, "sort": payload.sort_by,
+                  "columns": json.dumps(visible, ensure_ascii=False), "now": now}
+        if exists is None:
+            session.execute(text("""
+                INSERT INTO user_watchlist_preferences
+                  (watchlist_id,sort_by,visible_columns_json,updated_at)
+                VALUES (:id,:sort,:columns,:now)
+            """), values)
+        else:
+            session.execute(text("""
+                UPDATE user_watchlist_preferences
+                SET sort_by=:sort,visible_columns_json=:columns,updated_at=:now
+                WHERE watchlist_id=:id
+            """), values)
+        session.commit()
+    return {"watchlist_id": watchlist_id, "sort_by": payload.sort_by,
+            "visible_columns": visible, "updated_at": now.isoformat()}
+
+
+@app.put("/api/v1/watchlists/{watchlist_id}/stocks/{code}/note", tags=["watchlists"])
+def save_user_watchlist_stock_note(watchlist_id: int, code: str, payload: WatchlistNoteRequest,
+                                   user: dict = Depends(_current_user)):
+    try:
+        normalized = _normalize_browser_stock_code(code)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+    note = payload.note.strip()
+    if any(ord(ch) < 32 and ch not in ("\\t", "\\n") for ch in note):
+        raise HTTPException(status_code=422, detail="备注不能包含控制字符")
+    with SessionLocal() as session:
+        lock = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+        owned = session.execute(text(
+            "SELECT id FROM user_watchlists WHERE id=:id AND user_id=:user_id" + lock
+        ), {"id": watchlist_id, "user_id": user["id"]}).scalar_one_or_none()
+        if owned is None:
+            raise HTTPException(status_code=404, detail="自选股列表不存在")
+        member = session.execute(text("""
+            SELECT stock_code FROM user_watchlist_stocks
+            WHERE watchlist_id=:id AND stock_code=:code
+        """), {"id": watchlist_id, "code": normalized}).scalar_one_or_none()
+        if member is None:
+            raise HTTPException(status_code=404, detail="股票不在当前自选列表中")
+        if not note:
+            session.execute(text("""
+                DELETE FROM user_watchlist_stock_notes
+                WHERE watchlist_id=:id AND stock_code=:code
+            """), {"id": watchlist_id, "code": normalized})
+            status = "cleared"
+        else:
+            exists = session.execute(text("""
+                SELECT watchlist_id FROM user_watchlist_stock_notes
+                WHERE watchlist_id=:id AND stock_code=:code
+            """), {"id": watchlist_id, "code": normalized}).scalar_one_or_none()
+            values = {"id": watchlist_id, "code": normalized, "note": note,
+                      "now": now_shanghai_naive()}
+            if exists is None:
+                session.execute(text("""
+                    INSERT INTO user_watchlist_stock_notes
+                      (watchlist_id,stock_code,note,updated_at)
+                    VALUES (:id,:code,:note,:now)
+                """), values)
+            else:
+                session.execute(text("""
+                    UPDATE user_watchlist_stock_notes SET note=:note,updated_at=:now
+                    WHERE watchlist_id=:id AND stock_code=:code
+                """), values)
+            status = "saved"
+        session.commit()
+    return {"watchlist_id": watchlist_id, "code": normalized,
+            "note": note, "status": status}
 
 
 @app.post("/api/v1/watchlists/{watchlist_id}/stocks", tags=["watchlists"])

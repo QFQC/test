@@ -301,7 +301,31 @@ def build_router(user_dependency) -> APIRouter:
                 if isinstance(row["criteria_json"], str) else row["criteria_json"],
             "matched_codes": matched_codes,
             "results": results,
+            "data_range": {
+                "first_matched_trade_date": min((item["trade_date"] for item in results if item.get("trade_date")), default=None),
+                "last_matched_trade_date": max((item["trade_date"] for item in results if item.get("trade_date")), default=None),
+                "basis": "matched_result_rows_only",
+            },
         }
+
+    @router.get("/screener/fields")
+    def list_screener_fields(user=Depends(user_dependency)):
+        _scan_owner(user)
+        fields = [
+            {"field":"close","label":"收盘价","unit":"CNY/股","source":"DailyBar.close；请求指定行情源/复权口径","period":"最新质量通过日线","availability":"仅限匹配行情质量通过的股票/交易日"},
+            {"field":"pct_chg","label":"涨跌幅","unit":"%","source":"DailyBar.pct_chg；请求指定行情源/复权口径","period":"最新质量通过日线","availability":"仅限匹配行情质量通过的股票/交易日"},
+            {"field":"turn","label":"换手率","unit":"%","source":"DailyBar.turn","period":"最新质量通过日线","availability":"缺失值不参与数值比较"},
+            {"field":"pe_ttm","label":"市盈率 PE(TTM)","unit":"倍","source":"DailyBar.pe_ttm","period":"最新质量通过日线快照","availability":"缺失值不参与数值比较"},
+            {"field":"pb_mrq","label":"市净率 PB(MRQ)","unit":"倍","source":"DailyBar.pb_mrq","period":"最新质量通过日线快照","availability":"缺失值不参与数值比较"},
+            {"field":"roe","label":"净资产收益率 ROE","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"revenue_growth","label":"营收同比增长","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"profit_growth","label":"净利润同比增长","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"debt_to_assets","label":"资产负债率","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"market","label":"市场","unit":"sh/sz/bj","source":"Stock.market 股票主数据","period":"当前主数据快照","availability":"当前主数据字段，不具备历史 PIT"},
+            {"field":"industry","label":"行业","unit":"文本","source":"Stock.industry 股票主数据","period":"当前主数据快照","availability":"当前主数据字段，不具备历史 PIT"},
+        ]
+        return {"items": fields, "numeric_fields": [item["field"] for item in fields if item["unit"] not in {"sh/sz/bj","文本"}],
+                "condition_limits": {"max_depth": 4, "max_conditions": 40, "max_children_per_group": 20}}
 
     @router.get("/screener")
     def screen_research_universe(
@@ -470,9 +494,13 @@ def build_router(user_dependency) -> APIRouter:
                 query = query.filter(
                     or_(*conditions) if logic == "or" else and_(*conditions)
                 )
-            # Safety exclusions are hard gates and never weakened by OR logic.
-            if exclude_st:
-                query = query.filter(or_(DailyBar.is_st.is_(None), DailyBar.is_st == 0))
+            # Tradability and risk exclusions are unconditional hard gates; they cannot
+            # be weakened by OR conditions or a client-supplied exclude_st=false.
+            query = query.filter(
+                Stock.listing_status == "listed",
+                DailyBar.tradestatus == 1,
+                DailyBar.is_st == 0,
+            )
 
             rows = query.order_by(
                 DailyBar.pct_chg.desc().nullslast(), DailyBar.code.asc()
@@ -502,6 +530,7 @@ def build_router(user_dependency) -> APIRouter:
                     bar, name, stock_market, stock_industry, report_period,
                     ann_date, roe, revenue_growth, profit_growth, debt_to_assets,
                 ) in rows]
+            result_dates = sorted({item["trade_date"] for item in items if item.get("trade_date")})
             criteria = {
                 "source": source, "adjust_type": adjust_type, "market": market,
                 "industry": industry, "min_price": min_price, "max_price": max_price,
@@ -510,7 +539,7 @@ def build_router(user_dependency) -> APIRouter:
                 "min_pe": min_pe, "max_pe": max_pe, "min_pb": min_pb, "max_pb": max_pb,
                 "min_roe": min_roe, "min_revenue_growth": min_revenue_growth,
                 "min_profit_growth": min_profit_growth, "max_debt_ratio": max_debt_ratio,
-                "logic": logic, "exclude_st": exclude_st, "limit": limit,
+                "logic": logic, "exclude_st": True, "limit": limit,
             }
             if parsed_condition_groups is not None:
                 criteria["condition_groups"] = parsed_condition_groups
@@ -551,6 +580,11 @@ def build_router(user_dependency) -> APIRouter:
                 "quality_policy": quality_policy,
                 "financial_pit_policy": financial_pit_policy,
                 "condition_logic": logic, "condition_groups": parsed_condition_groups,
+                "scan_status": "completed",
+                "data_range": {"first_matched_trade_date": result_dates[0] if result_dates else None,
+                               "last_matched_trade_date": result_dates[-1] if result_dates else None,
+                               "basis": "matched_result_rows_only"},
+                "risk_filter_policy": "listing_status=listed AND tradestatus=1 AND is_st=0; unknown/non-tradable/ST rows are excluded unconditionally",
                 "items": items,
             }
         finally:

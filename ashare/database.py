@@ -1334,6 +1334,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0051_v1_3_0_paper_rights_issue_allotment_settlement",
     "0052_v1_3_0_paper_dividend_fifo_tax",
     "0053_v1_3_0_alert_rules_and_preferences",
+    "0054_v1_3_0_watchlist_notes_preferences",
 })
 
 
@@ -1358,6 +1359,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
             required_tables.update({
                 "app_users", "app_sessions", "password_reset_tokens", "app_user_paper_accounts",
                 "user_watchlists", "user_watchlist_stocks",
+                "user_watchlist_stock_notes", "user_watchlist_preferences",
                 "ml_model_versions", "ml_stock_predictions",
                 "ml_stock_pool_model_versions", "ml_stock_pool_model_lifecycle",
                 "ml_stock_pool_model_audit", "ml_stock_pool_rollout_accounts",
