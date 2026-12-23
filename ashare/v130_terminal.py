@@ -146,7 +146,7 @@ async function loadDashboardIndustries(){
  try{const data=await dashboardApi("/api/v1/market/industry-heat?limit=30");$("dashIndustryDate").textContent=(data.trade_date||"无交易日")+" · "+(data.status||"unknown");
  const sort=$("dashIndustrySort").value,items=(data.items||[]).slice().sort((a,b)=>sort==="advance"?b.advance_ratio-a.advance_ratio:sort==="members"?b.members-a.members:b.average_pct_change-a.average_pct_change).slice(0,6);
  target.innerHTML=items.map(item=>'<div class="dashboard-row"><span><b>'+esc(item.industry)+'</b> <span class="muted">· '+esc(item.members)+' 只</span><br><span class="muted">成分股：'+(item.constituents||[]).slice(0,5).map(stock=>'<a href="/research?code='+encodeURIComponent(stock.code)+'">'+esc(stock.code)+' '+esc(stock.name||"")+'</a>').join("、")+(item.constituents_truncated?" 等":"")+'</span></span><span style="text-align:right"><strong>'+fmt(item.average_pct_change)+'%</strong><br><span class="muted">上涨 '+esc(item.advancing)+' / 下跌 '+esc(item.declining)+'</span></span></div>').join("")||dashEmpty("暂无可验证行业行情");
- $("dashIndustryNote").textContent="成员等权平均涨跌幅，不代表官方行业指数；成分股链接进入研究页；概念板块未包含。";
+ $("dashIndustryNote").textContent="成员等权平均涨跌幅，不代表官方行业指数；成分股链接进入研究页。概念热度 unavailable：暂无可信且带生效时间的概念成分源，不计算、不伪造。";
  }catch(error){$("dashIndustryDate").textContent="不可用";target.innerHTML=dashEmpty(error.message);$("dashIndustryNote").textContent=""}
 }
 async function loadDashboardWatchlists(selected){
@@ -171,18 +171,19 @@ async function loadDashboardWatchlistSummary(){
 async function loadDashboardTasksAlerts(){
  const tasks=$("dashTasks"),training=$("dashTrainingTasks"),alerts=$("dashAlerts");tasks.innerHTML=dashEmpty("正在读取…");training.innerHTML=dashEmpty("正在读取…");alerts.innerHTML=dashEmpty("正在读取…");
  try{
-  const [data,backtestData,trainingData]=await Promise.all([
+  const [data,backtestData]=await Promise.all([
    dashboardApi("/api/v1/workspace/task-alert-summary?limit=6"),
-   dashboardApi("/api/v1/backtests/runs?limit=6").catch(error=>({items:[],configured:false,error:error.message})),
-   dashboardApi("/api/v1/models/stock-pool/training-tasks?limit=6").catch(error=>({items:[],error:error.message}))
-  ]),t=data.tasks||{},a=data.alerts||{};
+   dashboardApi("/api/v1/backtests/runs?limit=6").catch(error=>({items:[],configured:false,error:error.message}))
+  ]),t=data.tasks||{},trainingData=data.training||{},a=data.alerts||{};
   const rows=[...(t.failed||[]).map(x=>({kind:"失败",item:x})),...(t.active||[]).map(x=>({kind:"进行中",item:x}))].slice(0,6);
   const collectionRows=rows.map(({kind,item})=>'<div class="dashboard-row"><span>'+esc(kind)+' · '+esc(item.task_type)+' / '+esc(item.source)+'<br><span class="muted">采集任务 #'+esc(item.task_id)+' · '+esc(item.finished_at||item.started_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("");
+  const completedCollectionRows=(t.recent_completed||[]).slice(0,3).map(item=>'<div class="dashboard-row"><span>最近完成 · '+esc(item.task_type)+' / '+esc(item.source)+'<br><span class="muted">采集任务 #'+esc(item.task_id)+' · '+esc(item.finished_at||"时间未知")+'</span></span><strong>completed</strong></div>').join("");
   const runRows=(backtestData.items||[]).slice(0,6).map(item=>'<div class="dashboard-row"><span>回测 · '+esc(item.strategy_name||"策略未命名")+'<br><span class="muted">Run '+esc(item.run_id)+' · '+esc(item.created_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("");
-  tasks.innerHTML=(collectionRows+runRows)||dashEmpty(backtestData.error?"回测注册表暂不可用；采集任务无待处理记录":backtestData.configured===false?"采集任务与回测注册表均无可用记录":"当前没有失败、运行中采集任务或已登记回测");
-  training.innerHTML=(trainingData.items||[]).map(item=>'<div class="dashboard-row"><span>训练 #'+esc(item.id)+' · '+esc(item.stock_pool_id)+'<br><span class="muted">'+esc(item.stock_count)+' 只股票 · '+esc(item.start_date)+' 至 '+esc(item.end_date)+' · '+esc(item.created_at||"时间未知")+'</span></span><strong>'+esc(item.status)+'</strong></div>').join("")||dashEmpty(trainingData.error?"本人训练任务暂不可用；请检查训练任务注册表接口":"暂无本人模型训练记录");
+  tasks.innerHTML=(collectionRows+completedCollectionRows+runRows)||dashEmpty(backtestData.error?"回测注册表暂不可用；采集任务无待处理记录":backtestData.configured===false?"采集任务与回测注册表均无可用记录":"当前没有失败、运行中或最近完成的采集任务及已登记回测");
+  const trainingRows=[...(trainingData.failed||[]).map(item=>({kind:"失败",item})),...(trainingData.active||[]).map(item=>({kind:item.is_stale?"运行心跳陈旧":"运行中",item})),...(trainingData.recent_completed||[]).map(item=>({kind:"最近完成",item}))].slice(0,6);
+  training.innerHTML=trainingRows.map(({kind,item})=>'<div class="dashboard-row"><span>训练 #'+esc(item.task_id)+' · '+esc(item.stock_pool_id)+'<br><span class="muted">'+esc(item.start_date)+' 至 '+esc(item.end_date)+' · '+esc(item.created_at||"时间未知")+(item.has_error?" · 存在错误":"")+'</span></span><strong>'+esc(kind)+(item.is_stale?" / stale":"")+'</strong></div>').join("")||dashEmpty(trainingData.status==="unavailable"?"本人训练任务暂不可用："+(trainingData.reason||"未知原因"):"暂无本人模型训练记录");
   const events=a.recent||[];alerts.innerHTML=events.map(item=>'<div class="dashboard-row"><span>'+esc(item.code)+' · '+esc(item.trade_date||"日期未知")+'<br><span class="muted">观察价 '+esc(item.observed_price)+' / 目标价 '+esc(item.target_price)+'</span></span><strong>'+(item.is_read?"已读":"未读")+'</strong></div>').join("")||dashEmpty(a.status==="unavailable"?"预警事件源暂不可用":"暂无本人预警事件");
-  $("dashTaskScope").textContent=(t.scope||data.note||"")+" · 回测注册表："+(backtestData.error?"查询失败":backtestData.configured===false?"未配置":(backtestData.items||[]).length+" 条可见记录")+" · 训练任务："+(trainingData.error?"查询失败":(trainingData.items||[]).length+" 条本人记录")+" · 未读预警："+(a.unread_count==null?"不可用":a.unread_count);
+  const unknownTaskCount=Object.entries(t.status_counts||{}).filter(([status])=>!["failed","error","pending","running","resuming","completed"].includes(status)).reduce((sum,[,count])=>sum+Number(count||0),0);$("dashTaskScope").textContent=(t.scope||data.note||"")+" · 回测注册表："+(backtestData.error?"查询失败":backtestData.configured===false?"未配置":(backtestData.items||[]).length+" 条可见记录")+" · 训练任务状态："+(trainingData.status||"unknown")+" · 未知采集状态："+unknownTaskCount+" · 未读预警："+(a.unread_count==null?"不可用":a.unread_count);
  }catch(error){tasks.innerHTML=dashEmpty(error.message);training.innerHTML=dashEmpty(error.message);alerts.innerHTML=dashEmpty(error.message);$("dashTaskScope").textContent="摘要接口暂不可用；未使用演示数据。"}
 }
 let workspaceDashboardRefreshVersion=0;
