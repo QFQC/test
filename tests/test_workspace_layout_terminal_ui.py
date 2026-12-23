@@ -16,7 +16,7 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert '"/api/v1/workspace/layouts/reset"' in source
     assert "expected_version:currentWorkspaceLayout.version" in source
     assert "applyWorkspaceLayout(currentWorkspaceLayout.layout)" in source
-    assert "restoreDefaultWorkspaceLayout()" in source
+    assert 'applyWorkspaceLayout({})' in source
     assert 'const showAssistant=button.dataset.page==="assistant"' in source
     assert '$("assistant").hidden=!showAssistant' in source
     assert "visible_pages" in source
@@ -26,7 +26,7 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert 'id="workspaceLayoutPages"' in source
     assert 'value="settings" checked disabled' in source
     assert 'value="workspace" checked disabled' in source
-    assert "restoreDefaultWorkspaceLayout()" in source
+    assert 'applyWorkspaceLayout({})' in source
     assert "if(showSettings){loadSettingsAccount();loadWorkspaceLayouts()}" in source
     assert 'id="workspaceOpsRefresh"' in source
     assert '"/api/v1/research/data-center/tasks?limit=100"' in source
