@@ -2129,6 +2129,42 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "idempotency_key": entry.idempotency_key,
                 })
 
+        release_entries = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.event_type == "reservation_release",
+        )).all()
+        releases_by_order = defaultdict(list)
+        for entry in release_entries:
+            releases_by_order[entry.reference_id].append(entry)
+            linked_order = order_by_id.get(entry.reference_id)
+            if (linked_order is None or entry.amount <= 0
+                    or not entry.idempotency_key.startswith((
+                        "order-release:", "order-reject-release:", "order-expire-release:",
+                    ))):
+                discrepancies.append({
+                    "code": "reservation_release_ledger_invalid",
+                    "ledger_entry_id": entry.id,
+                    "order_id": entry.reference_id,
+                    "amount": str(entry.amount),
+                    "idempotency_key": entry.idempotency_key,
+                })
+        for order in orders:
+            order_releases = releases_by_order.get(order.id, [])
+            if len(order_releases) > 1:
+                discrepancies.append({
+                    "code": "reservation_release_duplicated",
+                    "order_id": order.id,
+                    "release_count": len(order_releases),
+                })
+            if (order.side == "buy"
+                    and order.status in {"cancelled", "rejected", "expired"}
+                    and not order_releases):
+                discrepancies.append({
+                    "code": "terminal_buy_reservation_release_missing",
+                    "order_id": order.id,
+                    "status": order.status,
+                })
+
         # Each order's immutable fills must agree with its cash ledger postings.
         # This catches missing or altered postings even when unrelated movements
         # happen to leave the account-wide cash total unchanged.
