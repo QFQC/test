@@ -1,3 +1,6 @@
+ALTER TABLE paper_cash_dividend_applications
+    ADD COLUMN tax_lots_initialized TINYINT(1) NOT NULL DEFAULT 0;
+
 -- Persist FIFO cash-dividend acquisition batches and sale-level withholding allocations.
 CREATE TABLE IF NOT EXISTS paper_dividend_tax_lots (
  id VARCHAR(36) NOT NULL, account_id VARCHAR(36) NOT NULL, application_id VARCHAR(36) NOT NULL,

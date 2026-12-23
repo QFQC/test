@@ -614,7 +614,7 @@ def _build_dividend_tax_lots(session, *, account_id: str, application, code: str
         PaperRightsIssueSubscription.new_shares_listing_date <= record_date,
     ).order_by(PaperRightsIssueSubscription.new_shares_listing_date,
                PaperRightsIssueSubscription.settled_at, PaperRightsIssueSubscription.id)).all()
-    events = [(x.trade_date, 1 if x.side == "buy" else 2, x.created_at, x.id, "fill", x) for x in fills]
+    events = [(x.trade_date, 2 if x.side == "buy" else 1, x.created_at, x.id, "fill", x) for x in fills]
     events += [(x.new_shares_listing_date, 0, x.settled_at, x.id, "rights", x)
                for x in rights if x.allotted_quantity and x.allotted_quantity > 0]
     events.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
@@ -728,8 +728,27 @@ def apply_dividend_tax_to_sell_fill(session, *, account, fill) -> Decimal:
             PaperCashDividendApplication.record_date, PaperCashDividendApplication.id)).all()
     total = Decimal("0")
     for application in applications:
-        allocations = _allocate_dividend_tax_for_sale(
-            session, account_id=account.id, fill=fill, application=application)
+        if not application.tax_lots_initialized:
+            lots = _build_dividend_tax_lots(
+                session, account_id=account.id, application=application,
+                code=application.code, record_date=application.record_date,
+                cash_per_share=application.cash_per_share)
+            application.tax_lots_initialized = True
+            historical_sales = session.scalars(select(PaperFill).where(
+                PaperFill.account_id == account.id,
+                PaperFill.code == application.code,
+                PaperFill.side == "sell",
+                PaperFill.trade_date > application.record_date,
+                PaperFill.trade_date <= fill.trade_date,
+            ).order_by(PaperFill.trade_date, PaperFill.created_at, PaperFill.id)).all()
+            allocations = []
+            for historical_fill in historical_sales:
+                allocations.extend(_allocate_dividend_tax_for_sale(
+                    session, account_id=account.id, fill=historical_fill,
+                    application=application, lots=lots))
+        else:
+            allocations = _allocate_dividend_tax_for_sale(
+                session, account_id=account.id, fill=fill, application=application)
         total += _post_dividend_tax_allocations(
             session, account=account, allocations=allocations, now=fill.created_at)
     if total:
@@ -812,6 +831,7 @@ def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id
         lots = _build_dividend_tax_lots(session, account_id=account_id,
             application=application, code=code, record_date=record_date,
             cash_per_share=cash_per_share)
+        application.tax_lots_initialized = True
         prior_sales = session.scalars(select(PaperFill).where(
             PaperFill.account_id == account_id, PaperFill.code == code,
             PaperFill.side == "sell", PaperFill.trade_date > record_date,

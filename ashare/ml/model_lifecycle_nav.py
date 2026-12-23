@@ -220,7 +220,7 @@ def reconstruct_daily_nav(
         raise ModelLifecycleError("模拟账户存在非开户资金变动，净值核算失败关闭")
     cash_dividend_applications = session.execute(text("""
         SELECT id,event_id,code,record_date,payment_date,eligible_quantity,
-               cash_per_share,gross_amount,document_sha256,contract_sha256
+               cash_per_share,gross_amount,tax_lots_initialized,document_sha256,contract_sha256
         FROM paper_cash_dividend_applications
         WHERE account_id=:account AND payment_date<=:trade_date AND applied_at<=:cutoff
         ORDER BY payment_date,event_id,id
@@ -392,6 +392,12 @@ def reconstruct_daily_nav(
     ]
     for fill in fills:
         fill["trade_date"] = _as_date(fill["trade_date"])
+    for application in cash_dividend_applications:
+        if (not application["tax_lots_initialized"]
+                and any(fill["code"] == application["code"] and fill["side"] == "sell"
+                        and _as_date(fill["trade_date"]) > _as_date(application["record_date"])
+                        for fill in fills)):
+            raise ModelLifecycleError("历史现金分红税务批次尚未初始化，存在登记日后卖出，净值核算失败关闭")
     quantities: dict[str, int] = {}
     holding_start_dates: dict[str, date] = {}
     holding_intervals: dict[str, list[tuple[date, date]]] = {}
@@ -654,8 +660,8 @@ def reconstruct_daily_nav(
             (str(row["id"]), str(row["event_id"]), str(row["code"]),
              _as_date(row["record_date"]).isoformat(), _as_date(row["payment_date"]).isoformat(),
              int(row["eligible_quantity"]), str(row["cash_per_share"]),
-             str(row["gross_amount"]), str(row["document_sha256"]),
-             str(row["contract_sha256"]))
+             str(row["gross_amount"]), bool(row["tax_lots_initialized"]),
+             str(row["document_sha256"]), str(row["contract_sha256"]))
             for row in cash_dividend_applications
         ],
         "rights_issue_subscriptions": [

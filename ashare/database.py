@@ -294,6 +294,7 @@ class PaperCashDividendApplication(Base):
     document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     applied_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    tax_lots_initialized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     __table_args__ = (
         UniqueConstraint("account_id", "event_id", name="uq_paper_cash_dividend_account_event"),
         CheckConstraint("eligible_quantity > 0 AND cash_per_share > 0 AND gross_amount > 0", name="ck_paper_cash_dividend_amounts"),

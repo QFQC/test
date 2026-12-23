@@ -2605,7 +2605,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     or lot.remaining_quantity != lot.original_quantity - allocations_by_lot[lot.id]):
                 discrepancies.append({"code": "cash_dividend_fifo_tax_lot_quantity_mismatch", "tax_lot_id": lot.id})
         for application in cash_dividend_applications:
-            if lots_by_application[application.id] != application.eligible_quantity:
+            if application.tax_lots_initialized and lots_by_application[application.id] != application.eligible_quantity:
                 discrepancies.append({"code": "cash_dividend_fifo_tax_lot_entitlement_mismatch", "cash_dividend_application_id": application.id})
         rights_subscriptions = session.scalars(select(PaperRightsIssueSubscription).where(
             PaperRightsIssueSubscription.account_id == account_id,
