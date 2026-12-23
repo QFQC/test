@@ -1773,6 +1773,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             opening_entry.event_type != "deposit"
             or opening_entry.reference_id != account.id
             or _money(opening_entry.amount) != _money(account.initial_cash)
+            or _money(opening_entry.balance_after) != _money(account.initial_cash)
         ):
             discrepancies.append({
                 "code": "account_opening_ledger_mismatch",
@@ -1780,8 +1781,20 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                 "ledger_event_type": opening_entry.event_type,
                 "ledger_reference_id": opening_entry.reference_id,
                 "ledger_amount": str(_money(opening_entry.amount)),
+                "ledger_balance_after": str(_money(opening_entry.balance_after)),
                 "expected_initial_cash": str(_money(account.initial_cash)),
             })
+        if opening_entry is not None:
+            first_ledger_entry = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.account_id == account_id,
+            ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id).limit(1))
+            if first_ledger_entry is not None and first_ledger_entry.id != opening_entry.id:
+                discrepancies.append({
+                    "code": "account_opening_ledger_not_first",
+                    "ledger_entry_id": opening_entry.id,
+                    "first_ledger_entry_id": first_ledger_entry.id,
+                    "expected_idempotency_key": opening_key,
+                })
 
         # Cash must never be negative, and reserved buying power must be
         # covered by the account's cash balance. Check these independently
@@ -1954,6 +1967,14 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "order_id": fill.order_id,
                     "order_created_date": linked_order.created_at.date().isoformat(),
                     "fill_trade_date": fill.trade_date.isoformat(),
+                    })
+                if fill.created_at < linked_order.created_at:
+                    discrepancies.append({
+                        "code": "fill_created_before_order",
+                        "fill_id": fill.id,
+                        "order_id": linked_order.id,
+                        "order_created_at": linked_order.created_at.isoformat(),
+                        "fill_created_at": fill.created_at.isoformat(),
                     })
 
         # Rebuild total position quantity independently from immutable fills.
