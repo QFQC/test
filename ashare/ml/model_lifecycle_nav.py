@@ -477,7 +477,7 @@ def reconstruct_daily_nav(
         "trade_date": trade_date.isoformat(),
         "corporate_action_applications": [
             (str(row["id"]), str(row["event_id"]), str(row["code"]),
-             row["record_date"].isoformat(), row["effective_date"].isoformat(),
+             _as_date(row["record_date"]).isoformat(), _as_date(row["effective_date"]).isoformat(),
              int(row["record_date_quantity"]), int(row["entitlement_quantity"]),
              str(row["shares_per_10"]), str(row["document_sha256"]),
              str(row["contract_sha256"]))

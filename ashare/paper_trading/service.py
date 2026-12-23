@@ -1984,9 +1984,8 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                         "fill_created_at": fill.created_at.isoformat(),
                     })
 
-        # Rebuild total position quantity independently from immutable fills.
-        # Paper trading has no manual position-adjustment path; corporate-action
-        # entitlements are not applied to these simulation accounts.
+        # Rebuild total position quantity from immutable fills plus separately
+        # audited, idempotent share-entitlement application records.
         corporate_applications = session.scalars(select(PaperCorporateActionApplication).where(
             PaperCorporateActionApplication.account_id == account_id,
         ).order_by(
