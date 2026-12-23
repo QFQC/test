@@ -594,6 +594,7 @@ def submit_limit_order(
                     and concurrent_existing.order_type == "limit"
                     and concurrent_existing.reason == reason.strip()
                     and concurrent_existing.expires_on == expires_on
+                    and concurrent_existing.strategy_signal_id == strategy_signal_id
                     and _order_attribution_matches(
                         concurrent_existing, model_version_id=expected_model_version_id,
                         comparison_run_id=expected_comparison_run_id,
