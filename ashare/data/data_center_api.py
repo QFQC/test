@@ -267,6 +267,24 @@ def build_router(user_dependency) -> APIRouter:
             if period_end:
                 query = query.filter(StockPublicEventScan.requested_start_date <= period_end)
             total = query.count()
+            failure_stage_rows = query.filter(
+                StockPublicEventScan.page_scan_status == "failed",
+                StockPublicEventScan.failure_stage.isnot(None),
+            ).with_entities(
+                StockPublicEventScan.failure_stage,
+                func.count(StockPublicEventScan.id).label("failure_count"),
+            ).group_by(StockPublicEventScan.failure_stage).order_by(
+                StockPublicEventScan.failure_stage.asc(),
+            ).all()
+            failure_type_rows = query.filter(
+                StockPublicEventScan.page_scan_status == "failed",
+                StockPublicEventScan.failure_type.isnot(None),
+            ).with_entities(
+                StockPublicEventScan.failure_type,
+                func.count(StockPublicEventScan.id).label("failure_count"),
+            ).group_by(StockPublicEventScan.failure_type).order_by(
+                StockPublicEventScan.failure_type.asc(),
+            ).all()
             rows = query.order_by(
                 StockPublicEventScan.started_at.desc(),
                 StockPublicEventScan.id.desc(),
@@ -284,6 +302,12 @@ def build_router(user_dependency) -> APIRouter:
                     "period_end": _iso(period_end),
                 },
                 "pagination": {"offset": offset, "limit": limit, "total": total, "next_offset": next_offset},
+                "failure_summary": {
+                    "failed_scan_count": sum(int(row.failure_count) for row in failure_stage_rows),
+                    "by_stage": {row.failure_stage: int(row.failure_count) for row in failure_stage_rows},
+                    "by_type": {row.failure_type: int(row.failure_count) for row in failure_type_rows},
+                    "note": "按当前筛选范围统计失败扫描次数；单次扫描只记录最先失败的阶段，不代表该阶段内部所有错误数量。",
+                },
                 "items": [{
                     "id": row.id,
                     "source": row.source,
