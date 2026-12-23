@@ -1187,7 +1187,7 @@ def build_router(
         baseline_mean = sum(item["prediction_distribution"]["mean"] for item in prior) / len(prior) if prior else None
         if successful:
             current = successful[-1]["prediction_distribution"].get("mean")
-            items[-1]["prediction_drift"] = {
+            successful[-1]["prediction_drift"] = {
                 "baseline_observations":len(prior),"baseline_mean_probability":baseline_mean,
                 "current_mean_probability":current,
                 "mean_probability_delta":current-baseline_mean if baseline_mean is not None and current is not None else None,

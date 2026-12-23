@@ -803,8 +803,8 @@ async function loadModelPredictionMonitoring(){
    const missing=item.feature_missingness||{},rates=missing.rates||{},drift=item.input_drift||{},dist=item.prediction_distribution||{},pd=item.prediction_drift||{};
    const missingText=Object.keys(rates).length?Object.entries(rates).map(pair=>pair[0]+":"+((Number(pair[1])*100).toFixed(1))+"%").join("；"):"未记录";
    const input=Number.isFinite(Number(drift.mean_absolute_shift))?Number(drift.mean_absolute_shift).toFixed(3):"未形成";
-   const prediction=Number.isFinite(Number(dist.mean))?Number(dist.mean).toFixed(4):"无预测";
-   const delta=Number.isFinite(Number(pd.mean_probability_delta))?Number(pd.mean_probability_delta).toFixed(4):"基线不足";
+   const prediction=dist.mean!==null&&dist.mean!==undefined&&Number.isFinite(Number(dist.mean))?Number(dist.mean).toFixed(4):"无预测";
+   const delta=pd.mean_probability_delta!==null&&pd.mean_probability_delta!==undefined&&Number.isFinite(Number(pd.mean_probability_delta))?Number(pd.mean_probability_delta).toFixed(4):"基线不足";
    return "<tr><td>"+esc(item.created_at||"—")+"</td><td>"+esc(item.model_version||"—")+"</td><td>"+esc(item.status)+(item.error_code?" · "+esc(item.error_code):"")+"</td><td>"+esc(missingText)+"</td><td>"+esc(input)+"</td><td>"+esc(prediction)+"</td><td>"+esc(delta)+"</td></tr>";
   }).join(""):'<tr><td colspan="7" class="empty">暂无真实推理请求记录；不会生成模拟监控数据。</td></tr>';
   summary.textContent="读取 "+items.length+" 条真实推理记录；漂移基线不足时不作判断。";
