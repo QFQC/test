@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy import (
     create_engine,
     event,
+    CHAR,
     String,
     Float,
     Integer,
@@ -93,15 +94,15 @@ class PaperStrategySignal(Base):
 
     __tablename__ = "paper_strategy_signals"
 
-    signal_id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    signal_run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    signal_signal_id: Mapped[str] = mapped_column(CHAR(36), primary_key=True)
+    signal_run_id: Mapped[str] = mapped_column(CHAR(36), nullable=False)
     owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
     strategy_definition_id: Mapped[str] = mapped_column(
-        ForeignKey("stock_strategy_definitions.id", ondelete="RESTRICT"), nullable=False
+        CHAR(36), ForeignKey("stock_strategy_definitions.id", ondelete="RESTRICT"), nullable=False
     )
     strategy_version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     strategy_key: Mapped[str] = mapped_column(String(80), nullable=False)
-    config_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    config_sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False)
     signal_date: Mapped[date] = mapped_column(Date, nullable=False)
     execute_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     code: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -146,7 +147,7 @@ class PaperOrder(Base):
     model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     strategy_signal_id: Mapped[str | None] = mapped_column(
-        ForeignKey("paper_strategy_signals.signal_id", ondelete="RESTRICT"), nullable=True
+        CHAR(36), ForeignKey("paper_strategy_signals.signal_id", ondelete="RESTRICT"), nullable=True
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
