@@ -246,6 +246,12 @@ def evaluate_alert_rules(owner_id: str | None = None) -> dict:
                 VALUES (:event,:owner,'in_app',:status,1,:delivered,:now,:now)
             """), {"event": event_id, "owner": owner_id, "status": delivery_status,
                    "delivered": now if in_app_enabled else None, "now": now})
+            if rule["frequency"] == "once":
+                session.execute(text("""
+                    UPDATE stock_price_alert_rules SET is_active=0,updated_at=:now
+                    WHERE id=:id AND owner_id=:owner AND rule_version=:version
+                """), {"now": now, "id": rule["id"], "owner": rule["owner_id"],
+                       "version": rule["rule_version"]})
             triggered.append({
                 "event_id": event_id, "rule_id": rule["id"], "owner_id": rule["owner_id"], "rule_version": rule["rule_version"],
                 "code": rule["code"], "trade_date": trade_date.isoformat(),

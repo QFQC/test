@@ -20,7 +20,7 @@ ALTER TABLE stock_price_alert_rules
     ADD CONSTRAINT ck_price_alert_rule_type
       CHECK (rule_type IN ('price','indicator','volume_price','financial','announcement','corporate_action','model_signal')),
     ADD CONSTRAINT ck_price_alert_rule_version CHECK (rule_version >= 1),
-    ADD CONSTRAINT ck_price_alert_rule_frequency CHECK (frequency IN ('daily'));
+    ADD CONSTRAINT ck_price_alert_rule_frequency CHECK (frequency IN ('daily','once'));
 
 ALTER TABLE stock_price_alert_events
     MODIFY COLUMN observed_price DECIMAL(20,4) NULL,

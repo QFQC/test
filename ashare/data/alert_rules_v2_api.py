@@ -6,7 +6,7 @@ import re
 import unicodedata
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -89,6 +89,7 @@ class AlertRuleCreate(BaseModel):
     source: str = Field(default="baostock", min_length=1, max_length=50)
     valid_from: date | None = None
     valid_until: date | None = None
+    frequency: Literal["daily", "once"] = "daily"
 
     @field_validator("code")
     @classmethod
@@ -120,6 +121,7 @@ class AlertRulePatch(BaseModel):
     is_active: bool | None = None
     valid_from: date | None = None
     valid_until: date | None = None
+    frequency: Literal["daily", "once"] | None = None
 
 
 class AlertPreferenceUpdate(BaseModel):
@@ -190,7 +192,7 @@ def build_router(user_dependency) -> APIRouter:
                   (owner_id,code,direction,target_price,source,is_active,rule_type,condition_json,
                    rule_version,valid_from,valid_until,frequency,created_at,updated_at)
                 VALUES (:owner,:code,:direction,:target,:source,1,:type,:condition,1,
-                        :valid_from,:valid_until,'daily',:now,:now)
+                        :valid_from,:valid_until,:frequency,:now,:now)
             """), {
                 "owner": owner, "code": payload.code,
                 "direction": "above" if direction == "gte" else "below",
@@ -198,7 +200,7 @@ def build_router(user_dependency) -> APIRouter:
                 "type": payload.rule_type,
                 "condition": json.dumps(condition, ensure_ascii=False, sort_keys=True),
                 "valid_from": payload.valid_from, "valid_until": payload.valid_until,
-                "now": now,
+                "frequency": payload.frequency, "now": now,
             })
             session.commit()
             rule_id = result.lastrowid
@@ -238,10 +240,10 @@ def build_router(user_dependency) -> APIRouter:
                     values["direction"] = "above" if normalized["operator"] == "gte" else "below"
                     values["target"] = normalized["value"]
                     assignments.extend(["direction=:direction", "target_price=:target"])
-            for field in ("valid_from", "valid_until", "is_active"):
+            for field in ("valid_from", "valid_until", "is_active", "frequency"):
                 if field in changes:
-                    if field == "is_active" and changes[field] is None:
-                        raise HTTPException(status_code=422, detail="is_active 不能为 null")
+                    if field in {"is_active", "frequency"} and changes[field] is None:
+                        raise HTTPException(status_code=422, detail=f"{field} 不能为 null")
                     values[field] = changes[field]
                     assignments.append(f"{field}=:{field}")
             valid_from = changes.get("valid_from", row["valid_from"])
