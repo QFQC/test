@@ -917,16 +917,18 @@ def build_router(
             with session.begin():
                 row = session.execute(text("""
                     SELECT status FROM stock_pool_training_tasks
-                    WHERE id=:id AND owner_id=:owner FOR UPDATE
+                    WHERE id=:id AND owner_id=:owner
                 """), {"id": task_id, "owner": str(user["id"])}).mappings().first()
                 if row is None:
                     raise HTTPException(status_code=404, detail="训练任务不存在")
                 if row["status"] != "running":
                     raise HTTPException(status_code=409, detail="只有运行中的训练任务可以请求取消")
-                session.execute(text("""
+                updated = session.execute(text("""
                     UPDATE stock_pool_training_tasks SET cancel_requested=1
-                    WHERE id=:id AND owner_id=:owner AND status='running'
+                    WHERE id=:id AND owner_id=:owner AND status='running' AND cancel_requested=0
                 """), {"id": task_id, "owner": str(user["id"])})
+                if updated.rowcount != 1:
+                    raise HTTPException(status_code=409, detail="训练任务状态已变化，无法取消")
         return {"task_id": task_id, "status": "cancellation_requested",
                 "note": "训练将在下一个安全检查点停止；当前正在执行的计算不会被强制中断。"}
 

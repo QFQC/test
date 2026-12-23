@@ -13,6 +13,7 @@ from sqlalchemy import (
     BigInteger,
     Date,
     DateTime,
+    Boolean,
     Text,
     Numeric,
     CheckConstraint,
