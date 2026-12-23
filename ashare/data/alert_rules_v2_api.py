@@ -251,6 +251,8 @@ def build_router(user_dependency) -> APIRouter:
             if valid_from and valid_until and valid_from > valid_until:
                 raise HTTPException(status_code=422, detail="valid_from 不能晚于 valid_until")
             if changes.get("is_active") is True and not bool(row["is_active"]):
+                lock = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+                session.execute(text("SELECT id FROM app_users WHERE id=:owner" + lock), {"owner": owner}).scalar_one_or_none()
                 active = session.execute(text("""
                     SELECT COUNT(*) FROM stock_price_alert_rules
                     WHERE owner_id=:owner AND is_active=1
@@ -267,6 +269,8 @@ def build_router(user_dependency) -> APIRouter:
         owner = _owner(user)
         now = now_shanghai_naive()
         with SessionLocal() as session:
+            lock = " FOR UPDATE" if session.get_bind().dialect.name == "mysql" else ""
+            session.execute(text("SELECT id FROM app_users WHERE id=:owner" + lock), {"owner": owner}).scalar_one_or_none()
             row = session.execute(text("""
                 SELECT code,direction,target_price,source,rule_type,condition_json,valid_from,valid_until,frequency
                 FROM stock_price_alert_rules WHERE id=:id AND owner_id=:owner
@@ -292,6 +296,27 @@ def build_router(user_dependency) -> APIRouter:
             })
             session.commit()
         return {"rule_id": result.lastrowid, "copied_from": rule_id, "is_active": True}
+
+
+    @router.delete("/rules/{rule_id}")
+    def delete_rule(rule_id: int, user: dict | None = Depends(user_dependency)):
+        owner = _owner(user)
+        now = now_shanghai_naive()
+        with SessionLocal() as session:
+            result = session.execute(text("""
+                UPDATE stock_price_alert_rules
+                SET is_active=0,rule_version=rule_version+1,updated_at=:now
+                WHERE id=:id AND owner_id=:owner AND is_active=1
+            """), {"id": rule_id, "owner": owner, "now": now})
+            if result.rowcount != 1:
+                exists = session.execute(text("""
+                    SELECT id FROM stock_price_alert_rules WHERE id=:id AND owner_id=:owner
+                """), {"id": rule_id, "owner": owner}).scalar_one_or_none()
+                if exists is None:
+                    raise HTTPException(status_code=404, detail="预警规则不存在")
+            session.commit()
+        return {"rule_id": rule_id, "deleted": True, "disabled": True,
+                "history_preserved": True}
 
     @router.get("/preferences")
     def get_preferences(user: dict | None = Depends(user_dependency)):
