@@ -3092,6 +3092,7 @@ def resume_backtest_api(
         record = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_backtest_run_owner(record, user)
     _assert_stock_pool_models_in_run_record(record, user)
     if record.get("status") != "failed":
         raise HTTPException(
@@ -3159,6 +3160,7 @@ def resume_backtest_api(
                 experiment_id=record.get("experiment_id"),
                 tags=record.get("tags", []),
                 notes=record.get("notes", ""),
+                owner_id=str(user["id"]),
             )
             strategy_names = [item.name for item in multi_config.strategies]
         else:
@@ -3178,6 +3180,7 @@ def resume_backtest_api(
                 experiment_id=record.get("experiment_id"),
                 tags=record.get("tags", []),
                 notes=record.get("notes", ""),
+                owner_id=str(user["id"]),
             )
             strategy_names = None
     except HTTPException:
