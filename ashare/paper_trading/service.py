@@ -1755,6 +1755,34 @@ def reconcile_paper_account(account_id: str) -> dict | None:
             return None
 
         discrepancies = []
+        # The account's immutable opening deposit anchors the cash ledger to
+        # the account's declared initial capital. A matching later cash balance
+        # must not hide a missing or altered opening entry.
+        opening_key = f"account-opening:{account.id}"
+        opening_entry = session.scalar(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+            PaperLedgerEntry.idempotency_key == opening_key,
+        ))
+        if opening_entry is None:
+            discrepancies.append({
+                "code": "account_opening_ledger_missing",
+                "expected_idempotency_key": opening_key,
+                "expected_initial_cash": str(_money(account.initial_cash)),
+            })
+        elif (
+            opening_entry.event_type != "deposit"
+            or opening_entry.reference_id != account.id
+            or _money(opening_entry.amount) != _money(account.initial_cash)
+        ):
+            discrepancies.append({
+                "code": "account_opening_ledger_mismatch",
+                "ledger_entry_id": opening_entry.id,
+                "ledger_event_type": opening_entry.event_type,
+                "ledger_reference_id": opening_entry.reference_id,
+                "ledger_amount": str(_money(opening_entry.amount)),
+                "expected_initial_cash": str(_money(account.initial_cash)),
+            })
+
         # Cash must never be negative, and reserved buying power must be
         # covered by the account's cash balance. Check these independently
         # from the order-sum comparison below: a corrupted account and a
