@@ -20,6 +20,7 @@ from ashare.database import (
     PaperLedgerEntry,
     PaperOrder,
     PaperPosition,
+    PaperCorporateActionApplication,
     SessionLocal,
     Stock,
     TradeCalendar,
@@ -1986,20 +1987,41 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         # Rebuild total position quantity independently from immutable fills.
         # Paper trading has no manual position-adjustment path; corporate-action
         # entitlements are not applied to these simulation accounts.
+        corporate_applications = session.scalars(select(PaperCorporateActionApplication).where(
+            PaperCorporateActionApplication.account_id == account_id,
+        ).order_by(
+            PaperCorporateActionApplication.effective_date,
+            PaperCorporateActionApplication.event_id,
+        )).all()
+        corporate_quantity = defaultdict(int)
+        for application in corporate_applications:
+            if (application.entitlement_quantity <= 0
+                    or application.record_date_quantity <= 0
+                    or application.effective_date < application.record_date):
+                discrepancies.append({
+                    "code": "corporate_action_application_invalid",
+                    "corporate_action_application_id": application.id,
+                    "security_code": application.code,
+                })
+                continue
+            corporate_quantity[application.code] += application.entitlement_quantity
+
         fill_net_quantity = defaultdict(int)
         for fill in fills:
             signed_quantity = fill.quantity if fill.side == "buy" else -fill.quantity
             fill_net_quantity[fill.code] += signed_quantity
-        for code in sorted(set(position_by_code) | set(fill_net_quantity)):
+        for code in sorted(set(position_by_code) | set(fill_net_quantity) | set(corporate_quantity)):
             position = position_by_code.get(code)
             stored_quantity = position.quantity if position is not None else 0
-            expected_quantity = fill_net_quantity.get(code, 0)
+            expected_quantity = fill_net_quantity.get(code, 0) + corporate_quantity.get(code, 0)
             if stored_quantity != expected_quantity:
                 discrepancies.append({
                     "code": "position_fill_quantity_mismatch",
                     "security_code": code,
                     "position_quantity": stored_quantity,
-                    "fill_quantity": expected_quantity,
+                    "fill_quantity": fill_net_quantity.get(code, 0),
+                    "corporate_action_quantity": corporate_quantity.get(code, 0),
+                    "expected_quantity": expected_quantity,
                 })
 
         # Rebuild weighted position cost from immutable fills using the same
@@ -2008,14 +2030,34 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         fills_by_code = defaultdict(list)
         for fill in fills:
             fills_by_code[fill.code].append(fill)
-        for code in sorted(set(position_by_code) | set(fills_by_code)):
+        applications_by_code = defaultdict(list)
+        for application in corporate_applications:
+            applications_by_code[application.code].append(application)
+        for code in sorted(set(position_by_code) | set(fills_by_code) | set(applications_by_code)):
             replay_quantity = 0
             replay_average_cost = Decimal("0")
             replay_valid = True
-            for fill in sorted(
-                fills_by_code.get(code, []),
-                key=lambda item: (item.trade_date, item.created_at, item.id),
-            ):
+            replay_events = [
+                (fill.trade_date, 1, fill.created_at, fill.id, "fill", fill)
+                for fill in fills_by_code.get(code, [])
+            ] + [
+                (application.effective_date, 0, application.applied_at,
+                 application.id, "corporate_action", application)
+                for application in applications_by_code.get(code, [])
+            ]
+            for _, _, _, _, event_kind, event in sorted(replay_events):
+                if event_kind == "corporate_action":
+                    entitlement = int(event.entitlement_quantity)
+                    if entitlement <= 0 or replay_quantity < 0:
+                        replay_valid = False
+                        break
+                    new_quantity = replay_quantity + entitlement
+                    replay_average_cost = _money(
+                        (replay_average_cost * replay_quantity) / new_quantity
+                    )
+                    replay_quantity = new_quantity
+                    continue
+                fill = event
                 if fill.quantity <= 0 or fill.side not in {"buy", "sell"}:
                     replay_valid = False
                     break
@@ -2053,6 +2095,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_rebuilt_average_cost": str(expected_average_cost),
                     "position_quantity": position.quantity if position is not None else 0,
                     "fill_rebuilt_quantity": replay_quantity,
+                    "corporate_action_application_count": len(applications_by_code.get(code, [])),
                 })
 
         valid_order_statuses = set(_ACTIVE_ORDER_STATUSES) | {
