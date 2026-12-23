@@ -93,6 +93,7 @@ class PaperOrder(Base):
     model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    strategy_signal_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
@@ -137,6 +138,7 @@ class PaperFill(Base):
     model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    strategy_signal_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
 
     __table_args__ = (
@@ -1157,6 +1159,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0045_v1_3_0_stock_pool_prediction_monitoring",
     "0046_v1_3_0_stock_pool_training_task_queue",
     "0047_v1_3_0_paper_corporate_action_applications",
+    "0048_v1_3_0_paper_strategy_signal_linkage",
 })
 
 

@@ -98,6 +98,7 @@ class PaperLimitOrderRequest(BaseModel):
     limit_price: Decimal = Field(gt=0, le=9999999.9999)
     expires_on: date | None = None
     reason: str = Field(default="", max_length=2000)
+    strategy_signal_id: str | None = Field(default=None, min_length=36, max_length=36)
 
 
 class PaperOrderRejectRequest(BaseModel):
@@ -121,6 +122,8 @@ class StrategyRunRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     strategy_name: str = Field(min_length=1, max_length=80)
+    strategy_definition_id: str | None = Field(default=None, max_length=36)
+    strategy_version_number: int | None = Field(default=None, ge=1)
     signal_date: date
     execute_date: date | None = None
     codes: list[str] = Field(min_length=1, max_length=50)
@@ -1702,9 +1705,12 @@ def calculate_factor_api(request: FactorCalculationRequest):
 
 @app.post(
     "/api/v1/strategies/run",
-    dependencies=[Depends(require_api_key), Depends(require_compute_slot)],
+    dependencies=[Depends(require_user_or_api_key), Depends(require_compute_slot)],
 )
-def run_strategy_api(request: StrategyRunRequest):
+def run_strategy_api(
+    request: StrategyRunRequest,
+    user: dict | None = Depends(require_user_or_api_key),
+):
     import ashare.strategies  # noqa: F401
     from ashare.strategies.strategy_registry import strategy_registry
     from ashare.strategies.strategy_context import StrategyContext
@@ -1712,6 +1718,25 @@ def run_strategy_api(request: StrategyRunRequest):
 
     if not strategy_registry.contains(request.strategy_name):
         raise HTTPException(status_code=404, detail=f"Unknown strategy: {request.strategy_name}")
+
+    strategy_snapshot = None
+    if request.strategy_definition_id is not None or request.strategy_version_number is not None:
+        if (not request.strategy_definition_id or request.strategy_version_number is None
+                or not isinstance(user, dict) or not user.get("id")):
+            raise HTTPException(status_code=401, detail="持久化策略信号必须登录并同时指定本人策略定义和版本。")
+        from ashare.strategies.strategy_version_service import StrategyVersionError, get_version
+        try:
+            strategy_snapshot = get_version(
+                str(user["id"]), request.strategy_definition_id,
+                request.strategy_version_number,
+            )
+        except StrategyVersionError as exc:
+            raise HTTPException(status_code=404, detail="策略定义或不可变版本不存在或无权访问。") from exc
+        if strategy_snapshot["strategy_key"] != request.strategy_name.strip().lower():
+            raise HTTPException(status_code=422, detail="策略版本与执行策略类型不一致。")
+        if request.params and request.params != strategy_snapshot["params"]:
+            raise HTTPException(status_code=422, detail="执行参数与指定不可变策略版本不一致。")
+        request.params = dict(strategy_snapshot["params"])
 
     normalized, market_data = _load_market_frame(
         request.codes,
@@ -1810,8 +1835,27 @@ def run_strategy_api(request: StrategyRunRequest):
     except (KeyError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    persisted_signal_run = None
+    if strategy_snapshot is not None:
+        from ashare.strategies.strategy_signal_service import persist_strategy_signal_run
+        try:
+            persisted_signal_run = persist_strategy_signal_run(
+                owner_id=str(user["id"]),
+                strategy_snapshot=strategy_snapshot,
+                result=result,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    response_result = _json_safe(result.to_dict())
+    if persisted_signal_run is not None:
+        signal_ids = persisted_signal_run["signals"]
+        for signal in response_result.get("signals", []):
+            signal["signal_id"] = signal_ids.get(signal["code"])
+
     return {
-        "result": _json_safe(result.to_dict()),
+        "result": response_result,
+        "signal_run_id": persisted_signal_run["signal_run_id"] if persisted_signal_run else None,
         "data_coverage": _market_coverage(market_data, normalized),
         "data_coverage_summary": {
             "requested_symbols": len(normalized) + len(excluded_stale_codes),
@@ -2598,6 +2642,8 @@ def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest, use
             limit_price=payload.limit_price,
             reason=payload.reason,
             expires_on=payload.expires_on,
+            strategy_signal_id=payload.strategy_signal_id,
+            strategy_signal_owner_id=str(user["id"]) if user is not None and payload.strategy_signal_id else None,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

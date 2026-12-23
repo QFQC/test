@@ -203,6 +203,7 @@ def _order_dict(order: PaperOrder) -> dict:
         "model_version_id": order.model_version_id,
         "model_comparison_run_id": order.model_comparison_run_id,
         "model_comparison_role": order.model_comparison_role,
+        "strategy_signal_id": order.strategy_signal_id,
         "version": order.version,
         "created_at": order.created_at.isoformat(),
         "updated_at": order.updated_at.isoformat(),
@@ -536,6 +537,42 @@ def submit_limit_order(
             if account.status != "active":
                 raise ValueError("模拟账户不可用")
 
+            linked_signal = None
+            if strategy_signal_id is not None:
+                if (not isinstance(strategy_signal_id, str)
+                        or not strategy_signal_id.strip()
+                        or len(strategy_signal_id) != 36
+                        or not isinstance(strategy_signal_owner_id, str)
+                        or not strategy_signal_owner_id.strip()):
+                    raise ValueError("策略信号关联参数无效")
+                linked_signal = session.execute(text("""
+                    SELECT s.signal_id,s.owner_id,s.strategy_key,s.strategy_definition_id,
+                           s.strategy_version_number,s.config_sha256,s.signal_date,
+                           s.execute_date,s.code,s.action
+                    FROM paper_strategy_signals s
+                    WHERE s.signal_id=:signal_id AND s.owner_id=:owner_id
+                    FOR UPDATE
+                """), {
+                    "signal_id": strategy_signal_id,
+                    "owner_id": strategy_signal_owner_id,
+                }).mappings().one_or_none()
+                if linked_signal is None:
+                    raise LookupError("策略信号不存在或无权访问")
+                account_owner = session.execute(text("""
+                    SELECT 1 FROM app_user_paper_accounts
+                    WHERE user_id=:owner_id AND account_id=:account_id
+                """), {
+                    "owner_id": strategy_signal_owner_id,
+                    "account_id": account_id,
+                }).scalar_one_or_none()
+                if account_owner is None:
+                    raise LookupError("策略信号与模拟账户不属于同一用户")
+                if (linked_signal["code"] != normalized_code
+                        or linked_signal["action"] != side):
+                    raise ValueError("订单证券或方向与已保存策略信号不一致")
+                if linked_signal["execute_date"] is None or linked_signal["execute_date"] > now.date():
+                    raise ValueError("策略信号尚未到达执行日期")
+
             # The first idempotency lookup is a fast path. A concurrent
             # submitter may have committed while this transaction waited for
             # the account row lock, so perform a locking/current read before
@@ -640,6 +677,7 @@ def submit_limit_order(
                     else "candidate" if rollout_candidate_version_id is not None
                     else None
                 ),
+                strategy_signal_id=(linked_signal["signal_id"] if linked_signal is not None else None),
                 version=1,
                 created_at=now,
                 updated_at=now,
@@ -1721,6 +1759,7 @@ def execute_paper_orders_for_day(
                     model_version_id=order.model_version_id,
                     model_comparison_run_id=order.model_comparison_run_id,
                     model_comparison_role=order.model_comparison_role,
+                    strategy_signal_id=order.strategy_signal_id,
                     created_at=now,
                 ))
                 session.add(PaperLedgerEntry(
