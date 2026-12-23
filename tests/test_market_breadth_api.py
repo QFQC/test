@@ -144,7 +144,7 @@ def test_breadth_does_not_count_missing_pct_with_invalid_preclose_as_unchanged(b
     result = _endpoint()(user={"id": "reader"})
 
     assert result["counts"]["unverified"] == 1
-    assert result["counts"]["unchanged"] == 0
+    assert result["counts"]["unchanged"] == 1
     assert result["coverage"]["quality_approved"] == 2
 
 

@@ -56,7 +56,7 @@ def _table_body(sql: str, table_name: str) -> str:
                 alter_statement,
                 re.IGNORECASE,
             ):
-                body += f"\n{column.group(1)} {column.group(2)}"
+                body += f",\n{column.group(1)} {column.group(2)}"
     return body
 
 

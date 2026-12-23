@@ -275,7 +275,7 @@ def test_industry_heat_excludes_overflowed_derived_return(industry_store):
     bar.high = 1_000_000_000
     bar.low = 1_000_000_000
     bar.close = 1_000_000_000
-    bar.preclose = 0.000000001
+    bar.preclose = 1e-308
     bar.pct_chg = None
     session.commit()
     session.close()
@@ -290,7 +290,7 @@ def test_industry_heat_excludes_overflowed_derived_return(industry_store):
 def test_industry_heat_uses_clean_classification_when_industry_label_has_controls(industry_store):
     session = api.SessionLocal()
     stock = session.query(Stock).filter_by(code="sh600000").one()
-    stock.industry = "银行\\n伪造标签"
+    stock.industry = "银行\n伪造标签"
     stock.industry_classification = "金融"
     session.commit()
     session.close()

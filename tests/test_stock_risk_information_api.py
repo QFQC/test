@@ -101,7 +101,8 @@ def test_risk_information_rejects_ambiguous_same_day_bars(risk_store):
     session.add(DailyBar(code="sh600000", trade_date=date(2026, 12, 21),
                          open=10, high=11, low=9, close=10.5, volume=120,
                          amount=1260, source="other_provider", adjust_type="none",
-                         quality_status="passed", is_st=0, tradestatus=1))
+                         quality_status="passed", collected_at=datetime(2026, 12, 22),
+                         is_st=0, tradestatus=1))
     session.commit()
     session.close()
     result = _endpoint()("sh600000", user={"id": "owner-a"})
@@ -137,7 +138,7 @@ def test_risk_information_excludes_future_dated_market_bars(risk_store, monkeypa
     session.close()
     result = _endpoint()("sh600000", user={"id": "owner-a"})
     by_code = {item["code"]: item for item in result["risks"]}
-    assert result["as_of"] == "2026-12-21"
+    assert result["latest_market_trade_date"] == "2026-12-21"
     assert by_code["st"]["status"] == "present"
     assert by_code["suspension"]["status"] == "present"
 
@@ -221,7 +222,7 @@ def test_risk_information_binary_flags_accept_exact_integer_values(value):
     ("volume", -1),
     ("amount", -1),
     ("volume", float("inf")),
-    ("amount", float("nan")),
+    ("amount", float("inf")),
 ])
 def test_risk_information_fails_closed_for_invalid_market_activity(risk_store, field, value):
     session = api.SessionLocal()

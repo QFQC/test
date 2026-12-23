@@ -56,6 +56,15 @@ def _load_stock_pool_task_snapshot(raw: str) -> dict:
         raise ValueError("训练任务快照 JSON 损坏或无法解码") from exc
     if not isinstance(value, dict):
         raise ValueError("训练任务快照必须为 JSON 对象")
+    stack = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > 64:
+            raise ValueError("训练任务快照嵌套层级超过限制")
+        if isinstance(node, dict):
+            stack.extend((child, depth + 1) for child in node.values())
+        elif isinstance(node, list):
+            stack.extend((child, depth + 1) for child in node)
     return value
 
 

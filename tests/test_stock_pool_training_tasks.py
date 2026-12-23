@@ -87,10 +87,12 @@ def test_training_task_list_is_owner_scoped_and_returns_real_persisted_status(mo
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a"}
     try:
         response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks?limit=5")
     finally:
         web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
 
     assert response.status_code == 200
     payload = response.json()
@@ -105,6 +107,7 @@ def test_training_task_list_is_owner_scoped_and_returns_real_persisted_status(mo
 
 
 def test_training_task_list_requires_authenticated_owner(monkeypatch):
+    monkeypatch.setenv("STOCK1_API_KEY", "valid-test-api-key-with-at-least-32-characters")
     monkeypatch.setattr(
         ml_api, "SessionLocal",
         lambda: (_ for _ in ()).throw(AssertionError("unauthenticated request must not query tasks")),
@@ -232,10 +235,12 @@ def test_training_task_list_preserves_task_when_snapshots_are_corrupt(monkeypatc
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a"}
     try:
         response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks?limit=5")
     finally:
         web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
 
     assert response.status_code == 200
     item = response.json()["items"][0]
@@ -297,10 +302,12 @@ def test_training_task_list_hides_result_when_terminal_lifecycle_snapshot_is_inc
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a"}
     try:
         response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks")
     finally:
         web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
 
     assert response.status_code == 200
     item = response.json()["items"][0]
@@ -507,8 +514,8 @@ def test_training_task_snapshot_accepts_strict_nested_json_object():
 
 
 def test_training_task_snapshot_rejects_excessively_nested_json():
-    snapshot = ("[" * 2000) + "0" + ("]" * 2000)
-    with pytest.raises(ValueError, match="JSON 损坏"):
+    snapshot = '{"nested":' + ("[" * 2000) + "0" + ("]" * 2000) + "}"
+    with pytest.raises(ValueError, match="嵌套层级"):
         ml_api._load_stock_pool_task_snapshot(snapshot)
 
 
@@ -539,10 +546,12 @@ def test_training_task_list_rejects_ambiguous_or_non_finite_snapshots(
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
+    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a"}
     try:
         response = TestClient(web.app).get("/api/v1/models/stock-pool/training-tasks?limit=5")
     finally:
         web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
+        web.app.dependency_overrides.pop(web._current_user, None)
 
     assert response.status_code == 200
     item = response.json()["items"][0]

@@ -21,6 +21,7 @@ def notes_store(monkeypatch):
                 code VARCHAR(10) NOT NULL, strategy_id CHAR(36) NULL, title VARCHAR(200) NOT NULL,
                 body TEXT NOT NULL, tags_json TEXT NOT NULL,
                 evidence_json TEXT NOT NULL, is_archived INTEGER NOT NULL,
+                lock_version INTEGER NOT NULL DEFAULT 1,
                 created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL
             )
         """))

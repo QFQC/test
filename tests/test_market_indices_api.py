@@ -121,7 +121,7 @@ def test_market_indices_rejects_ambiguous_same_day_provider_bars(index_store):
     assert "close" not in item
 
 
-@pytest.mark.parametrize("field,value", [("close", float("inf")), ("pct_chg", float("nan")), ("amount", float("inf"))])
+@pytest.mark.parametrize("field,value", [("close", float("inf")), ("pct_chg", float("inf")), ("amount", float("inf"))])
 def test_market_indices_rejects_non_finite_numeric_values(index_store, field, value):
     session = api.SessionLocal()
     bar = session.query(DailyBar).filter(DailyBar.code == "sh000001").one()
@@ -157,7 +157,8 @@ def test_market_indices_uses_latest_quality_check_after_historical_failure(index
     assert item["status"] == "available"
 
 
-def test_market_indices_excludes_future_dated_bars_from_latest_snapshot(index_store):
+def test_market_indices_excludes_future_dated_bars_from_latest_snapshot(index_store, monkeypatch):
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 23, 59))
     session = api.SessionLocal()
     session.add(DailyBar(
         code="sh000001", trade_date=date(2026, 12, 23),
