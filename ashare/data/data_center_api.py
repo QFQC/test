@@ -330,7 +330,13 @@ def build_router(user_dependency) -> APIRouter:
                 candidate_page_digests = json.loads(
                     candidate.page_response_digests_json or "[]"
                 )
-                if same_scope and isinstance(baseline_page_digests, list) and isinstance(candidate_page_digests, list):
+                if (
+                    same_scope
+                    and isinstance(baseline_page_digests, list)
+                    and isinstance(candidate_page_digests, list)
+                    and baseline_page_digests
+                    and candidate_page_digests
+                ):
                     compared_page_count = min(
                         len(baseline_page_digests), len(candidate_page_digests)
                     )
