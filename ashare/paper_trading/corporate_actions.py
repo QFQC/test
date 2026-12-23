@@ -193,7 +193,9 @@ def get_confirmed_corporate_action_contract(event_id: str) -> dict:
 
 
 
-def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) -> dict:
+def apply_confirmed_bonus_share_entitlements(
+    event_id: str, as_of_date: date, *, account_id: str
+) -> dict:
     """Apply whole-share bonus/capitalization entitlements once the listing date arrives.
 
     Fractional entitlements are rejected rather than rounded. The account/event
@@ -202,6 +204,8 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
     """
     if type(as_of_date) is not date:
         raise CorporateActionContractError("as_of_date 必须是纯 date")
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 36:
+        raise CorporateActionContractError("account_id 无效")
     contract = get_confirmed_corporate_action_contract(event_id)
     if as_of_date < contract["effective_date"]:
         return {
@@ -240,19 +244,23 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
             raise LookupError("公开事件不存在")
         account_ids = session.execute(
             select(PaperFill.account_id)
-            .where(PaperFill.code == code, PaperFill.trade_date <= record_date)
+            .where(
+                PaperFill.account_id == account_id,
+                PaperFill.code == code,
+                PaperFill.trade_date <= record_date,
+            )
             .distinct()
         ).scalars().all()
         applied = []
-        for account_id in sorted(set(account_ids)):
+        for target_account_id in sorted(set(account_ids)):
             account = session.execute(
-                select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()
+                select(PaperAccount).where(PaperAccount.id == target_account_id).with_for_update()
             ).scalar_one_or_none()
             if account is None:
                 continue
             existing = session.execute(
                 select(PaperCorporateActionApplication).where(
-                    PaperCorporateActionApplication.account_id == account_id,
+                    PaperCorporateActionApplication.account_id == target_account_id,
                     PaperCorporateActionApplication.event_id == event_id,
                 ).with_for_update()
             ).scalar_one_or_none()
@@ -267,7 +275,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
 
             later_fills = session.scalar(
                 select(PaperFill.id).where(
-                    PaperFill.account_id == account_id,
+                    PaperFill.account_id == target_account_id,
                     PaperFill.code == code,
                     PaperFill.trade_date >= effective_date,
                 ).limit(1)
@@ -279,7 +287,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
 
             fills = session.execute(
                 select(PaperFill.side, PaperFill.quantity).where(
-                    PaperFill.account_id == account_id,
+                    PaperFill.account_id == target_account_id,
                     PaperFill.code == code,
                     PaperFill.trade_date <= record_date,
                 )
@@ -290,7 +298,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
             )
             prior_entitlements = session.execute(
                 select(PaperCorporateActionApplication.entitlement_quantity).where(
-                    PaperCorporateActionApplication.account_id == account_id,
+                    PaperCorporateActionApplication.account_id == target_account_id,
                     PaperCorporateActionApplication.code == code,
                     PaperCorporateActionApplication.effective_date <= record_date,
                 )
@@ -301,7 +309,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
             raw_entitlement = Decimal(record_quantity) * ratio / Decimal("10")
             if raw_entitlement != raw_entitlement.to_integral_value():
                 raise CorporateActionContractError(
-                    f"账户 {account_id} 的权益数量为非整数股，缺少经批准的零股处理规则，拒绝入账"
+                    f"账户 {target_account_id 的权益数量为非整数股，缺少经批准的零股处理规则，拒绝入账"
                 )
             entitlement = int(raw_entitlement)
             if entitlement <= 0:
@@ -309,7 +317,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
 
             position = session.execute(
                 select(PaperPosition).where(
-                    PaperPosition.account_id == account_id,
+                    PaperPosition.account_id == target_account_id,
                     PaperPosition.code == code,
                 ).with_for_update()
             ).scalar_one_or_none()
@@ -324,13 +332,13 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
 
             all_fills = session.execute(
                 select(PaperFill.side, PaperFill.quantity).where(
-                    PaperFill.account_id == account_id,
+                    PaperFill.account_id == target_account_id,
                     PaperFill.code == code,
                 )
             ).all()
             prior_applications = session.execute(
                 select(PaperCorporateActionApplication.entitlement_quantity).where(
-                    PaperCorporateActionApplication.account_id == account_id,
+                    PaperCorporateActionApplication.account_id == target_account_id,
                     PaperCorporateActionApplication.code == code,
                 )
             ).scalars().all()
@@ -344,7 +352,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
                 )
             if position is None:
                 position = PaperPosition(
-                    account_id=account_id, code=code, quantity=0,
+                    account_id=target_account_id, code=code, quantity=0,
                     sellable_quantity=0, average_cost=Decimal("0"),
                     version=1, updated_at=now_shanghai_naive(),
                 )
@@ -362,7 +370,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
             position.version += 1
             position.updated_at = now_shanghai_naive()
             application = PaperCorporateActionApplication(
-                id=str(uuid4()), account_id=account_id, event_id=event_id,
+                id=str(uuid4()), account_id=target_account_id, event_id=event_id,
                 code=code, record_date=record_date, effective_date=effective_date,
                 record_date_quantity=record_quantity,
                 entitlement_quantity=entitlement, shares_per_10=ratio,

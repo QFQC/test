@@ -2556,6 +2556,33 @@ def list_paper_ledger_api(
     return {"items": items}
 
 
+@app.post(
+    "/api/v1/paper/accounts/{account_id}/corporate-actions/{event_id}/apply",
+    dependencies=[Depends(require_user_or_api_key)],
+)
+def apply_paper_corporate_action_api(
+    account_id: str,
+    event_id: str,
+    user: dict | None = Depends(require_user_or_api_key),
+):
+    if user is None:
+        raise HTTPException(status_code=401, detail="公司行为权益入账需要本人登录账户")
+    _ensure_paper_account_access(account_id, user)
+    from ashare.database import now_shanghai_naive
+    from ashare.paper_trading.corporate_actions import (
+        CorporateActionContractError,
+        apply_confirmed_bonus_share_entitlements,
+    )
+    try:
+        return apply_confirmed_bonus_share_entitlements(
+            event_id, now_shanghai_naive().date(), account_id=account_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except CorporateActionContractError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.post("/api/v1/paper/accounts/{account_id}/orders", dependencies=[Depends(require_user_or_api_key)])
 def submit_paper_order_api(account_id: str, payload: PaperLimitOrderRequest, user: dict | None = Depends(require_user_or_api_key)):
     _ensure_paper_account_access(account_id, user)
