@@ -120,6 +120,20 @@ def build_router(user_dependency) -> APIRouter:
         finally:
             session.close()
 
+    @router.get("/tasks/{task_id}")
+    def task_detail(
+        task_id: int,
+        log_limit: int = Query(default=100, ge=1, le=500),
+    ):
+        """Read task progress and redacted collection logs without changing task state."""
+        from fastapi import HTTPException
+        from ashare.data.collection_service import get_task_detail
+
+        result = get_task_detail(task_id, log_limit=log_limit)
+        if result is None:
+            raise HTTPException(status_code=404, detail="采集任务不存在")
+        return result
+
     @router.get("/coverage")
     def market_coverage(
         start_date: date | None = None,
