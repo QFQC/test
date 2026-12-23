@@ -15,7 +15,7 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
     assert '"/api/v1/workspace/layouts/"+encodeURIComponent(currentWorkspaceLayout.id)+"/default"' in source
     assert '"/api/v1/workspace/layouts/reset"' in source
     assert "expected_version:currentWorkspaceLayout.version" in source
-    assert "applyWorkspaceLayout(item.layout)" in source
+    assert "applyWorkspaceLayout(currentWorkspaceLayout.layout)" in source
     assert "restoreDefaultWorkspaceLayout()" in source
     assert 'const showAssistant=button.dataset.page==="assistant"' in source
     assert '$("assistant").hidden=!showAssistant' in source

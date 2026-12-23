@@ -96,7 +96,7 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
         source="baostock", adjust_type="qfq", market=None, industry=None,
         min_price=11, max_price=None, min_pct_chg=2, max_pct_chg=None,
         min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
-        min_pb=None, min_roe=None, min_revenue_growth=None,
+        min_pb=None, max_pb=None, min_roe=None, min_revenue_growth=None,
         min_profit_growth=None, max_debt_ratio=None, logic="or", condition_groups=None,
         exclude_st=True, limit=100, user={"id": "user", "role": "user"},
     )
