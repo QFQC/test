@@ -8,9 +8,9 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, func, or_, text
+from sqlalchemy import and_, exists, func, or_, text
 
-from ashare.database import DataQuality, DailyBar, FinancialStatementSnapshot, SessionLocal, Stock, now_shanghai_naive
+from ashare.database import DataQuality, DailyBar, DailyPriceLimit, FinancialStatementSnapshot, SessionLocal, Stock, now_shanghai_naive
 from ashare.data.screener_conditions import build_condition_expression, normalize_condition_tree
 
 
@@ -330,6 +330,7 @@ def build_router(user_dependency) -> APIRouter:
                     {"field":"listing_status","required_value":"listed","label":"仅上市证券","reason":"非上市/退市/状态未知标的不进入结果"},
                     {"field":"tradestatus","required_value":1,"label":"仅正常交易","reason":"停牌或交易状态未知标的不进入结果"},
                     {"field":"is_st","required_value":0,"label":"排除 ST","reason":"ST 标的不进入结果；该规则不可关闭"},
+                    {"field":"daily_price_limits.security_status","required_value":["active","no_limit"],"label":"排除退市/停牌/未知状态","reason":"仅允许同一交易日存在 active/no_limit 且无冲突来源状态；缺失、suspended、delisted 或 unknown 均排除"},
                 ]}
 
     @router.get("/screener")
@@ -501,10 +502,17 @@ def build_router(user_dependency) -> APIRouter:
                 )
             # Tradability and risk exclusions are unconditional hard gates; they cannot
             # be weakened by OR conditions or a client-supplied exclude_st=false.
+            limit_identity = and_(
+                DailyPriceLimit.code == DailyBar.code,
+                DailyPriceLimit.trade_date == DailyBar.trade_date,
+            )
+            allowed_limit_status = DailyPriceLimit.security_status.in_(("active", "no_limit"))
             query = query.filter(
                 Stock.listing_status == "listed",
                 DailyBar.tradestatus == 1,
                 DailyBar.is_st == 0,
+                exists().where(and_(limit_identity, allowed_limit_status)),
+                ~exists().where(and_(limit_identity, ~allowed_limit_status)),
             )
 
             rows = query.order_by(
@@ -589,7 +597,7 @@ def build_router(user_dependency) -> APIRouter:
                 "data_range": {"first_matched_trade_date": result_dates[0] if result_dates else None,
                                "last_matched_trade_date": result_dates[-1] if result_dates else None,
                                "basis": "matched_result_rows_only"},
-                "risk_filter_policy": "listing_status=listed AND tradestatus=1 AND is_st=0; unknown/non-tradable/ST rows are excluded unconditionally",
+                "risk_filter_policy": "listing_status=listed AND tradestatus=1 AND is_st=0 AND daily_price_limit.security_status in (active,no_limit) with no conflicting provider status; missing/unknown/suspended/delisted/ST rows are excluded unconditionally",
                 "items": items,
             }
         finally:
