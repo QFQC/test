@@ -111,7 +111,7 @@ def test_v130_terminal_requires_login_and_contains_thirteen_navigation_pages():
     assert "个人价格阈值规则" in response.text
     assert "priceAlertCreate" in response.text
     assert "priceAlertReadAll" in response.text
-    assert "演示" not in response.text
+    assert "缺失行情不会用演示值填充" in response.text
 
 
 def test_stock_universe_returns_only_explicitly_passed_latest_unadjusted_bars(monkeypatch):

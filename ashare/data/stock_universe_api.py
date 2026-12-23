@@ -74,7 +74,7 @@ def build_router(user_dependency) -> APIRouter:
             latest = _latest_quality_passed_bars(session, source)
             query = (
                 session.query(Stock, DailyBar)
-                .outerjoin(latest, latest.c.code == Stock.code)
+                .join(latest, latest.c.code == Stock.code)
                 .outerjoin(
                     DailyBar,
                     and_(

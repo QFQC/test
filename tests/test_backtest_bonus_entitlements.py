@@ -243,7 +243,12 @@ def test_engine_books_bonus_shares_on_ex_date_and_unlocks_on_credit(monkeypatch)
     ])
 
     monkeypatch.setattr(engine, "_capture_external_csv_inputs", lambda config, **kwargs: ({}, {}))
-    monkeypatch.setattr(engine, "load_backtest_data", lambda *args, **kwargs: bars.copy())
+    def load_quality_approved_bars(*args, **kwargs):
+        result = bars.copy()
+        result.attrs["data_quality_evidence"] = {"status": "passed"}
+        return result
+
+    monkeypatch.setattr(engine, "load_backtest_data", load_quality_approved_bars)
     monkeypatch.setattr(engine, "load_calendar", lambda *args, **kwargs: dates)
     monkeypatch.setattr(
         engine, "load_stock_metadata",

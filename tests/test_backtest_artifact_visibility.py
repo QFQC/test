@@ -1157,7 +1157,7 @@ def test_shared_api_key_cannot_list_detail_download_or_resume_private_backtest(
     assert listed.status_code == 200
     assert listed.json()["items"] == []
     assert [detail.status_code, artifact.status_code, resumed.status_code] == [
-        401, 401, 401,
+        404, 404, 404,
     ]
 
 
@@ -1244,6 +1244,7 @@ def test_completed_backtest_trade_preview_is_bounded_and_owner_checked(
             assert run_id == "run-456"
             return {
                 "run_id": run_id,
+                "metadata": {"owner_id": "owner-1"},
                 "status": "completed",
                 "config": {"strategy_name": "momentum", "strategy_params": {}},
                 "output_dir": str(report_dir),

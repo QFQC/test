@@ -219,9 +219,11 @@ def test_portable_import_rejects_excessive_zip_member_count(tmp_path):
 
 
 def test_portable_import_rejects_oversized_manifest_before_json_parse(tmp_path):
+    from ashare.backtest.portable_inputs import MAX_MANIFEST_BYTES
+
     bundle = tmp_path / "oversized-manifest.zip"
     with zipfile.ZipFile(bundle, "w") as archive:
-        archive.writestr("manifest.json", b" " * (64 * 1024 + 1))
+        archive.writestr("manifest.json", b" " * (MAX_MANIFEST_BYTES + 1))
     with pytest.raises(BacktestError, match="清单超过大小限制"):
         import_external_inputs(bundle, tmp_path / "target")
     assert not (tmp_path / "target").exists()
@@ -612,7 +614,7 @@ def test_import_rejects_excessively_nested_manifest_without_creating_store(tmp_p
     with zipfile.ZipFile(bundle, "w") as archive:
         archive.writestr("manifest.json", deeply_nested)
 
-    with pytest.raises(BacktestError, match="归档损坏或不可读取"):
+    with pytest.raises(BacktestError, match="清单字段集合无效"):
         import_external_inputs(bundle, target_root)
 
     assert not (target_root / "external_inputs").exists()

@@ -3568,6 +3568,7 @@ def download_backtest_artifact(run_id: str, artifact_name: str, user: dict | Non
         record = registry.get_run(run_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_backtest_run_owner(record, user)
     _assert_stock_pool_models_in_run_record(record, user)
     if record.get("status") != "completed":
         raise HTTPException(status_code=404, detail="Backtest artifact not found.")

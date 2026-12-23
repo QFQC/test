@@ -3,7 +3,7 @@ from datetime import date
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from ashare.database import Base, DataQuality, DailyBar, FinancialStatementSnapshot, Stock
+from ashare.database import Base, DataQuality, DailyBar, DailyPriceLimit, FinancialStatementSnapshot, Stock
 from ashare.data.stock_screener_api import build_router
 
 
@@ -13,7 +13,7 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
-        Stock.__table__, DailyBar.__table__, DataQuality.__table__,
+        Stock.__table__, DailyBar.__table__, DataQuality.__table__, DailyPriceLimit.__table__,
         FinancialStatementSnapshot.__table__,
     ])
     from sqlalchemy import text
@@ -61,6 +61,10 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
             code="sh600000", report_period=date(2026, 6, 30),
             ann_date=date(2026, 8, 20), source="tushare_fina_indicator",
             roe=10, revenue_growth=6, profit_growth=7, debt_to_assets=55,
+        ))
+        session.add(DailyPriceLimit(
+            code="sh600000", trade_date=trade_date, source="baostock",
+            upper_limit=11.0, lower_limit=9.0, security_status="active",
         ))
         session.add_all([
             DataQuality(code="sh600000", trade_date=trade_date, source="baostock",
