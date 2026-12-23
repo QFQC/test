@@ -728,6 +728,19 @@ def build_router(current_user_dependency):
                 StockPublicEventCandidateReview.reviewed_at.desc(),
                 StockPublicEventCandidateReview.id.desc(),
             ).offset(offset).limit(limit).all()
+            successor_rows = session.query(
+                StockPublicEventCandidateReview.supersedes_review_id,
+                StockPublicEventCandidateReview.id,
+            ).filter(
+                StockPublicEventCandidateReview.event_id == event_id,
+                StockPublicEventCandidateReview.code == normalized,
+                StockPublicEventCandidateReview.supersedes_review_id.in_(
+                    [row.id for row in rows]
+                ),
+            ).all() if rows else []
+            successor_by_review_id = {
+                prior_id: successor_id for prior_id, successor_id in successor_rows
+            }
 
             # Aggregate only current, non-superseded opinions independently of
             # the page; the detailed list above retains the full immutable history.
@@ -853,6 +866,7 @@ def build_router(current_user_dependency):
                     "reviewer_user_id": row.reviewer_user_id,
                     "reviewed_at": row.reviewed_at.isoformat(),
                     "supersedes_review_id": row.supersedes_review_id,
+                    "superseded_by_review_id": successor_by_review_id.get(row.id),
                 } for row in rows],
                 "note": "汇总统计指定公告下各候选指纹的全部追加式历史意见，不受当前记录分页影响；同一操作者可追加多条意见，决策分布不等于独立多数表决或最终事实结论。这里只保存指纹和核验元数据，不保存候选值/引文，不自动升级为系统已核验事实；历史文档快照缺失、来源覆盖未证明，PIT 继续 not_eligible。",
             }
