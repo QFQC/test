@@ -2605,6 +2605,13 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for application in cash_dividend_applications:
             if application.tax_lots_initialized and lots_by_application[application.id] != application.eligible_quantity:
                 discrepancies.append({"code": "cash_dividend_fifo_tax_lot_entitlement_mismatch", "cash_dividend_application_id": application.id})
+            if (not application.tax_lots_initialized and any(
+                    fill.code == application.code and fill.side == "sell"
+                    and fill.trade_date > application.record_date for fill in fills)):
+                discrepancies.append({
+                    "code": "cash_dividend_legacy_tax_lots_not_initialized",
+                    "cash_dividend_application_id": application.id,
+                })
         rights_subscriptions = session.scalars(select(PaperRightsIssueSubscription).where(
             PaperRightsIssueSubscription.account_id == account_id,
         ).order_by(PaperRightsIssueSubscription.created_at, PaperRightsIssueSubscription.id)).all()
