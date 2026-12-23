@@ -156,6 +156,16 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
                   "finished": now_shanghai_naive(), "id": task_id})
             if updated.rowcount != 1:
                 raise RuntimeError("训练任务状态已变化或任务不存在")
+            owner_id = session.execute(
+                text("SELECT owner_id FROM stock_pool_training_tasks WHERE id=:id"),
+                {"id": task_id},
+            ).scalar_one()
+            session.execute(text("""
+                INSERT INTO stock_pool_training_task_logs
+                  (task_id,owner_id,event,message,detail_json,created_at)
+                VALUES (:id,:owner,:event,:message,'{}',:created)
+            """), {"id": task_id, "owner": str(owner_id), "event": status,
+                  "message": "训练任务结束：" + status, "created": now_shanghai_naive()})
 
 def _record_stock_pool_training_failure(task_id: int, error_code: str) -> None:
     """Best-effort failure audit that never masks the original training exception."""
