@@ -749,6 +749,8 @@ def test_shadow_monitor_waits_for_minimum_nav_days_without_post_promotion_timest
                 return Result(rows=[now.date()])
             if "SELECT COUNT(*) FROM ml_stock_pool_rollout_nav_snapshots" in sql:
                 return Result(scalar=0)
+            if "FROM ml_stock_pool_model_audit WHERE owner_id=:owner AND idempotency_key=:key" in sql:
+                return Result(one=None)
             raise AssertionError(f"unexpected monitor query: {sql}")
 
         def commit(self):

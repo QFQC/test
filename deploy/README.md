@@ -134,3 +134,17 @@ Historical price-limit collection is separately opt-in through `STOCK1_PRICE_LIM
 - Do not expose the API directly to the public internet. NPM is the sole public ingress.
 - Do not change production containers, Compose projects, networks, volumes or running collection tasks without explicit authorization.
 - Backup, checksum and isolated-restore procedures are outside the current release acceptance scope. Existing data and maintenance code must not be deleted or altered merely because those procedures are not acceptance requirements.
+
+
+### 历史版本 V1.2.1 数据库迁移参考
+
+从 V1.2.0 升级到 V1.2.1 时，按以下顺序执行历史迁移；已有 V1.2.1 数据库无需重复执行。V1.3.0 新环境和增量升级请使用仓库根目录 README 所述的 V1.3.0 migration runner。
+
+1. `sql/v1.2.1_model_lifecycle_mysql.sql`
+2. `sql/v1.2.1_rollout_nav_mysql.sql`
+3. `sql/v1.2.1_rollout_account_source_mysql.sql`
+4. `sql/v1.2.1_candidate_scoped_rollout_accounts_mysql.sql`
+5. `sql/v1.2.1_promotion_observation_mysql.sql`
+6. `sql/v1.2.1_paired_incumbent_comparison_mysql.sql`
+7. `sql/v1.2.1_paired_order_batch_mysql.sql`
+8. `sql/v1.2.1_paired_market_input_fingerprint_mysql.sql`

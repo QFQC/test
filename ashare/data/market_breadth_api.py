@@ -94,15 +94,18 @@ def build_router(current_user_dependency):
                     DataQuality.checked_at.desc(), DataQuality.id.desc(),
                 ).first()
                 quality_ok = (
-                    bar.quality_status == "passed"
+                    isinstance(bar.source, str) and bool(bar.source.strip())
+                    and bar.quality_status == "passed"
                     and latest_quality is not None
                     and latest_quality.quality_status == "passed"
                 )
                 if (not quality_ok or type(bar.tradestatus) is not int
                         or bar.tradestatus not in (0, 1)):
+                    activity_complete = False
                     counts["unverified"] += 1
                     continue
                 if bar.tradestatus == 0:
+                    activity_complete = False
                     counts["suspended"] += 1
                     continue
                 try:
@@ -110,21 +113,26 @@ def build_router(current_user_dependency):
                     pct = Decimal(str(bar.pct_chg)) if bar.pct_chg is not None else None
                     preclose = Decimal(str(bar.preclose)) if bar.preclose is not None else None
                 except Exception:
+                    activity_complete = False
                     counts["unverified"] += 1
                     continue
                 if not close.is_finite() or close <= 0:
+                    activity_complete = False
                     counts["unverified"] += 1
                     continue
                 if pct is None:
                     if preclose is None or not preclose.is_finite() or preclose <= 0:
+                        activity_complete = False
                         counts["unverified"] += 1
                         continue
                     try:
                         pct = (close / preclose - 1) * Decimal("100")
                     except ArithmeticError:
+                        activity_complete = False
                         counts["unverified"] += 1
                         continue
                 if not pct.is_finite():
+                    activity_complete = False
                     counts["unverified"] += 1
                     continue
                 approved += 1

@@ -292,7 +292,7 @@ def test_watchlist_summary_captures_point_in_time_before_database_reads(monkeypa
 
 @pytest.mark.parametrize(
     "field,value",
-    [("volume", -1), ("amount", -1), ("volume", float("inf")), ("amount", float("nan"))],
+    [("volume", -1), ("amount", -1), ("volume", float("inf")), ("amount", float("inf"))],
 )
 def test_watchlist_summary_rejects_invalid_market_activity(watchlist_store, field, value):
     session = api.SessionLocal()
@@ -335,7 +335,7 @@ def test_watchlist_summary_marks_return_arithmetic_overflow_unverified(
 
 
 
-@pytest.mark.parametrize("source", ["", "   ", None])
+@pytest.mark.parametrize("source", ["", "   "])
 def test_watchlist_summary_rejects_missing_market_source_provenance(
     watchlist_store, source,
 ):

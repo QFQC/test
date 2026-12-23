@@ -292,6 +292,10 @@ def test_shadow_candidate_rollback_preserves_current_champion(monkeypatch):
         }),
     )
     session = Mock()
+    session.execute.return_value.mappings.return_value.one_or_none.return_value = {
+        "rollout_state": "active", "candidate_version_id": None,
+        "previous_version_id": 99, "champion_version_id": 101,
+    }
 
     result = model_lifecycle.rollback_champion(
         session, owner_id="owner-1", pool_id="a" * 16,
@@ -329,6 +333,10 @@ def test_shadow_rollback_without_incumbent_enters_safe_disabled(monkeypatch):
     )
     monkeypatch.setattr(model_lifecycle, "_audit", lambda *args: None)
     session = Mock()
+    session.execute.return_value.mappings.return_value.one_or_none.return_value = {
+        "rollout_state": "safe_disabled", "candidate_version_id": None,
+        "previous_version_id": None, "champion_version_id": None,
+    }
 
     result = model_lifecycle.rollback_champion(
         session, owner_id="owner-1", pool_id="a" * 16,
@@ -564,6 +572,13 @@ def test_first_champion_observation_can_complete_without_previous_version(monkey
     monkeypatch.setattr(lifecycle, "_audit", lambda *args, **kwargs: audited.append(kwargs))
     class Result:
         rowcount = 1
+        def mappings(self):
+            return self
+        def one_or_none(self):
+            return {
+                "rollout_state": "safe_disabled", "candidate_version_id": None,
+                "previous_version_id": None, "champion_version_id": None,
+            }
     class Session:
         def execute(self, *args, **kwargs):
             return Result()

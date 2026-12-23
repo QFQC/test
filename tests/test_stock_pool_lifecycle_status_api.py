@@ -86,7 +86,7 @@ def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeyp
         "SessionLocal",
         lambda: _Session(calls, lifecycle, versions, audit, rollout_accounts),
     )
-    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
     try:
         response = TestClient(web.app).get(
             "/api/v1/models/stock-pool/lifecycle",
@@ -94,7 +94,7 @@ def test_lifecycle_status_is_owner_scoped_and_returns_versions_and_audit(monkeyp
             headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 200
     payload = response.json()
@@ -119,7 +119,7 @@ def test_lifecycle_status_requires_a_signed_in_user_even_with_shared_api_key(mon
 
 def test_lifecycle_status_rejects_invalid_pool_id_before_database_access(monkeypatch):
     monkeypatch.setenv("STOCK1_API_KEY", "test-api-key-for-lifecycle-status")
-    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-1"}
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-1"}
     monkeypatch.setattr(
         ml_api,
         "SessionLocal",
@@ -132,7 +132,7 @@ def test_lifecycle_status_rejects_invalid_pool_id_before_database_access(monkeyp
             headers={"X-API-Key": "test-api-key-for-lifecycle-status"},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
     assert response.status_code == 422
 
 
@@ -251,14 +251,14 @@ def test_paired_comparison_metrics_are_owner_scoped_and_return_attribution(monke
         "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
         lambda session, **kwargs: expected,
     )
-    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-31"}
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-31"}
     try:
         response = TestClient(web.app).get(
             "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
             params={"through_trade_date": "2026-12-18"},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 200
     assert response.json() == expected
@@ -287,14 +287,14 @@ def test_paired_comparison_metrics_hide_other_users_runs(monkeypatch):
         "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
         lambda **kwargs: (_ for _ in ()).throw(AssertionError("must not load foreign run")),
     )
-    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-a"}
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
     try:
         response = TestClient(web.app).get(
             "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
             params={"through_trade_date": "2026-12-18"},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 404
     assert calls[0][1] == {"run": 31, "owner": "owner-a"}
@@ -340,14 +340,14 @@ def test_list_paired_comparison_runs_is_scoped_to_signed_in_owner(monkeypatch):
             return Result()
 
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: Session())
-    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-list"}
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-list"}
     try:
         response = TestClient(web.app).get(
             "/api/v1/models/stock-pool/paired-comparisons",
             params={"pool_id": "a" * 16, "horizon": 5, "limit": 10},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 200
     assert response.json()["items"][0]["id"] == 31
@@ -381,14 +381,14 @@ def test_paired_comparison_metrics_returns_conflict_when_evidence_is_incomplete(
         "ashare.ml.model_lifecycle_comparison.load_paired_comparison_metrics",
         incomplete_evidence,
     )
-    web.app.dependency_overrides[web._current_user] = lambda: {"id": "owner-31"}
+    web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-31"}
     try:
         response = TestClient(web.app).get(
             "/api/v1/models/stock-pool/paired-comparisons/31/metrics",
             params={"through_trade_date": "2026-12-18"},
         )
     finally:
-        web.app.dependency_overrides.pop(web._current_user, None)
+        web.app.dependency_overrides.pop(web.require_user_or_api_key, None)
 
     assert response.status_code == 409
     assert "缺失交易日" in response.json()["detail"]

@@ -446,7 +446,7 @@ def test_training_task_stale_flag_rejects_mixed_aware_and_naive_heartbeat_timest
     ) is True
 
 
-@pytest.mark.parametrize("model_version", ["v1\\nadmin", "v1\\u0085admin", "v" * 161])
+@pytest.mark.parametrize("model_version", ["v1\nadmin", "v1\u0085admin", "v" * 161])
 def test_training_task_success_rejects_unsafe_model_version_before_database(
     model_version, monkeypatch,
 ):

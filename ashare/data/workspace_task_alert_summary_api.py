@@ -104,6 +104,14 @@ def _validated_training_status_counts(rows) -> dict:
     return counts
 
 
+
+def _iso_value(value):
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
 def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None = None) -> bool:
     """Flag stale liveness evidence without mutating persisted task state."""
     if status != "running":
@@ -219,11 +227,11 @@ def build_router(current_user_dependency):
                         "task_id": row["id"], "task_type": "stock_pool_training",
                         "source": row["source"], "stock_pool_id": row["stock_pool_id"],
                         "status": row["status"],
-                        "start_date": row["start_date"].isoformat() if row["start_date"] else None,
-                        "end_date": row["end_date"].isoformat() if row["end_date"] else None,
-                        "created_at": row["created_at"].isoformat() if row["created_at"] else None,
-                        "started_at": row["started_at"].isoformat() if row["started_at"] else None,
-                        "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
+                        "start_date": _iso_value(row["start_date"]),
+                        "end_date": _iso_value(row["end_date"]),
+                        "created_at": _iso_value(row["created_at"]),
+                        "started_at": _iso_value(row["started_at"]),
+                        "finished_at": _iso_value(row["finished_at"]),
                         "heartbeat_at": row["heartbeat_at"].isoformat() if hasattr(row["heartbeat_at"], "isoformat") else (str(row["heartbeat_at"]) if row["heartbeat_at"] else None),
                         "is_stale": _training_task_is_stale(
                             status=row["status"], heartbeat_at=row["heartbeat_at"],
@@ -295,7 +303,7 @@ def build_router(current_user_dependency):
                                 "observed_price": str(row["observed_price"]),
                                 "target_price": str(row["target_price"]),
                                 "is_read": row["is_read"] == 1,
-                                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                                "created_at": _iso_value(row["created_at"]),
                             }
                             for row in rows
                         ],

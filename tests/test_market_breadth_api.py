@@ -18,6 +18,7 @@ def breadth_store(monkeypatch):
     ])
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(api, "SessionLocal", factory)
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 0, 30))
     session = factory()
     session.add_all([
         Stock(code="sh600000", name="A", market="SH", listing_status="listed"),
@@ -303,7 +304,9 @@ def test_breadth_marks_return_arithmetic_overflow_unverified(breadth_store):
         result = _endpoint()(user={"id": "reader"})
 
     assert result["counts"]["unverified"] == 1
-    assert result["counts"]["advancing"] == 1
+    assert result["counts"]["advancing"] == 0
+    assert result["counts"]["declining"] == 1
+    assert result["counts"]["unchanged"] == 1
 
 
 def test_breadth_ignores_quality_checks_after_fixed_request_cutoff(breadth_store, monkeypatch):

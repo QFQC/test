@@ -149,5 +149,5 @@ def test_contains_operator_escapes_like_wildcards_as_literal_text():
         {"industry": column("industry")},
     )
 
-    assert expression.right.value == r"%bank\\%\\_\\\\name%"
+    assert expression.right.value == r"%bank\%\_\\name%"
     assert expression.modifiers["escape"] == "\\"

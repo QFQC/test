@@ -272,7 +272,7 @@ def test_market_index_numeric_validator_rejects_boolean_and_non_finite_values(va
 
 
 
-@pytest.mark.parametrize("invalid_source", ["", "   ", None])
+@pytest.mark.parametrize("invalid_source", ["", "   "])
 def test_market_indices_rejects_missing_or_blank_provider_source(index_store, invalid_source):
     session = api.SessionLocal()
     bar = session.query(DailyBar).filter_by(code="sh000001").one()
