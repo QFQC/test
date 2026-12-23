@@ -10,7 +10,7 @@ def test_create_paper_account_claims_returned_account_id(monkeypatch):
     monkeypatch.setattr(
         paper_service,
         "create_account",
-        lambda name, initial_cash: {"account_id": "paper-123", "name": name},
+        lambda name, initial_cash, **_kwargs: {"account_id": "paper-123", "name": name},
     )
     monkeypatch.setattr(
         auth_service,

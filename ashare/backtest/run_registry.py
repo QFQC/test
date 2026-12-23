@@ -158,7 +158,13 @@ def config_snapshot(config) -> dict:
 
 
 def summarize_result(result) -> dict:
-    """Persist only comparable headline metrics, not the potentially large curves."""
+    """Persist comparable metrics while treating absent optional fields as unavailable."""
+    metadata = getattr(result, "metadata", None) or {}
+
+    def optional_float(name):
+        value = getattr(result, name, None)
+        return None if value is None else float(value)
+
     return {
         "strategy_name": result.strategy_name,
         "start_date": result.start_date.isoformat(),
@@ -166,34 +172,34 @@ def summarize_result(result) -> dict:
         "initial_cash": float(result.initial_cash),
         "final_equity": float(result.final_equity),
         "total_return": float(result.total_return),
-        "annualized_return": float(result.annualized_return),
-        "max_drawdown": float(result.max_drawdown),
-        "annualized_volatility": None if result.annualized_volatility is None else float(result.annualized_volatility),
-        "sharpe_ratio": None if result.sharpe_ratio is None else float(result.sharpe_ratio),
-        "calmar_ratio": None if result.calmar_ratio is None else float(result.calmar_ratio),
-        "turnover": None if result.turnover is None else float(result.turnover),
-        "total_trading_costs": float(result.total_trading_costs),
-        "benchmark_return": result.benchmark_return,
-        "strategy_aligned_return": result.strategy_aligned_return,
-        "excess_return": result.excess_return,
-        "benchmark_correlation": result.benchmark_correlation,
-        "benchmark_aligned_sessions": result.benchmark_aligned_sessions,
-        "win_rate": None if result.win_rate is None else float(result.win_rate),
-        "profit_loss_ratio": None if result.profit_loss_ratio is None else float(result.profit_loss_ratio),
-        "trade_count": len(result.trades),
-        "order_count": len(result.orders),
-        "warnings_count": len(result.warnings),
-        "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
-        "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
-        "data_manifest": (result.metadata or {}).get("data_manifest"),
-        "data_quality_passed": (result.metadata or {}).get("data_quality_passed"),
-        "data_quality_mode": (result.metadata or {}).get("data_quality_mode"),
-        "data_quality_evidence": (result.metadata or {}).get("data_quality_evidence"),
-        "point_in_time_fundamentals": (result.metadata or {}).get("point_in_time_fundamentals"),
-        "point_in_time_fundamentals_status": (result.metadata or {}).get("point_in_time_fundamentals_status"),
-        "point_in_time_fundamentals_evidence": (result.metadata or {}).get("point_in_time_fundamentals_evidence"),
-        "corporate_action_coverage": (result.metadata or {}).get("corporate_action_coverage"),
-        "run_id": (result.metadata or {}).get("run_id"),
+        "annualized_return": optional_float("annualized_return"),
+        "max_drawdown": optional_float("max_drawdown"),
+        "annualized_volatility": optional_float("annualized_volatility"),
+        "sharpe_ratio": optional_float("sharpe_ratio"),
+        "calmar_ratio": optional_float("calmar_ratio"),
+        "turnover": optional_float("turnover"),
+        "total_trading_costs": optional_float("total_trading_costs"),
+        "benchmark_return": getattr(result, "benchmark_return", None),
+        "strategy_aligned_return": getattr(result, "strategy_aligned_return", None),
+        "excess_return": getattr(result, "excess_return", None),
+        "benchmark_correlation": getattr(result, "benchmark_correlation", None),
+        "benchmark_aligned_sessions": getattr(result, "benchmark_aligned_sessions", None),
+        "win_rate": optional_float("win_rate"),
+        "profit_loss_ratio": optional_float("profit_loss_ratio"),
+        "trade_count": len(getattr(result, "trades", None) or []),
+        "order_count": len(getattr(result, "orders", None) or []),
+        "warnings_count": len(getattr(result, "warnings", None) or []),
+        "input_fingerprint": metadata.get("input_fingerprint"),
+        "data_fingerprint": metadata.get("data_fingerprint"),
+        "data_manifest": metadata.get("data_manifest"),
+        "data_quality_passed": metadata.get("data_quality_passed"),
+        "data_quality_mode": metadata.get("data_quality_mode"),
+        "data_quality_evidence": metadata.get("data_quality_evidence"),
+        "point_in_time_fundamentals": metadata.get("point_in_time_fundamentals"),
+        "point_in_time_fundamentals_status": metadata.get("point_in_time_fundamentals_status"),
+        "point_in_time_fundamentals_evidence": metadata.get("point_in_time_fundamentals_evidence"),
+        "corporate_action_coverage": metadata.get("corporate_action_coverage"),
+        "run_id": metadata.get("run_id"),
     }
 
 

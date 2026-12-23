@@ -7,6 +7,18 @@ from pydantic import ValidationError
 from ashare.data import ai_research_api as api
 
 
+
+@pytest.fixture(autouse=True)
+def _seed_ai_stock(reset_global_test_database):
+    from ashare.database import SessionLocal, Stock
+    with SessionLocal() as session, session.begin():
+        if session.get(Stock, "sh600000") is None:
+            session.add(Stock(
+                code="sh600000", name="浦发银行", market="sh",
+                listing_status="listed", source="test",
+            ))
+
+
 def _payload():
     return api.ResearchAssistantRequest(
         code="sh600000",

@@ -142,8 +142,10 @@ def build_router(current_user_dependency):
                         numeric_valid = False
                 if pct_change is None and numeric_valid:
                     try:
-                        if bar.preclose is not None and isfinite(float(bar.preclose)) and bar.preclose > 0:
-                            pct_change = (bar.close / bar.preclose - 1.0) * 100.0
+                        if bar.preclose is None or not isfinite(float(bar.preclose)) or float(bar.preclose) <= 0:
+                            numeric_valid = False
+                        else:
+                            pct_change = (float(bar.close) / float(bar.preclose) - 1.0) * 100.0
                             if not isfinite(float(pct_change)):
                                 numeric_valid = False
                     except (TypeError, ValueError, OverflowError, ZeroDivisionError):

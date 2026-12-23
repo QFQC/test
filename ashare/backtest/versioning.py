@@ -265,6 +265,68 @@ def build_data_manifest(input_fingerprint: str | None) -> dict:
     return {"status": "available", "version": input_fingerprint.lower(), "algorithm": "sha256"}
 
 
+
+_RUNTIME_DISTRIBUTIONS = (
+    "numpy", "pandas", "SQLAlchemy", "baostock", "PyYAML", "fastapi",
+    "starlette", "uvicorn", "APScheduler", "prometheus-client", "PyMySQL", "pypdf",
+)
+
+
+def build_runtime_manifest(*, project_root: str | Path | None = None) -> dict:
+    """Fingerprint the interpreter, installed packages and dependency specification."""
+    root = Path(project_root).expanduser().resolve() if project_root else Path(__file__).resolve().parents[2]
+    packages = {}
+    missing_packages = []
+    for distribution in _RUNTIME_DISTRIBUTIONS:
+        try:
+            packages[distribution] = importlib.metadata.version(distribution)
+        except importlib.metadata.PackageNotFoundError:
+            missing_packages.append(distribution)
+    dependency_files = []
+    missing_dependency_files = []
+    for name in ("requirements.txt",):
+        path = root / name
+        if not path.is_file():
+            missing_dependency_files.append(name)
+        else:
+            dependency_files.append({"path": name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    payload = {
+        "python_version": platform.python_version(),
+        "python_implementation": platform.python_implementation(),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "packages": packages,
+        "missing_packages": missing_packages,
+        "dependency_files": dependency_files,
+        "missing_dependency_files": missing_dependency_files,
+    }
+    available = not missing_packages and not missing_dependency_files
+    warnings = []
+    if missing_packages:
+        warnings.append("运行环境缺少必要依赖版本信息")
+    if missing_dependency_files:
+        warnings.append("运行环境依赖清单文件缺失")
+    return {
+        "status": "available" if available else "unavailable",
+        "version": sha256_payload(payload) if available else None,
+        "algorithm": "sha256",
+        **payload,
+        "warning": "; ".join(warnings) if warnings else None,
+    }
+
+
+def refresh_pipeline_fingerprint(manifest: dict) -> dict:
+    """Refresh the aggregate fingerprint after a component manifest changes."""
+    if not isinstance(manifest, dict):
+        raise TypeError("pipeline manifest must be a dictionary")
+    payload = {key: value for key, value in manifest.items() if key != "pipeline_fingerprint"}
+    manifest["pipeline_fingerprint"] = {
+        "algorithm": "sha256",
+        "version": sha256_payload(payload),
+    }
+    return manifest
+
+
 def build_version_manifest(config: Any, *, input_fingerprint: str | None = None,
                            project_root: str | Path | None = None,
                            quality_evidence: Mapping | None = None) -> dict:

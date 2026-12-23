@@ -10,10 +10,7 @@ from fastapi import APIRouter, Depends
 from ashare.database import DataQuality, DailyBar, SessionLocal, Stock, now_shanghai_naive
 
 
-_BIDI_CONTROLS = frozenset({
-    "\\u202a", "\\u202b", "\\u202d", "\\u202e", "\\u202c",
-    "\\u2066", "\\u2067", "\\u2068", "\\u2069",
-})
+_BIDI_CLASSES = frozenset({"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"})
 
 
 def _clean_industry_label(value):
@@ -21,7 +18,7 @@ def _clean_industry_label(value):
         return None
     value = value.strip()
     if (not value
-            or any(unicodedata.category(char) == "Cc" or char in _BIDI_CONTROLS
+            or any(unicodedata.category(char) == "Cc" or unicodedata.bidirectional(char) in _BIDI_CLASSES
                    for char in value)):
         return None
     try:

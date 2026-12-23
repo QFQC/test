@@ -66,7 +66,7 @@ def build_router(current_user_dependency):
     @router.get("/api/v1/stocks/{code}/risk-information", tags=["research"])
     def get_stock_risk_information(
         code: str,
-        as_of: datetime | None = Query(default=None),
+        as_of: datetime | None = None,
         user: dict = Depends(current_user_dependency),
     ):
         if not user or not user.get("id"):
@@ -251,7 +251,7 @@ def build_router(current_user_dependency):
         code: str,
         event_type: str | None = Query(default=None, max_length=32),
         quality_status: str | None = Query(default=None, pattern="^(unverified|passed|failed)$"),
-        as_of: datetime | None = Query(default=None),
+        as_of: datetime | None = None,
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0, le=100000),
         user: dict = Depends(current_user_dependency),

@@ -110,6 +110,13 @@ def _training_task_is_stale(*, status: str, heartbeat_at, now: datetime | None =
         return False
     if heartbeat_at is None:
         return True
+    if isinstance(heartbeat_at, str):
+        try:
+            heartbeat_at = datetime.fromisoformat(heartbeat_at)
+        except ValueError:
+            return True
+    if not isinstance(heartbeat_at, datetime):
+        return True
     current = now or now_shanghai_naive()
     # Mixed naive/aware timestamps are invalid liveness evidence. Treat the
     # heartbeat as stale instead of letting a timezone mismatch break the API.
@@ -217,7 +224,7 @@ def build_router(current_user_dependency):
                         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
                         "started_at": row["started_at"].isoformat() if row["started_at"] else None,
                         "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None,
-                        "heartbeat_at": row["heartbeat_at"].isoformat() if row["heartbeat_at"] else None,
+                        "heartbeat_at": row["heartbeat_at"].isoformat() if hasattr(row["heartbeat_at"], "isoformat") else (str(row["heartbeat_at"]) if row["heartbeat_at"] else None),
                         "is_stale": _training_task_is_stale(
                             status=row["status"], heartbeat_at=row["heartbeat_at"],
                         ),

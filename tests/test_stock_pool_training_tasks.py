@@ -67,6 +67,7 @@ def test_training_task_list_is_owner_scoped_and_returns_real_persisted_status(mo
         "error_code": None, "created_at": datetime(2026, 12, 22, 9),
         "started_at": datetime(2026, 12, 22, 9),
         "finished_at": datetime(2026, 12, 22, 9, 1), "heartbeat_at": now_shanghai_naive(),
+        "cancel_requested": False,
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}

@@ -1742,6 +1742,13 @@ def allocate_capped_lots(quantity: int, allocations: Mapping[str, float],
 def build_strategy_equity_summary(daily_equity: Iterable[Mapping[str, Any]],
                                   initial_cash_by_strategy: Mapping[str, float]) -> list[dict]:
     """Summarize per-strategy virtual equity curves and returns."""
+    for strategy_name, raw_initial in initial_cash_by_strategy.items():
+        try:
+            initial_value = float(raw_initial)
+        except (TypeError, ValueError, OverflowError):
+            raise BacktestError(f"策略初始资金无效：{strategy_name}") from None
+        if not isfinite(initial_value) or initial_value < 0:
+            raise BacktestError(f"策略初始资金无效或溢出：{strategy_name}")
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for row in daily_equity:
         name = row.get("strategy_name")

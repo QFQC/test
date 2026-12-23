@@ -6,9 +6,8 @@ def test_workspace_layout_settings_controls_are_connected_to_persistent_api():
         encoding="utf-8"
     )
     for element_id in (
-        "workspaceLayoutName", "workspaceLayoutSelect", "workspaceLayoutJson",
-        "workspaceLayoutSave", "workspaceLayoutUpdate", "workspaceLayoutRestore",
-        "workspaceLayoutDefault", "workspaceLayoutDelete", "workspaceLayoutReset",
+        "workspaceLayoutName", "workspaceLayoutSelect", "workspaceLayoutCreate",
+        "workspaceLayoutSave", "workspaceLayoutLoad", "workspaceLayoutDefault", "workspaceLayoutReset",
     ):
         assert f'id="{element_id}"' in source
     assert '"/api/v1/workspace/layouts"' in source

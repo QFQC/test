@@ -110,7 +110,7 @@ def test_portable_bundle_import_rejects_symlink_without_following_it(tmp_path):
     link = tmp_path / "bundle.zip"
     link.symlink_to(target)
 
-    with pytest.raises(BacktestError, match="损坏或不可读取|安全打开"):
+    with pytest.raises(BacktestError, match="损坏或不可读取|安全打开|不得通过符号链接读取"):
         import_external_inputs(link, tmp_path / "artifacts")
     assert not (tmp_path / "artifacts" / "external_inputs").exists()
 

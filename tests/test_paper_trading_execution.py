@@ -42,6 +42,7 @@ def _bar(**overrides):
         "open": "9.90",
         "high": "10.20",
         "low": "9.80",
+        "close": "10.00",
         "volume": 100000,
         "upper_limit": "10.90",
         "lower_limit": "8.90",

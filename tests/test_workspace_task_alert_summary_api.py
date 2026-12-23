@@ -26,7 +26,7 @@ def task_alert_store(monkeypatch):
                 source TEXT NOT NULL, stock_pool_id TEXT NOT NULL,
                 start_date DATE NOT NULL, end_date DATE NOT NULL,
                 created_at DATETIME, started_at DATETIME, finished_at DATETIME,
-                heartbeat_at DATETIME, error_code TEXT
+                heartbeat_at DATETIME, cancel_requested INTEGER NOT NULL DEFAULT 0, error_code TEXT
             )
         """))
         conn.execute(text("""

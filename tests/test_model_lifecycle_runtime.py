@@ -124,6 +124,7 @@ def test_shadow_candidate_loads_only_scoped_candidate_artifact(monkeypatch):
     model = {
         "owner_id": "account-1", "stock_pool_id": pool_id,
         "stock_pool": ["sh600000"],
+        **_pipeline_fields(),
         "horizon": 5, "artifact_version": "candidate-v1",
         "deployment_params": {"min_probability": 0.55, "top_n": 10},
     }
@@ -153,6 +154,7 @@ def test_existing_champion_remains_served_during_shadow_rollout(monkeypatch):
     champion = {
         "owner_id": "account-1", "stock_pool_id": pool_id,
         "stock_pool": ["sh600000"],
+        **_pipeline_fields(),
         "horizon": 5, "artifact_version": "champion-v1",
     }
     monkeypatch.setattr(runtime, "load_model_artifact", Mock(return_value=champion))

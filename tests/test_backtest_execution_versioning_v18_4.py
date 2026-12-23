@@ -66,6 +66,6 @@ def test_version_manifest_exposes_separate_execution_code_version():
         project_root=root,
     )
 
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 4
     assert manifest["execution_code"]["status"] == "available"
     assert len(manifest["execution_code"]["version"]) == 64

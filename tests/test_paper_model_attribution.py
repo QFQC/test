@@ -98,6 +98,7 @@ def test_fill_inherits_and_exposes_immutable_model_attribution(reset_global_test
             created_at=now,
             updated_at=now,
         ))
+        session.flush()
         session.add(PaperFill(
             id=str(uuid4()),
             account_id=account_id,

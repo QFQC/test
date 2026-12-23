@@ -218,10 +218,10 @@ def test_provider_normalizes_excessively_nested_json_response():
         )
 
 @pytest.mark.parametrize("field,value", [
-    ("AI_RESEARCH_API_KEY", "secret\\r\\nX-Injected: yes"),
-    ("AI_RESEARCH_API_KEY", "secret\\x00value"),
-    ("AI_RESEARCH_MODEL", "model\\nname"),
-    ("AI_RESEARCH_MODEL", "model\\x7fname"),
+    ("AI_RESEARCH_API_KEY", "secret\r\nX-Injected: yes"),
+    ("AI_RESEARCH_API_KEY", "secret\x00value"),
+    ("AI_RESEARCH_MODEL", "model\nname"),
+    ("AI_RESEARCH_MODEL", "model\x7fname"),
 ])
 def test_provider_rejects_control_characters_in_credentials_and_model(field, value):
     env = {**CONFIG, field: value}
@@ -233,10 +233,10 @@ def test_provider_rejects_control_characters_in_credentials_and_model(field, val
         )
 
 @pytest.mark.parametrize("field,value", [
-    ("AI_RESEARCH_API_KEY", "secret\\u0085value"),
-    ("AI_RESEARCH_API_KEY", "secret\\u009fvalue"),
-    ("AI_RESEARCH_MODEL", "model\\u0085name"),
-    ("AI_RESEARCH_MODEL", "model\\u009fname"),
+    ("AI_RESEARCH_API_KEY", "secret\u0085value"),
+    ("AI_RESEARCH_API_KEY", "secret\u009fvalue"),
+    ("AI_RESEARCH_MODEL", "model\u0085name"),
+    ("AI_RESEARCH_MODEL", "model\u009fname"),
 ])
 def test_provider_rejects_c1_unicode_control_characters_before_network(field, value):
     with pytest.raises(AIResearchProviderError, match="控制字符"):
