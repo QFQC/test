@@ -1037,14 +1037,20 @@ def evaluate_daily_limit_fill(
             lower = _money(bar["lower_limit"])
     except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
         raise ValueError("行情缺少有效 OHLC、成交量或必要涨跌停数据") from exc
+    try:
+        close_price = _money(bar["close"])
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise ValueError("行情缺少有效收盘价") from exc
     if no_limit:
         if (not volume.is_finite() or volume <= 0
-                or min(open_price, high, low) <= 0
-                or not low <= open_price <= high):
+                or min(open_price, high, low, close_price) <= 0
+                or not low <= open_price <= high
+                or not low <= close_price <= high):
             raise ValueError("无涨跌幅限制行情 OHLC 或成交量无效")
     elif (not volume.is_finite() or volume <= 0
-            or min(open_price, high, low, lower, upper) <= 0
-            or not low <= open_price <= high or lower > upper
+            or min(open_price, high, low, close_price, lower, upper) <= 0
+            or not low <= open_price <= high
+            or not low <= close_price <= high or lower > upper
             or low < lower - Decimal("0.005") or high > upper + Decimal("0.005")):
         raise ValueError("行情 OHLC、成交量或涨跌停区间不一致")
 
