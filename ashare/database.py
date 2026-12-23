@@ -1080,6 +1080,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0040_v1_3_0_public_event_candidate_evidence",
     "0041_v1_3_0_public_event_page_response_digests",
     "0042_v1_3_0_candidate_review_corrections",
+    "0043_v1_3_0_stock_pool_training_task_cancellation",
 })
 
 

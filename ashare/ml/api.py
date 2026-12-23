@@ -151,7 +151,7 @@ def _finish_stock_pool_training_task(*, task_id: int, status: str,
             updated = session.execute(text("""
                 UPDATE stock_pool_training_tasks
                 SET status=:status,result_json=:result,error_code=:error,finished_at=:finished
-                WHERE id=:id AND status='running'
+                WHERE id=:id AND status='running' AND (:status <> 'succeeded' OR cancel_requested=0)
             """), {"status": status, "result": result_json, "error": error_code,
                   "finished": now_shanghai_naive(), "id": task_id})
             if updated.rowcount != 1:
