@@ -708,7 +708,6 @@ def build_router(current_user_dependency):
             query = session.query(StockPublicEventCandidateReview).filter(
                 StockPublicEventCandidateReview.event_id == event_id,
                 StockPublicEventCandidateReview.code == normalized,
-                ~StockPublicEventCandidateReview.id.in_(superseded_ids),
             )
             if candidate_fingerprint_sha256 is not None:
                 query = query.filter(
@@ -721,8 +720,8 @@ def build_router(current_user_dependency):
                 StockPublicEventCandidateReview.id.desc(),
             ).offset(offset).limit(limit).all()
 
-            # Aggregate the complete event/fingerprint history independently of
-            # the current page, so pagination never changes the review summary.
+            # Aggregate only current, non-superseded opinions independently of
+            # the page; the detailed list above retains the full immutable history.
             summary_query = session.query(
                 StockPublicEventCandidateReview.candidate_fingerprint_sha256,
                 StockPublicEventCandidateReview.field_name,
