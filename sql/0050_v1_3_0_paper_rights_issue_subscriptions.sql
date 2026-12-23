@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS paper_rights_issue_subscriptions (
     new_shares_listing_date DATE NOT NULL,
     entitled_quantity INT NOT NULL,
     subscribed_quantity INT NOT NULL,
-    waived_quantity INT NOT NULL,
+    unsubscribed_quantity INT NOT NULL,
     subscription_price DECIMAL(20,8) NOT NULL,
     subscription_amount DECIMAL(20,4) NOT NULL,
     status VARCHAR(24) NOT NULL DEFAULT 'pending_allotment',
@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS paper_rights_issue_subscriptions (
     CONSTRAINT fk_paper_rights_subscription_event FOREIGN KEY (event_id)
         REFERENCES stock_public_events(id) ON DELETE RESTRICT,
     CONSTRAINT ck_paper_rights_subscription_quantities
-        CHECK (entitled_quantity > 0 AND subscribed_quantity > 0 AND waived_quantity >= 0
-               AND subscribed_quantity + waived_quantity = entitled_quantity),
+        CHECK (entitled_quantity > 0 AND subscribed_quantity > 0 AND unsubscribed_quantity >= 0
+               AND subscribed_quantity + unsubscribed_quantity = entitled_quantity),
     CONSTRAINT ck_paper_rights_subscription_amounts
         CHECK (subscription_price > 0 AND subscription_amount > 0),
     CONSTRAINT ck_paper_rights_subscription_dates

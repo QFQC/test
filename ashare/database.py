@@ -316,7 +316,7 @@ class PaperRightsIssueSubscription(Base):
     new_shares_listing_date: Mapped[date] = mapped_column(Date, nullable=False)
     entitled_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     subscribed_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
-    waived_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unsubscribed_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     subscription_price: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
     subscription_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_allotment")
@@ -325,7 +325,7 @@ class PaperRightsIssueSubscription(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     __table_args__ = (
         UniqueConstraint("account_id", "event_id", name="uq_paper_rights_subscription_account_event"),
-        CheckConstraint("entitled_quantity > 0 AND subscribed_quantity > 0 AND waived_quantity >= 0 AND subscribed_quantity + waived_quantity = entitled_quantity", name="ck_paper_rights_subscription_quantities"),
+        CheckConstraint("entitled_quantity > 0 AND subscribed_quantity > 0 AND unsubscribed_quantity >= 0 AND subscribed_quantity + unsubscribed_quantity = entitled_quantity", name="ck_paper_rights_subscription_quantities"),
         CheckConstraint("subscription_price > 0 AND subscription_amount > 0", name="ck_paper_rights_subscription_amounts"),
         CheckConstraint("record_date <= subscription_start_date AND subscription_start_date <= subscription_end_date AND subscription_end_date <= new_shares_listing_date", name="ck_paper_rights_subscription_dates"),
         CheckConstraint("status IN ('pending_allotment')", name="ck_paper_rights_subscription_status"),

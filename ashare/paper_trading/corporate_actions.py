@@ -706,7 +706,7 @@ def subscribe_confirmed_rights_issue(
             return {
                 "event_id": event_id, "status": existing.status,
                 "subscription_id": existing.id, "subscribed_quantity": existing.subscribed_quantity,
-                "waived_quantity": existing.waived_quantity,
+                "unsubscribed_quantity": existing.unsubscribed_quantity,
                 "subscription_amount": str(existing.subscription_amount),
                 "allotment": "awaiting_confirmed_result",
             }
@@ -749,7 +749,7 @@ def subscribe_confirmed_rights_issue(
             subscription_end_date=contract["subscription_end_date"],
             new_shares_listing_date=contract["new_shares_listing_date"],
             entitled_quantity=entitled_quantity, subscribed_quantity=quantity,
-            waived_quantity=entitled_quantity - quantity,
+            unsubscribed_quantity=entitled_quantity - quantity,
             subscription_price=price, subscription_amount=amount,
             status="pending_allotment", document_sha256=contract["document_sha256"],
             contract_sha256=contract_sha256, created_at=now,
@@ -764,7 +764,7 @@ def subscribe_confirmed_rights_issue(
     return {
         "event_id": event_id, "status": "pending_allotment",
         "subscription_id": subscription_id, "entitled_quantity": entitled_quantity,
-        "subscribed_quantity": quantity, "waived_quantity": entitled_quantity - quantity,
+        "subscribed_quantity": quantity, "unsubscribed_quantity": entitled_quantity - quantity,
         "subscription_price": str(price), "subscription_amount": str(amount),
         "new_shares_listing_date": contract["new_shares_listing_date"].isoformat(),
         "allotment": "awaiting_confirmed_result",

@@ -242,7 +242,7 @@ def reconstruct_daily_nav(
             raise ModelLifecycleError("现金分红应用记录与现金账本不一致")
     rights_subscriptions = session.execute(text("""
         SELECT id,event_id,code,record_date,subscription_start_date,subscription_end_date,
-               new_shares_listing_date,entitled_quantity,subscribed_quantity,waived_quantity,
+               new_shares_listing_date,entitled_quantity,subscribed_quantity,unsubscribed_quantity,
                subscription_price,subscription_amount,status,document_sha256,contract_sha256,created_at
         FROM paper_rights_issue_subscriptions
         WHERE account_id=:account AND DATE(created_at)<=:trade_date
@@ -258,7 +258,7 @@ def reconstruct_daily_nav(
                 or Decimal(str(entry["amount"])).quantize(Decimal("0.0001"))
                    != -Decimal(str(application["subscription_amount"])).quantize(Decimal("0.0001"))
                 or int(application["subscribed_quantity"]) <= 0
-                or int(application["entitled_quantity"]) != int(application["subscribed_quantity"]) + int(application["waived_quantity"])
+                or int(application["entitled_quantity"]) != int(application["subscribed_quantity"]) + int(application["unsubscribed_quantity"])
                 or application["status"] != "pending_allotment"):
             raise ModelLifecycleError("配股认购应用记录与现金账本不一致")
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill", "corporate_action"}
@@ -552,7 +552,7 @@ def reconstruct_daily_nav(
              _as_date(row["subscription_end_date"]).isoformat(),
              _as_date(row["new_shares_listing_date"]).isoformat(),
              int(row["entitled_quantity"]), int(row["subscribed_quantity"]),
-             int(row["waived_quantity"]), str(row["subscription_price"]),
+             int(row["unsubscribed_quantity"]), str(row["subscription_price"]),
              str(row["subscription_amount"]), row["status"],
              str(row["document_sha256"]), str(row["contract_sha256"]))
             for row in rights_subscriptions

@@ -2532,7 +2532,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     or _money(entry.amount) != -_money(application.subscription_amount)
                     or entry.amount >= 0
                     or application.subscribed_quantity <= 0
-                    or application.entitled_quantity != application.subscribed_quantity + application.waived_quantity
+                    or application.entitled_quantity != application.subscribed_quantity + application.unsubscribed_quantity
                     or application.status != "pending_allotment"):
                 discrepancies.append({
                     "code": "rights_subscription_ledger_application_mismatch",
