@@ -193,7 +193,9 @@ class PaperFill(Base):
     model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    strategy_signal_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    strategy_signal_id: Mapped[str | None] = mapped_column(
+        ForeignKey("paper_strategy_signals.signal_id", ondelete="RESTRICT"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
 
     __table_args__ = (
