@@ -69,6 +69,39 @@ class PaperAccount(Base):
     )
 
 
+class PaperStrategySignal(Base):
+    """Immutable owner-scoped strategy signal tied to one saved strategy version."""
+
+    __tablename__ = "paper_strategy_signals"
+
+    signal_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    signal_run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    strategy_definition_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_strategy_definitions.id", ondelete="RESTRICT"), nullable=False
+    )
+    strategy_version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    strategy_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    config_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    signal_date: Mapped[date] = mapped_column(Date, nullable=False)
+    execute_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    action: Mapped[str] = mapped_column(String(8), nullable=False)
+    score: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    target_weight: Mapped[Decimal | None] = mapped_column(Numeric(12, 8), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+
+    __table_args__ = (
+        UniqueConstraint("signal_run_id", "code", name="uq_paper_strategy_signal_run_code"),
+        CheckConstraint("strategy_version_number > 0", name="ck_paper_strategy_signal_version"),
+        CheckConstraint("action IN ('buy','sell','hold')", name="ck_paper_strategy_signal_action"),
+        CheckConstraint("execute_date IS NULL OR execute_date >= signal_date", name="ck_paper_strategy_signal_dates"),
+        Index("idx_paper_strategy_signal_owner_date", "owner_id", "signal_date", "execute_date"),
+        Index("idx_paper_strategy_signal_strategy_version", "strategy_definition_id", "strategy_version_number"),
+    )
+
+
 class PaperOrder(Base):
     __tablename__ = "paper_orders"
 
@@ -93,7 +126,9 @@ class PaperOrder(Base):
     model_version_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     model_comparison_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    strategy_signal_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    strategy_signal_id: Mapped[str | None] = mapped_column(
+        ForeignKey("paper_strategy_signals.signal_id", ondelete="RESTRICT"), nullable=True
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive, onupdate=now_shanghai_naive)
@@ -109,6 +144,7 @@ class PaperOrder(Base):
         CheckConstraint("model_comparison_run_id IS NULL OR model_comparison_run_id > 0", name="ck_paper_order_model_run"),
         CheckConstraint("(model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id IS NOT NULL AND model_version_id > 0 AND model_comparison_role IS NOT NULL AND model_comparison_role IN ('candidate','incumbent') AND ((model_comparison_run_id IS NULL AND model_comparison_role='candidate') OR (model_comparison_run_id IS NOT NULL AND model_comparison_run_id > 0)))", name="ck_paper_order_model_attribution"),
         Index("idx_paper_orders_model_attribution", "model_comparison_run_id", "model_comparison_role", "model_version_id"),
+        Index("idx_paper_orders_strategy_signal", "strategy_signal_id"),
         Index("idx_paper_orders_account_created", "account_id", "created_at"),
         Index("idx_paper_orders_account_status", "account_id", "status"),
         Index("idx_paper_orders_status_expiry", "status", "expires_on"),
@@ -148,6 +184,7 @@ class PaperFill(Base):
         CheckConstraint("model_comparison_run_id IS NULL OR model_comparison_run_id > 0", name="ck_paper_fill_model_run"),
         CheckConstraint("(model_version_id IS NULL AND model_comparison_run_id IS NULL AND model_comparison_role IS NULL) OR (model_version_id IS NOT NULL AND model_version_id > 0 AND model_comparison_role IS NOT NULL AND model_comparison_role IN ('candidate','incumbent') AND ((model_comparison_run_id IS NULL AND model_comparison_role='candidate') OR (model_comparison_run_id IS NOT NULL AND model_comparison_run_id > 0)))", name="ck_paper_fill_model_attribution"),
         Index("idx_paper_fills_model_attribution", "model_comparison_run_id", "model_comparison_role", "model_version_id"),
+        Index("idx_paper_fills_strategy_signal", "strategy_signal_id"),
         Index("idx_paper_fills_account_date", "account_id", "trade_date"),
         Index("idx_paper_fills_order", "order_id", "created_at"),
     )
