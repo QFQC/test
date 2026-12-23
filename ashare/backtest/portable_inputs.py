@@ -25,7 +25,7 @@ SCHEMA_VERSION = 2
 MAX_INPUTS = 9
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
-MAX_MANIFEST_BYTES = 64 * 1024
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _ALLOWED_FIELDS = frozenset({
     "factor_data_path",
     "security_status_path",
@@ -103,6 +103,8 @@ def export_external_inputs(registry, run_id: str, destination: str | os.PathLike
         bundle_manifest, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
+    if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+        raise BacktestError("回测复现清单超过大小限制")
     destination_input = Path(destination).expanduser()
     if destination_input.is_symlink():
         raise BacktestError("回测外部输入导出目标不得是符号链接")

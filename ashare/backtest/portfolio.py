@@ -414,6 +414,10 @@ class Portfolio:
 
             buy_date = snapshot_date("buy_date")
             price_date = snapshot_date("last_price_date")
+            raw_entry_attributions = row.get("entry_attributions", [])
+            if (not isinstance(raw_entry_attributions, list)
+                    or any(not isinstance(item, dict) for item in raw_entry_attributions)):
+                raise ValueError("Portfolio 快照买入归因批次格式无效")
             restored[code] = Position(
                 code=code, quantity=qty, sellable_quantity=sellable,
                 average_cost=cost, last_price=last, market_value=market_value,
@@ -421,6 +425,7 @@ class Portfolio:
                 buy_date=buy_date, last_price_date=price_date,
                 stale_sessions=stale_sessions,
                 valuation_status=valuation_status,
+                entry_attributions=[dict(item) for item in raw_entry_attributions],
             )
         if any(not isinstance(row, dict) for row in realized):
             raise ValueError("Portfolio 已实现交易记录格式无效")

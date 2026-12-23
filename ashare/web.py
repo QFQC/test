@@ -3271,7 +3271,13 @@ def list_backtest_runs(
             "total_return": result.get("total_return"),
             "annualized_return": result.get("annualized_return"),
             "max_drawdown": result.get("max_drawdown"),
+            "annualized_volatility": result.get("annualized_volatility"),
             "sharpe_ratio": result.get("sharpe_ratio"),
+            "calmar_ratio": result.get("calmar_ratio"),
+            "turnover": result.get("turnover"),
+            "total_trading_costs": result.get("total_trading_costs"),
+            "benchmark_return": result.get("benchmark_return"),
+            "excess_return": result.get("excess_return"),
             "trade_count": result.get("trade_count"),
         })
     return {"items": items, "configured": True}
