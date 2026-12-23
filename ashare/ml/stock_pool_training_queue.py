@@ -32,7 +32,7 @@ def _append_log(session, task_id: int, owner_id: str, event: str, message: str, 
 
 def _recover_expired_claims(session, now) -> int:
     rows = session.execute(text("""
-        SELECT id,owner_id,attempt_count,max_attempts
+        SELECT id,owner_id,attempt_count,max_attempts,cancel_requested
         FROM stock_pool_training_tasks
         WHERE status='running' AND lease_expires_at IS NOT NULL
           AND lease_expires_at < :now
@@ -41,7 +41,17 @@ def _recover_expired_claims(session, now) -> int:
     """), {"now": now}).mappings().all()
     for row in rows:
         task_id, owner = int(row["id"]), str(row["owner_id"])
-        if int(row["attempt_count"]) < int(row["max_attempts"]):
+        cancel_requested = bool(row["cancel_requested"])
+        if cancel_requested:
+            session.execute(text("""
+                UPDATE stock_pool_training_tasks
+                SET status='cancelled',lease_token=NULL,lease_expires_at=NULL,
+                    error_code='user_cancelled',finished_at=:finished
+                WHERE id=:id AND status='running'
+            """), {"finished": now, "id": task_id})
+            _append_log(session, task_id, owner, "cancelled",
+                        "Worker 租约过期时发现取消请求，任务已取消", now)
+        elif int(row["attempt_count"]) < int(row["max_attempts"]):
             retry_at = now + timedelta(seconds=min(120, 15 * (2 ** max(0, int(row["attempt_count"]) - 1))))
             session.execute(text("""
                 UPDATE stock_pool_training_tasks
@@ -152,25 +162,49 @@ def _finish(task_id: int, owner_id: str, token: str, status: str,
 
 def _retry_or_fail(task: dict, error_code: str, retryable: bool) -> None:
     now = now_shanghai_naive()
-    if retryable and task["attempt_count"] < task["max_attempts"]:
-        delay = min(120, 15 * (2 ** (task["attempt_count"] - 1)))
-        with SessionLocal() as session:
-            with session.begin():
+    task_id, owner_id, token = task["task_id"], task["owner_id"], task["lease_token"]
+    with SessionLocal() as session:
+        with session.begin():
+            row = session.execute(text("""
+                SELECT cancel_requested FROM stock_pool_training_tasks
+                WHERE id=:id AND owner_id=:owner AND status='running'
+                  AND lease_token=:token FOR UPDATE
+            """), {"id": task_id, "owner": owner_id, "token": token}).mappings().one_or_none()
+            if row is None:
+                return
+            if bool(row["cancel_requested"]):
+                session.execute(text("""
+                    UPDATE stock_pool_training_tasks
+                    SET status='cancelled',error_code='user_cancelled',finished_at=:finished,
+                        lease_token=NULL,lease_expires_at=NULL
+                    WHERE id=:id AND status='running' AND lease_token=:token
+                """), {"finished": now, "id": task_id, "token": token})
+                _append_log(session, task_id, owner_id, "cancelled",
+                            "训练任务失败时检测到取消请求，已转为取消终态", now)
+                return
+            if retryable and task["attempt_count"] < task["max_attempts"]:
+                delay = min(120, 15 * (2 ** (task["attempt_count"] - 1)))
                 updated = session.execute(text("""
                     UPDATE stock_pool_training_tasks
                     SET status='queued',error_code=:error,next_retry_at=:retry,
                         lease_token=NULL,lease_expires_at=NULL
                     WHERE id=:id AND status='running' AND lease_token=:token
                 """), {"error": error_code[:80], "retry": now + timedelta(seconds=delay),
-                      "id": task["task_id"], "token": task["lease_token"]})
+                      "id": task_id, "token": token})
                 if updated.rowcount == 1:
-                    _append_log(session, task["task_id"], task["owner_id"],
-                                "retry_scheduled", "训练失败，已按有限退避策略重新排队", now)
-        return
-    if not _finish(task["task_id"], task["owner_id"], task["lease_token"],
-                   "failed", error_code=error_code[:80]):
-        logger.warning("stock_pool_training_terminal_transition_conflict",
-                       extra={"training_task_id": task["task_id"]})
+                    _append_log(session, task_id, owner_id, "retry_scheduled",
+                                "训练失败，已按有限退避策略重新排队", now)
+                return
+            updated = session.execute(text("""
+                UPDATE stock_pool_training_tasks
+                SET status='failed',error_code=:error,finished_at=:finished,
+                    lease_token=NULL,lease_expires_at=NULL
+                WHERE id=:id AND status='running' AND lease_token=:token
+            """), {"error": error_code[:80], "finished": now,
+                  "id": task_id, "token": token})
+            if updated.rowcount == 1:
+                _append_log(session, task_id, owner_id, "failed",
+                            "训练任务失败并达到终态", now)
 
 
 def _execute_task(task: dict) -> None:
