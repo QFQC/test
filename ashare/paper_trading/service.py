@@ -198,6 +198,7 @@ def _order_dict(order: PaperOrder) -> dict:
         "reserved_amount": str(order.reserved_amount),
         "reason": order.reason,
         "reject_reason": order.reject_reason,
+        "market_snapshot_id": order.market_snapshot_id,
         "model_version_id": order.model_version_id,
         "model_comparison_run_id": order.model_comparison_run_id,
         "model_comparison_role": order.model_comparison_role,
@@ -1986,6 +1987,15 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "model_version_id": order.model_version_id,
                     "model_comparison_run_id": order.model_comparison_run_id,
                     "model_comparison_role": order.model_comparison_role,
+                })
+            if order.filled_quantity > 0 and (
+                not isinstance(order.market_snapshot_id, str)
+                or not order.market_snapshot_id.strip()
+            ):
+                discrepancies.append({
+                    "code": "order_market_snapshot_missing",
+                    "order_id": order.id,
+                    "filled_quantity": order.filled_quantity,
                 })
             if order.status not in valid_order_statuses:
                 discrepancies.append({
