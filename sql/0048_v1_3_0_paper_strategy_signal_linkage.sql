@@ -27,19 +27,66 @@ CREATE TABLE IF NOT EXISTS paper_strategy_signals (
     CONSTRAINT ck_paper_strategy_signal_dates CHECK (execute_date IS NULL OR execute_date >= signal_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- MySQL 8.0.29+ supports IF NOT EXISTS for ADD COLUMN. The release CI
+-- deliberately replays this migration, so columns must be safe on replay.
 ALTER TABLE paper_orders
-    ADD COLUMN strategy_signal_id CHAR(36) NULL,
-    ADD KEY idx_paper_orders_strategy_signal (strategy_signal_id),
-    ADD CONSTRAINT fk_paper_order_strategy_signal
-        FOREIGN KEY (strategy_signal_id) REFERENCES paper_strategy_signals(signal_id)
-        ON DELETE RESTRICT;
+    ADD COLUMN IF NOT EXISTS strategy_signal_id CHAR(36) NULL;
 
 ALTER TABLE paper_fills
-    ADD COLUMN strategy_signal_id CHAR(36) NULL,
-    ADD KEY idx_paper_fills_strategy_signal (strategy_signal_id),
-    ADD CONSTRAINT fk_paper_fill_strategy_signal
-        FOREIGN KEY (strategy_signal_id) REFERENCES paper_strategy_signals(signal_id)
-        ON DELETE RESTRICT;
+    ADD COLUMN IF NOT EXISTS strategy_signal_id CHAR(36) NULL;
+
+-- MySQL does not provide IF NOT EXISTS for adding indexes or foreign keys.
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE paper_orders ADD KEY idx_paper_orders_strategy_signal (strategy_signal_id)',
+        'SELECT 1')
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'paper_orders'
+      AND index_name = 'idx_paper_orders_strategy_signal'
+);
+PREPARE paper_signal_stmt FROM @ddl;
+EXECUTE paper_signal_stmt;
+DEALLOCATE PREPARE paper_signal_stmt;
+
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE paper_fills ADD KEY idx_paper_fills_strategy_signal (strategy_signal_id)',
+        'SELECT 1')
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'paper_fills'
+      AND index_name = 'idx_paper_fills_strategy_signal'
+);
+PREPARE paper_signal_stmt FROM @ddl;
+EXECUTE paper_signal_stmt;
+DEALLOCATE PREPARE paper_signal_stmt;
+
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE paper_orders ADD CONSTRAINT fk_paper_order_strategy_signal FOREIGN KEY (strategy_signal_id) REFERENCES paper_strategy_signals(signal_id) ON DELETE RESTRICT',
+        'SELECT 1')
+    FROM information_schema.table_constraints
+    WHERE constraint_schema = DATABASE()
+      AND table_name = 'paper_orders'
+      AND constraint_name = 'fk_paper_order_strategy_signal'
+);
+PREPARE paper_signal_stmt FROM @ddl;
+EXECUTE paper_signal_stmt;
+DEALLOCATE PREPARE paper_signal_stmt;
+
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE paper_fills ADD CONSTRAINT fk_paper_fill_strategy_signal FOREIGN KEY (strategy_signal_id) REFERENCES paper_strategy_signals(signal_id) ON DELETE RESTRICT',
+        'SELECT 1')
+    FROM information_schema.table_constraints
+    WHERE constraint_schema = DATABASE()
+      AND table_name = 'paper_fills'
+      AND constraint_name = 'fk_paper_fill_strategy_signal'
+);
+PREPARE paper_signal_stmt FROM @ddl;
+EXECUTE paper_signal_stmt;
+DEALLOCATE PREPARE paper_signal_stmt;
 
 INSERT IGNORE INTO schema_migrations(version, checksum)
 VALUES ('0048_v1_3_0_paper_strategy_signal_linkage', REPEAT('0', 64));
