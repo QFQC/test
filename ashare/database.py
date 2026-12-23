@@ -779,7 +779,7 @@ class StockPoolTrainingTask(Base):
     result_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
-    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=now_shanghai_naive)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")

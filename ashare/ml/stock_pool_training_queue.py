@@ -120,8 +120,19 @@ def _lease_heartbeat(task_id: int, token: str, stop: threading.Event) -> None:
 def _finish(task_id: int, owner_id: str, token: str, status: str,
             result: dict | None = None, error_code: str | None = None) -> bool:
     now = now_shanghai_naive()
-    encoded = json.dumps(result, ensure_ascii=False, allow_nan=False,
-                         separators=(",", ":")) if result is not None else None
+    if result is not None:
+        keys = ("model_version", "stock_pool_id", "horizon", "train_period",
+                "validation_period", "test_period", "sample_counts",
+                "validation_metrics", "test_metrics", "artifact_sha256",
+                "immutable_artifact_version", "pipeline_fingerprint")
+        encoded = json.dumps(
+            {key: result[key] for key in keys if key in result},
+            ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        )
+        if len(encoded.encode("utf-8")) > 256 * 1024:
+            raise ValueError("训练结果快照超过 256 KiB 大小限制")
+    else:
+        encoded = None
     with SessionLocal() as session:
         with session.begin():
             updated = session.execute(text("""
