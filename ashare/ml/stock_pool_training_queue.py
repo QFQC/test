@@ -230,6 +230,10 @@ def _execute_task(task: dict) -> None:
                     error_code="user_cancelled")
         else:
             _retry_or_fail(task, f"http_{exc.status_code}", exc.status_code >= 500 or exc.status_code == 429)
+    except ValueError as exc:
+        logger.warning("stock_pool_training_task_invalid_request_or_data",
+                       extra={"training_task_id": task_id, "error_type": type(exc).__name__})
+        _retry_or_fail(task, type(exc).__name__, False)
     except Exception as exc:
         with SessionLocal() as session:
             cancelled = bool(session.execute(text("""
