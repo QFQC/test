@@ -961,11 +961,59 @@ def build_router(
 
     @router.get("/models/stock-pool/features")
     def stock_pool_feature_catalog(
+        training_task_id: int | None = Query(default=None, ge=1),
         user: dict | None = Depends(auth_dependency),
     ):
         if user is None:
             raise HTTPException(status_code=401, detail="模型特征目录必须使用登录账户")
-        return feature_catalog()
+        catalog = feature_catalog()
+        if training_task_id is None:
+            return catalog
+        with SessionLocal() as session:
+            row = session.execute(text("""
+                SELECT status, result_json
+                FROM stock_pool_training_tasks
+                WHERE id=:task_id AND owner_id=:owner_id
+            """), {"task_id": training_task_id, "owner_id": str(user["id"])}).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail="训练任务不存在或不属于当前账户")
+        if row["status"] != "succeeded" or not row["result_json"]:
+            raise HTTPException(status_code=409, detail="训练任务尚无成功的特征缺失率观测")
+        try:
+            result = _load_stock_pool_task_snapshot(row["result_json"])
+            observation = result.get("feature_missingness")
+            rates = observation.get("rates") if isinstance(observation, dict) else None
+            sample_count = observation.get("sample_count") if isinstance(observation, dict) else None
+            period = observation.get("period") if isinstance(observation, dict) else None
+            if (
+                not isinstance(rates, dict)
+                or isinstance(sample_count, bool)
+                or not isinstance(sample_count, int)
+                or sample_count < 1
+                or not isinstance(period, list)
+                or len(period) != 2
+                or any(not isinstance(value, str) for value in period)
+            ):
+                raise ValueError("训练任务缺失率观测结构无效")
+            for feature in catalog["features"]:
+                rate = rates.get(feature["name"])
+                if (
+                    isinstance(rate, bool)
+                    or not isinstance(rate, (int, float))
+                    or not 0 <= rate <= 1
+                ):
+                    raise ValueError("训练任务缺少有效的逐特征缺失率")
+                feature["missing_rate"] = float(rate)
+                feature["missing_rate_status"] = "observed_on_training_dataset"
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise HTTPException(status_code=409, detail="训练任务的特征缺失率观测不可用或已损坏") from exc
+        catalog["dataset_observation"] = {
+            "training_task_id": training_task_id,
+            "sample_count": sample_count,
+            "period": period,
+            "measurement": observation.get("measurement"),
+        }
+        return catalog
 
 
     @router.get("/predictions/stock-pool")
