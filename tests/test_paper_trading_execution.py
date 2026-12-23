@@ -80,7 +80,7 @@ def test_daily_limit_sell_uses_open_when_open_better_than_limit():
 
 def test_daily_limit_order_does_not_fill_without_price_crossing():
     result = evaluate_daily_limit_fill(
-        _order(), _bar(open="10.10", low="10.05"), date(2026, 12, 19)
+        _order(), _bar(open="10.10", low="10.05", close="10.10"), date(2026, 12, 19)
     )
     assert result is None
 
@@ -113,12 +113,12 @@ def test_daily_limit_order_respects_volume_participation_and_lot_size():
 
 def test_daily_limit_order_does_not_fill_locked_limit_up_or_down():
     assert evaluate_daily_limit_fill(
-        _order(), _bar(open="10.90", high="10.90", low="10.90"),
+        _order(), _bar(open="10.90", high="10.90", low="10.90", close="10.90"),
         date(2026, 12, 19),
     ) is None
     assert evaluate_daily_limit_fill(
         _order(side="sell", limit="8.90"),
-        _bar(open="8.90", high="8.90", low="8.90"),
+        _bar(open="8.90", high="8.90", low="8.90", close="8.90"),
         date(2026, 12, 19),
     ) is None
 

@@ -22,6 +22,18 @@ class _Result:
         return _Rows(self.value)
 
 
+def _pipeline_fields():
+    from ashare.ml.stock_pool_pipeline import stock_pool_pipeline_fingerprint
+    return {
+        "minimum_samples": 100,
+        "data_source": "baostock",
+        "adjust_type": "qfq",
+        "pipeline_fingerprint": stock_pool_pipeline_fingerprint(
+            horizon=5, minimum_samples=100, data_source="baostock", adjust_type="qfq",
+        ),
+    }
+
+
 def test_missing_lifecycle_row_allows_legacy_compatibility():
     session = Mock()
     session.execute.return_value = _Result(None)

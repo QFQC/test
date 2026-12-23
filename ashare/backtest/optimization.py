@@ -79,38 +79,40 @@ def _validate_search_options(objective: str, max_combinations: int,
 
 
 def _closed_trade_count(result) -> int:
-    return sum(1 for trade in result.trades if trade.get("pnl") is not None)
+    trades = getattr(result, "trades", None) or []
+    return sum(1 for trade in trades if isinstance(trade, Mapping) and trade.get("pnl") is not None)
 
 
 def _metric_snapshot(result) -> dict[str, Any]:
+    metadata = getattr(result, "metadata", None) or {}
+    if not isinstance(metadata, Mapping):
+        metadata = {}
     return {
-        "total_return": result.total_return,
-        "annualized_return": result.annualized_return,
-        "max_drawdown": result.max_drawdown,
-        "annualized_volatility": result.annualized_volatility,
-        "sharpe_ratio": result.sharpe_ratio,
-        "calmar_ratio": result.calmar_ratio,
-        "turnover": result.turnover,
-        "total_trading_costs": result.total_trading_costs,
-        "benchmark_return": result.benchmark_return,
-        "strategy_aligned_return": result.strategy_aligned_return,
-        "excess_return": result.excess_return,
-        "benchmark_correlation": result.benchmark_correlation,
-        "benchmark_aligned_sessions": result.benchmark_aligned_sessions,
-        "win_rate": result.win_rate,
-        "profit_loss_ratio": result.profit_loss_ratio,
-        "final_equity": result.final_equity,
+        "total_return": getattr(result, "total_return", None),
+        "annualized_return": getattr(result, "annualized_return", None),
+        "max_drawdown": getattr(result, "max_drawdown", None),
+        "annualized_volatility": getattr(result, "annualized_volatility", None),
+        "sharpe_ratio": getattr(result, "sharpe_ratio", None),
+        "calmar_ratio": getattr(result, "calmar_ratio", None),
+        "turnover": getattr(result, "turnover", None),
+        "total_trading_costs": getattr(result, "total_trading_costs", None),
+        "benchmark_return": getattr(result, "benchmark_return", None),
+        "strategy_aligned_return": getattr(result, "strategy_aligned_return", None),
+        "excess_return": getattr(result, "excess_return", None),
+        "benchmark_correlation": getattr(result, "benchmark_correlation", None),
+        "benchmark_aligned_sessions": getattr(result, "benchmark_aligned_sessions", None),
+        "win_rate": getattr(result, "win_rate", None),
+        "profit_loss_ratio": getattr(result, "profit_loss_ratio", None),
+        "final_equity": getattr(result, "final_equity", None),
         "closed_trade_count": _closed_trade_count(result),
-        "fill_count": (result.metadata or {}).get("fill_count"),
-        "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
-        "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
-        "data_quality_passed": (result.metadata or {}).get("data_quality_passed") is True,
-        "data_quality_evidence": (result.metadata or {}).get("data_quality_evidence"),
-        "point_in_time_fundamentals": (
-            (result.metadata or {}).get("point_in_time_fundamentals") is True
-        ),
-        "point_in_time_fundamentals_status": (result.metadata or {}).get("point_in_time_fundamentals_status"),
-        "point_in_time_fundamentals_evidence": (result.metadata or {}).get("point_in_time_fundamentals_evidence"),
+        "fill_count": metadata.get("fill_count"),
+        "input_fingerprint": metadata.get("input_fingerprint"),
+        "data_fingerprint": metadata.get("data_fingerprint"),
+        "data_quality_passed": metadata.get("data_quality_passed") is True,
+        "data_quality_evidence": metadata.get("data_quality_evidence"),
+        "point_in_time_fundamentals": metadata.get("point_in_time_fundamentals") is True,
+        "point_in_time_fundamentals_status": metadata.get("point_in_time_fundamentals_status"),
+        "point_in_time_fundamentals_evidence": metadata.get("point_in_time_fundamentals_evidence"),
     }
 
 

@@ -3,10 +3,17 @@ ALTER TABLE paper_cash_dividend_applications
 
 -- Persist FIFO cash-dividend acquisition batches and sale-level withholding allocations.
 CREATE TABLE IF NOT EXISTS paper_dividend_tax_lots (
- id VARCHAR(36) NOT NULL, account_id VARCHAR(36) NOT NULL, application_id VARCHAR(36) NOT NULL,
- code VARCHAR(10) NOT NULL, acquisition_date DATE NOT NULL, source_fill_id VARCHAR(36) NULL,
- source_rights_subscription_id VARCHAR(36) NULL, original_quantity INT NOT NULL,
- remaining_quantity INT NOT NULL, cash_per_share DECIMAL(20,8) NOT NULL, created_at DATETIME NOT NULL,
+ id VARCHAR(36) NOT NULL,
+ account_id VARCHAR(36) NOT NULL,
+ application_id VARCHAR(36) NOT NULL,
+ code VARCHAR(10) NOT NULL,
+ acquisition_date DATE NOT NULL,
+ source_fill_id VARCHAR(36) NULL,
+ source_rights_subscription_id VARCHAR(36) NULL,
+ original_quantity INT NOT NULL,
+ remaining_quantity INT NOT NULL,
+ cash_per_share DECIMAL(20,8) NOT NULL,
+ created_at DATETIME NOT NULL,
  PRIMARY KEY (id),
  UNIQUE KEY uq_paper_dividend_tax_lot_fill (application_id,source_fill_id),
  UNIQUE KEY uq_paper_dividend_tax_lot_rights (application_id,source_rights_subscription_id),
@@ -21,10 +28,17 @@ CREATE TABLE IF NOT EXISTS paper_dividend_tax_lots (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS paper_dividend_tax_allocations (
- id VARCHAR(36) NOT NULL, account_id VARCHAR(36) NOT NULL, application_id VARCHAR(36) NOT NULL,
- tax_lot_id VARCHAR(36) NOT NULL, fill_id VARCHAR(36) NOT NULL, sale_date DATE NOT NULL,
- sold_quantity INT NOT NULL, tax_rate DECIMAL(6,4) NOT NULL, tax_amount DECIMAL(20,4) NOT NULL,
- created_at DATETIME NOT NULL, PRIMARY KEY (id),
+ id VARCHAR(36) NOT NULL,
+ account_id VARCHAR(36) NOT NULL,
+ application_id VARCHAR(36) NOT NULL,
+ tax_lot_id VARCHAR(36) NOT NULL,
+ fill_id VARCHAR(36) NOT NULL,
+ sale_date DATE NOT NULL,
+ sold_quantity INT NOT NULL,
+ tax_rate DECIMAL(6,4) NOT NULL,
+ tax_amount DECIMAL(20,4) NOT NULL,
+ created_at DATETIME NOT NULL,
+ PRIMARY KEY (id),
  UNIQUE KEY uq_paper_dividend_tax_allocation_lot_fill (tax_lot_id,fill_id),
  KEY idx_paper_dividend_tax_allocation_account_sale (account_id,sale_date),
  KEY idx_paper_dividend_tax_allocation_application (application_id,fill_id),

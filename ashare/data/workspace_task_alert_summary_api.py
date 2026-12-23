@@ -299,7 +299,7 @@ def build_router(current_user_dependency):
                         "recent": [
                             {
                                 "event_id": row["id"], "code": row["code"],
-                                "trade_date": row["trade_date"].isoformat() if row["trade_date"] else None,
+                                "trade_date": _iso_value(row["trade_date"]),
                                 "observed_price": str(row["observed_price"]),
                                 "target_price": str(row["target_price"]),
                                 "is_read": row["is_read"] == 1,

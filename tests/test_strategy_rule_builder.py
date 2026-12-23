@@ -117,6 +117,7 @@ def test_rule_composer_fingerprint_is_canonical():
 
 def test_rule_composer_rejects_unknown_boolean_st_value():
     context = _context()
+    context.market_data["is_st"] = context.market_data["is_st"].astype(object)
     context.market_data.loc[context.market_data["code"] == "sh600001", "is_st"] = "unknown"
     result = build_rule_strategy_result(context, _rules())
     assert "sh600001" not in result.selected_codes
@@ -173,7 +174,7 @@ def test_rule_composer_rejects_c1_unicode_control_characters_in_text_conditions(
         normalize_strategy_rules(rules)
 
 
-@pytest.mark.parametrize("value", ["bank\\u202e偽装", "bank\\u2066hidden\\u2069"])
+@pytest.mark.parametrize("value", ["bank\u202e偽装", "bank\u2066hidden\u2069"])
 def test_rule_composer_rejects_bidirectional_text_controls(value):
     rules = _rules()
     rules["entry"] = {"field": "industry", "operator": "eq", "value": value}

@@ -132,7 +132,8 @@ def build_router(current_user_dependency):
                     .first()
                 )
             quality_passed = bool(
-                _valid_provider_source(bar.source)
+                bar is not None
+                and _valid_provider_source(bar.source)
                 and quality_row is not None
                 and quality_row.quality_status == "passed"
             )
