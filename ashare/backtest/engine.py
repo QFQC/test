@@ -1985,9 +1985,17 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
     if not equity_curve:
         raise BacktestError("回测区间没有可用净值记录")
     metrics = calculate_performance(
-        equity_curve, portfolio.realized_trades, config.initial_cash
+        equity_curve, portfolio.realized_trades, config.initial_cash,
+        fills=broker.fills,
     )
     benchmark_metrics = compare_benchmark(equity_curve, benchmark_data)
+    metrics.update({
+        "benchmark_return": benchmark_metrics["benchmark_return"],
+        "strategy_aligned_return": benchmark_metrics["strategy_aligned_return"],
+        "excess_return": benchmark_metrics["excess_return"],
+        "benchmark_correlation": benchmark_metrics["correlation"],
+        "benchmark_aligned_sessions": benchmark_metrics["aligned_sessions"],
+    })
     portfolio_risk = summarize_portfolio_risk(daily_risk_snapshots)
     trade_attribution = build_trade_attribution(portfolio.realized_trades, industry_lookup)
     if config.benchmark_code and benchmark_metrics["benchmark_return"] is None:

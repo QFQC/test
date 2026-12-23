@@ -3307,9 +3307,11 @@ def get_backtest_run_detail(run_id: str, user: dict | None = Depends(require_use
         key: result.get(key)
         for key in (
             "total_return", "annualized_return", "max_drawdown",
-            "sharpe_ratio", "sortino_ratio", "calmar_ratio",
-            "win_rate", "profit_factor", "trade_count",
-            "benchmark_return", "excess_return",
+            "annualized_volatility", "sharpe_ratio", "calmar_ratio",
+            "turnover", "total_trading_costs",
+            "win_rate", "profit_loss_ratio", "trade_count",
+            "benchmark_return", "strategy_aligned_return", "excess_return",
+            "benchmark_correlation", "benchmark_aligned_sessions",
         )
         if key in result
     }

@@ -230,6 +230,15 @@ class BacktestResult:
     sharpe_ratio: Optional[float]
     win_rate: Optional[float]
     profit_loss_ratio: Optional[float]
+    annualized_volatility: Optional[float] = None
+    calmar_ratio: Optional[float] = None
+    turnover: Optional[float] = None
+    total_trading_costs: float = 0.0
+    benchmark_return: Optional[float] = None
+    strategy_aligned_return: Optional[float] = None
+    excess_return: Optional[float] = None
+    benchmark_correlation: Optional[float] = None
+    benchmark_aligned_sessions: int = 0
     equity_curve: list[dict] = field(default_factory=list)
     trades: list[dict] = field(default_factory=list)
     orders: list[dict] = field(default_factory=list)
@@ -250,6 +259,15 @@ class BacktestResult:
             "sharpe_ratio": self.sharpe_ratio,
             "win_rate": self.win_rate,
             "profit_loss_ratio": self.profit_loss_ratio,
+            "annualized_volatility": self.annualized_volatility,
+            "calmar_ratio": self.calmar_ratio,
+            "turnover": self.turnover,
+            "total_trading_costs": self.total_trading_costs,
+            "benchmark_return": self.benchmark_return,
+            "strategy_aligned_return": self.strategy_aligned_return,
+            "excess_return": self.excess_return,
+            "benchmark_correlation": self.benchmark_correlation,
+            "benchmark_aligned_sessions": self.benchmark_aligned_sessions,
             "equity_curve": self.equity_curve,
             "trades": self.trades,
             "orders": self.orders,
