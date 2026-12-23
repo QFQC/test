@@ -318,10 +318,11 @@ def test_ai_context_fails_closed_without_explicit_quality_pass(reset_global_test
 
 def test_ai_context_rejects_future_cutoff_and_requires_owner():
     from datetime import date, timedelta
+    from ashare.database import now_shanghai_naive
 
     endpoint = _endpoints()[("/api/v1/research/assistant/context/{code}", "GET")]
     with pytest.raises(HTTPException) as future:
-        endpoint("sh600000", as_of=date.today() + timedelta(days=1), user={"id": "owner-a"})
+        endpoint("sh600000", as_of=now_shanghai_naive().date() + timedelta(days=1), user={"id": "owner-a"})
     assert future.value.status_code == 422
     with pytest.raises(HTTPException) as anonymous:
         endpoint("sh600000", user=None)
