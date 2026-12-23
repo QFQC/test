@@ -419,7 +419,7 @@ def test_portable_import_normalizes_decompression_errors(tmp_path, monkeypatch):
         return real_read(archive, name, *args, **kwargs)
 
     monkeypatch.setattr(zipfile.ZipFile, "read", fail_payload_read)
-    with pytest.raises(BacktestError, match="清单字段集合无效"):
+    with pytest.raises(BacktestError, match="归档损坏或不可读取"):
         import_external_inputs(bundle, tmp_path / "target")
 
 

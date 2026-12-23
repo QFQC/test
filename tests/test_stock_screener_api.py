@@ -83,7 +83,7 @@ def test_screener_requires_passed_quality_and_strictly_prior_financial_announcem
         min_price=None, max_price=None, min_pct_chg=None, max_pct_chg=None,
         min_turnover=None, max_turnover=None, min_pe=None, max_pe=None,
         min_pb=None, max_pb=None, min_roe=None, min_revenue_growth=None,
-        min_profit_growth=None, max_debt_ratio=None, logic="and", exclude_st=True, limit=100,
+        min_profit_growth=None, max_debt_ratio=None, logic="and", condition_groups=None, exclude_st=True, limit=100,
         user={"id": "user", "role": "user"},
     )
     assert [item["code"] for item in result["items"]] == ["sh600000"]
@@ -238,5 +238,7 @@ def test_saved_screener_crud_is_owner_scoped_and_validates_criteria(monkeypatch)
     assert changed["criteria"] == {"market": "sh", "min_pe": 4}
 
     assert delete(scan_id, user={"id": "alice", "role": "user"})["deleted"] is True
-    assert list_items(user={"id": "alice", "role": "user"})["items"] == []
+    remaining = list_items(user={"id": "alice", "role": "user"})["items"]
+    assert len(remaining) == 1
+    assert remaining[0]["name"] == "低估值银行副本"
     engine.dispose()

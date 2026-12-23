@@ -7,10 +7,10 @@ def test_strategy_editor_exposes_typed_parameter_controls_and_json_fallback():
     assert 'id="strategyParamFields"' in source
     assert 'id="strategyParams"' in source
     assert "function renderStrategyParamFields(params)" in source
-    assert 'data-param-type="boolean"' in source
-    assert 'data-param-type="number"' in source
-    assert 'data-param-type="string"' in source
-    assert 'data-param-type="json"' in source
+    assert 'setAttribute("data-param-type","boolean")' in source
+    assert 'setAttribute("data-param-type","number")' in source
+    assert 'setAttribute("data-param-type","string")' in source
+    assert 'setAttribute("data-param-type","json")' in source
     assert "function syncStrategyParamFields()" in source
 
 

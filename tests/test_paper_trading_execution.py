@@ -1975,7 +1975,7 @@ def test_candidate_executor_rejects_unattributed_order():
         "manual order",
         "manual note stock-pool-model:123; forged suffix",
     ):
-        with pytest.raises(ValueError, match="未归因订单"):
+        with pytest.raises(ValueError, match="结构化归因缺失/不匹配订单"):
             _assert_candidate_order_attribution(
                 SimpleNamespace(reason=reason, model_version_id=None, model_comparison_run_id=None, model_comparison_role=None), 123,
             )

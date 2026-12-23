@@ -1010,6 +1010,7 @@ def test_backtest_resume_api_reconstructs_saved_config_and_resumes(
         def get_run(self, run_id):
             return {
                 "run_id": run_id,
+                "metadata": {"owner_id": "owner-1"},
                 "status": "failed",
                 "checkpoint_path": str(checkpoint),
                 "config": {

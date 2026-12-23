@@ -208,6 +208,7 @@ def test_completed_backtest_artifacts_remain_downloadable(
         def get_run(self, run_id):
             return {
                 "run_id": run_id,
+                "metadata": {"owner_id": "owner-1"},
                 "status": "completed",
                 "config": {"strategy_name": "momentum", "strategy_params": {}},
                 "output_dir": str(report_dir),
@@ -1154,7 +1155,7 @@ def test_shared_api_key_cannot_list_detail_download_or_resume_private_backtest(
         client.app.dependency_overrides.update(overrides)
 
     assert listed.status_code == 200
-    assert [item["run_id"] for item in listed.json()["items"]] == ["public-run"]
+    assert listed.json()["items"] == []
     assert [detail.status_code, artifact.status_code, resumed.status_code] == [
         401, 401, 401,
     ]
@@ -1286,8 +1287,8 @@ def test_backtest_trade_preview_rejects_incomplete_runs(
     class FakeRegistry:
         def get_run(self, run_id):
             return {
-                "run_id": run_id, "status": "running",
-                "config": {}, "output_dir": str(report_dir),
+                "run_id": run_id, "metadata": {"owner_id": "owner-1"}, "status": "running",
+                "config": {"strategy_name": "momentum", "strategy_params": {}}, "output_dir": str(report_dir),
             }
 
     monkeypatch.setattr(
