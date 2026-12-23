@@ -95,6 +95,16 @@ def _safe_record_stock_pool_prediction_monitor_event(**kwargs) -> None:
         )
 
 
+def _safe_record_stock_pool_prediction_monitor_event(**kwargs) -> None:
+    try:
+        _record_stock_pool_prediction_monitor_event(**kwargs)
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "stock_pool_prediction_monitor_persist_failed",
+            extra={"pool_id": kwargs.get("pool_id"), "status": kwargs.get("status")},
+        )
+
+
 def _append_stock_pool_training_task_log(*, task_id: int, owner_id: str, event: str, message: str) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", event) or not isinstance(message, str) or not message.strip() or len(message) > 240:
         raise ValueError("训练任务日志字段无效")
@@ -1288,19 +1298,26 @@ def build_router(
                 min_probability=effective_threshold,
             )
         except HTTPException as exc:
-            _record_stock_pool_prediction_monitor_event(
+            _safe_record_stock_pool_prediction_monitor_event(
                 owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
                 model_version=str(model.get("model_version", "unknown")),
                 status="failed", error_code=f"http_{exc.status_code}",
             )
             raise
         except ValueError as exc:
-            _record_stock_pool_prediction_monitor_event(
+            _safe_record_stock_pool_prediction_monitor_event(
                 owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
                 model_version=str(model.get("model_version", "unknown")),
                 status="failed", error_code=type(exc).__name__[:80],
             )
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            _safe_record_stock_pool_prediction_monitor_event(
+                owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
+                model_version=str(model.get("model_version", "unknown")),
+                status="failed", error_code=type(exc).__name__[:80],
+            )
+            raise
         for item in items:
             item.update(metadata.get(item["code"], {}))
         probabilities = [float(item["up_probability"]) for item in items
@@ -1328,7 +1345,7 @@ def build_router(
             "minimum":min(probabilities) if probabilities else None,
             "maximum":max(probabilities) if probabilities else None,
         }
-        _record_stock_pool_prediction_monitor_event(
+        _safe_record_stock_pool_prediction_monitor_event(
             owner_id=str(user["id"]), pool_id=pool_id, horizon=horizon,
             model_version=str(model.get("model_version", "unknown")), status="succeeded",
             feature_missingness=serving_model.get("feature_missingness") or {},
