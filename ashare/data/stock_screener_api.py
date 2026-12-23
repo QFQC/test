@@ -312,20 +312,25 @@ def build_router(user_dependency) -> APIRouter:
     def list_screener_fields(user=Depends(user_dependency)):
         _scan_owner(user)
         fields = [
-            {"field":"close","label":"收盘价","unit":"CNY/股","source":"DailyBar.close；请求指定行情源/复权口径","period":"最新质量通过日线","availability":"仅限匹配行情质量通过的股票/交易日"},
-            {"field":"pct_chg","label":"涨跌幅","unit":"%","source":"DailyBar.pct_chg；请求指定行情源/复权口径","period":"最新质量通过日线","availability":"仅限匹配行情质量通过的股票/交易日"},
-            {"field":"turn","label":"换手率","unit":"%","source":"DailyBar.turn","period":"最新质量通过日线","availability":"缺失值不参与数值比较"},
-            {"field":"pe_ttm","label":"市盈率 PE(TTM)","unit":"倍","source":"DailyBar.pe_ttm","period":"最新质量通过日线快照","availability":"缺失值不参与数值比较"},
-            {"field":"pb_mrq","label":"市净率 PB(MRQ)","unit":"倍","source":"DailyBar.pb_mrq","period":"最新质量通过日线快照","availability":"缺失值不参与数值比较"},
-            {"field":"roe","label":"净资产收益率 ROE","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
-            {"field":"revenue_growth","label":"营收同比增长","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
-            {"field":"profit_growth","label":"净利润同比增长","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
-            {"field":"debt_to_assets","label":"资产负债率","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
-            {"field":"market","label":"市场","unit":"sh/sz/bj","source":"Stock.market 股票主数据","period":"当前主数据快照","availability":"当前主数据字段，不具备历史 PIT"},
-            {"field":"industry","label":"行业","unit":"文本","source":"Stock.industry 股票主数据","period":"当前主数据快照","availability":"当前主数据字段，不具备历史 PIT"},
+            {"field":"close","label":"收盘价","category":"技术","unit":"CNY/股","source":"DailyBar.close；请求指定行情源/复权口径","period":"最新质量通过日线","availability":"仅限匹配行情质量通过的股票/交易日"},
+            {"field":"pct_chg","label":"涨跌幅","category":"技术","unit":"%","source":"DailyBar.pct_chg；请求指定行情源/复权口径","period":"最新质量通过日线","availability":"仅限匹配行情质量通过的股票/交易日"},
+            {"field":"turn","label":"换手率（交易活跃度）","category":"资金","unit":"%","source":"DailyBar.turn","period":"最新质量通过日线","availability":"缺失值不参与数值比较"},
+            {"field":"pe_ttm","label":"市盈率 PE(TTM)","category":"基本面","unit":"倍","source":"DailyBar.pe_ttm","period":"最新质量通过日线快照","availability":"缺失值不参与数值比较"},
+            {"field":"pb_mrq","label":"市净率 PB(MRQ)","category":"基本面","unit":"倍","source":"DailyBar.pb_mrq","period":"最新质量通过日线快照","availability":"缺失值不参与数值比较"},
+            {"field":"roe","label":"净资产收益率 ROE","category":"基本面","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"revenue_growth","label":"营收同比增长","category":"基本面","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"profit_growth","label":"净利润同比增长","category":"基本面","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"debt_to_assets","label":"资产负债率","category":"基本面","unit":"%","source":"FinancialStatementSnapshot；baostock_financial/tushare_fina_indicator","period":"最新报告期；公告日期必须严格早于所选行情交易日","availability":"无符合 PIT 公告日期的财务快照时不命中"},
+            {"field":"market","label":"市场","category":"市场","unit":"sh/sz/bj","source":"Stock.market 股票主数据","period":"当前主数据快照","availability":"当前主数据字段，不具备历史 PIT"},
+            {"field":"industry","label":"行业","category":"市场","unit":"文本","source":"Stock.industry 股票主数据","period":"当前主数据快照","availability":"当前主数据字段，不具备历史 PIT"},
         ]
         return {"items": fields, "numeric_fields": [item["field"] for item in fields if item["unit"] not in {"sh/sz/bj","文本"}],
-                "condition_limits": {"max_depth": 4, "max_conditions": 40, "max_children_per_group": 20}}
+                "condition_limits": {"max_depth": 4, "max_conditions": 40, "max_children_per_group": 20},
+                "risk_filters": [
+                    {"field":"listing_status","required_value":"listed","label":"仅上市证券","reason":"非上市/退市/状态未知标的不进入结果"},
+                    {"field":"tradestatus","required_value":1,"label":"仅正常交易","reason":"停牌或交易状态未知标的不进入结果"},
+                    {"field":"is_st","required_value":0,"label":"排除 ST","reason":"ST 标的不进入结果；该规则不可关闭"},
+                ]}
 
     @router.get("/screener")
     def screen_research_universe(
