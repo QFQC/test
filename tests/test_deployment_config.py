@@ -232,7 +232,7 @@ def test_v130_mysql_cutover_docs_use_authoritative_runner_and_ordered_records():
         content = document.read_text(encoding="utf-8")
         assert "`scripts/apply_v130_mysql_migrations.sh`" in content, document
         assert "0023–0056" in content, document
-        assert not re.search(r"sql/v1\\.3\\.0_[a-z0-9_]+\\.sql", content), document
+        assert not re.search(r"sql/v1\.3\.0_[a-z0-9_]+\.sql", content), document
 
     runner = (ROOT / "scripts" / "apply_v130_mysql_migrations.sh").read_text(
         encoding="utf-8"
@@ -244,6 +244,6 @@ def test_v130_mysql_cutover_docs_use_authoritative_runner_and_ordered_records():
     migration_versions = [
         version
         for line in migration_lines
-        for version in re.findall(r"(?<!\\d)(\\d{4})_v1_3_0_", line)
+        for version in re.findall(r"(?<!\d)(\d{4})_v1_3_0_", line)
     ]
     assert migration_versions == [f"{version:04d}" for version in range(23, 57)]
