@@ -26,7 +26,7 @@ from ashare.ml.probability_model import (
 )
 from ashare.ml.stock_pool_pipeline import (
     normalize_stock_pool, recommend_stock_pool, stock_pool_id, train_stock_pool_model,
-    rolling_training_history, stock_pool_pipeline_fingerprint,
+    rolling_training_history,
 )
 from ashare.ml.artifact_store import store_model_artifact
 from ashare.ml.model_lifecycle import ModelLifecycleError

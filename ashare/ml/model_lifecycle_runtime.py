@@ -52,6 +52,7 @@ def _load_version_artifact(session: Session, *, version_id: int, owner_id: str,
     if (isinstance(minimum_samples, bool) or not isinstance(minimum_samples, int)
             or not 100 <= minimum_samples <= 2_000_000
             or not isinstance(data_source, str) or not data_source.strip()
+            or not isinstance(adjust_type, str)
             or adjust_type not in {"qfq", "hfq", "none"}):
         raise ModelLifecycleError("模型工件训练管线参数缺失或无效")
     expected_fingerprint = stock_pool_pipeline_fingerprint(
