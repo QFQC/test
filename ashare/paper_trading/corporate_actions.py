@@ -314,12 +314,6 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
                 ).with_for_update()
             ).scalar_one_or_none()
             if position is None:
-                position = PaperPosition(
-                    account_id=account_id, code=code, quantity=0,
-                    sellable_quantity=0, average_cost=Decimal("0"),
-                    version=1, updated_at=now_shanghai_naive(),
-                )
-                session.add(position)
                 current_quantity = 0
                 current_sellable = 0
                 current_cost = Decimal("0")
@@ -327,6 +321,34 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
                 current_quantity = int(position.quantity)
                 current_sellable = int(position.sellable_quantity)
                 current_cost = Decimal(str(position.average_cost))
+
+            all_fills = session.execute(
+                select(PaperFill.side, PaperFill.quantity).where(
+                    PaperFill.account_id == account_id,
+                    PaperFill.code == code,
+                )
+            ).all()
+            prior_applications = session.execute(
+                select(PaperCorporateActionApplication.entitlement_quantity).where(
+                    PaperCorporateActionApplication.account_id == account_id,
+                    PaperCorporateActionApplication.code == code,
+                )
+            ).scalars().all()
+            expected_current_quantity = sum(
+                int(quantity) if side == "buy" else -int(quantity)
+                for side, quantity in all_fills
+            ) + sum(int(value) for value in prior_applications)
+            if current_quantity != expected_current_quantity:
+                raise CorporateActionContractError(
+                    "当前持仓与成交/既有权益应用重建数量不一致，拒绝叠加公司行为"
+                )
+            if position is None:
+                position = PaperPosition(
+                    account_id=account_id, code=code, quantity=0,
+                    sellable_quantity=0, average_cost=Decimal("0"),
+                    version=1, updated_at=now_shanghai_naive(),
+                )
+                session.add(position)
             new_quantity = current_quantity + entitlement
             if new_quantity <= 0 or current_sellable + entitlement > new_quantity:
                 raise CorporateActionContractError("公司行为入账将产生非法持仓或可卖数量")
