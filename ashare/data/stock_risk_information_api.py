@@ -668,7 +668,13 @@ def build_router(current_user_dependency):
             raise
         except IntegrityError as exc:
             session.rollback()
-            if supersedes_review_id is not None:
+            original_error = getattr(exc, "orig", None)
+            original_args = getattr(original_error, "args", ())
+            mysql_error_code = (
+                getattr(original_error, "errno", None)
+                or (original_args[0] if original_args else None)
+            )
+            if supersedes_review_id is not None and mysql_error_code == 1062:
                 raise HTTPException(
                     status_code=409,
                     detail="该核验记录已被并发更正；请刷新意见历史后重试",
