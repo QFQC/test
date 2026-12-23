@@ -535,6 +535,7 @@ def test_training_task_list_rejects_ambiguous_or_non_finite_snapshots(
         "finished_at": datetime(2026, 12, 22, 9, 1),
         "heartbeat_at": datetime(2026, 12, 22, 9, 1),
         "cancel_requested": False,
+        "attempt_count": 1, "max_attempts": 3, "next_retry_at": None,
     }]
     monkeypatch.setattr(ml_api, "SessionLocal", lambda: _Session(calls, rows=rows))
     web.app.dependency_overrides[web.require_user_or_api_key] = lambda: {"id": "owner-a"}
