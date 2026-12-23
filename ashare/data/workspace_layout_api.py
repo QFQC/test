@@ -64,6 +64,16 @@ def _validate_layout(value: dict) -> dict:
     return value
 
 
+class WorkspacePreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    theme: str = Field(default="dark", pattern="^(dark|light|system)$")
+    number_decimals: int = Field(default=3, ge=0, le=6)
+    color_scheme: str = Field(default="red-up", pattern="^(red-up|green-up)$")
+    default_market: str = Field(default="sh", pattern="^(sh|sz|bj)$")
+    chart_period: str = Field(default="daily", pattern="^(daily|weekly|monthly)$")
+    chart_adjust: str = Field(default="qfq", pattern="^(qfq|hfq|none)$")
+
+
 class WorkspaceLayoutCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=80)
@@ -75,6 +85,8 @@ class WorkspaceLayoutCreate(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("布局名称不能为空")
+        if value == "__system_preferences__":
+            raise ValueError("该名称为系统保留名称")
         if _has_unsafe_text_control(value):
             raise ValueError("布局名称不能包含控制字符")
         return value
@@ -97,6 +109,8 @@ class WorkspaceLayoutUpdate(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("布局名称不能为空")
+        if value == "__system_preferences__":
+            raise ValueError("该名称为系统保留名称")
         if any(unicodedata.category(char) == "Cc" for char in value):
             raise ValueError("布局名称不能包含控制字符")
         try:
@@ -162,7 +176,7 @@ def build_router(user_dependency) -> APIRouter:
         with SessionLocal() as session:
             rows = session.execute(text("""
                 SELECT id,name,layout_json,is_default,version,created_at,updated_at
-                FROM stock_workspace_layouts WHERE owner_id=:owner
+                FROM stock_workspace_layouts WHERE owner_id=:owner AND name<>'__system_preferences__'
                 ORDER BY is_default DESC,updated_at DESC,id
             """), {"owner": owner}).mappings().all()
         return {"items": [_decode(row) for row in rows]}
@@ -193,6 +207,50 @@ def build_router(user_dependency) -> APIRouter:
                 FROM stock_workspace_layouts WHERE id=:id AND owner_id=:owner
             """), {"id": layout_id, "owner": owner}).mappings().one()
         return _decode(row)
+
+    @router.get("/preferences")
+    def get_preferences(user: dict | None = Depends(user_dependency)):
+        owner = _owner(user)
+        with SessionLocal() as session:
+            row = session.execute(text("""
+                SELECT layout_json FROM stock_workspace_layouts
+                WHERE owner_id=:owner AND name='__system_preferences__'
+            """), {"owner": owner}).mappings().one_or_none()
+        if row is None:
+            return WorkspacePreferences().model_dump()
+        raw = row["layout_json"]
+        decoded = json.loads(raw) if isinstance(raw, str) else raw
+        decoded = _validate_layout(decoded)
+        try:
+            return WorkspacePreferences.model_validate(decoded).model_dump()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="已保存的个人偏好无效") from exc
+
+    @router.put("/preferences")
+    def save_preferences(payload: WorkspacePreferences,
+                         user: dict | None = Depends(user_dependency)):
+        owner, now = _owner(user), now_shanghai_naive()
+        encoded = json.dumps(payload.model_dump(), ensure_ascii=False, allow_nan=False)
+        with SessionLocal() as session:
+            _lock_owner(session, owner)
+            row = session.execute(text("""
+                SELECT id FROM stock_workspace_layouts
+                WHERE owner_id=:owner AND name='__system_preferences__'
+            """), {"owner": owner}).scalar_one_or_none()
+            if row is None:
+                session.execute(text("""
+                    INSERT INTO stock_workspace_layouts
+                      (id,owner_id,name,layout_json,is_default,version,created_at,updated_at)
+                    VALUES (:id,:owner,'__system_preferences__',:layout,0,1,:now,:now)
+                """), {"id": str(uuid.uuid4()), "owner": owner, "layout": encoded, "now": now})
+            else:
+                session.execute(text("""
+                    UPDATE stock_workspace_layouts
+                    SET layout_json=:layout,version=version+1,updated_at=:now
+                    WHERE id=:id AND owner_id=:owner
+                """), {"id": row, "owner": owner, "layout": encoded, "now": now})
+            session.commit()
+        return payload.model_dump()
 
     @router.get("/{layout_id}")
     def get_layout(layout_id: str, user: dict | None = Depends(user_dependency)):

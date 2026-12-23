@@ -33,6 +33,7 @@ class ResearchEvidence(BaseModel):
     source: str = Field(min_length=1, max_length=80)
     observed_at: str = Field(min_length=1, max_length=40)
     content: str = Field(min_length=1, max_length=6000)
+    verification_status: Literal["system_persisted", "user_supplied_unverified"] = "user_supplied_unverified"
 
 
 class ResearchAssistantRequest(BaseModel):
@@ -76,6 +77,7 @@ class ResearchDraftSaveRequest(BaseModel):
     code: str = Field(min_length=8, max_length=10)
     report: ResearchAssistantOutput
     evidence: list[ResearchEvidence] = Field(min_length=1, max_length=20)
+    strategy_id: str | None = Field(default=None, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
 
     @model_validator(mode="after")
     def validate_references(self):
@@ -92,6 +94,29 @@ class ResearchDraftSaveRequest(BaseModel):
             if claim.category in {"fact", "calculation"} and not claim.evidence_refs:
                 raise ValueError("事实或计算结论必须引用证据")
         return self
+
+
+def _verified_evidence(code: str, evidence_items: list[ResearchEvidence],
+                        user: dict | None, context_loader) -> list[dict]:
+    """Verify system refs against a fresh server snapshot; mark custom evidence unverified."""
+    context = context_loader(code=code, user=user)
+    trusted = {item["ref_id"]: item for item in context.get("evidence", [])}
+    normalized = []
+    for item in evidence_items:
+        candidate = item.model_dump(mode="json")
+        ref_id = candidate["ref_id"]
+        if ref_id in trusted:
+            source_item = trusted[ref_id]
+            for key in ("label", "source", "observed_at", "content"):
+                if candidate[key] != source_item[key]:
+                    raise HTTPException(status_code=422, detail="系统证据内容或来源元数据与服务端快照不一致，请重新加载证据")
+            candidate["verification_status"] = "system_persisted"
+        elif ref_id.startswith(("stock:", "bar:", "financial:")):
+            raise HTTPException(status_code=422, detail="系统证据引用不存在或已过期，请重新加载研究上下文")
+        else:
+            candidate["verification_status"] = "user_supplied_unverified"
+        normalized.append(candidate)
+    return normalized
 
 
 def _owner(user: dict | None) -> str:
@@ -127,6 +152,25 @@ def build_router(user_dependency) -> APIRouter:
         _owner(user)
         # Never expose provider URL, API key, or environment values.
         return provider_status()
+
+    @router.post("/provider-check")
+    def check_provider_connection(user: dict | None = Depends(user_dependency)):
+        _owner(user)
+        try:
+            generated = generate_chat_completion(
+                [{"role": "user", "content": '只返回 JSON：{"status":"ok"}'}],
+                max_tokens=128,
+            )
+        except AIResearchProviderError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
+        try:
+            result = json.loads(generated["content"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=502, detail="AI 提供方已响应，但返回格式未通过连接检查") from None
+        if not isinstance(result, dict) or result.get("status") != "ok":
+            raise HTTPException(status_code=502, detail="AI 提供方响应未通过连接检查")
+        return {"reachable": True, "provider": "openai-compatible",
+                "model": generated["model"], "message": "AI 提供方连接成功；未保存任何研究内容。"}
 
     @router.get("/context/{code}")
     def get_research_context(
@@ -286,7 +330,7 @@ def build_router(user_dependency) -> APIRouter:
         user: dict | None = Depends(user_dependency),
     ):
         _owner(user)
-        evidence = [item.model_dump(mode="json") for item in payload.evidence]
+        evidence = _verified_evidence(payload.code.strip().lower(), payload.evidence, user, get_research_context)
         messages = [
             {"role": "system", "content": _system_prompt(payload.task_type)},
             {"role": "user", "content": json.dumps({
@@ -303,12 +347,17 @@ def build_router(user_dependency) -> APIRouter:
             parsed = ResearchAssistantOutput.model_validate_json(generated["content"])
         except (ValidationError, ValueError):
             raise HTTPException(status_code=502, detail="AI 返回内容不符合研究报告结构，已拒绝保存或展示") from None
-        allowed_refs = {item.ref_id for item in payload.evidence}
+        allowed_refs = {item["ref_id"] for item in evidence}
+        evidence_trust = {item["ref_id"]: item["verification_status"] for item in evidence}
         for claim in parsed.claims:
             if not set(claim.evidence_refs).issubset(allowed_refs):
                 raise HTTPException(status_code=502, detail="AI 引用了本次研究上下文之外的证据，已拒绝结果")
             if claim.category in {"fact", "calculation"} and not claim.evidence_refs:
                 raise HTTPException(status_code=502, detail="AI 的事实或计算结论缺少证据引用，已拒绝结果")
+            if claim.category in {"fact", "calculation"} and any(
+                evidence_trust.get(ref) != "system_persisted" for ref in claim.evidence_refs
+            ):
+                raise HTTPException(status_code=502, detail="事实或计算结论引用了未独立核验的用户材料，已拒绝结果")
         return {
             "code": payload.code.strip().lower(),
             "task_type": payload.task_type,
@@ -317,7 +366,7 @@ def build_router(user_dependency) -> APIRouter:
             "claims": [claim.model_dump() for claim in parsed.claims],
             "limitations": parsed.limitations,
             "evidence": [
-                {key: item[key] for key in ("ref_id", "label", "source", "observed_at")}
+                {key: item[key] for key in ("ref_id", "label", "source", "observed_at", "verification_status")}
                 for item in evidence
             ],
             "provider": "openai-compatible",
@@ -335,7 +384,23 @@ def build_router(user_dependency) -> APIRouter:
         owner = _owner(user)
         code = payload.code.strip().lower()
         report = payload.report
-        evidence_by_ref = {item.ref_id: item for item in payload.evidence}
+        verified_evidence = _verified_evidence(code, payload.evidence, user, get_research_context)
+        evidence_by_ref = {item["ref_id"]: item for item in verified_evidence}
+        evidence_trust = {item["ref_id"]: item["verification_status"] for item in verified_evidence}
+        for claim in report.claims:
+            if claim.category in {"fact", "calculation"} and any(
+                evidence_trust.get(ref) != "system_persisted" for ref in claim.evidence_refs
+            ):
+                raise HTTPException(status_code=422, detail="事实或计算结论不能仅依赖未独立核验的用户材料")
+        strategy = None
+        if payload.strategy_id:
+            with SessionLocal() as session:
+                strategy = session.execute(text("""
+                    SELECT id,name FROM stock_strategy_definitions
+                    WHERE id=:id AND owner_id=:owner AND is_archived=0
+                """), {"id": payload.strategy_id, "owner": owner}).mappings().one_or_none()
+            if strategy is None:
+                raise HTTPException(status_code=404, detail="本人策略不存在或已归档")
         lines = [
             f"# {report.title.strip()}",
             "",
@@ -346,17 +411,20 @@ def build_router(user_dependency) -> APIRouter:
         for claim in report.claims:
             refs = "、".join(claim.evidence_refs) if claim.evidence_refs else "无"
             lines.append(f"- [{claim.category}] {claim.statement.strip()}（证据：{refs}）")
+        if strategy:
+            lines.extend(["", "## 关联策略", f"- {strategy['name']}（{strategy['id']}）"])
         lines.extend(["", "## 证据索引"])
         for ref_id, item in evidence_by_ref.items():
             lines.append(
-                f"- {ref_id}：{item.label}；来源={item.source}；"
-                f"观察时间={item.observed_at}"
+                f"- {ref_id}：{item['label']}；来源={item['source']}；"
+                f"观察时间={item['observed_at']}；"
+                f"核验状态={item['verification_status']}"
             )
         if report.limitations:
             lines.extend(["", "## 局限"])
             lines.extend(f"- {item}" for item in report.limitations)
         lines.extend([
-            "", "> AI 生成草稿；证据由用户提供，未在保存接口独立核验。"
+            "", "> AI 生成草稿；系统证据已与当前持久化快照核对，用户自带证据未独立核验。"
         ])
         body = "\n".join(lines)
         if len(body) > 20000:
@@ -375,18 +443,20 @@ def build_router(user_dependency) -> APIRouter:
                 raise HTTPException(status_code=404, detail="股票不在系统股票主数据中")
             session.execute(text("""
                 INSERT INTO stock_research_notes
-                  (id,owner_id,code,title,body,tags_json,evidence_json,is_archived,created_at,updated_at)
-                VALUES (:id,:owner,:code,:title,:body,:tags,:evidence,0,:now,:now)
+                  (id,owner_id,code,strategy_id,title,body,tags_json,evidence_json,is_archived,created_at,updated_at)
+                VALUES (:id,:owner,:code,:strategy_id,:title,:body,:tags,:evidence,0,:now,:now)
             """), {
                 "id": note_id, "owner": owner, "code": code,
+                "strategy_id": strategy["id"] if strategy else None,
                 "title": report.title.strip(), "body": body,
                 "tags": json.dumps(tags, ensure_ascii=False),
-                "evidence": json.dumps([item.model_dump(mode="json") for item in payload.evidence], ensure_ascii=False, separators=(",", ":")), "now": now,
+                "evidence": json.dumps(verified_evidence, ensure_ascii=False, separators=(",", ":")), "now": now,
             })
             session.commit()
         return {
             "id": note_id, "code": code, "title": report.title.strip(),
-            "status": "saved", "evidence_ref_count": len(evidence_by_ref),
+            "status": "saved", "strategy_id": strategy["id"] if strategy else None,
+            "evidence_ref_count": len(evidence_by_ref),
         }
 
     return router

@@ -156,7 +156,7 @@ def build_router(user_dependency) -> APIRouter:
             raise HTTPException(status_code=422, detail="股票代码格式无效")
         with SessionLocal() as session:
             rows = session.execute(text("""
-                SELECT id,code,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
+                SELECT id,code,strategy_id,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
                 FROM stock_research_notes
                 WHERE owner_id=:owner AND is_archived=0
                   AND (:code IS NULL OR code=:code)
@@ -195,7 +195,7 @@ def build_router(user_dependency) -> APIRouter:
             })
             session.commit()
             row = session.execute(text("""
-                SELECT id,code,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
+                SELECT id,code,strategy_id,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
                 FROM stock_research_notes WHERE id=:id AND owner_id=:owner
             """), {"id": note_id, "owner": owner}).mappings().one()
         return _decode(row)
@@ -205,7 +205,7 @@ def build_router(user_dependency) -> APIRouter:
         owner = _owner(user)
         with SessionLocal() as session:
             row = session.execute(text("""
-                SELECT id,code,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
+                SELECT id,code,strategy_id,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
                 FROM stock_research_notes
                 WHERE id=:id AND owner_id=:owner AND is_archived=0
             """), {"id": note_id, "owner": owner}).mappings().one_or_none()
@@ -275,7 +275,7 @@ def build_router(user_dependency) -> APIRouter:
                     )
                 raise HTTPException(status_code=404, detail="研究笔记不存在")
             row = session.execute(text("""
-                SELECT id,code,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
+                SELECT id,code,strategy_id,title,body,tags_json,evidence_json,created_at,updated_at,lock_version AS version
                 FROM stock_research_notes WHERE id=:id AND owner_id=:owner
             """), {"id": note_id, "owner": owner}).mappings().one()
         return _decode(row)

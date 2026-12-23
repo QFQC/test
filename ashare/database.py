@@ -1335,6 +1335,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0052_v1_3_0_paper_dividend_fifo_tax",
     "0053_v1_3_0_alert_rules_and_preferences",
     "0054_v1_3_0_watchlist_notes_preferences",
+    "0055_v1_3_0_research_note_strategy_link",
 })
 
 

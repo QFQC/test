@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import time
 import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -141,14 +142,26 @@ def generate_chat_completion(messages, *, temperature=0.2, max_tokens=2000,
         method="POST",
     )
     send = opener or build_opener(_RejectRedirects()).open
-    try:
-        with send(request, timeout=config["timeout"]) as response:
-            raw = response.read(2_000_001)
-    except HTTPError as exc:
-        # Do not forward provider response bodies: they may contain secrets.
-        raise AIResearchProviderError(f"AI 提供方请求失败（HTTP {exc.code}）") from None
-    except (URLError, TimeoutError, socket.timeout, OSError):
-        raise AIResearchProviderError("AI 提供方暂时不可用，请稍后重试") from None
+    raw = None
+    retryable_http = {408, 425, 429, 500, 502, 503, 504}
+    for attempt in range(2):
+        try:
+            with send(request, timeout=config["timeout"]) as response:
+                raw = response.read(2_000_001)
+            break
+        except HTTPError as exc:
+            # Never forward provider bodies or headers; they may contain secrets.
+            if exc.code in retryable_http and attempt == 0:
+                time.sleep(0.25)
+                continue
+            raise AIResearchProviderError(f"AI 提供方请求失败（HTTP {exc.code}）") from None
+        except (URLError, TimeoutError, socket.timeout, OSError):
+            if attempt == 0:
+                time.sleep(0.25)
+                continue
+            raise AIResearchProviderError("AI 提供方暂时不可用，请稍后重试") from None
+    if raw is None:
+        raise AIResearchProviderError("AI 提供方暂时不可用，请稍后重试")
     if len(raw) > 2_000_000:
         raise AIResearchProviderError("AI 提供方响应超过大小限制")
     def reject_duplicate_keys(pairs):
