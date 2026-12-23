@@ -28,7 +28,12 @@ def export_json(result, path):
 def export_csv(rows, path, fieldnames=None):
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    rows = list(rows)
+    rows = [
+        {key: json.dumps(value, ensure_ascii=False, sort_keys=True)
+         if isinstance(value, (dict, list, tuple)) else value
+         for key, value in row.items()}
+        for row in rows
+    ]
     if fieldnames is None:
         fieldnames = list(rows[0].keys()) if rows else []
     with target.open("w", newline="", encoding="utf-8-sig") as f:

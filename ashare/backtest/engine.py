@@ -49,6 +49,32 @@ from ashare.backtest.multi_strategy import (
 )
 
 
+
+def _signal_order_attribution(signal, *, strategy_names, strategy_version_ref=None):
+    metadata = signal.metadata if isinstance(signal.metadata, dict) else {}
+    safe_metadata = {
+        key: metadata[key] for key in ("rule_fingerprint", "rule_segment")
+        if isinstance(metadata.get(key), (str, int, float, bool))
+    }
+    names = sorted({str(name).strip() for name in strategy_names if isinstance(name, str) and name.strip()})
+    payload = {
+        "strategy_names": names,
+        "strategy_version_ref": strategy_version_ref if isinstance(strategy_version_ref, dict) else None,
+        "code": signal.code, "signal_date": signal.signal_date.isoformat(),
+        "execute_date": signal.execute_date.isoformat() if signal.execute_date else None,
+        "action": signal.action, "reason": signal.reason, "metadata": safe_metadata,
+    }
+    return {
+        "signal_id": fingerprint_payload(payload),
+        "strategy_names": names,
+        "strategy_version_ref": payload["strategy_version_ref"],
+        "signal_date": payload["signal_date"], "execute_date": payload["execute_date"],
+        "action": signal.action, "signal_reason": signal.reason,
+        "rule_fingerprint": safe_metadata.get("rule_fingerprint"),
+        "rule_segment": safe_metadata.get("rule_segment"),
+    }
+
+
 _EXTERNAL_CSV_FIELDS = (
     "factor_data_path", "security_status_path", "corporate_actions_path",
     "delisting_settlements_path", "security_reorganizations_path",
@@ -1730,6 +1756,12 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 apply_risk_filter=False,
             )
             raw_signals = result.signals
+            for signal in raw_signals:
+                if not isinstance(signal.metadata, dict):
+                    signal.metadata = {}
+                signal.metadata.setdefault("strategy_name", config.strategy_name)
+                if config.strategy_version_ref is not None:
+                    signal.metadata.setdefault("strategy_version_ref", config.strategy_version_ref)
             signal_allocations = {}
         else:
             signals_by_strategy = {}
@@ -1763,6 +1795,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 for sig in result.signals:
                     if sig.signal_date != day or sig.execute_date != next_day:
                         raise BacktestError(f"策略 {spec.name} 信号日期或执行日期与回测时钟不一致")
+                    if not isinstance(sig.metadata, dict):
+                        sig.metadata = {}
+                    sig.metadata.setdefault("strategy_name", spec.name)
                 signals_by_strategy[spec.name] = result.signals
             conflict_specs = multi_strategy_config.strategies
             if multi_strategy_config.allocation_mode == "equal_weight":
@@ -1917,6 +1952,14 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         order = broker.submit_market_order(
                             sig.code, "sell", day, next_day, sell_quantity, sig.reason,
                         )
+                        sell_strategy_names = (
+                            list(sell_names) if sell_names is not None
+                            else [config.strategy_name]
+                        )
+                        order.attribution = _signal_order_attribution(
+                            sig, strategy_names=sell_strategy_names,
+                            strategy_version_ref=config.strategy_version_ref,
+                        )
                         if sleeve_ledger is not None:
                             order.strategy_sell_names = sell_names
                         pending.append(order)
@@ -1964,6 +2007,14 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                         )
                 order = broker.submit_market_order(
                     sig.code, "buy", day, next_day, quantity, sig.reason,
+                )
+                buy_strategy_names = (
+                    list((signal_allocations.get(sig.code) or {}).keys())
+                    if sleeve_ledger is not None else [config.strategy_name]
+                )
+                order.attribution = _signal_order_attribution(
+                    sig, strategy_names=buy_strategy_names,
+                    strategy_version_ref=config.strategy_version_ref,
                 )
                 if sleeve_ledger is not None:
                     order.strategy_allocations = allocations

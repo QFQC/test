@@ -314,17 +314,20 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
     count = len(buy_rows)
     weight = min(position["max_single_weight"], position["max_position"] / count) if count else 0.0
     execute_date = context.execute_date
+    rule_fingerprint = strategy_rules_fingerprint(rules)
     signals = []
     for code in sorted(sell_codes):
         signals.append(StrategySignal(
             code=code, signal_date=context.signal_date, execute_date=execute_date,
             action="sell", reason="rule_composer:exit_match",
+            metadata={"rule_fingerprint": rule_fingerprint, "rule_segment": "exit"},
         ))
     for row in buy_rows.to_dict("records"):
         signals.append(StrategySignal(
             code=row["code"], signal_date=context.signal_date, execute_date=execute_date,
             action="buy", reason="rule_composer:entry_match",
             target_weight=weight,
+            metadata={"rule_fingerprint": rule_fingerprint, "rule_segment": "entry"},
         ))
     return StrategyResult(
         strategy_name="rule_composer",
@@ -333,7 +336,7 @@ def build_rule_strategy_result(context, rules: dict) -> StrategyResult:
         signals=signals,
         selected_codes=[item.code for item in signals if item.action == "buy"],
         metadata={
-            "rule_fingerprint": strategy_rules_fingerprint(rules),
+            "rule_fingerprint": rule_fingerprint,
             "stock_pool_count": len(codes),
             "buy_count": count,
             "sell_count": len(sell_codes),

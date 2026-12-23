@@ -132,6 +132,10 @@ class SimulatedBroker:
                 raise ValueError("Broker 快照订单信号日期/执行日期必须是标准 ISO 日期")
             if execute_date <= signal_date:
                 raise ValueError("Broker 快照订单执行日期必须晚于信号日期")
+            raw_attribution = row.get("attribution", {})
+            if (not isinstance(raw_attribution, dict)
+                    or any(not isinstance(key, str) for key in raw_attribution)):
+                raise ValueError("Broker 快照订单归因格式无效")
             reason = row.get("reason", "")
             if not isinstance(reason, str):
                 raise ValueError("Broker 快照订单原因必须是字符串")
@@ -180,6 +184,7 @@ class SimulatedBroker:
                 transfer_fee_paid=snapshot_number("transfer_fee_paid", row.get("transfer_fee_paid", 0.0), minimum=0),
                 fee_schedule=restored_fee_schedule,
                 fee_schedule_source=restored_fee_source,
+                attribution=dict(raw_attribution),
             )
             for field in ("gross_filled_amount", "commission_paid", "stamp_duty_paid", "transfer_fee_paid"):
                 value = getattr(order, field)
@@ -254,6 +259,10 @@ class SimulatedBroker:
                 raise ValueError("Broker 快照成交日期无效") from exc
             if trade_date.isoformat() != raw_trade_date:
                 raise ValueError("Broker 快照成交日期必须是标准 ISO 日期")
+            raw_attribution = row.get("attribution", {})
+            if (not isinstance(raw_attribution, dict)
+                    or any(not isinstance(key, str) for key in raw_attribution)):
+                raise ValueError("Broker 快照成交归因格式无效")
             fill = Fill(
                 order_id=fill_order_id, code=fill_code.strip(), side=row["side"],
                 trade_date=trade_date, quantity=quantity,
@@ -261,6 +270,7 @@ class SimulatedBroker:
                 commission=snapshot_number("fill.commission", row["commission"], minimum=0), stamp_duty=snapshot_number("fill.stamp_duty", row["stamp_duty"], minimum=0),
                 transfer_fee=snapshot_number("fill.transfer_fee", row["transfer_fee"], minimum=0), slippage=snapshot_number("fill.slippage", row["slippage"], minimum=0),
                 net_cash_change=snapshot_number("fill.net_cash_change", row["net_cash_change"]),
+                attribution=dict(raw_attribution),
             )
             numeric = (fill.price, fill.gross_amount, fill.commission, fill.stamp_duty,
                        fill.transfer_fee, fill.slippage, fill.net_cash_change)
@@ -647,6 +657,7 @@ class SimulatedBroker:
             order.order_id, order.code, order.side, trade_date, quantity,
             price, amount, fee["commission"], fee["stamp_duty"],
             fee["transfer_fee"], abs(price - open_price) * quantity, net,
+            attribution=dict(order.attribution or {}),
         )
         # Persist the fee schedule only after the portfolio has accepted
         # the fill. A rejected booking must not freeze a historical schedule

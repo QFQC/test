@@ -125,6 +125,13 @@ class Portfolio:
         pos.quantity = new_quantity
         if was_flat or pos.buy_date is None:
             pos.buy_date = fill.trade_date
+        pos.entry_attributions.append({
+            "order_id": fill.order_id, "trade_date": fill.trade_date.isoformat(),
+            "quantity": quantity, "price": price, "gross_amount": gross,
+            "commission": commission, "stamp_duty": fill.stamp_duty,
+            "transfer_fee": transfer, "slippage": fill.slippage,
+            "attribution": dict(fill.attribution or {}),
+        })
         pos.last_price = price
         pos.last_price_date = fill.trade_date
         pos.stale_sessions = 0
@@ -184,6 +191,15 @@ class Portfolio:
             "pnl": pnl,
             "return": realized_return,
             "exit_type": "market_sell",
+            "buy_order_refs": list(pos.entry_attributions),
+            "sell_order_id": fill.order_id,
+            "sell_price": price,
+            "gross_proceeds": gross,
+            "commission": commission,
+            "stamp_duty": stamp,
+            "transfer_fee": transfer,
+            "slippage": fill.slippage,
+            "exit_attribution": dict(fill.attribution or {}),
         }
         self.realized_trades.append(record)
         pos.quantity = new_quantity

@@ -180,6 +180,7 @@ class Order:
     transfer_fee_paid: float = 0.0
     fee_schedule: Optional[dict] = None
     fee_schedule_source: Optional[str] = None
+    attribution: dict = field(default_factory=dict)
 
     @property
     def remaining_quantity(self) -> int:
@@ -200,6 +201,7 @@ class Fill:
     transfer_fee: float
     slippage: float
     net_cash_change: float
+    attribution: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -215,6 +217,7 @@ class Position:
     stale_sessions: int = 0
     valuation_status: str = "fresh"
     pending_bonus_quantity: int = 0
+    entry_attributions: list[dict] = field(default_factory=list)
 
 
 @dataclass
