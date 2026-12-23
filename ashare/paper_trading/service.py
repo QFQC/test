@@ -1947,6 +1947,59 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "fill_quantity": expected_quantity,
                 })
 
+        # Rebuild weighted position cost from immutable fills using the same
+        # per-buy rounding rule as execution. Selling preserves average cost
+        # until the position is fully closed, when execution resets it to zero.
+        fills_by_code = defaultdict(list)
+        for fill in fills:
+            fills_by_code[fill.code].append(fill)
+        for code in sorted(set(position_by_code) | set(fills_by_code)):
+            replay_quantity = 0
+            replay_average_cost = Decimal("0")
+            replay_valid = True
+            for fill in sorted(
+                fills_by_code.get(code, []),
+                key=lambda item: (item.trade_date, item.created_at, item.id),
+            ):
+                if fill.quantity <= 0 or fill.side not in {"buy", "sell"}:
+                    replay_valid = False
+                    break
+                if fill.side == "buy":
+                    new_quantity = replay_quantity + fill.quantity
+                    buy_cost = (
+                        fill.gross_amount + fill.commission
+                        + fill.transfer_fee + fill.slippage
+                    )
+                    replay_average_cost = _money(
+                        (replay_average_cost * replay_quantity + buy_cost)
+                        / new_quantity
+                    )
+                    replay_quantity = new_quantity
+                else:
+                    replay_quantity -= fill.quantity
+                    if replay_quantity < 0:
+                        replay_valid = False
+                        break
+                    if replay_quantity == 0:
+                        replay_average_cost = Decimal("0")
+            if not replay_valid:
+                continue
+            position = position_by_code.get(code)
+            stored_average_cost = (
+                _money(position.average_cost) if position is not None
+                else Decimal("0.0000")
+            )
+            expected_average_cost = _money(replay_average_cost)
+            if stored_average_cost != expected_average_cost:
+                discrepancies.append({
+                    "code": "position_average_cost_mismatch",
+                    "security_code": code,
+                    "position_average_cost": str(stored_average_cost),
+                    "fill_rebuilt_average_cost": str(expected_average_cost),
+                    "position_quantity": position.quantity if position is not None else 0,
+                    "fill_rebuilt_quantity": replay_quantity,
+                })
+
         valid_order_statuses = set(_ACTIVE_ORDER_STATUSES) | {
             "filled", "cancelled", "rejected", "expired",
         }
