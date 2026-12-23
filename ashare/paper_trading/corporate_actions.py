@@ -26,6 +26,8 @@ from ashare.database import (
     PaperCorporateActionApplication,
     PaperFill,
     PaperPosition,
+    PaperLedgerEntry,
+    PaperRightsIssueSubscription,
     now_shanghai_naive,
 )
 
@@ -652,3 +654,118 @@ def apply_confirmed_cash_dividend(event_id: str, as_of_date: date, *, account_id
             "cash_per_share": str(cash_per_share),
             "payment_date": contract["payment_date"].isoformat(),
             "tax_policy": contract["tax_policy"], "tax_withholding": "not_yet_implemented"}
+
+
+def subscribe_confirmed_rights_issue(
+    event_id: str, *, account_id: str, quantity: int, as_of_date: date,
+) -> dict:
+    """Debit only an explicit subscription; never invent or credit an allotment."""
+    if type(as_of_date) is not date:
+        raise CorporateActionContractError("as_of_date 必须是纯 date")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+        raise CorporateActionContractError("认购数量必须是正整数")
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 36:
+        raise CorporateActionContractError("account_id 无效")
+    contract = get_confirmed_rights_issue_contract(event_id)
+    if not contract["subscription_start_date"] <= as_of_date <= contract["subscription_end_date"]:
+        raise CorporateActionContractError("当前日期不在已确认的配股认购窗口内")
+    canonical = json.dumps({
+        "event_id": contract["event_id"], "code": contract["code"],
+        "record_date": contract["record_date"].isoformat(),
+        "subscription_start_date": contract["subscription_start_date"].isoformat(),
+        "subscription_end_date": contract["subscription_end_date"].isoformat(),
+        "new_shares_listing_date": contract["new_shares_listing_date"].isoformat(),
+        "ratio": str(contract["rights_shares_per_10_existing_shares"]),
+        "price": str(contract["subscription_price_cny"]),
+        "document_sha256": contract["document_sha256"],
+        "facts": {k: {"fact_id": v["fact_id"], "review_id": v["review_id"], "value": v["value"]}
+                  for k, v in sorted(contract["facts"].items())},
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    contract_sha256 = sha256(canonical.encode("utf-8")).hexdigest()
+    ratio = contract["rights_shares_per_10_existing_shares"]
+    price = contract["subscription_price_cny"]
+    from decimal import ROUND_HALF_UP
+    with SessionLocal() as session:
+        session.execute(
+            select(StockPublicEvent).where(StockPublicEvent.id == event_id).with_for_update()
+        ).scalar_one()
+        account = session.execute(
+            select(PaperAccount).where(PaperAccount.id == account_id).with_for_update()
+        ).scalar_one_or_none()
+        if account is None:
+            raise LookupError("模拟账户不存在")
+        existing = session.execute(select(PaperRightsIssueSubscription).where(
+            PaperRightsIssueSubscription.account_id == account_id,
+            PaperRightsIssueSubscription.event_id == event_id,
+        ).with_for_update()).scalar_one_or_none()
+        if existing is not None:
+            if existing.contract_sha256 != contract_sha256 or existing.document_sha256 != contract["document_sha256"]:
+                raise CorporateActionContractError("已提交配股认购的确认事实发生变化，拒绝覆盖历史认购")
+            if existing.subscribed_quantity != quantity:
+                raise CorporateActionContractError("该账户已提交不同数量的配股认购，不允许重复改写")
+            return {
+                "event_id": event_id, "status": existing.status,
+                "subscription_id": existing.id, "subscribed_quantity": existing.subscribed_quantity,
+                "waived_quantity": existing.waived_quantity,
+                "subscription_amount": str(existing.subscription_amount),
+                "allotment": "awaiting_confirmed_result",
+            }
+        fills = session.execute(select(PaperFill.side, PaperFill.quantity).where(
+            PaperFill.account_id == account_id, PaperFill.code == contract["code"],
+            PaperFill.trade_date <= contract["record_date"],
+        )).all()
+        prior = session.execute(select(PaperCorporateActionApplication.entitlement_quantity).where(
+            PaperCorporateActionApplication.account_id == account_id,
+            PaperCorporateActionApplication.code == contract["code"],
+            PaperCorporateActionApplication.effective_date <= contract["record_date"],
+        )).scalars().all()
+        eligible_shares = sum(int(q) if side == "buy" else -int(q) for side, q in fills)
+        eligible_shares += sum(int(q) for q in prior)
+        if eligible_shares <= 0:
+            raise CorporateActionContractError("登记日没有可确认的配股权益持仓")
+        exact_entitlement = Decimal(eligible_shares) * ratio / Decimal("10")
+        if exact_entitlement != exact_entitlement.to_integral_value():
+            raise CorporateActionContractError("配股权益数量产生非整数股，缺少已批准的零股处理规则，拒绝认购")
+        entitled_quantity = int(exact_entitlement)
+        if quantity > entitled_quantity:
+            raise CorporateActionContractError("认购数量超过登记日已确认配股权益")
+        amount = (price * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amount = amount.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if amount <= 0:
+            raise CorporateActionContractError("配股认购金额无效")
+        available_cash = Decimal(str(account.cash_balance)) - Decimal(str(account.reserved_cash))
+        if available_cash < amount:
+            raise CorporateActionContractError("可用资金不足，拒绝配股认购；不得透支或占用订单预留资金")
+        now, subscription_id = now_shanghai_naive(), str(uuid4())
+        account.cash_balance = (Decimal(str(account.cash_balance)) - amount).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        account.version += 1
+        account.updated_at = now
+        session.add(PaperRightsIssueSubscription(
+            id=subscription_id, account_id=account_id, event_id=event_id,
+            code=contract["code"], record_date=contract["record_date"],
+            subscription_start_date=contract["subscription_start_date"],
+            subscription_end_date=contract["subscription_end_date"],
+            new_shares_listing_date=contract["new_shares_listing_date"],
+            entitled_quantity=entitled_quantity, subscribed_quantity=quantity,
+            waived_quantity=entitled_quantity - quantity,
+            subscription_price=price, subscription_amount=amount,
+            status="pending_allotment", document_sha256=contract["document_sha256"],
+            contract_sha256=contract_sha256, created_at=now,
+        ))
+        session.add(PaperLedgerEntry(
+            id=str(uuid4()), account_id=account_id,
+            idempotency_key=f"rights-subscription:{subscription_id}",
+            event_type="corporate_action", reference_id=subscription_id,
+            amount=-amount, balance_after=account.cash_balance, created_at=now,
+        ))
+        session.commit()
+    return {
+        "event_id": event_id, "status": "pending_allotment",
+        "subscription_id": subscription_id, "entitled_quantity": entitled_quantity,
+        "subscribed_quantity": quantity, "waived_quantity": entitled_quantity - quantity,
+        "subscription_price": str(price), "subscription_amount": str(amount),
+        "new_shares_listing_date": contract["new_shares_listing_date"].isoformat(),
+        "allotment": "awaiting_confirmed_result",
+    }

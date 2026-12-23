@@ -22,6 +22,7 @@ from ashare.database import (
     PaperPosition,
     PaperCorporateActionApplication,
     PaperCashDividendApplication,
+    PaperRightsIssueSubscription,
     SessionLocal,
     Stock,
     TradeCalendar,
@@ -2517,8 +2518,32 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "expected_gross_amount": str(application.gross_amount),
                     "ledger_amount": str(entry.amount) if entry is not None else None,
                 })
+        rights_subscriptions = session.scalars(select(PaperRightsIssueSubscription).where(
+            PaperRightsIssueSubscription.account_id == account_id,
+        ).order_by(PaperRightsIssueSubscription.created_at, PaperRightsIssueSubscription.id)).all()
+        rights_subscription_keys = {f"rights-subscription:{item.id}" for item in rights_subscriptions}
+        for application in rights_subscriptions:
+            entry = session.scalar(select(PaperLedgerEntry).where(
+                PaperLedgerEntry.account_id == account_id,
+                PaperLedgerEntry.idempotency_key == f"rights-subscription:{application.id}",
+            ))
+            if (entry is None or entry.event_type != "corporate_action"
+                    or entry.reference_id != application.id
+                    or _money(entry.amount) != -_money(application.subscription_amount)
+                    or entry.amount >= 0
+                    or application.subscribed_quantity <= 0
+                    or application.entitled_quantity != application.subscribed_quantity + application.waived_quantity
+                    or application.status != "pending_allotment"):
+                discrepancies.append({
+                    "code": "rights_subscription_ledger_application_mismatch",
+                    "rights_subscription_id": application.id,
+                    "ledger_entry_id": entry.id if entry is not None else None,
+                })
         for entry in unsupported_adjustment_entries:
-            if entry.event_type == "corporate_action" and entry.idempotency_key in dividend_application_keys:
+            if entry.event_type == "corporate_action" and (
+                entry.idempotency_key in dividend_application_keys
+                or entry.idempotency_key in rights_subscription_keys
+            ):
                 continue
             discrepancies.append({
                 "code": "unsupported_account_adjustment_ledger",
@@ -2548,7 +2573,7 @@ def reconcile_paper_account(account_id: str) -> dict | None:
         for entry in cash_ledger_entries:
             sign = expected_sign.get(entry.event_type)
             if entry.event_type == "corporate_action":
-                sign = 1 if entry.idempotency_key.startswith("cash-dividend:") else None
+                sign = (1 if entry.idempotency_key.startswith("cash-dividend:") else -1 if entry.idempotency_key.startswith("rights-subscription:") else None)
             if sign is None or (entry.amount > 0) != (sign > 0):
                 discrepancies.append({
                     "code": "cash_ledger_event_sign_invalid",

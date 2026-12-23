@@ -240,14 +240,36 @@ def reconstruct_daily_nav(
                 or Decimal(str(application["cash_per_share"])) <= 0
                 or _as_date(application["payment_date"]) < _as_date(application["record_date"])):
             raise ModelLifecycleError("现金分红应用记录与现金账本不一致")
+    rights_subscriptions = session.execute(text("""
+        SELECT id,event_id,code,record_date,subscription_start_date,subscription_end_date,
+               new_shares_listing_date,entitled_quantity,subscribed_quantity,waived_quantity,
+               subscription_price,subscription_amount,status,document_sha256,contract_sha256,created_at
+        FROM paper_rights_issue_subscriptions
+        WHERE account_id=:account AND DATE(created_at)<=:trade_date
+        ORDER BY created_at,event_id,id
+    """), {"account": account_id, "trade_date": trade_date}).mappings().all()
+    rights_subscription_by_key = {
+        f"rights-subscription:{row['id']}": row for row in rights_subscriptions
+    }
+    for key, application in rights_subscription_by_key.items():
+        entry = ledger_by_key.get(key)
+        if (entry is None or entry["event_type"] != "corporate_action"
+                or str(entry["reference_id"]) != str(application["id"])
+                or Decimal(str(entry["amount"])).quantize(Decimal("0.0001"))
+                   != -Decimal(str(application["subscription_amount"])).quantize(Decimal("0.0001"))
+                or int(application["subscribed_quantity"]) <= 0
+                or int(application["entitled_quantity"]) != int(application["subscribed_quantity"]) + int(application["waived_quantity"])
+                or application["status"] != "pending_allotment"):
+            raise ModelLifecycleError("配股认购应用记录与现金账本不一致")
     cash_events = {"deposit", "withdrawal", "buy_fill", "sell_fill", "corporate_action"}
     non_cash_events = {"buy_reservation", "reservation_release"}
     supported_events = cash_events | non_cash_events
+    supported_corporate_action_keys = set(cash_dividend_by_key) | set(rights_subscription_by_key)
     unsupported = [
         row["event_type"] for row in ledger
         if row["event_type"] not in supported_events
         or (row["event_type"] == "corporate_action"
-            and row["idempotency_key"] not in cash_dividend_by_key)
+            and row["idempotency_key"] not in supported_corporate_action_keys)
     ]
     if unsupported:
         raise ModelLifecycleError(
@@ -519,6 +541,18 @@ def reconstruct_daily_nav(
              str(row["gross_amount"]), str(row["document_sha256"]),
              str(row["contract_sha256"]))
             for row in cash_dividend_applications
+        ],
+        "rights_issue_subscriptions": [
+            (str(row["id"]), str(row["event_id"]), str(row["code"]),
+             _as_date(row["record_date"]).isoformat(),
+             _as_date(row["subscription_start_date"]).isoformat(),
+             _as_date(row["subscription_end_date"]).isoformat(),
+             _as_date(row["new_shares_listing_date"]).isoformat(),
+             int(row["entitled_quantity"]), int(row["subscribed_quantity"]),
+             int(row["waived_quantity"]), str(row["subscription_price"]),
+             str(row["subscription_amount"]), row["status"],
+             str(row["document_sha256"]), str(row["contract_sha256"]))
+            for row in rights_subscriptions
         ],
         "fills": [
             (str(row["id"]), str(row["order_id"]), str(row["code"]),

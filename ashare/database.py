@@ -303,6 +303,37 @@ class PaperCashDividendApplication(Base):
     )
 
 
+class PaperRightsIssueSubscription(Base):
+    """Explicit paper-account rights subscription, pending confirmed allotment."""
+    __tablename__ = "paper_rights_issue_subscriptions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("paper_accounts.id", ondelete="RESTRICT"), nullable=False)
+    event_id: Mapped[str] = mapped_column(ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False)
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    record_date: Mapped[date] = mapped_column(Date, nullable=False)
+    subscription_start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    subscription_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    new_shares_listing_date: Mapped[date] = mapped_column(Date, nullable=False)
+    entitled_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    subscribed_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    waived_quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    subscription_price: Mapped[Decimal] = mapped_column(Numeric(20, 8), nullable=False)
+    subscription_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_allotment")
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_shanghai_naive)
+    __table_args__ = (
+        UniqueConstraint("account_id", "event_id", name="uq_paper_rights_subscription_account_event"),
+        CheckConstraint("entitled_quantity > 0 AND subscribed_quantity > 0 AND waived_quantity >= 0 AND subscribed_quantity + waived_quantity = entitled_quantity", name="ck_paper_rights_subscription_quantities"),
+        CheckConstraint("subscription_price > 0 AND subscription_amount > 0", name="ck_paper_rights_subscription_amounts"),
+        CheckConstraint("record_date <= subscription_start_date AND subscription_start_date <= subscription_end_date AND subscription_end_date <= new_shares_listing_date", name="ck_paper_rights_subscription_dates"),
+        CheckConstraint("status IN ('pending_allotment')", name="ck_paper_rights_subscription_status"),
+        Index("idx_paper_rights_subscription_account_window", "account_id", "subscription_end_date"),
+        Index("idx_paper_rights_subscription_event", "event_id", "code"),
+    )
+
+
 class Stock(Base):
     __tablename__ = "stocks"
 
@@ -1244,6 +1275,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0047_v1_3_0_paper_corporate_action_applications",
     "0048_v1_3_0_paper_strategy_signal_linkage",
     "0049_v1_3_0_paper_cash_dividend_applications",
+    "0050_v1_3_0_paper_rights_issue_subscriptions",
 })
 
 
