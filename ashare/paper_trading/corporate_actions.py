@@ -531,7 +531,7 @@ def get_confirmed_rights_issue_contract(event_id: str) -> dict:
     )
     required = {
         "record_date", "subscription_start_date", "subscription_end_date",
-        "new_shares_listing_date", "rights_shares_per_10_shares", "rights_issue_price",
+        "new_shares_listing_date", "rights_shares_per_10_shares", "rights_issue_price_per_share",
     }
     missing = sorted(required - set(facts))
     if missing:

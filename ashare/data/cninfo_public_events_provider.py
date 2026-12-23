@@ -217,6 +217,8 @@ STRUCTURED_FACT_PATTERNS = (
     ("ex_dividend_date", re.compile(r"(?:除权除息日|除息日|除权日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
     ("payment_date", re.compile(r"(?:现金红利发放日|红利发放日|派息日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
     ("implementation_date", re.compile(r"(?:实施日期|实施日|生效日期|生效日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
+    ("subscription_start_date", re.compile(r"(?:配股缴款开始日|认购开始日|缴款起始日|认购起始日)\\s*[:：]?\\s*(?P<value>20\\d{2}年\\d{1,2}月\\d{1,2}日|20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2})")),
+    ("subscription_end_date", re.compile(r"(?:配股缴款截止日|配股缴款结束日|认购截止日|缴款截止日|认购结束日)\\s*[:：]?\\s*(?P<value>20\\d{2}年\\d{1,2}月\\d{1,2}日|20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2})")),
     ("new_shares_listing_date", re.compile(r"(?:新增股份上市日|新增股份上市日期|上市流通日)\s*[:：]?\s*(?P<value>20\d{2}年\d{1,2}月\d{1,2}日|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})")),
     ("cash_dividend_per_10_shares", re.compile(r"每\s*10\s*股.{0,24}?(?:派发|派送|现金分红|派息).{0,12}?(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
     ("cash_dividend_per_share", re.compile(r"每股.{0,24}?(?:派发|派送|现金红利|派息).{0,12}?(?P<value>\d[\d,，]*(?:\.\d+)?)\s*元")),
