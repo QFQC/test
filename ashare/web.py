@@ -1161,6 +1161,10 @@ from ashare.strategies.strategy_rule_builder_ui import build_router as build_str
 
 app.include_router(build_strategy_rule_builder_ui_router(_current_user))
 
+from ashare.backtest.replay_ui import build_router as build_backtest_replay_ui_router
+
+app.include_router(build_backtest_replay_ui_router(_current_user))
+
 
 def _assert_stock_pool_model_access(pool_id: str, horizon: int, user: dict | None) -> None:
     """Require an authenticated owner before a backtest can load a private pool model."""
