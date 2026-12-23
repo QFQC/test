@@ -1333,6 +1333,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0050_v1_3_0_paper_rights_issue_subscriptions",
     "0051_v1_3_0_paper_rights_issue_allotment_settlement",
     "0052_v1_3_0_paper_dividend_fifo_tax",
+    "0053_v1_3_0_alert_rules_and_preferences",
 })
 
 
@@ -1364,7 +1365,7 @@ def assert_schema_migrated(db_engine=None) -> dict:
                 "ml_stock_pool_paired_comparison_runs",
                 "ml_stock_pool_paired_comparison_accounts",
                 "ml_stock_pool_paired_comparison_nav",
-                "stock_price_alert_rules", "stock_price_alert_events", "stock_price_alert_deliveries", "stock_workspace_layouts", "stock_pool_training_tasks",
+                "stock_price_alert_rules", "stock_price_alert_events", "stock_price_alert_deliveries", "stock_alert_notification_preferences", "stock_workspace_layouts", "stock_pool_training_tasks",
                 "stock_strategy_definitions", "stock_strategy_versions",
                 "stock_research_notes",
                 "stock_public_event_scans",
