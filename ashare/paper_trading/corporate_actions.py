@@ -7,7 +7,7 @@ until their tax/settlement and subscription semantics are explicitly modeled.
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 import json
 from uuid import uuid4
@@ -265,6 +265,18 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
                 applied.append(existing.entitlement_quantity)
                 continue
 
+            later_fills = session.scalar(
+                select(PaperFill.id).where(
+                    PaperFill.account_id == account_id,
+                    PaperFill.code == code,
+                    PaperFill.trade_date >= effective_date,
+                ).limit(1)
+            )
+            if later_fills is not None:
+                raise CorporateActionContractError(
+                    "公司行为尚未在上市生效日撮合前入账，且之后已有成交；为避免错误重算成本/可卖数量，拒绝迟到应用"
+                )
+
             fills = session.execute(
                 select(PaperFill.side, PaperFill.quantity).where(
                     PaperFill.account_id == account_id,
@@ -322,7 +334,7 @@ def apply_confirmed_bonus_share_entitlements(event_id: str, as_of_date: date) ->
             position.quantity = new_quantity
             position.sellable_quantity = current_sellable + entitlement
             position.average_cost = (
-                (total_cost / Decimal(new_quantity)).quantize(Decimal("0.0001"))
+                (total_cost / Decimal(new_quantity)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
                 if new_quantity else Decimal("0")
             )
             position.version += 1

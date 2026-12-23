@@ -2045,7 +2045,9 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                  application.id, "corporate_action", application)
                 for application in applications_by_code.get(code, [])
             ]
-            for _, _, _, _, event_kind, event in sorted(replay_events):
+            for _, _, _, _, event_kind, event in sorted(
+                replay_events, key=lambda item: item[:4]
+            ):
                 if event_kind == "corporate_action":
                     entitlement = int(event.entitlement_quantity)
                     if entitlement <= 0 or replay_quantity < 0:
