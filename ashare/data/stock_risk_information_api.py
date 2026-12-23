@@ -660,6 +660,7 @@ def build_router(current_user_dependency):
                 "pit_fact_eligibility": "not_eligible",
                 "pit_eligibility_reasons": [
                     "historical_document_snapshot_missing",
+                    "fact_not_independently_verified",
                     "source_coverage_unattested",
                 ],
                 "note": "本记录仅表示登录用户对指定文档摘要和候选指纹作出的人工意见；不保存候选值/引文，不修改公告质量状态，不自动建立已核验事实，也不解除 PIT 限制。",
@@ -801,6 +802,7 @@ def build_router(current_user_dependency):
                 "pit_fact_eligibility": "not_eligible",
                 "pit_eligibility_reasons": [
                     "historical_document_snapshot_missing",
+                    "fact_not_independently_verified",
                     "source_coverage_unattested",
                 ],
                 "note": "正式事实值由登录用户在 confirmed_in_document 意见后显式提交，并绑定原始文档观察与候选指纹；该登记不等于独立来源核验，不改变公告质量状态，也不取得 PIT 资格。",
@@ -873,6 +875,7 @@ def build_router(current_user_dependency):
                 "pit_fact_eligibility": "not_eligible",
                 "pit_eligibility_reasons": [
                     "historical_document_snapshot_missing",
+                    "fact_not_independently_verified",
                     "source_coverage_unattested",
                 ],
                 "items": [{
