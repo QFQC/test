@@ -776,11 +776,13 @@ async function loadModelTrainingTasks(){
   body.innerHTML=items.length?items.map(item=>{
    const integrity=[item.task_integrity,item.request_integrity,item.result_integrity].filter(Boolean).join(" / ")||"—";
    const stale=item.is_stale===true?" · 心跳 stale":"";
-   const status=String(item.status||"unknown")+stale+" · "+integrity;
+   const attempts=Number.isInteger(item.attempt_count)?item.attempt_count:0;
+   const maxAttempts=Number.isInteger(item.max_attempts)?item.max_attempts:3;
+   const status=String(item.status||"unknown")+stale+" · 尝试 "+attempts+"/"+maxAttempts+" · "+integrity;
    const range=String(item.start_date||"—")+" 至 "+String(item.end_date||"—");
    const sample=item.result&&item.result.feature_missingness?item.result.feature_missingness.sample_count:"—";
    const canInspect=item.status==="succeeded"&&item.result_integrity==="valid"&&item.task_integrity==="valid";
-   const canCancel=item.status==="running"&&!item.cancel_requested;
+   const canCancel=(item.status==="queued"||item.status==="running")&&!item.cancel_requested;
    return '<tr><td>#'+esc(item.id)+'</td><td>'+esc(status)+(item.cancel_requested?' · 取消待处理':'')+'</td><td>'+esc(item.stock_pool_id)+'</td><td>'+esc(range)+'</td><td>'+esc(sample)+' / '+esc(item.heartbeat_at||"—")+'</td><td>'+(canInspect?'<button class="action" type="button" data-feature-task="'+esc(item.id)+'">查看缺失率</button>':'')+(canCancel?'<button class="action" type="button" data-cancel-task="'+esc(item.id)+'">请求取消</button>':'—')+'</td><td><button class="action" type="button" data-task-logs="'+esc(item.id)+'">查看日志</button></td></tr>';
   }).join(""):'<tr><td colspan="6" class="empty">暂无本人训练任务记录。</td></tr>';
   summary.textContent="读取 "+items.length+" 条本人任务记录；任务结果和完整性状态均来自服务端持久化数据。";
