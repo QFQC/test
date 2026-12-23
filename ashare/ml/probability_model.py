@@ -269,6 +269,18 @@ def train_probability_model(
     test = labeled[(labeled.trade_date >= test_start)]
     if min(len(train), len(validation), len(test)) < 50:
         raise ValueError("时间切分后某个数据集少于 50 条样本，无法可靠评估")
+    feature_missingness = {
+        "sample_count": int(len(frame)),
+        "period": [
+            frame.trade_date.min().date().isoformat(),
+            frame.trade_date.max().date().isoformat(),
+        ],
+        "rates": {
+            feature: float(frame[feature].isna().mean())
+            for feature in FEATURES
+        },
+        "measurement": "before_required_feature_row_filter_and_optional_zero_fill",
+    }
     mean = train[list(FEATURES)].mean()
     scale = train[list(FEATURES)].std().replace(0, 1).fillna(1)
     def matrix(part: pd.DataFrame) -> np.ndarray:
@@ -320,6 +332,7 @@ def train_probability_model(
         "target": f"未来 {horizon} 个交易日收盘价高于当前收盘价",
         "horizon": horizon,
         "features": list(FEATURES),
+        "feature_missingness": feature_missingness,
         "weights": weights.tolist(),
         "calibration": {"method": "platt", "intercept": calibration_intercept, "slope": calibration_slope},
         "means": mean.to_dict(),
