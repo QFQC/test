@@ -3429,6 +3429,192 @@ def download_backtest_artifact(run_id: str, artifact_name: str, user: dict | Non
     return FileResponse(target, filename=artifact_name)
 
 
+
+@app.get("/api/v1/backtests/runs/{run_id}/replay-bundle", dependencies=[Depends(require_user_or_api_key)])
+def export_backtest_replay_bundle_api(run_id: str, user: dict | None = Depends(require_user_or_api_key)):
+    """Download a complete, owner-authorized replay envelope and verified input bundle."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
+        raise HTTPException(status_code=422, detail="Invalid backtest run ID.")
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
+    root = Path(task_store_dir).expanduser().resolve()
+    registry = _build_backtest_run_registry(root)
+    try:
+        record = registry.get_run(run_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="Backtest run not found.")
+    _assert_backtest_run_owner(record, user)
+    if record.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="Only completed runs can be exported.")
+    export_dir = root / "exports"
+    if export_dir.is_symlink():
+        raise HTTPException(status_code=503, detail="Replay export directory is unsafe.")
+    export_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    export_dir.chmod(0o700)
+    destination = export_dir / f"{run_id}-{uuid.uuid4().hex}.zip"
+    try:
+        from ashare.backtest.service import export_backtest_replay_bundle
+        export_backtest_replay_bundle(run_id, destination, task_store_dir=root)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return FileResponse(
+        destination, media_type="application/zip",
+        filename=f"backtest-{run_id}-replay.zip",
+        background=BackgroundTask(lambda: destination.unlink(missing_ok=True)),
+    )
+
+
+@app.post("/api/v1/backtests/replay/import", dependencies=[Depends(require_user_or_api_key)])
+async def import_and_replay_backtest_api(
+    request: Request,
+    user: dict | None = Depends(require_user_or_api_key),
+    _compute_slot: None = Depends(require_compute_slot),
+):
+    """Import a portable run envelope and actually execute it in the current environment."""
+    if not isinstance(user, dict) or not user.get("id"):
+        raise HTTPException(status_code=401, detail="回测复现需要登录账户")
+    task_store_dir = os.getenv("STOCK1_TASK_STORE_DIR", "").strip()
+    if not task_store_dir:
+        raise HTTPException(status_code=503, detail="Backtest task storage is not configured.")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type not in {"application/zip", "application/octet-stream"}:
+        raise HTTPException(status_code=415, detail="请上传 application/zip 格式的回测复现包")
+    from ashare.backtest.portable_inputs import MAX_BUNDLE_BYTES, import_external_inputs
+    root = Path(task_store_dir).expanduser().resolve()
+    import_dir = root / "imports"
+    if import_dir.is_symlink():
+        raise HTTPException(status_code=503, detail="Replay import directory is unsafe.")
+    import_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    import_dir.chmod(0o700)
+    declared_size = request.headers.get("content-length")
+    if declared_size:
+        try:
+            if int(declared_size) > MAX_BUNDLE_BYTES:
+                raise HTTPException(status_code=413, detail="回测复现包超过大小限制")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Content-Length 无效") from exc
+    descriptor, temporary_name = tempfile.mkstemp(prefix="replay-", suffix=".zip", dir=str(import_dir))
+    total = 0
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_BUNDLE_BYTES:
+                    raise HTTPException(status_code=413, detail="回测复现包超过大小限制")
+                stream.write(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        imported = import_external_inputs(
+            temporary_name, root / "artifacts", include_manifest=True,
+        )
+        manifest = imported["manifest"]
+        envelope = manifest.get("replay_envelope") if manifest.get("schema_version") == 2 else None
+        if not isinstance(envelope, dict):
+            raise HTTPException(status_code=422, detail="归档仅包含外部输入，不包含完整回测复现封套")
+        versions = envelope["versions"]
+        source_runtime = versions.get("runtime")
+        source_quality = envelope.get("quality_evidence")
+        source_result = envelope.get("source_result")
+        source_data = versions.get("data")
+        if (not isinstance(source_runtime, dict) or source_runtime.get("status") != "available"
+                or not isinstance(source_quality, dict)
+                or source_quality.get("status") not in {"available", "filtered_rows_only"}
+                or not isinstance(source_data, dict)
+                or not isinstance(source_data.get("manifest"), dict)
+                or source_data.get("manifest_sha256") != source_result.get("data_fingerprint")
+                or not envelope.get("pipeline_fingerprint")):
+            raise HTTPException(status_code=409, detail="复现封套缺少可信构建、数据或质量证据，拒绝执行")
+        from ashare.backtest.versioning import build_runtime_manifest, build_version_manifest
+        current_runtime = build_runtime_manifest()
+        runtime_keys = ("source_commit_sha", "python_version", "requirements_sha256", "packages")
+        if (current_runtime.get("status") != "available"
+                or any(current_runtime.get(key) != source_runtime.get(key) for key in runtime_keys)):
+            raise HTTPException(status_code=409, detail="当前代码提交或运行依赖与来源封套不一致，拒绝宣称可复现")
+        config_payload = dict(envelope["config"])
+        for field_name in ("start_date", "end_date"):
+            try:
+                config_payload[field_name] = date.fromisoformat(config_payload[field_name])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="复现封套中的回测日期无效") from exc
+        from ashare.backtest.models import BacktestConfig
+        config = BacktestConfig(**config_payload)
+        from ashare.backtest.portable_inputs import apply_external_inputs_to_config
+        if imported["paths"]:
+            config = apply_external_inputs_to_config(config, imported["paths"])
+        current_versions = build_version_manifest(config)
+        for key in ("strategy_code", "execution_code", "parameters"):
+            if (current_versions.get(key, {}).get("status") != "available"
+                    or current_versions.get(key, {}).get("version") != versions.get(key, {}).get("version")):
+                raise HTTPException(status_code=409, detail=f"当前{key}与来源封套不一致，拒绝复现")
+        strategy_ref = config.strategy_version_ref
+        if strategy_ref is not None:
+            if not isinstance(strategy_ref, dict):
+                raise HTTPException(status_code=422, detail="策略版本引用格式无效")
+            from ashare.strategies.strategy_version_service import StrategyVersionError, get_version
+            try:
+                saved = get_version(
+                    str(user["id"]), strategy_ref["strategy_definition_id"],
+                    int(strategy_ref["strategy_version_number"]),
+                )
+            except (KeyError, TypeError, ValueError, StrategyVersionError) as exc:
+                raise HTTPException(status_code=409, detail="来源策略版本不属于当前账户或已不存在") from exc
+            if (saved.get("strategy_key") != config.strategy_name
+                    or saved.get("config_sha256") != strategy_ref.get("config_sha256")
+                    or saved.get("params") != config.strategy_params):
+                raise HTTPException(status_code=409, detail="来源不可变策略版本与复现配置不一致")
+        if config.strategy_name.strip() == "ml_stock_pool":
+            _assert_stock_pool_model_access(
+                (config.strategy_params or {}).get("pool_id"),
+                (config.strategy_params or {}).get("horizon", 5), user,
+            )
+            config.strategy_params = {
+                **dict(config.strategy_params or {}), "owner_id": str(user["id"]),
+            }
+        run_id, checkpoint_path, output_dir = _allocate_backtest_artifacts(str(root))
+        from ashare.backtest.service import run_backtest_service
+        result = run_backtest_service(
+            config=config, task_store_dir=root, run_id=run_id,
+            checkpoint_path=checkpoint_path, output_dir=output_dir,
+            owner_id=str(user["id"]), tags=["portable-replay"],
+            notes=f"Replay of {manifest['source_run_id']}",
+        )
+        replay_record = _build_backtest_run_registry(root).get_run(run_id)
+        replay_result = replay_record.get("result") or {}
+        metric_keys = ("final_equity", "total_return", "annualized_return",
+                       "max_drawdown", "sharpe_ratio", "win_rate", "trade_count")
+        metric_differences = {
+            key: {"source": source_result.get(key), "replay": replay_result.get(key)}
+            for key in metric_keys if source_result.get(key) != replay_result.get(key)
+        }
+        data_matches = source_result.get("data_fingerprint") == replay_result.get("data_fingerprint")
+        quality_matches = envelope["quality_evidence"] == replay_record.get("versions", {}).get("quality_evidence")
+        equivalence = "matched" if data_matches and quality_matches and not metric_differences else "mismatch"
+        return {
+            "source_run_id": manifest["source_run_id"], "replay_run_id": run_id,
+            "status": "completed", "equivalence": equivalence,
+            "data_fingerprint_matches": data_matches,
+            "quality_evidence_matches": quality_matches,
+            "metric_differences": metric_differences,
+            "source_data_fingerprint": source_result.get("data_fingerprint"),
+            "replay_data_fingerprint": replay_result.get("data_fingerprint"),
+        }
+    except HTTPException:
+        raise
+    except (ValueError, RuntimeError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=f"复现封套无效或无法执行：{str(exc)[:500]}") from exc
+    except Exception as exc:
+        logger.exception("backtest_replay_import_failed", extra={"error_type": type(exc).__name__})
+        raise HTTPException(status_code=500, detail="回测复现执行失败；请检查受保护的任务诊断") from exc
+    finally:
+        try:
+            Path(temporary_name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 @app.post("/api/v1/backtests/optimization-batches", dependencies=[Depends(require_user_or_api_key)])
 def execute_backtest_optimization_api(
     payload: BacktestOptimizationRequest,
