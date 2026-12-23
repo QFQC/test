@@ -2251,11 +2251,10 @@ def create_paper_account_api(payload: PaperAccountCreateRequest, user: dict | No
     from ashare.paper_trading.service import create_account
 
     try:
-        account = create_account(payload.name, payload.initial_cash)
-        if user is not None:
-            from ashare.auth.service import claim_paper_account
-            claim_paper_account(account_id=account["account_id"], user_id=user["id"])
-        return account
+        return create_account(
+            payload.name, payload.initial_cash,
+            owner_id=user["id"] if user is not None else None,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

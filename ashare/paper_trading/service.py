@@ -73,7 +73,7 @@ def _account_dict(account: PaperAccount) -> dict:
     }
 
 
-def create_account(name: str, initial_cash) -> dict:
+def create_account(name: str, initial_cash, *, owner_id: str | None = None) -> dict:
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
         raise ValueError("账户名称长度必须为 1 至 100 个字符")
     amount = _money(initial_cash)
@@ -107,6 +107,11 @@ def create_account(name: str, initial_cash) -> dict:
             session.add(account)
             session.add(opening_entry)
             session.flush()
+            if owner_id is not None:
+                session.execute(text("""INSERT INTO app_user_paper_accounts(user_id,account_id)
+                    VALUES (:user_id,:account_id)"""), {
+                    "user_id": owner_id, "account_id": account.id,
+                })
         return _account_dict(account)
 
 
