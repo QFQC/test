@@ -14,6 +14,7 @@ import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from ashare.database import (
     DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent,
     StockPublicEventDocumentObservation, StockPublicEventCandidateEvidence, StockPublicEventCandidateReview, now_shanghai_naive,
@@ -664,6 +665,14 @@ def build_router(current_user_dependency):
             }
         except HTTPException:
             session.rollback()
+            raise
+        except IntegrityError as exc:
+            session.rollback()
+            if supersedes_review_id is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="该核验记录已被并发更正；请刷新意见历史后重试",
+                ) from exc
             raise
         except Exception:
             session.rollback()

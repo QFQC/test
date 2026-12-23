@@ -33,6 +33,38 @@ def _scan_pagination_reconciliation(scan):
         "pagination_reconciled_to_reported_total": status == "reported_pages_scanned",
     }
 
+def _scan_page_response_digests(scan):
+    """Return stored page hashes and whether their count matches received responses."""
+    raw = scan.page_response_digests_json
+    if raw is None:
+        return [], "unavailable"
+    try:
+        digests = json.loads(raw)
+    except (TypeError, ValueError):
+        return [], "invalid"
+    if not isinstance(digests, list) or any(
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(char not in "0123456789abcdef" for char in value)
+        for value in digests
+    ):
+        return [], "invalid"
+    return digests, (
+        "matched" if len(digests) == (scan.pages_scanned or 0) else "count_mismatch"
+    )
+
+
+def _scan_page_response_digest_metadata(scan):
+    digests, status = _scan_page_response_digests(scan)
+    return {
+        "page_response_digests": digests,
+        "page_response_digest_count": len(digests),
+        "page_response_digest_count_status": status,
+        "page_response_digest_count_matches_pages_scanned": (
+            status == "matched" if status != "unavailable" and status != "invalid" else None
+        ),
+    }
+
 
 def build_router(user_dependency) -> APIRouter:
     router = APIRouter(
@@ -271,7 +303,7 @@ def build_router(user_dependency) -> APIRouter:
                     "failure_type": row.failure_type,
                     "query_scope_sha256": row.query_scope_sha256,
                     "page_response_sha256": row.page_response_sha256,
-                    "page_response_digests": json.loads(row.page_response_digests_json or "[]"),
+                    **_scan_page_response_digest_metadata(row),
                     "query_parameters": json.loads(row.query_parameters_json),
                 } for row in rows],
             }
@@ -324,12 +356,8 @@ def build_router(user_dependency) -> APIRouter:
                     baseline.page_response_sha256 == candidate.page_response_sha256
                 )
 
-                baseline_page_digests = json.loads(
-                    baseline.page_response_digests_json or "[]"
-                )
-                candidate_page_digests = json.loads(
-                    candidate.page_response_digests_json or "[]"
-                )
+                baseline_page_digests, baseline_digest_status = _scan_page_response_digests(baseline)
+                candidate_page_digests, candidate_digest_status = _scan_page_response_digests(candidate)
                 if (
                     same_scope
                     and isinstance(baseline_page_digests, list)
@@ -408,6 +436,16 @@ def build_router(user_dependency) -> APIRouter:
                     "changed_page_numbers": changed_page_numbers,
                     "baseline_page_digest_count": len(baseline_page_digests),
                     "candidate_page_digest_count": len(candidate_page_digests),
+                    "baseline_page_digest_count_status": baseline_digest_status,
+                    "candidate_page_digest_count_status": candidate_digest_status,
+                    "baseline_page_digest_count_matches_pages_scanned": (
+                        baseline_digest_status == "matched"
+                        if baseline_digest_status not in {"unavailable", "invalid"} else None
+                    ),
+                    "candidate_page_digest_count_matches_pages_scanned": (
+                        candidate_digest_status == "matched"
+                        if candidate_digest_status not in {"unavailable", "invalid"} else None
+                    ),
                     "observation_comparison": (
                         "same_scope_same_digest" if same_scope and same_response
                         else "same_scope_changed_digest" if same_scope
