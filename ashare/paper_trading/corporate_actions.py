@@ -696,6 +696,13 @@ def _allocate_dividend_tax_for_sale(session, *, account_id: str, fill, applicati
 
 
 def _post_dividend_tax_allocations(session, *, account, allocations, now) -> Decimal:
+    session.flush()
+    latest_ledger_at = session.scalars(select(PaperLedgerEntry.created_at).where(
+        PaperLedgerEntry.account_id == account.id,
+    ).order_by(PaperLedgerEntry.created_at.desc(), PaperLedgerEntry.id.desc()).limit(1)).first()
+    ledger_time = now
+    if latest_ledger_at is not None and ledger_time <= latest_ledger_at:
+        ledger_time = latest_ledger_at + timedelta(microseconds=1)
     total = Decimal("0")
     for index, allocation in enumerate(allocations):
         amount = Decimal(str(allocation.tax_amount)).quantize(Decimal("0.0001"))
@@ -717,7 +724,7 @@ def _post_dividend_tax_allocations(session, *, account, allocations, now) -> Dec
             id=str(uuid4()), account_id=account.id, idempotency_key=key,
             event_type="corporate_action", reference_id=allocation.id,
             amount=-amount, balance_after=account.cash_balance,
-            created_at=now + timedelta(microseconds=index + 1)))
+            created_at=ledger_time + timedelta(microseconds=index)))
         total += amount
     return total
 
@@ -730,7 +737,7 @@ def apply_dividend_tax_to_sell_fill(session, *, account, fill) -> Decimal:
         PaperCashDividendApplication.applied_at <= fill.created_at).order_by(
             PaperCashDividendApplication.record_date, PaperCashDividendApplication.id)).all()
     total = Decimal("0")
-    for application_index, application in enumerate(applications):
+    for application in applications:
         if not application.tax_lots_initialized:
             lots = _build_dividend_tax_lots(
                 session, account_id=account.id, application=application,
@@ -753,8 +760,7 @@ def apply_dividend_tax_to_sell_fill(session, *, account, fill) -> Decimal:
             allocations = _allocate_dividend_tax_for_sale(
                 session, account_id=account.id, fill=fill, application=application)
         total += _post_dividend_tax_allocations(
-            session, account=account, allocations=allocations,
-            now=fill.created_at + timedelta(microseconds=application_index * 1000))
+            session, account=account, allocations=allocations, now=fill.created_at)
     if total:
         account.version += 1
         account.updated_at = fill.created_at
