@@ -2238,6 +2238,31 @@ def reconcile_paper_account(account_id: str) -> dict | None:
                     "ledger_cash_change": str(_money(entry.amount)),
                 })
 
+        # Reject ledger event types that have no implemented accounting
+        # semantics. Silently excluding an unknown event from both cash and
+        # reservation reconstruction could make a corrupted account appear
+        # consistent. Corporate-action and fee-adjustment events are known
+        # but remain separately unsupported until their entitlement contract
+        # is implemented below.
+        supported_ledger_event_types = {
+            "deposit", "withdrawal", "buy_reservation",
+            "reservation_release", "buy_fill", "sell_fill",
+            "corporate_action", "fee_adjustment",
+        }
+        all_ledger_entries = session.scalars(select(PaperLedgerEntry).where(
+            PaperLedgerEntry.account_id == account_id,
+        ).order_by(PaperLedgerEntry.created_at, PaperLedgerEntry.id)).all()
+        for entry in all_ledger_entries:
+            if entry.event_type not in supported_ledger_event_types:
+                discrepancies.append({
+                    "code": "unsupported_ledger_event_type",
+                    "ledger_entry_id": entry.id,
+                    "event_type": entry.event_type,
+                    "reference_id": entry.reference_id,
+                    "amount": str(entry.amount),
+                    "idempotency_key": entry.idempotency_key,
+                })
+
         # Corporate-action and generic fee-adjustment postings are not yet
         # backed by a paper-account entitlement/application contract. Never
         # let such entries disappear from the cash reconstruction merely
