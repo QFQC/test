@@ -206,6 +206,8 @@ def summarize_strategy_result(result):
         "signals": [
             {
                 "code": signal.code,
+                "signal_date": signal.signal_date,
+                "execute_date": signal.execute_date,
                 "action": signal.action,
                 "score": signal.score,
                 "reason": signal.reason,
