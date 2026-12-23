@@ -708,7 +708,7 @@ def fetch_cninfo_stock_announcements(
                     raise ValueError("CNINFO totalpages 必须是非负整数或数字字符串")
                 if reported_total_pages < 0:
                     raise ValueError("CNINFO totalpages 不能为负数")
-            if pages_scanned == 0:
+            if page == 1:
                 total_pages = reported_total_pages
             elif reported_total_pages != total_pages:
                 raise ValueError("CNINFO 分页期间 totalpages 发生变化；拒绝将不稳定扫描标记为完整")
