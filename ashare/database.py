@@ -548,6 +548,46 @@ class StockPublicEventCandidateReview(Base):
     )
 
 
+class StockPublicEventCorporateActionFact(Base):
+    """Append-only manually confirmed corporate-action fact versions."""
+    __tablename__ = "stock_public_event_corporate_action_facts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_events.id", ondelete="RESTRICT"), nullable=False
+    )
+    observation_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_event_document_observations.id", ondelete="RESTRICT"), nullable=False
+    )
+    review_id: Mapped[str] = mapped_column(
+        ForeignKey("stock_public_event_candidate_reviews.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    code: Mapped[str] = mapped_column(String(10), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_fingerprint_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    field_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    normalized_value: Mapped[str] = mapped_column(String(128), nullable=False)
+    unit: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    basis: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    effective_date: Mapped[date] = mapped_column(Date, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    reviewer_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    supersedes_fact_id: Mapped[str | None] = mapped_column(
+        ForeignKey("stock_public_event_corporate_action_facts.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("supersedes_fact_id", name="uq_public_event_fact_version_successor"),
+        CheckConstraint("source = 'cninfo_public'", name="ck_public_event_fact_source"),
+        CheckConstraint("supersedes_fact_id IS NULL OR supersedes_fact_id <> id", name="ck_public_event_fact_not_self"),
+        Index("idx_public_event_fact_versions_event_field", "event_id", "field_name", "effective_date"),
+        Index("idx_public_event_fact_versions_fingerprint", "candidate_fingerprint_sha256"),
+    )
+
+
 class StockPublicEventScan(Base):
     """Durable, non-attesting manifest of an explicitly requested source scan."""
     __tablename__ = "stock_public_event_scans"

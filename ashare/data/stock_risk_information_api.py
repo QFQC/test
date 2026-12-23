@@ -5,7 +5,7 @@ used. Unsupported risk categories are reported explicitly rather than inferred.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 import hashlib
 import json
@@ -17,7 +17,8 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from ashare.database import (
     DataQuality, DailyBar, SessionLocal, Stock, StockPublicEvent,
-    StockPublicEventDocumentObservation, StockPublicEventCandidateEvidence, StockPublicEventCandidateReview, now_shanghai_naive,
+    StockPublicEventDocumentObservation, StockPublicEventCandidateEvidence, StockPublicEventCandidateReview,
+    StockPublicEventCorporateActionFact, now_shanghai_naive,
 )
 from ashare.data.stock_service import normalize_stock_code
 from ashare.data.cninfo_public_events_provider import extract_cninfo_pdf_text
@@ -683,6 +684,216 @@ def build_router(current_user_dependency):
         except Exception:
             session.rollback()
             raise
+        finally:
+            session.close()
+
+    @router.post("/api/v1/stocks/{code}/public-events/{event_id}/corporate-action-facts", tags=["research"])
+    def create_public_event_corporate_action_fact(
+        code: str,
+        event_id: str,
+        confirmed_review_id: str = Body(..., embed=True, min_length=36, max_length=36),
+        normalized_value: str = Body(..., embed=True, min_length=1, max_length=128),
+        effective_date: date = Body(..., embed=True),
+        unit: str | None = Body(default=None, embed=True, max_length=32),
+        basis: str | None = Body(default=None, embed=True, max_length=32),
+        supersedes_fact_id: str | None = Body(default=None, embed=True, min_length=36, max_length=36),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """Append a manually confirmed, versioned corporate-action fact."""
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        if not isinstance(normalized_value, str) or not normalized_value.strip() or any(
+            unicodedata.category(char) == "Cc" for char in normalized_value
+        ):
+            raise HTTPException(status_code=422, detail="规范化事实值不能为空或包含控制字符")
+        normalized_value = normalized_value.strip()
+        for label, value in (("单位", unit), ("基准", basis)):
+            if value is not None and (
+                not value.strip() or any(unicodedata.category(char) == "Cc" for char in value)
+            ):
+                raise HTTPException(status_code=422, detail=f"事实{label}格式无效")
+        session = SessionLocal()
+        fact_id = str(uuid.uuid4())
+        recorded_at = now_shanghai_naive()
+        try:
+            event = session.query(StockPublicEvent).filter(
+                StockPublicEvent.id == event_id,
+                StockPublicEvent.code == normalized,
+                StockPublicEvent.source == "cninfo_public",
+            ).one_or_none()
+            if event is None:
+                raise HTTPException(status_code=404, detail="CNINFO 公告记录不存在")
+            review = session.query(StockPublicEventCandidateReview).filter(
+                StockPublicEventCandidateReview.id == confirmed_review_id,
+                StockPublicEventCandidateReview.event_id == event_id,
+                StockPublicEventCandidateReview.code == normalized,
+                StockPublicEventCandidateReview.source == "cninfo_public",
+                StockPublicEventCandidateReview.reviewer_user_id == str(user["id"]),
+                StockPublicEventCandidateReview.decision == "confirmed_in_document",
+            ).one_or_none()
+            if review is None:
+                raise HTTPException(status_code=409, detail="必须使用本人针对该公告提交的 confirmed_in_document 核验意见")
+            if session.query(StockPublicEventCandidateReview).filter(
+                StockPublicEventCandidateReview.supersedes_review_id == review.id
+            ).first() is not None:
+                raise HTTPException(status_code=409, detail="该核验意见已被更正，不能创建新事实")
+            if session.query(StockPublicEventCorporateActionFact).filter(
+                StockPublicEventCorporateActionFact.confirmed_review_id == review.id
+            ).first() is not None:
+                raise HTTPException(status_code=409, detail="该核验意见已登记正式事实")
+            if supersedes_fact_id is not None:
+                prior = session.query(StockPublicEventCorporateActionFact).filter(
+                    StockPublicEventCorporateActionFact.id == supersedes_fact_id,
+                    StockPublicEventCorporateActionFact.event_id == event_id,
+                    StockPublicEventCorporateActionFact.code == normalized,
+                    StockPublicEventCorporateActionFact.field_name == review.field_name,
+                ).one_or_none()
+                if prior is None:
+                    raise HTTPException(status_code=409, detail="被更正事实不存在或字段/公告不匹配")
+                if session.query(StockPublicEventCorporateActionFact).filter(
+                    StockPublicEventCorporateActionFact.supersedes_fact_id == prior.id
+                ).first() is not None:
+                    raise HTTPException(status_code=409, detail="该事实版本已存在后继版本")
+            session.add(StockPublicEventCorporateActionFact(
+                id=fact_id,
+                event_id=event_id,
+                observation_id=review.observation_id,
+                review_id=review.id,
+                code=normalized,
+                source="cninfo_public",
+                source_event_id=event.source_event_id,
+                document_sha256=review.document_sha256,
+                candidate_fingerprint_sha256=review.candidate_fingerprint_sha256,
+                field_name=review.field_name,
+                normalized_value=normalized_value,
+                unit=unit.strip() if unit else None,
+                basis=basis.strip() if basis else None,
+                effective_date=effective_date,
+                recorded_at=recorded_at,
+                reviewer_user_id=str(user["id"]),
+                supersedes_fact_id=supersedes_fact_id,
+            ))
+            session.commit()
+            return {
+                "id": fact_id,
+                "event_id": event_id,
+                "code": normalized,
+                "source": "cninfo_public",
+                "source_event_id": event.source_event_id,
+                "observation_id": review.observation_id,
+                "document_sha256": review.document_sha256,
+                "candidate_fingerprint_sha256": review.candidate_fingerprint_sha256,
+                "field_name": review.field_name,
+                "normalized_value": normalized_value,
+                "unit": unit.strip() if unit else None,
+                "basis": basis.strip() if basis else None,
+                "effective_date": effective_date.isoformat(),
+                "recorded_at": recorded_at.isoformat(),
+                "review_id": review.id,
+                "reviewer_user_id": str(user["id"]),
+                "supersedes_fact_id": supersedes_fact_id,
+                "fact_status": "manually_confirmed_versioned_fact",
+                "quality_status": "unverified",
+                "pit_fact_eligibility": "not_eligible",
+                "pit_eligibility_reasons": [
+                    "historical_document_snapshot_missing",
+                    "source_coverage_unattested",
+                ],
+                "note": "正式事实值由登录用户在 confirmed_in_document 意见后显式提交，并绑定原始文档观察与候选指纹；该登记不等于独立来源核验，不改变公告质量状态，也不取得 PIT 资格。",
+            }
+        except HTTPException:
+            session.rollback()
+            raise
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail="事实版本已被登记或并发更正，请刷新事实历史") from exc
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    @router.get("/api/v1/stocks/{code}/public-events/{event_id}/corporate-action-facts/versions", tags=["research"])
+    def list_public_event_corporate_action_fact_versions(
+        code: str,
+        event_id: str,
+        field_name: str | None = Query(default=None, max_length=64),
+        offset: int = Query(default=0, ge=0, le=1000000),
+        limit: int = Query(default=50, ge=1, le=100),
+        user: dict = Depends(current_user_dependency),
+    ):
+        """List immutable corporate-action fact versions and correction lineage."""
+        if not user or not user.get("id"):
+            raise HTTPException(status_code=401, detail="请先登录")
+        try:
+            normalized = normalize_stock_code(code)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="股票代码格式无效") from exc
+        session = SessionLocal()
+        try:
+            event = session.query(StockPublicEvent).filter(
+                StockPublicEvent.id == event_id,
+                StockPublicEvent.code == normalized,
+                StockPublicEvent.source == "cninfo_public",
+            ).one_or_none()
+            if event is None:
+                raise HTTPException(status_code=404, detail="CNINFO 公告记录不存在")
+            query = session.query(StockPublicEventCorporateActionFact).filter(
+                StockPublicEventCorporateActionFact.event_id == event_id,
+                StockPublicEventCorporateActionFact.code == normalized,
+            )
+            if field_name:
+                query = query.filter(StockPublicEventCorporateActionFact.field_name == field_name)
+            total = query.count()
+            rows = query.order_by(
+                StockPublicEventCorporateActionFact.recorded_at.desc(),
+                StockPublicEventCorporateActionFact.id.desc(),
+            ).offset(offset).limit(limit).all()
+            successor_rows = session.query(
+                StockPublicEventCorporateActionFact.supersedes_fact_id,
+                StockPublicEventCorporateActionFact.id,
+            ).filter(
+                StockPublicEventCorporateActionFact.event_id == event_id,
+                StockPublicEventCorporateActionFact.supersedes_fact_id.isnot(None),
+            ).all()
+            superseded_ids = {prior_id for prior_id, _ in successor_rows}
+            return {
+                "event_id": event_id,
+                "code": normalized,
+                "pagination": {
+                    "offset": offset,
+                    "limit": limit,
+                    "total": total,
+                    "next_offset": offset + len(rows) if offset + len(rows) < total else None,
+                },
+                "pit_fact_eligibility": "not_eligible",
+                "pit_eligibility_reasons": [
+                    "historical_document_snapshot_missing",
+                    "source_coverage_unattested",
+                ],
+                "items": [{
+                    "id": row.id,
+                    "field_name": row.field_name,
+                    "normalized_value": row.normalized_value,
+                    "unit": row.unit,
+                    "basis": row.basis,
+                    "effective_date": row.effective_date.isoformat(),
+                    "recorded_at": row.recorded_at.isoformat(),
+                    "review_id": row.review_id,
+                    "reviewer_user_id": row.reviewer_user_id,
+                    "observation_id": row.observation_id,
+                    "document_sha256": row.document_sha256,
+                    "candidate_fingerprint_sha256": row.candidate_fingerprint_sha256,
+                    "supersedes_fact_id": row.supersedes_fact_id,
+                    "is_current_version": row.id not in superseded_ids,
+                    "quality_status": "unverified",
+                    "pit_fact_eligibility": "not_eligible",
+                } for row in rows],
+            }
         finally:
             session.close()
 
