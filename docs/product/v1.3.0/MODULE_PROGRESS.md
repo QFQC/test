@@ -816,3 +816,19 @@
 - 仓库未发现专用浏览器 E2E（Playwright/Selenium/WebDriver/Cypress）测试套件。UI source-contract 与 API TestClient 测试不等于真实浏览器交互验收；浏览器 E2E 仍是发布验证缺口，不得标记通过，也不擅自引入未经批准的测试基础设施。
 - 尚无 V1.3.0 GitHub Release、GHCR 镜像发布或生产部署证据；当前仓库仅 main、开放 PR 为 0。镜像发布工作流 `.github/workflows/publish-v1.3.0-image.yml` 需在 main 精确 SHA 的完整 CI 成功后手动触发。CI 的 deployment image build 不等于推送 GHCR。
 - 仍需完成：同步其余状态文档、处理浏览器 E2E 发布缺口/批准的验收方式、在最终文档 SHA 上取得完整 CI 成功，然后才具备手动发布镜像的条件。生产部署与上线后生产验收仍独立进行，且须另行明确授权；不得触碰生产 DB、容器、数据卷或真实任务。
+
+
+## 4.5 2026-12-23 发布后状态校正
+
+本节为发布后权威状态快照，覆盖第 4.4 节中尚无 Release/镜像发布的历史状态；第 4.4 节保留为发布前历史记录。
+
+- V1.3.0 批准功能开发：M01–M14 **14/14（100%）**，无剩余功能开发模块。
+- 正式 GitHub Release：[v1.3.0](https://github.com/QFQC/test/releases/tag/v1.3.0) 已发布，标题 Stock1 V1.3.0，非 draft、非 prerelease；Tag 指向 commit a2405de35a0a6c3be7aad1458b81460a4b8dedf6，与发布时 main SHA 一致。Release 未附加二进制附件；发布清单作为 GitHub Actions artifact 单独保存。
+- 完整 CI：Run [51330494403](https://github.com/QFQC/test/actions/runs/51330494403) completed/success，head SHA 与 Release Tag 一致；compile-and-test 和 deployment-build 均成功，测试为 **2617 passed、7 skipped、0 failed、230 warnings**。
+- GHCR 发布：Run [51332696520](https://github.com/QFQC/test/actions/runs/51332696520) completed/success，verify-candidate 与 publish 均成功，发布源 SHA 与 Release Tag 一致。
+- 镜像：ghcr.io/qfqc/test:1.3.0；不可变 digest：sha256:a2e76b9f646c94f062b60080a16dca119b03b9cf6fec495e3364f9efa81f3eb9。部署应使用 ghcr.io/qfqc/test@sha256:a2e76b9f646c94f062b60080a16dca119b03b9cf6fec495e3364f9efa81f3eb9。
+- BuildKit provenance（mode=max）与 SBOM 已包含在已发布 OCI index。GitHub persisted attestation 对该 private repository 不可用，不记录为已生成。
+- 隔离 MySQL 8 已验证 V1.3.0 migrations 0023–0056 首次应用、幂等重放及 DDL-heavy migrations replay；V1.1→V1.2 增量升级保留数据验证和 API smoke 通过。以上不是生产数据库迁移证据。
+- 浏览器 E2E：仓库现有证据未发现 Playwright/Selenium/WebDriver/Cypress 专用测试套件；真实浏览器登录、会话、关键页面交互验收仍为**未完成/未执行**，不得用 API TestClient 或静态 UI 契约测试替代。不得擅自增加未经批准的测试基础设施。
+- 生产部署：**未执行/未验收**。不得据此宣称已上线。生产 MySQL migration、环境配置、Compose 服务升级、NPM/HTTPS/浏览器登录和上线后数据源/任务运行证据，均须在明确授权及受控变更窗口内完成。
+- 后续阶段不是新增功能模块；V1.3.0 模块进度仍为 **14/14（100%）**。后续工作属于发布后生产部署准备、真实浏览器验收缺口处理及上线后生产环境验收。

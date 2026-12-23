@@ -1009,3 +1009,31 @@ Stock1 是面向中国 A 股市场的量化研究、股票筛选、历史模型�
 - 尚未发现专用浏览器 E2E 测试套件；静态 UI 契约/API 测试不能替代真实浏览器交互验收，该项仍为发布验证缺口。
 - 尚无 V1.3.0 GitHub Release、GHCR 推送镜像或生产部署证据。手动镜像发布工作流要求同一 main SHA 的完整 CI 成功；镜像构建成功不等于发布或部署。
 - 生产迁移/部署和上线后生产验收须另行明确授权；禁止在本阶段操作生产数据库、容器、数据卷及真实业务任务。
+
+
+---
+
+## 10.6 2026-12-23 V1.3.0 正式发布与发布后状态（权威快照）
+
+本节以 GitHub 当前可核验的 Release、Tag、main、Actions run 和 GHCR 发布清单为依据，覆盖 10.5 节中 V1.3.0 尚未发布的历史状态；10.5 节保留为发布前历史记录。
+
+- 版本：V1.3.0；GitHub Release [Stock1 V1.3.0](https://github.com/QFQC/test/releases/tag/v1.3.0) 已发布，draft=false、prerelease=false。Tag v1.3.0 指向 a2405de35a0a6c3be7aad1458b81460a4b8dedf6，发布时 main 与 Tag 完全一致。
+- 功能开发：M01–M14 **14/14（100%）**；无剩余功能开发模块。
+- 完整 CI：Run [51330494403](https://github.com/QFQC/test/actions/runs/51330494403)，head SHA a2405de35a0a6c3be7aad1458b81460a4b8dedf6，completed/success；compile-and-test、deployment-build 均成功，**2617 passed、7 skipped、0 failed、230 warnings**。
+- GHCR 发布：Run [51332696520](https://github.com/QFQC/test/actions/runs/51332696520)，同一 head SHA，completed/success；verify-candidate、publish 均成功。
+- 镜像标签：ghcr.io/qfqc/test:1.3.0 与 ghcr.io/qfqc/test:sha-a2405de35a0a6c3be7aad1458b81460a4b8dedf6。不可变 digest：sha256:a2e76b9f646c94f062b60080a16dca119b03b9cf6fec495e3364f9efa81f3eb9；生产部署引用应固定为 ghcr.io/qfqc/test@sha256:a2e76b9f646c94f062b60080a16dca119b03b9cf6fec495e3364f9efa81f3eb9。
+- 发布清单 Artifact：stock1-v1.3.0-release-manifest，ID 17662293800，SHA-256 f6b76c8fd3790be4a7baa4be9f0371b0f9b8b54e402cfb492041f6e8c2108262，保留 90 天。该 artifact 不是 GitHub Release 附件；Release assets 当前为 0。
+- BuildKit provenance（mode=max）与 SBOM 已包含在发布的 OCI index；GitHub persisted attestation 因仓库权限/类型限制不可用，未生成，不得记为成功。
+- 隔离 MySQL 8 migration、幂等重放、关键 DDL replay、增量升级数据保留和 API smoke 已由 deployment-build 验证；不代表生产 MySQL 已迁移。
+- 浏览器 E2E 仍是未完成/未执行项：当前仓库未发现专用 Playwright/Selenium/WebDriver/Cypress 测试套件。API 与静态 UI 测试不能替代真实浏览器验收；是否采用外部人工验收或批准的自动化方案，需在生产切换前明确。
+- 生产部署和上线后生产验收均为**未执行/未确认**。生产数据库、生产容器、Compose 服务、volume、NPM/DNS/HTTPS、真实行情采集、Scheduler、训练和其他真实业务任务均未操作。
+- 后续状态：发布已完成；生产部署准备及浏览器真实交互验收仍待完成。生产变更必须另行明确授权并在受控变更窗口执行。
+
+### V1.3.0 总体模块进度
+
+| 状态 | 模块 |
+|---|---|
+| 已完成 | M01–M14（14/14，100%） |
+| 当前/下一阶段 | 发布后生产部署准备与验收 |
+| 未完成模块 | 无 |
+| 生产部署/验收 | 未执行，独立于功能开发进度 |

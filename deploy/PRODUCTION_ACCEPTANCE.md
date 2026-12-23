@@ -1,4 +1,4 @@
-# V1.2.1 production acceptance gate
+# V1.3.0 production acceptance gate
 
 This checklist applies to Docker-only deployments. Docker Compose is the application runtime. Nginx Proxy Manager (NPM) exclusively manages public domains, HTTPS, certificates, renewal and reverse-proxy rules. The project does not deploy or maintain its own Nginx/TLS layer.
 
@@ -82,3 +82,24 @@ Record the validated main candidate SHA and CI run URL, Docker image labels/dige
 Use `scripts/apply_v130_mysql_migrations.sh` as the sole authoritative migration runner and ordering source. It requires all 10 V1.2.0/V1.2.1 prerequisite migration records and applies the 34 V1.3.0 migration records numbered 0023–0056. The runner owns the exact SQL-file mapping and order, skips fully registered migrations, rejects partial registration and verifies the complete version set; do not copy a second migration filename list into this document.
 
 The release candidate CI has validated first application, idempotent re-execution and DDL-heavy migration replay on an isolated MySQL 8 environment. This does not indicate that any production database has been migrated. Production migration remains a separate operator-controlled action requiring explicit approval and a scheduled change window.
+
+
+## V1.3.0 release evidence and current deployment status
+
+- GitHub Release: [Stock1 V1.3.0](https://github.com/QFQC/test/releases/tag/v1.3.0), published and not a draft or prerelease.
+- Release tag and source commit: v1.3.0 -> a2405de35a0a6c3be7aad1458b81460a4b8dedf6.
+- Full CI: [run 51330494403](https://github.com/QFQC/test/actions/runs/51330494403), completed successfully for the exact release SHA; 2,617 passed, 7 skipped, 0 failed, 230 warnings. Both compile-and-test and deployment-build succeeded.
+- GHCR publication: [run 51332696520](https://github.com/QFQC/test/actions/runs/51332696520), completed successfully for the exact release SHA.
+- Image: ghcr.io/qfqc/test:1.3.0; immutable deployment reference: ghcr.io/qfqc/test@sha256:a2e76b9f646c94f062b60080a16dca119b03b9cf6fec495e3364f9efa81f3eb9.
+- BuildKit SBOM and provenance are included in the published OCI index. GitHub persisted attestation is unavailable for this private repository and is not claimed.
+- Release assets: none. The release manifest is retained separately as Actions artifact stock1-v1.3.0-release-manifest (artifact ID 17662293800, 90-day retention).
+
+## Remaining pre-cutover and production acceptance evidence
+
+- Browser E2E remains unverified. The repository does not currently contain a dedicated Playwright/Selenium/WebDriver/Cypress suite. Static UI-contract tests and API TestClient tests are not browser-interaction evidence. Do not mark browser login, session persistence/revocation or critical user journeys passed without real browser evidence.
+- Confirm the target host, existing MySQL 8.0.16+ instance/database and least-privilege migration/runtime accounts, NPM-managed domain/HTTPS/proxy routing and intended external Docker network before a deployment window. Do not put credentials or secrets in this document.
+- Before migration, the operator must confirm the target database and backup/restore arrangements provided by the existing MySQL service, then explicitly authorize the V1.3.0 migration runner. Do not run it against production as part of this preparation.
+- Deploy only the immutable image digest recorded above; retain the deployment SHA, image digest, configuration version (without secret values), migration report, health/readiness result and rollback decision.
+- After deployment, separately verify HTTPS browser login/logout/session behavior, user/account isolation, readiness against MySQL, expected source availability/coverage and safe scheduler/data-task behavior. Do not fabricate production data or enable live tasks without separate approval.
+
+**Current decision: RELEASE PUBLISHED; PRODUCTION DEPLOYMENT NOT EXECUTED.** The isolated CI migration and runtime checks are not production acceptance. No production database, container, Compose project, volume, NPM configuration, scheduler or live data task has been changed by this release preparation.
