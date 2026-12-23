@@ -2020,6 +2020,9 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
             "data_quality_passed": bool(
                 uses_ml_stock_pool and not signal_data.empty and not execution_data.empty
             ),
+            "data_quality_mode": (
+                "complete_passed" if uses_ml_stock_pool else "passed_rows_only_filter"
+            ),
             "point_in_time_fundamentals": bool(
                 uses_ml_stock_pool
                 and not signal_data.empty

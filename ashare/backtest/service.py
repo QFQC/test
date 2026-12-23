@@ -59,7 +59,7 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
                  checkpoint_path=None, resume_from=None, checkpoint_every=1,
                  run_id=None, task_store_dir=None, experiment_id=None,
                  tags=None, notes="", runner_kwargs=None, task_config=None, resume_expected_status=None,
-                 persist_external_inputs=False):
+                 persist_external_inputs=False, owner_id: str | None = None):
     if os.getenv("STOCK1_DATABASE_AUTO_INIT", "true").strip().lower() in {
         "0", "false", "no", "off"
     }:
@@ -81,6 +81,9 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
     if registry is not None:
         if resume_from is not None:
             record = registry.get_run(resolved_run_id)
+            metadata = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+            if metadata.get("owner_id") != (str(owner_id) if owner_id is not None else None):
+                raise BacktestError("回测任务归属与当前执行账户不一致，拒绝续跑")
             if experiment_id and record.get("experiment_id") != experiment_id:
                 raise BacktestError("续跑任务所属实验与指定 experiment_id 不一致")
             saved_fp = record.get("config_fingerprint")
@@ -96,6 +99,7 @@ def _run_managed(config, runner, *, config_path=None, output_dir=None,
                 run_id=resolved_run_id, config=(task_config if task_config is not None else config), config_path=config_path,
                 experiment_id=experiment_id, tags=tags, notes=notes,
                 checkpoint_path=checkpoint_path, output_dir=output_dir,
+                metadata={"owner_id": str(owner_id) if owner_id is not None else None},
             )
 
     try:
@@ -140,7 +144,7 @@ def run_backtest_service(config: BacktestConfig | None = None, *, config_path: s
                          checkpoint_every: int = 1, run_id: str | None = None,
                          task_store_dir: str | Path | None = None,
                          experiment_id: str | None = None, tags=None, notes: str = "",
-                         resume_expected_status=None):
+                         resume_expected_status=None, owner_id: str | None = None):
     """Validate, run, and optionally register/export a single-strategy backtest."""
     config = _resolve_config(config, config_path, overrides)
     import ashare.strategies  # noqa: F401
@@ -153,7 +157,7 @@ def run_backtest_service(config: BacktestConfig | None = None, *, config_path: s
         checkpoint_every=checkpoint_every, run_id=run_id,
         task_store_dir=task_store_dir, experiment_id=experiment_id,
         tags=tags, notes=notes, resume_expected_status=resume_expected_status,
-        persist_external_inputs=True,
+        persist_external_inputs=True, owner_id=owner_id,
     )
 
 
@@ -161,7 +165,8 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
                                          output_dir=None, checkpoint_path=None,
                                          resume_from=None, checkpoint_every=1,
                                          run_id=None, task_store_dir=None,
-                                         experiment_id=None, tags=None, notes="", resume_expected_status=None):
+                                         experiment_id=None, tags=None, notes="", resume_expected_status=None,
+                                         owner_id: str | None = None):
     """Managed service entry point for a shared-account multi-strategy run."""
     if not isinstance(config, BacktestConfig):
         raise TypeError("config 必须是 BacktestConfig")
@@ -182,6 +187,7 @@ def run_multi_strategy_backtest_service(config: BacktestConfig, multi_strategy_c
         tags=tags, notes=notes, resume_expected_status=resume_expected_status,
         runner_kwargs={"multi_strategy_config": multi_strategy_config},
         persist_external_inputs=True,
+        owner_id=owner_id,
         task_config={"backtest": config, "multi_strategy": {
             "allocation_mode": multi_strategy_config.allocation_mode,
             "conflict_policy": multi_strategy_config.conflict_policy,

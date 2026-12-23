@@ -177,6 +177,10 @@ def summarize_result(result) -> dict:
         "input_fingerprint": (result.metadata or {}).get("input_fingerprint"),
         "data_fingerprint": (result.metadata or {}).get("data_fingerprint"),
         "data_manifest": (result.metadata or {}).get("data_manifest"),
+        "data_quality_passed": (result.metadata or {}).get("data_quality_passed"),
+        "data_quality_mode": (result.metadata or {}).get("data_quality_mode"),
+        "point_in_time_fundamentals": (result.metadata or {}).get("point_in_time_fundamentals"),
+        "corporate_action_coverage": (result.metadata or {}).get("corporate_action_coverage"),
         "run_id": (result.metadata or {}).get("run_id"),
     }
 
@@ -391,9 +395,20 @@ class BacktestRunRegistry:
         if result is not None:
             record["result"] = dict(result)
             input_fingerprint = (result or {}).get("input_fingerprint")
-            record.setdefault("versions", {})["data"] = build_version_manifest(
-                record.get("config", {}), input_fingerprint=input_fingerprint
-            )["data"]
+            quality_mode = (result or {}).get("data_quality_mode")
+            quality_evidence = {
+                "status": ("available" if quality_mode == "complete_passed"
+                           else "filtered_rows_only" if quality_mode == "passed_rows_only_filter"
+                           else "unavailable"),
+                "mode": quality_mode,
+                "data_quality_passed": (result or {}).get("data_quality_passed"),
+                "point_in_time_fundamentals": (result or {}).get("point_in_time_fundamentals"),
+                "corporate_action_coverage": (result or {}).get("corporate_action_coverage"),
+            }
+            record["versions"] = build_version_manifest(
+                record.get("config", {}), input_fingerprint=input_fingerprint,
+                quality_evidence=quality_evidence,
+            )
             data_manifest = (result or {}).get("data_manifest")
             if isinstance(data_manifest, Mapping):
                 manifest_sha256 = fingerprint_payload(data_manifest)
@@ -406,6 +421,8 @@ class BacktestRunRegistry:
                     raise BacktestError("回测数据清单与数据指纹不一致，拒绝登记可复现版本")
                 record["versions"]["data"]["manifest"] = dict(data_manifest)
                 record["versions"]["data"]["manifest_sha256"] = manifest_sha256
+                from .versioning import refresh_pipeline_fingerprint
+                refresh_pipeline_fingerprint(record["versions"])
             else:
                 record["versions"]["data"]["manifest_status"] = "unavailable"
                 record["versions"]["data"]["manifest_warning"] = (

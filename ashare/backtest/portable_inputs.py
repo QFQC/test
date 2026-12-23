@@ -21,7 +21,7 @@ from typing import Mapping
 
 from .models import BacktestError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_INPUTS = 9
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
@@ -56,15 +56,18 @@ def _safe_member(name: str) -> bool:
     return not path.is_absolute() and all(part not in {"", ".", ".."} for part in path.parts)
 
 
-def export_external_inputs(registry, run_id: str, destination: str | os.PathLike) -> dict:
+def export_external_inputs(registry, run_id: str, destination: str | os.PathLike,
+                           *, replay_envelope: Mapping | None = None) -> dict:
     """Export one run's retained inputs into an atomic, portable ZIP bundle."""
     record = registry.get_run(run_id)
     result = record.get("result")
     manifest = result.get("data_manifest") if isinstance(result, dict) else None
     external = manifest.get("external_csv_inputs") if isinstance(manifest, dict) else None
+    if external is None:
+        external = {}
     if not isinstance(external, dict):
         raise BacktestError("回测任务没有可导出的外部输入清单")
-    if not 1 <= len(external) <= MAX_INPUTS:
+    if len(external) > MAX_INPUTS:
         raise BacktestError("回测外部输入数量无效，拒绝导出")
 
     entries = []
@@ -86,14 +89,16 @@ def export_external_inputs(registry, run_id: str, destination: str | os.PathLike
             "sha256": digest,
             "size_bytes": len(raw),
         })
-    if not entries or len(entries) > MAX_INPUTS:
+    if len(entries) > MAX_INPUTS:
         raise BacktestError("回测外部输入数量无效，拒绝导出")
-
     bundle_manifest = {
-        "schema_version": SCHEMA_VERSION,
-        "source_run_id": run_id,
-        "inputs": entries,
+        "schema_version": SCHEMA_VERSION if replay_envelope is not None else 1,
+        "source_run_id": run_id, "inputs": entries,
     }
+    if replay_envelope is not None:
+        if not isinstance(replay_envelope, Mapping):
+            raise BacktestError("回测复现封套格式无效")
+        bundle_manifest["replay_envelope"] = dict(replay_envelope)
     manifest_bytes = json.dumps(
         bundle_manifest, ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
@@ -131,7 +136,8 @@ def export_external_inputs(registry, run_id: str, destination: str | os.PathLike
     }
 
 
-def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | os.PathLike) -> dict:
+def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | os.PathLike,
+                           *, include_manifest: bool = False) -> dict:
     """Verify a portable bundle and install artifacts; return config path mapping."""
     bundle_input = Path(bundle_path).expanduser()
     if bundle_input.is_symlink():
@@ -185,17 +191,42 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
                     raise BacktestError("回测外部输入归档清单超过大小限制")
                 manifest_raw = archive.read("manifest.json")
                 manifest = json.loads(manifest_raw.decode("utf-8"), object_pairs_hook=_strict_json_object)
-                if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "source_run_id", "inputs"}:
+                schema_version = manifest.get("schema_version") if isinstance(manifest, dict) else None
+                expected_keys = (
+                    {"schema_version", "source_run_id", "inputs", "replay_envelope"}
+                    if schema_version == SCHEMA_VERSION else
+                    {"schema_version", "source_run_id", "inputs"}
+                )
+                if not isinstance(manifest, dict) or set(manifest) != expected_keys:
                     raise BacktestError("回测外部输入归档清单字段集合无效")
                 if (
-                    type(manifest.get("schema_version")) is not int
-                    or manifest.get("schema_version") != SCHEMA_VERSION
+                    type(schema_version) is not int
+                    or schema_version not in {1, SCHEMA_VERSION}
                     or not isinstance(manifest.get("source_run_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", manifest["source_run_id"])
                 ):
                     raise BacktestError("回测外部输入归档版本或来源任务标识无效")
+                if schema_version == SCHEMA_VERSION:
+                    envelope = manifest.get("replay_envelope")
+                    if (not isinstance(envelope, dict)
+                            or set(envelope) != {"schema_version", "config", "config_sha256",
+                                                "versions", "versions_sha256", "source_result",
+                                                "quality_evidence", "pipeline_fingerprint"}
+                            or envelope.get("schema_version") != 1
+                            or not isinstance(envelope.get("config"), dict)
+                            or not isinstance(envelope.get("versions"), dict)
+                            or not isinstance(envelope.get("source_result"), dict)
+                            or not isinstance(envelope.get("quality_evidence"), dict)):
+                        raise BacktestError("回测复现封套字段无效")
+                    from .checkpoint import fingerprint_payload
+                    if (fingerprint_payload(envelope["config"]) != envelope.get("config_sha256")
+                            or fingerprint_payload(envelope["versions"]) != envelope.get("versions_sha256")
+                            or envelope.get("pipeline_fingerprint") !=
+                               (envelope["versions"].get("pipeline_fingerprint") or {}).get("version")):
+                        raise BacktestError("回测复现封套摘要校验失败")
                 entries = manifest.get("inputs")
-                if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_INPUTS:
+                minimum_entries = 1 if schema_version == 1 else 0
+                if not isinstance(entries, list) or not minimum_entries <= len(entries) <= MAX_INPUTS:
                     raise BacktestError("回测外部输入归档清单数量无效")
                 expected_members = {"manifest.json"}
                 verified = {}
@@ -285,7 +316,37 @@ def import_external_inputs(bundle_path: str | os.PathLike, artifact_root: str | 
             except OSError:
                 pass
         raise
-    return paths
+    return {"paths": paths, "manifest": manifest} if include_manifest else paths
+
+
+def export_replay_bundle(registry, run_id: str, destination: str | os.PathLike) -> dict:
+    """Export a complete replay envelope plus verified content-addressed CSV inputs."""
+    from .checkpoint import fingerprint_payload
+
+    record = registry.get_run(run_id)
+    if record.get("status") != "completed":
+        raise BacktestError("只有已完成的回测任务可以导出复现封套")
+    config, versions, result = record.get("config"), record.get("versions"), record.get("result")
+    if not isinstance(config, dict) or not isinstance(versions, dict) or not isinstance(result, dict):
+        raise BacktestError("回测任务缺少配置、版本或结果证据，不能导出复现封套")
+    quality = versions.get("quality_evidence")
+    if not isinstance(quality, dict):
+        quality = {"status": "unavailable"}
+    envelope = {
+        "schema_version": 1, "config": config,
+        "config_sha256": fingerprint_payload(config),
+        "versions": versions, "versions_sha256": fingerprint_payload(versions),
+        "source_result": {key: result.get(key) for key in (
+            "strategy_name", "start_date", "end_date", "initial_cash",
+            "final_equity", "total_return", "annualized_return",
+            "max_drawdown", "sharpe_ratio", "win_rate",
+            "profit_loss_ratio", "trade_count", "order_count",
+            "data_fingerprint", "input_fingerprint",
+        )},
+        "quality_evidence": quality,
+        "pipeline_fingerprint": (versions.get("pipeline_fingerprint") or {}).get("version"),
+    }
+    return export_external_inputs(registry, run_id, destination, replay_envelope=envelope)
 
 
 def _matches_content_addressed_file(path: Path, expected_size: int, digest: str) -> bool:

@@ -7,7 +7,11 @@ importing business modules or opening the market database.
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
+import os
+import platform
+import re
 from pathlib import Path, PureWindowsPath
 from typing import Any, Mapping
 
@@ -227,8 +231,13 @@ def build_parameter_manifest(config: Any) -> dict:
             if name:
                 strategy_params[str(name)] = dict(params) if isinstance(params, Mapping) else {"_raw": params}
 
+    strategy_version_ref = (
+        backtest.get("strategy_version_ref") if isinstance(backtest, Mapping)
+        else getattr(backtest, "strategy_version_ref", None)
+    )
     snapshot = {
         "backtest_strategy_params": dict(base_params),
+        "strategy_version_ref": dict(strategy_version_ref) if isinstance(strategy_version_ref, Mapping) else None,
         "multi_strategy": {
             "allocation_mode": multi.get("allocation_mode"),
             "conflict_policy": multi.get("conflict_policy"),
@@ -257,11 +266,17 @@ def build_data_manifest(input_fingerprint: str | None) -> dict:
 
 
 def build_version_manifest(config: Any, *, input_fingerprint: str | None = None,
-                           project_root: str | Path | None = None) -> dict:
-    return {
-        "schema_version": 3,
+                           project_root: str | Path | None = None,
+                           quality_evidence: Mapping | None = None) -> dict:
+    manifest = {
+        "schema_version": 4,
         "strategy_code": build_strategy_code_manifest(config, project_root=project_root),
         "execution_code": build_engine_code_manifest(project_root=project_root),
         "parameters": build_parameter_manifest(config),
         "data": build_data_manifest(input_fingerprint),
+        "runtime": build_runtime_manifest(project_root=project_root),
+        "quality_evidence": dict(quality_evidence or {
+            "status": "unavailable", "warning": "尚无本次执行的数据质量与 PIT 证据",
+        }),
     }
+    return refresh_pipeline_fingerprint(manifest)
