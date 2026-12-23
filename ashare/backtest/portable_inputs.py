@@ -25,7 +25,7 @@ SCHEMA_VERSION = 2
 MAX_INPUTS = 9
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
-MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024
 _ALLOWED_FIELDS = frozenset({
     "factor_data_path",
     "security_status_path",

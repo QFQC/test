@@ -271,6 +271,11 @@ def test_rollback_replay_does_not_report_obsolete_champion_after_new_rollout(mon
 def test_shadow_candidate_rollback_preserves_current_champion(monkeypatch):
     from unittest.mock import Mock
     from ashare.ml import model_lifecycle
+    monkeypatch.setattr(
+        "ashare.ml.model_lifecycle_runtime.load_champion_model",
+        lambda *args, **kwargs: {"artifact_version": "v101"},
+        raising=False,
+    )
 
     monkeypatch.setattr(model_lifecycle, "_prior_action", lambda *args, **kwargs: None)
     monkeypatch.setattr(model_lifecycle, "_lifecycle", lambda *args: {

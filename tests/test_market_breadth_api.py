@@ -62,7 +62,7 @@ def _endpoint():
 
 
 def test_breadth_counts_advances_declines_and_unchanged(breadth_store):
-    result = _endpoint()(as_of=datetime(2026, 12, 22, 1, 30), user={"id": "reader"})
+    result = _endpoint()(user={"id": "reader"})
     assert result["trade_date"] == "2026-12-21"
     assert result["counts"]["advancing"] == 1
     assert result["counts"]["declining"] == 1
@@ -202,7 +202,7 @@ def test_breadth_hides_price_limit_counts_when_provider_records_are_ambiguous(br
     assert result["coverage"]["price_limit_coverage_complete"] is False
 
 
-def test_breadth_uses_latest_quality_check_after_historical_failure(breadth_store):
+def test_breadth_uses_latest_quality_check_after_historical_failure(breadth_store, monkeypatch):
     session = api.SessionLocal()
     session.add(DataQuality(
         code="sh600000", trade_date=date(2026, 12, 21), source="baostock",
@@ -217,6 +217,7 @@ def test_breadth_uses_latest_quality_check_after_historical_failure(breadth_stor
     session.commit()
     session.close()
 
+    monkeypatch.setattr(api, "now_shanghai_naive", lambda: datetime(2026, 12, 22, 2, 0))
     result = _endpoint()(user={"id": "reader"})
     assert result["counts"]["unverified"] == 0
     assert result["counts"]["advancing"] >= 1

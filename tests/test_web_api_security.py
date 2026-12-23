@@ -929,6 +929,7 @@ def test_backtest_resume_api_requires_failed_run_and_safe_checkpoint(
         def get_run(self, run_id):
             return {
                 "run_id": run_id,
+                "metadata": {"owner_id": "owner-1"},
                 "status": "completed",
                 "checkpoint_path": None,
                 "config": {"strategy_name": "momentum", "strategy_params": {}},
@@ -969,6 +970,7 @@ def test_backtest_resume_api_rejects_checkpoint_symlink(
         def get_run(self, run_id):
             return {
                 "run_id": run_id,
+                "metadata": {"owner_id": "owner-1"},
                 "status": "failed",
                 "checkpoint_path": str(checkpoint),
                 "config": {"strategy_name": "momentum", "strategy_params": {}},

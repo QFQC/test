@@ -171,6 +171,7 @@ def test_reconcile_fails_closed_on_fill_model_attribution_mismatch(reset_global_
             created_at=now,
             updated_at=now,
         ))
+        session.flush()
         session.add(PaperFill(
             id=str(uuid4()),
             account_id=account_id,
