@@ -730,7 +730,7 @@ def apply_dividend_tax_to_sell_fill(session, *, account, fill) -> Decimal:
         PaperCashDividendApplication.applied_at <= fill.created_at).order_by(
             PaperCashDividendApplication.record_date, PaperCashDividendApplication.id)).all()
     total = Decimal("0")
-    for application in applications:
+    for application_index, application in enumerate(applications):
         if not application.tax_lots_initialized:
             lots = _build_dividend_tax_lots(
                 session, account_id=account.id, application=application,
@@ -753,7 +753,8 @@ def apply_dividend_tax_to_sell_fill(session, *, account, fill) -> Decimal:
             allocations = _allocate_dividend_tax_for_sale(
                 session, account_id=account.id, fill=fill, application=application)
         total += _post_dividend_tax_allocations(
-            session, account=account, allocations=allocations, now=fill.created_at)
+            session, account=account, allocations=allocations,
+            now=fill.created_at + timedelta(microseconds=application_index * 1000))
     if total:
         account.version += 1
         account.updated_at = fill.created_at

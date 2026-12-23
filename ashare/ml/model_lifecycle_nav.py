@@ -249,6 +249,15 @@ def reconstruct_daily_nav(
         WHERE a.account_id=:account AND a.sale_date<=:trade_date AND a.created_at<=:cutoff
         ORDER BY a.sale_date,a.created_at,a.id
     """), {"account": account_id, "trade_date": trade_date, "cutoff": cutoff}).mappings().all()
+    dividend_tax_lot_totals = {
+        str(row["application_id"]): int(row["lot_quantity"])
+        for row in session.execute(text("""
+            SELECT application_id,SUM(original_quantity) AS lot_quantity
+            FROM paper_dividend_tax_lots
+            WHERE account_id=:account AND created_at<=:cutoff
+            GROUP BY application_id
+        """), {"account": account_id, "cutoff": cutoff}).mappings().all()
+    }
     dividend_tax_by_key = {
         f"cash-dividend-tax:{row['id']}": row for row in dividend_tax_allocations
         if Decimal(str(row["tax_amount"])) > 0
@@ -396,11 +405,17 @@ def reconstruct_daily_nav(
     for fill in fills:
         fill["trade_date"] = _as_date(fill["trade_date"])
     for application in cash_dividend_applications:
-        if (not application["tax_lots_initialized"]
-                and any(fill["code"] == application["code"] and fill["side"] == "sell"
-                        and _as_date(fill["trade_date"]) > _as_date(application["record_date"])
-                        for fill in fills)):
-            raise ModelLifecycleError("历史现金分红税务批次尚未初始化，存在登记日后卖出，净值核算失败关闭")
+        has_post_record_sale = any(
+            fill["code"] == application["code"] and fill["side"] == "sell"
+            and _as_date(fill["trade_date"]) > _as_date(application["record_date"])
+            for fill in fills
+        )
+        lot_total_as_of_cutoff = dividend_tax_lot_totals.get(str(application["id"]), 0)
+        if has_post_record_sale and lot_total_as_of_cutoff != int(application["eligible_quantity"]):
+            raise ModelLifecycleError("历史现金分红税务批次在估值日尚未完整初始化，存在登记日后卖出，净值核算失败关闭")
+        if (application["tax_lots_initialized"] and lot_total_as_of_cutoff
+                and lot_total_as_of_cutoff != int(application["eligible_quantity"])):
+            raise ModelLifecycleError("现金分红税务批次数量与登记日权益数量不一致")
     quantities: dict[str, int] = {}
     holding_start_dates: dict[str, date] = {}
     holding_intervals: dict[str, list[tuple[date, date]]] = {}
