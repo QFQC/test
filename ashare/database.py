@@ -768,7 +768,7 @@ class StockPoolTrainingTask(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     owner_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="running")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
     source: Mapped[str] = mapped_column(String(30), nullable=False)
     adjust_type: Mapped[str] = mapped_column(String(8), nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)

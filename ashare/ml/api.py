@@ -144,7 +144,11 @@ def _create_stock_pool_training_task(*, owner_id: str, payload, codes: list[str]
             task_id = inserted.lastrowid
             if task_id is None:
                 raise RuntimeError("训练任务登记未返回主键")
-    _append_stock_pool_training_task_log(task_id=int(task_id), owner_id=str(owner_id), event="queued", message="训练任务已进入持久化队列")
+            session.execute(text("""
+                INSERT INTO stock_pool_training_task_logs
+                  (task_id,owner_id,event,message,detail_json,created_at)
+                VALUES (:task,:owner,'queued','训练任务已进入持久化队列','{}',:created)
+            """), {"task": int(task_id), "owner": str(owner_id), "created": now})
     return int(task_id)
 
 
