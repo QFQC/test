@@ -238,6 +238,8 @@ def _point_in_time_frame(context) -> pd.DataFrame:
     if market.empty or "code" not in market.columns:
         raise ValueError("策略执行缺少信号日期前可用的最新行情")
     market["code"] = market["code"].astype(str)
+    if "debt_ratio" not in market.columns and "debt_to_assets" in market.columns:
+        market["debt_ratio"] = market["debt_to_assets"]
     if market["code"].duplicated().any():
         raise ValueError("策略行情快照存在重复证券")
     if not market["code"].map(lambda code: bool(_CODE_RE.fullmatch(code))).all():

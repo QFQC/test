@@ -799,7 +799,7 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
         from ashare.strategies.ml_stock_pool import clear_walk_forward_model_cache
         clear_walk_forward_model_cache()
     uses_pit_fundamentals = _config_requires_pit_fundamentals(config, multi_strategy_config)
-    history_start = config.start_date - timedelta(days=365 * 5 if uses_ml_stock_pool else 400)
+    history_start = config.start_date - timedelta(days=365 * 5 if uses_pit_fundamentals else 400)
     external_csv_snapshots, external_csv_manifest = _capture_external_csv_inputs(
         config, artifact_root=external_input_artifact_dir,
     )
