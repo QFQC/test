@@ -192,6 +192,7 @@ class Portfolio:
             "return": realized_return,
             "exit_type": "market_sell",
             "buy_order_refs": list(pos.entry_attributions),
+            "entry_attribution_scope": "position_source_fills_not_exact_per-lot_allocation",
             "sell_order_id": fill.order_id,
             "sell_price": price,
             "gross_proceeds": gross,

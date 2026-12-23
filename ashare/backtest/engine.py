@@ -1723,6 +1723,14 @@ def run_backtest(config, multi_strategy_config=None, *, checkpoint_path=None,
                 order = broker.submit_market_order(
                     code, "sell", day, next_day, pos.quantity, reason
                 )
+                order.attribution = {
+                    "signal_source": "portfolio_risk_manager",
+                    "strategy_names": [],
+                    "signal_date": day.isoformat(),
+                    "execute_date": next_day.isoformat(),
+                    "signal_reason": reason,
+                    "strategy_version_ref": None,
+                }
                 pending.append(order)
                 queued_sell_codes.add(code)
 

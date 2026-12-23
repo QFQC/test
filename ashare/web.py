@@ -3525,15 +3525,22 @@ async def import_and_replay_backtest_api(
         source_quality = envelope.get("quality_evidence")
         source_result = envelope.get("source_result")
         source_data = versions.get("data")
+        pipeline_evidence = versions.get("pipeline_fingerprint")
         if (not isinstance(source_runtime, dict) or source_runtime.get("status") != "available"
                 or not isinstance(source_quality, dict)
+                or source_quality != versions.get("quality_evidence")
                 or source_quality.get("status") not in {"available", "filtered_rows_only"}
                 or not isinstance(source_data, dict)
                 or not isinstance(source_data.get("manifest"), dict)
                 or source_data.get("manifest_sha256") != source_result.get("data_fingerprint")
-                or not envelope.get("pipeline_fingerprint")):
+                or not isinstance(pipeline_evidence, dict)
+                or pipeline_evidence.get("status") != "available"
+                or pipeline_evidence.get("version") != envelope.get("pipeline_fingerprint")):
             raise HTTPException(status_code=409, detail="复现封套缺少可信构建、数据或质量证据，拒绝执行")
         from ashare.backtest.versioning import build_runtime_manifest, build_version_manifest
+        from ashare.backtest.checkpoint import fingerprint_payload
+        if fingerprint_payload(source_data["manifest"]) != source_data.get("manifest_sha256"):
+            raise HTTPException(status_code=422, detail="来源行情数据清单摘要校验失败")
         current_runtime = build_runtime_manifest()
         runtime_keys = ("source_commit_sha", "python_version", "requirements_sha256", "packages")
         if (current_runtime.get("status") != "available"
@@ -3658,8 +3665,13 @@ async def import_and_replay_backtest_api(
             )
         replay_record = _build_backtest_run_registry(root).get_run(run_id)
         replay_result = replay_record.get("result") or {}
-        metric_keys = ("final_equity", "total_return", "annualized_return",
-                       "max_drawdown", "sharpe_ratio", "win_rate", "trade_count")
+        metric_keys = (
+            "final_equity", "total_return", "annualized_return", "max_drawdown",
+            "annualized_volatility", "sharpe_ratio", "calmar_ratio", "turnover",
+            "total_trading_costs", "benchmark_return", "strategy_aligned_return",
+            "excess_return", "benchmark_correlation", "benchmark_aligned_sessions",
+            "win_rate", "profit_loss_ratio", "trade_count",
+        )
         metric_differences = {
             key: {"source": source_result.get(key), "replay": replay_result.get(key)}
             for key in metric_keys if source_result.get(key) != replay_result.get(key)

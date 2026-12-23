@@ -339,8 +339,11 @@ def export_replay_bundle(registry, run_id: str, destination: str | os.PathLike) 
         "source_result": {key: result.get(key) for key in (
             "strategy_name", "start_date", "end_date", "initial_cash",
             "final_equity", "total_return", "annualized_return",
-            "max_drawdown", "sharpe_ratio", "win_rate",
-            "profit_loss_ratio", "trade_count", "order_count",
+            "max_drawdown", "annualized_volatility", "sharpe_ratio",
+            "calmar_ratio", "turnover", "total_trading_costs",
+            "win_rate", "profit_loss_ratio", "trade_count", "order_count",
+            "benchmark_return", "strategy_aligned_return", "excess_return",
+            "benchmark_correlation", "benchmark_aligned_sessions",
             "data_fingerprint", "input_fingerprint",
         )},
         "quality_evidence": quality,
