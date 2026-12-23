@@ -775,15 +775,16 @@ def recover_model_lifecycle_at_startup() -> dict:
 
 
 def run_price_alert_evaluation_job() -> dict:
-    """Evaluate all active user-owned price threshold rules."""
+    """Evaluate all active owner-scoped smart alert rules without running any data collection."""
     assert_schema_migrated()
-    from ashare.data.price_alert_rules_service import evaluate_price_alert_rules
+    from ashare.data.alert_rules_v2_service import evaluate_alert_rules
 
-    result = evaluate_price_alert_rules()
-    logger.info("price_alert_evaluation_finished", extra={
+    result = evaluate_alert_rules(owner_id=None)
+    logger.info("smart_alert_evaluation_finished", extra={
         "evaluated_rules": result["evaluated_rules"],
         "new_trigger_events": len(result["triggered"]),
-        "unavailable_rules": len(result["unavailable_rule_ids"]),
+        "unavailable_rules": len(result["unavailable_rules"]),
+        "expired_rules": len(result["expired_rule_ids"]),
     })
     return {"status": "completed", **result}
 
@@ -946,7 +947,7 @@ def build_scheduler() -> BlockingScheduler:
             run_price_alert_evaluation_job,
             IntervalTrigger(seconds=price_alert_interval, timezone=TZ),
             id="price_alert_rule_evaluation",
-            name="个人价格阈值预警规则自动评估",
+            name="个人多类型智能预警规则自动评估",
             max_instances=1,
             coalesce=True,
             misfire_grace_time=price_alert_interval,

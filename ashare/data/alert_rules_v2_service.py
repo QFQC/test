@@ -177,7 +177,7 @@ def _evaluate_rule(session, rule, condition: dict, now):
     raise ValueError("不支持的预警规则类型")
 
 
-def evaluate_alert_rules(owner_id: str) -> dict:
+def evaluate_alert_rules(owner_id: str | None = None) -> dict:
     now = now_shanghai_naive()
     evaluated, triggered, unavailable, expired = 0, [], [], []
     with SessionLocal() as session:
@@ -185,14 +185,15 @@ def evaluate_alert_rules(owner_id: str) -> dict:
             SELECT id,owner_id,code,direction,target_price,source,rule_type,condition_json,
                    rule_version,valid_from,valid_until,is_active
             FROM stock_price_alert_rules
-            WHERE owner_id=:owner AND is_active=1
+            WHERE (:owner IS NULL OR owner_id=:owner) AND is_active=1
             ORDER BY id FOR UPDATE
         """), {"owner": owner_id}).mappings().all()
-        preference = session.execute(text("""
-            SELECT in_app_enabled FROM stock_alert_notification_preferences WHERE owner_id=:owner
-        """), {"owner": owner_id}).scalar_one_or_none()
-        in_app_enabled = True if preference is None else bool(preference)
+        preferences = session.execute(text("""
+            SELECT owner_id,in_app_enabled FROM stock_alert_notification_preferences
+        """)).mappings().all()
+        preference_by_owner = {row["owner_id"]: bool(row["in_app_enabled"]) for row in preferences}
         for rule in rules:
+            in_app_enabled = preference_by_owner.get(rule["owner_id"], True)
             evaluated += 1
             if (rule["valid_from"] and rule["valid_from"] > now.date()) or (
                 rule["valid_until"] and rule["valid_until"] < now.date()
@@ -246,7 +247,7 @@ def evaluate_alert_rules(owner_id: str) -> dict:
             """), {"event": event_id, "owner": owner_id, "status": delivery_status,
                    "delivered": now if in_app_enabled else None, "now": now})
             triggered.append({
-                "event_id": event_id, "rule_id": rule["id"], "rule_version": rule["rule_version"],
+                "event_id": event_id, "rule_id": rule["id"], "owner_id": rule["owner_id"], "rule_version": rule["rule_version"],
                 "code": rule["code"], "trade_date": trade_date.isoformat(),
                 "delivery_channel": "in_app", "delivery_status": delivery_status,
                 "observed_data": observed,
