@@ -372,6 +372,11 @@ def reconstruct_daily_nav(
     cumulative_order_gross: dict[str, Decimal] = {}
     cumulative_order_commission: dict[str, Decimal] = {}
     invalid_fee_count = 0
+    rights_events = sorted(
+        settled_rights.values(),
+        key=lambda item: (_as_date(item["new_shares_listing_date"]), str(item["id"])),
+    )
+    applied_rights_ids: set[str] = set()
     for fill in fills:
         if isinstance(fill["trade_date"], str):
             fill_date = date.fromisoformat(fill["trade_date"][:10])
@@ -379,9 +384,22 @@ def reconstruct_daily_nav(
             fill_date = fill["trade_date"].date()
         else:
             fill_date = fill["trade_date"]
+        code = str(fill["code"])
+        for application in rights_events:
+            application_id = str(application["id"])
+            listing_date = _as_date(application["new_shares_listing_date"])
+            if (application_id not in applied_rights_ids
+                    and str(application["code"]) == code and listing_date <= fill_date):
+                allotted = int(application["allotted_quantity"] or 0)
+                if allotted < 0:
+                    raise ModelLifecycleError("配股实际获配数量无效")
+                prior_quantity = quantities.get(code, 0)
+                quantities[code] = prior_quantity + allotted
+                if prior_quantity == 0 and allotted:
+                    holding_start_dates[code] = listing_date
+                applied_rights_ids.add(application_id)
         event_type = "buy_fill" if fill["side"] == "buy" else "sell_fill"
         key = (str(fill["order_id"]), fill_date, event_type)
-        code = str(fill["code"])
         current = quantities.get(code, 0)
         quantity = int(fill["quantity"])
         if quantity <= 0 or fill["side"] not in ("buy", "sell"):
@@ -467,15 +485,19 @@ def reconstruct_daily_nav(
             quantities.get(str(application["code"]), 0) + entitlement
         )
 
-    for application in settled_rights.values():
-        if application["allotted_quantity"] is None or int(application["allotted_quantity"]) < 0:
-            raise ModelLifecycleError("配股实际获配数量无效")
-        if _as_date(application["new_shares_listing_date"]) <= trade_date:
-            allotted = int(application["allotted_quantity"])
-            if allotted:
-                code = str(application["code"])
-                quantities[code] = quantities.get(code, 0) + allotted
-                holding_start_dates.setdefault(code, _as_date(application["new_shares_listing_date"]))
+    for application in rights_events:
+        application_id = str(application["id"])
+        listing_date = _as_date(application["new_shares_listing_date"])
+        if application_id not in applied_rights_ids and listing_date <= trade_date:
+            allotted = int(application["allotted_quantity"] or 0)
+            if allotted < 0:
+                raise ModelLifecycleError("配股实际获配数量无效")
+            code = str(application["code"])
+            prior_quantity = quantities.get(code, 0)
+            quantities[code] = prior_quantity + allotted
+            if prior_quantity == 0 and allotted:
+                holding_start_dates[code] = listing_date
+            applied_rights_ids.add(application_id)
     actual_fill_ledger: dict[tuple[str, date, str], list[Decimal]] = {}
     for entry in ledger:
         if entry["event_type"] in ("buy_fill", "sell_fill"):
