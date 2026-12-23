@@ -1239,6 +1239,8 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
     batch = payload.get("batch") if isinstance(payload, dict) else None
     if not isinstance(batch, dict):
         raise HTTPException(status_code=404, detail="Optimization batch not found.")
+    if not isinstance(user, dict) or not user.get("id") or batch.get("owner_id") != str(user["id"]):
+        raise HTTPException(status_code=404, detail="Optimization batch not found.")
     identity = batch.get("strategy_identity")
     strategy_name = identity.get("strategy_name") if isinstance(identity, dict) else None
     valid_identity = isinstance(strategy_name, str) and bool(strategy_name.strip())
@@ -1260,6 +1262,7 @@ def _assert_stock_pool_optimization_batch_access(payload: dict, registry, user: 
             run = registry.get_run(trial["run_id"])
         except (FileNotFoundError, ValueError):
             raise HTTPException(status_code=404, detail="Optimization batch not found.")
+        _assert_backtest_run_owner(run, user)
         _assert_stock_pool_models_in_run_record(run, user)
 
 

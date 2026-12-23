@@ -73,6 +73,6 @@ def run_registered_optimization(base_config: BacktestConfig, parameter_space, *,
         result = runners[method](base_config, parameter_space, **non_grid_options)
         batch = registry.register_optimization_result(
             result=result, base_config=base_config, experiment_id=experiment_id,
-            batch_id=batch_id, tags=tags, notes=notes,
+            batch_id=batch_id, tags=tags, notes=notes, owner_id=owner_id,
         )
     return {"result": result, "batch": batch}
