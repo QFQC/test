@@ -533,8 +533,14 @@ class StockPublicEventCandidateReview(Base):
     reason_code: Mapped[str] = mapped_column(String(48), nullable=False)
     reviewer_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
     reviewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    supersedes_review_id: Mapped[str | None] = mapped_column(
+        ForeignKey("stock_public_event_candidate_reviews.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     __table_args__ = (
+        UniqueConstraint("supersedes_review_id", name="uq_public_event_candidate_review_successor"),
+        CheckConstraint("supersedes_review_id IS NULL OR supersedes_review_id <> id", name="ck_public_event_candidate_review_not_self"),
         CheckConstraint("decision IN ('confirmed_in_document','rejected_in_document','ambiguous')", name="ck_public_event_candidate_review_decision"),
         CheckConstraint("source = 'cninfo_public'", name="ck_public_event_candidate_review_source"),
         Index("idx_public_event_candidate_reviews_event_time", "event_id", "reviewed_at"),
@@ -1032,6 +1038,7 @@ MYSQL_REQUIRED_MIGRATION_VERSIONS = frozenset({
     "0039_v1_3_0_public_event_candidate_reviews",
     "0040_v1_3_0_public_event_candidate_evidence",
     "0041_v1_3_0_public_event_page_response_digests",
+    "0042_v1_3_0_candidate_review_corrections",
 })
 
 

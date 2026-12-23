@@ -537,6 +537,7 @@ def build_router(current_user_dependency):
         field_name: str = Body(..., embed=True, min_length=1, max_length=64),
         decision: str = Body(..., embed=True),
         reason_code: str = Body(..., embed=True),
+        supersedes_review_id: str | None = Body(default=None, embed=True, min_length=36, max_length=36),
         user: dict = Depends(current_user_dependency),
     ):
         """Append an operator attestation for an exact observed candidate fingerprint."""
@@ -603,6 +604,23 @@ def build_router(current_user_dependency):
             ).one_or_none()
             if candidate_evidence is None:
                 raise HTTPException(status_code=409, detail="候选指纹未在该文档观察中登记，不能提交核验意见")
+            if supersedes_review_id is not None:
+                prior_review = session.query(StockPublicEventCandidateReview).filter(
+                    StockPublicEventCandidateReview.id == supersedes_review_id,
+                    StockPublicEventCandidateReview.event_id == event_id,
+                    StockPublicEventCandidateReview.code == normalized,
+                    StockPublicEventCandidateReview.observation_id == observation_id,
+                    StockPublicEventCandidateReview.document_sha256 == document_sha256,
+                    StockPublicEventCandidateReview.candidate_fingerprint_sha256 == candidate_fingerprint_sha256,
+                    StockPublicEventCandidateReview.field_name == field_name,
+                    StockPublicEventCandidateReview.reviewer_user_id == reviewer_id,
+                ).one_or_none()
+                if prior_review is None:
+                    raise HTTPException(status_code=409, detail="只能更正本人针对同一候选证据提交的核验记录")
+                if session.query(StockPublicEventCandidateReview).filter(
+                    StockPublicEventCandidateReview.supersedes_review_id == supersedes_review_id
+                ).first() is not None:
+                    raise HTTPException(status_code=409, detail="该核验记录已被后续记录更正")
             session.add(StockPublicEventCandidateReview(
                 id=review_id,
                 event_id=event_id,
@@ -617,6 +635,7 @@ def build_router(current_user_dependency):
                 reason_code=reason_code,
                 reviewer_user_id=reviewer_id,
                 reviewed_at=reviewed_at,
+                supersedes_review_id=supersedes_review_id,
             ))
             session.commit()
             return {
@@ -630,7 +649,11 @@ def build_router(current_user_dependency):
                 "reason_code": reason_code,
                 "reviewer_user_id": reviewer_id,
                 "reviewed_at": reviewed_at.isoformat(),
-                "review_record_status": "persisted_operator_attestation",
+                "supersedes_review_id": supersedes_review_id,
+                "review_record_status": (
+                    "persisted_correction_attestation" if supersedes_review_id
+                    else "persisted_operator_attestation"
+                ),
                 "fact_verification_status": "human_review_recorded_not_system_verified",
                 "pit_fact_eligibility": "not_eligible",
                 "pit_eligibility_reasons": [
@@ -677,9 +700,15 @@ def build_router(current_user_dependency):
             ).one_or_none()
             if event is None:
                 raise HTTPException(status_code=404, detail="CNINFO 公告记录不存在")
+            superseded_ids = session.query(
+                StockPublicEventCandidateReview.supersedes_review_id
+            ).filter(
+                StockPublicEventCandidateReview.supersedes_review_id.isnot(None)
+            )
             query = session.query(StockPublicEventCandidateReview).filter(
                 StockPublicEventCandidateReview.event_id == event_id,
                 StockPublicEventCandidateReview.code == normalized,
+                ~StockPublicEventCandidateReview.id.in_(superseded_ids),
             )
             if candidate_fingerprint_sha256 is not None:
                 query = query.filter(
@@ -703,6 +732,7 @@ def build_router(current_user_dependency):
             ).filter(
                 StockPublicEventCandidateReview.event_id == event_id,
                 StockPublicEventCandidateReview.code == normalized,
+                ~StockPublicEventCandidateReview.id.in_(superseded_ids),
             )
             reviewer_query = session.query(
                 StockPublicEventCandidateReview.candidate_fingerprint_sha256,
@@ -712,6 +742,7 @@ def build_router(current_user_dependency):
             ).filter(
                 StockPublicEventCandidateReview.event_id == event_id,
                 StockPublicEventCandidateReview.code == normalized,
+                ~StockPublicEventCandidateReview.id.in_(superseded_ids),
             )
             latest_query = session.query(
                 StockPublicEventCandidateReview.candidate_fingerprint_sha256,
@@ -719,6 +750,7 @@ def build_router(current_user_dependency):
             ).filter(
                 StockPublicEventCandidateReview.event_id == event_id,
                 StockPublicEventCandidateReview.code == normalized,
+                ~StockPublicEventCandidateReview.id.in_(superseded_ids),
             )
             if candidate_fingerprint_sha256 is not None:
                 summary_query = summary_query.filter(
@@ -812,6 +844,7 @@ def build_router(current_user_dependency):
                     "reason_code": row.reason_code,
                     "reviewer_user_id": row.reviewer_user_id,
                     "reviewed_at": row.reviewed_at.isoformat(),
+                    "supersedes_review_id": row.supersedes_review_id,
                 } for row in rows],
                 "note": "汇总统计指定公告下各候选指纹的全部追加式历史意见，不受当前记录分页影响；同一操作者可追加多条意见，决策分布不等于独立多数表决或最终事实结论。这里只保存指纹和核验元数据，不保存候选值/引文，不自动升级为系统已核验事实；历史文档快照缺失、来源覆盖未证明，PIT 继续 not_eligible。",
             }
