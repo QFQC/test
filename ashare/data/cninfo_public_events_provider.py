@@ -684,15 +684,15 @@ def fetch_cninfo_stock_announcements(
             }
             stage = "page_request"
             result = _request_json(opener, ANNOUNCEMENT_QUERY, data=urlencode(params).encode("utf-8"))
-            if not isinstance(result, dict):
-                raise ValueError("CNINFO 公告查询返回结构异常")
+            # Fingerprint every successfully decoded JSON response before validating
+            # its shape, so malformed top-level payloads still count as received pages.
             page_response_digests.append(hashlib.sha256(
                 json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
             ).hexdigest())
-            # Count the page once its response has been received and fingerprinted,
-            # even if later schema/pagination validation rejects its contents.
             pages_scanned = page
             stage = "response_validation"
+            if not isinstance(result, dict):
+                raise ValueError("CNINFO 公告查询返回结构异常")
             announcements = result.get("announcements")
             if not isinstance(announcements, list):
                 raise ValueError("CNINFO 公告响应缺少 announcements 列表")
