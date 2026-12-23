@@ -187,7 +187,7 @@ def test_registry_reads_external_input_artifact_only_after_digest_verification(t
     assert actual == raw
     assert metadata["sha256"] == digest
 
-    artifact.write_bytes(b"tampered")
+    artifact.write_bytes(b"x" * len(raw))
     with pytest.raises(BacktestError, match="SHA-256 校验失败"):
         registry.read_external_input_artifact("artifact-run", "factor_data_path")
 
