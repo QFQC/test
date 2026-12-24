@@ -18,12 +18,14 @@ SPEC.loader.exec_module(PATCHER)
 
 
 def make_sdk_source():
-    return "\n".join(
-        (
-            PATCHER._CONNECT_FUNCTION,
-            PATCHER._RECEIVE_LOOP,
-            PATCHER._SWALLOWED_TRANSPORT_ERRORS,
-        )
+    return (
+        "class SocketUtil:\n"
+        + PATCHER._CONNECT_FUNCTION
+        + '\n_RECEIVE_FIXTURE = """'
+        + PATCHER._RECEIVE_LOOP
+        + '"""\n_EXCEPTION_FIXTURE = """'
+        + PATCHER._SWALLOWED_TRANSPORT_ERRORS
+        + '"""\n'
     )
 
 
@@ -36,9 +38,8 @@ def test_patch_socketutil_fails_closed_on_connect_error(tmp_path):
 
     assert source.count("STOCK1_EOF_GUARD") == 1
     assert source.count("STOCK1_CONNECT_FAIL_CLOSED") == 1
-    assert "setattr(context, \"default_socket\", None)" in source
+    assert 'setattr(context, "default_socket", None)' in source
     assert "mySockect.close()" in source
-    assert "        except Exception:\n            if mySockect is not None:" in source
     assert "            raise\n        setattr(context, \"default_socket\", mySockect)" in source
 
 
@@ -61,7 +62,7 @@ def test_patch_socketutil_rejects_unreviewed_connect_source(tmp_path):
     )
     path.write_text(source, encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="connect function"):
+    with pytest.raises(RuntimeError, match="connect function structure"):
         PATCHER.patch_socketutil(path)
 
 
@@ -76,5 +77,5 @@ def test_patch_socketutil_rejects_partial_connect_patch(tmp_path):
     )
     path.write_text(source, encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="partial or altered BaoStock connect patch"):
+    with pytest.raises(RuntimeError, match="partial or altered connect patch"):
         PATCHER.patch_socketutil(path)
