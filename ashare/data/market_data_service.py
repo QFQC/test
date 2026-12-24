@@ -249,9 +249,12 @@ def plan_daily_bar_update(
         active_only:
             是否仅处理 listing_status == "listed" 的股票。
 
+        adjust_type:
+            qfq、hfq 或 none；增量水位按对应复权口径独立计算。
+
     注意：
-        增量更新以每只股票在 baostock/qfq 口径下的
-        最新行情日期为基准，不负责自动扫描历史断档。
+        增量更新以每只股票在 baostock/{adjust_type} 口径下的
+        最新行情日期为基准，不负责自动扫描历史断档。none 首次增量仅采集最新计划交易日；历史补齐必须显式使用 history 模式。
         历史断档应使用 history 模式补齐。
     """
     if mode not in SUPPORTED_MODES:
