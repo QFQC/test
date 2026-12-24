@@ -241,6 +241,12 @@ def rebuild_state(events):
                 state["stage"] = stage
                 state["stage_status"][stage] = "failed"
                 state["last_error"] = payload.get("error")
+                if "result" in payload:
+                    if not isinstance(payload["result"], dict):
+                        raise MarketRefreshEventError(
+                            f"阶段失败事件 result 格式无效：{stage}"
+                        )
+                    state["stage_results"][stage] = payload["result"]
         elif kind == "plan_created":
             if plan_seen:
                 raise MarketRefreshEventError("父任务日线计划事件重复")
