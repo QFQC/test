@@ -351,7 +351,12 @@ def plan_daily_bar_update(
                 latest_date = latest_dates.get(code)
 
                 if latest_date is None:
-                    stock_start = start_fallback
+                    # A first incremental none refresh must not silently turn
+                    # into a full historical backfill. Bootstrap only the
+                    # latest planned trading day; history mode is explicit.
+                    stock_start = (
+                        end if adjust_type == "none" else start_fallback
+                    )
                 else:
                     stock_start = latest_date + timedelta(days=1)
 
