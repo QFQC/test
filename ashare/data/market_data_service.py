@@ -31,6 +31,7 @@ MARKET = "cn"
 SUPPORTED_MARKETS = {"sh", "sz"}
 SUPPORTED_MODES = {"incremental", "history"}
 SUPPORTED_SCOPES = {"all", "pool", "codes"}
+MARKET_INDEX_CODES = ("sh000001", "sz399001", "sz399006")
 
 
 def _parse_date(value, field_name):
@@ -381,6 +382,52 @@ def plan_daily_bar_update(
             in sorted(grouped_codes.items())
         ]
 
+        index_count = 0
+        if scope == "all" and adjust_type == "none":
+            latest_index_rows = session.execute(
+                select(DailyBar.code, func.max(DailyBar.trade_date))
+                .where(
+                    DailyBar.code.in_(MARKET_INDEX_CODES),
+                    DailyBar.source == SOURCE,
+                    DailyBar.adjust_type == adjust_type,
+                )
+                .group_by(DailyBar.code)
+            ).all()
+            latest_index_dates = dict(latest_index_rows)
+            grouped_index_codes = defaultdict(list)
+            for index_code in MARKET_INDEX_CODES:
+                latest_date = latest_index_dates.get(index_code)
+                if mode == "history":
+                    index_start = start_fallback
+                elif latest_date is None:
+                    # Bootstrap only the latest planned trading day. Historical
+                    # index backfill requires a separate explicit history request.
+                    index_start = end
+                else:
+                    index_start = latest_date + timedelta(days=1)
+                if index_start > end:
+                    skipped.append({
+                        "code": index_code,
+                        "reason": "该指数在指定结束日期前已无待更新区间",
+                        "latest_date": latest_date.isoformat() if latest_date else None,
+                    })
+                    continue
+                grouped_index_codes[index_start.isoformat()].append(
+                    _to_provider_code(index_code)
+                )
+            index_groups = [
+                {
+                    "start_date": group_start,
+                    "end_date": end.isoformat(),
+                    "codes": sorted(group_codes),
+                    "count": len(group_codes),
+                    "kind": "index",
+                }
+                for group_start, group_codes in sorted(grouped_index_codes.items())
+            ]
+            groups.extend(index_groups)
+            index_count = len(MARKET_INDEX_CODES)
+
         planned_count = sum(
             group["count"] for group in groups
         )
@@ -392,7 +439,7 @@ def plan_daily_bar_update(
             "adjust_type": adjust_type,
             "start_date": start_fallback.isoformat(),
             "end_date": end.isoformat(),
-            "total_count": len(stocks),
+            "total_count": len(stocks) + index_count,
             "planned_count": planned_count,
             "skipped_count": len(skipped),
             "groups": groups,
