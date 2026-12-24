@@ -155,6 +155,39 @@ def test_rebuild_state_preserves_failed_daily_group_diagnostics():
     ]
 
 
+def test_restarting_daily_stage_invalidates_downstream_quality_and_integrity():
+    events = [
+        {"event_type": "created", "payload": {"options": OPTIONS}},
+        {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+        {"event_type": "plan_created", "payload": {"plan": PLAN}},
+        {
+            "event_type": "stage_failed",
+            "payload": {"stage": "daily_bars", "error": "temporary"},
+        },
+    ]
+    for stage in ("data_quality", "market_integrity", "finalize"):
+        events.extend([
+            {"event_type": "stage_started", "payload": {"stage": stage}},
+            {
+                "event_type": "stage_finished",
+                "payload": {"stage": stage, "result": {"status": "completed"}},
+            },
+        ])
+    events.append({
+        "event_type": "stage_started",
+        "payload": {"stage": "daily_bars"},
+    })
+
+    state = rebuild_state(events)
+
+    assert "daily_bars" not in state["finished_stages"]
+    assert "data_quality" not in state["finished_stages"]
+    assert "market_integrity" not in state["finished_stages"]
+    assert "finalize" not in state["finished_stages"]
+    assert "data_quality" not in state["stage_results"]
+    assert "market_integrity" not in state["stage_results"]
+
+
 def test_rebuild_state_rejects_child_group_plan_mismatch():
     session = SessionLocal()
     try:
