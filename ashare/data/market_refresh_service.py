@@ -502,6 +502,7 @@ def _execute_daily_stage(
     from sqlalchemy import select
     from ashare.database import CollectTaskItem
     from ashare.data.collection_service import resume_collect_task
+    from ashare.source_manager import is_source_available
 
     plan = state.get("plan")
     if plan is None:
@@ -529,6 +530,13 @@ def _execute_daily_stage(
 
     for group_index, group in enumerate(plan["groups"], start=1):
         _assert_parent_lease(task_id, worker_id, lease_version)
+        if not is_source_available(SOURCE):
+            child_errors.append({
+                "group": group_index,
+                "status": "deferred",
+                "error": "Baostock 当前不可用或处于冷却期，等待后续恢复",
+            })
+            break
         codes = group.get("codes") or []
         if not codes:
             continue
@@ -578,6 +586,7 @@ def _execute_daily_stage(
                 child_errors.append({
                     "group": group_index,
                     "exception_type": type(exc).__name__,
+                    "message": str(exc)[:1000],
                 })
             continue
 
