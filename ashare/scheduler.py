@@ -195,53 +195,76 @@ def _database_path() -> Path:
 
 
 def run_market_refresh_job() -> dict:
-    """Create and execute one incremental full-market refresh parent task."""
+    """Refresh qfq model inputs and none raw market data in one serialized job."""
     assert_schema_migrated()
     from ashare.data.market_refresh_service import (
         create_market_refresh,
         run_market_refresh,
     )
+    from ashare.source_manager import is_source_available
 
     today = now_shanghai_naive().date()
-    options = {
-        "scope": "all",
-        "mode": "incremental",
-        "active_only": True,
-        "calendar_start_date": os.getenv(
-            "STOCK1_CALENDAR_START_DATE", "2020-01-01"
-        ),
-        "calendar_end_date": today.isoformat(),
-        # The calendar stage runs before planning and will resolve this to
-        # today on trading sessions, or the latest prior session on holidays.
-        "include_current_trade_day": True,
-    }
-    created = create_market_refresh(options)
-    result = run_market_refresh(
-        created["task_id"],
-        created["worker_id"],
-        created["lease_version"],
-    )
-    logger.info(
-        "market_refresh_finished",
-        extra={
+    task_results = []
+    warnings = []
+    for adjust_type in ("qfq", "none"):
+        if adjust_type == "none" and not is_source_available("baostock"):
+            warnings.append(
+                "Baostock 在 qfq 刷新后仍不可用或处于冷却期；"
+                "本次 none 口径刷新延后到下一次计划任务"
+            )
+            break
+
+        options = {
+            "scope": "all",
+            "mode": "incremental",
+            "active_only": True,
+            "adjust_type": adjust_type,
+            "calendar_start_date": os.getenv(
+                "STOCK1_CALENDAR_START_DATE", "2020-01-01"
+            ),
+            "calendar_end_date": today.isoformat(),
+            # The calendar stage runs before planning and will resolve this to
+            # today on trading sessions, or the latest prior session on holidays.
+            "include_current_trade_day": True,
+        }
+        created = create_market_refresh(options)
+        result = run_market_refresh(
+            created["task_id"],
+            created["worker_id"],
+            created["lease_version"],
+        )
+        task_result = {
             "task_id": created["task_id"],
+            "adjust_type": adjust_type,
             "status": result.get("status"),
             "success_count": result.get("success_count"),
             "failed_count": result.get("failed_count"),
-        },
+            "warnings": result.get("warnings") or [],
+        }
+        task_results.append(task_result)
+        logger.info("market_refresh_finished", extra=task_result)
+        if result.get("status") != "completed":
+            warnings.extend(result.get("warnings") or [])
+            _send_alert(
+                "market_refresh_incomplete",
+                f"{adjust_type} 口径行情刷新未完整完成，需检查任务详情和数据质量报告",
+                {
+                    "task_id": created["task_id"],
+                    "adjust_type": adjust_type,
+                    "status": result.get("status"),
+                    "warning_count": len(result.get("warnings") or []),
+                },
+            )
+
+    completed = len(task_results) == 2 and all(
+        item["status"] == "completed" for item in task_results
     )
-    if result.get("status") != "completed":
-        warnings = result.get("warnings") or []
-        _send_alert(
-            "market_refresh_incomplete",
-            "行情刷新未完整完成，需检查任务详情和数据质量报告",
-            {
-                "task_id": created["task_id"],
-                "status": result.get("status"),
-                "warning_count": len(warnings),
-            },
-        )
-    return result
+    return {
+        "status": "completed" if completed else "partial",
+        "task_ids": [item["task_id"] for item in task_results],
+        "task_results": task_results,
+        "warnings": warnings,
+    }
 
 
 
