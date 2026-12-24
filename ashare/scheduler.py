@@ -195,7 +195,7 @@ def _database_path() -> Path:
 
 
 def run_market_refresh_job() -> dict:
-    """Refresh qfq model inputs and none raw market data in one serialized job."""
+    """Refresh none raw market data first, then qfq model inputs in one serialized job."""
     assert_schema_migrated()
     from ashare.data.market_refresh_service import (
         create_market_refresh,
