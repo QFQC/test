@@ -131,6 +131,30 @@ def test_rebuild_state_tracks_latest_stage_status():
         session.close()
 
 
+def test_rebuild_state_preserves_failed_daily_group_diagnostics():
+    state = rebuild_state([
+        {"event_type": "created", "payload": {"options": OPTIONS}},
+        {"event_type": "stage_started", "payload": {"stage": "daily_bars"}},
+        {
+            "event_type": "stage_failed",
+            "payload": {
+                "stage": "daily_bars",
+                "error": "1 个日线分组尚未完成",
+                "result": {
+                    "adjust_type": "none",
+                    "errors": [{"group": 2, "status": "deferred"}],
+                },
+            },
+        },
+    ])
+
+    assert state["stage_status"]["daily_bars"] == "failed"
+    assert state["stage_results"]["daily_bars"]["adjust_type"] == "none"
+    assert state["stage_results"]["daily_bars"]["errors"] == [
+        {"group": 2, "status": "deferred"}
+    ]
+
+
 def test_rebuild_state_rejects_child_group_plan_mismatch():
     session = SessionLocal()
     try:
