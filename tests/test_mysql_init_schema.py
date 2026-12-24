@@ -66,7 +66,9 @@ def test_mysql_collection_adjustment_migration_is_additive_and_registered():
     migration = (PROJECT_ROOT / "sql" / "0057_market_collection_adjust_type.sql").read_text(
         encoding="utf-8"
     )
-    assert "ADD COLUMN IF NOT EXISTS adjust_type VARCHAR(8) NOT NULL DEFAULT 'qfq'" in migration
+    assert "ADD COLUMN adjust_type VARCHAR(8) NOT NULL DEFAULT ''qfq''" in migration
+    assert "information_schema.columns" in migration
+    assert "PREPARE stock1_0057_stmt" in migration
     assert "0057_market_collection_adjust_type" in migration
     assert "DELETE FROM" not in migration.upper()
     assert "DROP TABLE" not in migration.upper()
