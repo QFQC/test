@@ -531,19 +531,19 @@ def _execute_daily_stage(
 
     for group_index, group in enumerate(plan["groups"], start=1):
         _assert_parent_lease(task_id, worker_id, lease_version)
-        if not is_source_available(SOURCE):
-            child_errors.append({
-                "group": group_index,
-                "status": "deferred",
-                "error": "Baostock 当前不可用或处于冷却期，等待后续恢复",
-            })
-            break
         codes = group.get("codes") or []
         if not codes:
             continue
 
         record = records.get(group_index)
         if record is None:
+            if not is_source_available(SOURCE):
+                child_errors.append({
+                    "group": group_index,
+                    "status": "deferred",
+                    "error": "Baostock 当前不可用或处于冷却期，等待后续恢复",
+                })
+                break
             def on_child_created(child_task, child_session):
                 validate_task_lease(
                     child_session, task_id, worker_id, lease_version
@@ -643,6 +643,16 @@ def _execute_daily_stage(
             raise RuntimeError(
                 f"子任务状态无法安全恢复：child_task_id={child_id}, status={child_status}"
             )
+
+        # Completed children are reusable without a live provider connection.
+        if not is_source_available(SOURCE):
+            child_errors.append({
+                "group": group_index,
+                "task_id": child_id,
+                "status": "deferred",
+                "error": "Baostock 当前不可用或处于冷却期，等待后续恢复",
+            })
+            break
 
         # Revalidate immediately before and after resuming an existing child.
         _assert_parent_lease(task_id, worker_id, lease_version)
