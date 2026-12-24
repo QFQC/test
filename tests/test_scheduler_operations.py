@@ -414,6 +414,29 @@ def test_market_refresh_job_refreshes_both_adjustment_types_and_alerts(monkeypat
     ]
 
 
+def test_market_refresh_job_defers_all_adjustments_when_source_is_unavailable(monkeypatch):
+    from ashare.data import market_refresh_service
+
+    monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(
+        "ashare.source_manager.is_source_available", lambda source: False
+    )
+    monkeypatch.setattr(
+        market_refresh_service,
+        "create_market_refresh",
+        lambda options: (_ for _ in ()).throw(
+            AssertionError("no parent task should be created while source is unavailable")
+        ),
+    )
+
+    result = scheduler.run_market_refresh_job()
+
+    assert result["status"] == "partial"
+    assert result["task_results"] == []
+    assert len(result["warnings"]) == 1
+    assert "Baostock 当前不可用" in result["warnings"][0]
+
+
 def test_send_alert_deduplicates_same_event_and_details(monkeypatch):
     captured = []
 
