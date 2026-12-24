@@ -216,6 +216,16 @@ def rebuild_state(events):
             if kind == "stage_started":
                 if stage in active_stages:
                     raise MarketRefreshEventError(f"阶段尚未结束却再次启动：{stage}")
+                stage_order = (
+                    "stock_basic", "trade_calendar", "daily_bars",
+                    "valuation_snapshot", "data_quality", "market_integrity", "finalize",
+                )
+                stage_position = stage_order.index(stage)
+                for downstream_stage in stage_order[stage_position + 1:]:
+                    if downstream_stage in state["finished_stages"]:
+                        state["finished_stages"].remove(downstream_stage)
+                    state["stage_results"].pop(downstream_stage, None)
+                    state["stage_status"].pop(downstream_stage, None)
                 active_stages.add(stage)
                 state["stage"] = stage
                 state["stage_status"][stage] = "running"
