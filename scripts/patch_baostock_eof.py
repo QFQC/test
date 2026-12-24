@@ -9,7 +9,6 @@ This build-time patch fails closed if the expected upstream source shape changes
 """
 
 import ast
-import re
 import textwrap
 from pathlib import Path
 
@@ -64,50 +63,91 @@ _PATCHED_CONNECT_FUNCTION = """    def connect(self,api_key):
             raise
         setattr(context, "default_socket", mySockect)"""
 
-_CONNECT_FUNCTION_PATTERN = re.compile(
-    r'(?ms)^    def connect\(\s*self\s*,\s*api_key\s*\):[ \t]*\n'
-    r'.*?^        setattr\(context, "default_socket", mySockect\)[ \t]*$'
-)
+
+def _call_name(node: ast.AST) -> str:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
 
 
-def _function_ast(source: str) -> str:
-    """Return a location-independent AST dump for one indented method."""
-    parsed = ast.parse(textwrap.dedent(source))
-    if len(parsed.body) != 1 or not isinstance(parsed.body[0], ast.FunctionDef):
-        raise RuntimeError("BaoStock connect source is not one function")
-    return ast.dump(parsed.body[0], include_attributes=False)
+def _is_expected_connect(node: ast.FunctionDef) -> bool:
+    args = node.args
+    if [arg.arg for arg in args.args] != ["self", "api_key"]:
+        return False
+    calls = [item for item in ast.walk(node) if isinstance(item, ast.Call)]
+    names = [_call_name(item.func) for item in calls]
+    if names.count("socket.socket") != 1 or names.count("setattr") != 1:
+        return False
+    if names.count("mySockect.connect") != 2:
+        return False
+    if not any(
+        call.func.id == "setattr"
+        and len(call.args) == 3
+        and isinstance(call.args[0], ast.Name)
+        and call.args[0].id == "context"
+        and isinstance(call.args[1], ast.Constant)
+        and call.args[1].value == "default_socket"
+        and isinstance(call.args[2], ast.Name)
+        and call.args[2].id == "mySockect"
+        for call in calls
+    ):
+        return False
+    return any(
+        isinstance(item, ast.Call)
+        and _call_name(item.func) == "api_key.startswith"
+        and item.args
+        and isinstance(item.args[0], ast.Constant)
+        and item.args[0].value == "bs-"
+        for item in calls
+    )
 
 
 def _patch_connect_function(source: str, path: Path) -> tuple[str, bool]:
-    if "STOCK1_CONNECT_FAIL_CLOSED" in source:
+    if source.count("STOCK1_CONNECT_FAIL_CLOSED"):
         if source.count("STOCK1_CONNECT_FAIL_CLOSED") != 1:
-            raise RuntimeError(
-                f"{path}: duplicate BaoStock connect patch marker detected; refusing"
+            raise RuntimeError(f"{path}: duplicate connect patch marker; refusing")
+        parsed = ast.parse(source)
+        patched = [
+            node for node in ast.walk(parsed)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "connect"
+            and _is_expected_connect(node)
+            and any(
+                isinstance(item, ast.Call)
+                and _call_name(item.func) == "mySockect.close"
+                for item in ast.walk(node)
             )
-        matches = list(_CONNECT_FUNCTION_PATTERN.finditer(source))
-        if len(matches) != 1 or _function_ast(matches[0].group(0)) != _function_ast(
-            _PATCHED_CONNECT_FUNCTION
-        ):
-            raise RuntimeError(
-                f"{path}: partial or altered BaoStock connect patch detected; "
-                "refusing to continue"
-            )
+            and any(isinstance(item, ast.Raise) for item in ast.walk(node))
+        ]
+        if len(patched) != 1:
+            raise RuntimeError(f"{path}: partial or altered connect patch; refusing")
         return source, False
 
-    matches = list(_CONNECT_FUNCTION_PATTERN.finditer(source))
-    if len(matches) != 1:
+    parsed = ast.parse(source)
+    candidates = [
+        node for node in ast.walk(parsed)
+        if isinstance(node, ast.FunctionDef) and node.name == "connect"
+    ]
+    if len(candidates) != 1 or not _is_expected_connect(candidates[0]):
         raise RuntimeError(
-            f"{path}: expected exactly one BaoStock connect function; "
-            "SDK source differs from the reviewed version"
+            f"{path}: BaoStock connect function structure differs from reviewed SDK"
         )
-    match = matches[0]
-    if _function_ast(match.group(0)) != _function_ast(_CONNECT_FUNCTION):
-        raise RuntimeError(
-            f"{path}: BaoStock connect function semantics differ from the "
-            "reviewed version"
-        )
-    patched = source[: match.start()] + _PATCHED_CONNECT_FUNCTION + source[match.end() :]
-    return patched, True
+
+    node = candidates[0]
+    lines = source.splitlines(keepends=True)
+    start = node.lineno - 1
+    end = node.end_lineno
+    original = "".join(lines[start:end])
+    indent = len(original) - len(original.lstrip(" "))
+    if indent != 4:
+        raise RuntimeError(f"{path}: unexpected connect method indentation")
+    replacement = _PATCHED_CONNECT_FUNCTION + ("\n" if original.endswith("\n") else "")
+    lines[start:end] = [replacement]
+    return "".join(lines), True
 
 
 def patch_socketutil(path: Path) -> bool:
