@@ -206,7 +206,7 @@ def run_market_refresh_job() -> dict:
     today = now_shanghai_naive().date()
     task_results = []
     warnings = []
-    for adjust_type in ("qfq", "none"):
+    for adjust_type in ("none", "qfq"):
         if adjust_type == "none" and not is_source_available("baostock"):
             warnings.append(
                 "Baostock 在 qfq 刷新后仍不可用或处于冷却期；"
