@@ -210,9 +210,14 @@ def run_market_refresh_job() -> dict:
         # The first parent refresh registers default sources before checking
         # availability; only gate the second adjustment pass on that result.
         if index > 0 and not is_source_available("baostock"):
-            warnings.append(
+            warning = (
                 f"Baostock 当前不可用或处于冷却期；"
                 f"本次 {adjust_type} 口径刷新延后到下一次计划任务"
+            )
+            warnings.append(warning)
+            logger.warning(
+                "market_refresh_adjustment_deferred",
+                extra={"adjust_type": adjust_type, "reason": warning},
             )
             break
 
