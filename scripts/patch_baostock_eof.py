@@ -74,13 +74,13 @@ def _call_name(node: ast.AST) -> str:
     return ".".join(reversed(parts))
 
 
-def _is_expected_connect(node: ast.FunctionDef) -> bool:
+def _is_expected_connect(node: ast.FunctionDef, *, patched: bool = False) -> bool:
     args = node.args
     if [arg.arg for arg in args.args] != ["self", "api_key"]:
         return False
     calls = [item for item in ast.walk(node) if isinstance(item, ast.Call)]
     names = [_call_name(item.func) for item in calls]
-    if names.count("socket.socket") != 1 or names.count("setattr") != 1:
+    if names.count("socket.socket") != 1 or names.count("setattr") != (2 if patched else 1):
         return False
     if names.count("mySockect.connect") != 2:
         return False
@@ -115,7 +115,7 @@ def _patch_connect_function(source: str, path: Path) -> tuple[str, bool]:
             node for node in ast.walk(parsed)
             if isinstance(node, ast.FunctionDef)
             and node.name == "connect"
-            and _is_expected_connect(node)
+            and _is_expected_connect(node, patched=True)
             and any(
                 isinstance(item, ast.Call)
                 and _call_name(item.func) == "mySockect.close"
