@@ -345,17 +345,22 @@ def test_scheduler_job_listener_alerts_missed_runs(monkeypatch):
 
 
 
-def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
+def test_market_refresh_job_refreshes_both_adjustment_types_and_alerts(monkeypatch):
     from ashare.data import market_refresh_service
 
     alerts = []
-    captured_options = {}
+    captured_options = []
+    created_count = {"value": 0}
     monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
+    monkeypatch.setattr(
+        "ashare.source_manager.is_source_available", lambda source: True
+    )
 
     def create_parent(options):
-        captured_options.update(options)
+        captured_options.append(dict(options))
+        created_count["value"] += 1
         return {
-            "task_id": "parent-123",
+            "task_id": f"parent-{created_count['value']}",
             "worker_id": "worker-1",
             "lease_version": 2,
         }
@@ -380,16 +385,33 @@ def test_market_refresh_job_alerts_when_refresh_is_partial(monkeypatch):
     result = scheduler.run_market_refresh_job()
 
     assert result["status"] == "partial"
-    assert captured_options["include_current_trade_day"] is True
-    assert captured_options["calendar_end_date"] == scheduler.now_shanghai_naive().date().isoformat()
-    assert alerts == [(
-        "market_refresh_incomplete",
-        {
-            "task_id": "parent-123",
-            "status": "partial",
-            "warning_count": 1,
-        },
-    )]
+    assert [item["adjust_type"] for item in captured_options] == ["qfq", "none"]
+    assert all(item["include_current_trade_day"] is True for item in captured_options)
+    assert all(
+        item["calendar_end_date"] == scheduler.now_shanghai_naive().date().isoformat()
+        for item in captured_options
+    )
+    assert [item["adjust_type"] for item in result["task_results"]] == ["qfq", "none"]
+    assert alerts == [
+        (
+            "market_refresh_incomplete",
+            {
+                "task_id": "parent-1",
+                "adjust_type": "qfq",
+                "status": "partial",
+                "warning_count": 1,
+            },
+        ),
+        (
+            "market_refresh_incomplete",
+            {
+                "task_id": "parent-2",
+                "adjust_type": "none",
+                "status": "partial",
+                "warning_count": 1,
+            },
+        ),
+    ]
 
 
 def test_send_alert_deduplicates_same_event_and_details(monkeypatch):
