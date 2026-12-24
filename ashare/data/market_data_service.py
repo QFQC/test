@@ -488,7 +488,7 @@ def execute_daily_bar_update(plan):
         "scope": plan.get("scope"),
         "mode": plan.get("mode"),
         "source": SOURCE,
-        "adjust_type": "qfq",
+        "adjust_type": adjust_type,
         "planned_count": plan.get("planned_count", 0),
         "skipped_count": plan.get("skipped_count", 0),
         "task_count": len(task_results),
