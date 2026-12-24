@@ -237,3 +237,9 @@ def test_research_indicator_valuation_units_declaration_is_unique():
     loader = TERMINAL_HTML[start:end]
     assert loader.count("const units=data.field_units||{};") == 1
     assert loader.count("const valuationUnits=data.field_units||{};") == 1
+
+
+
+def test_terminal_script_has_no_escaped_newline_between_statements():
+    # A literal backslash-n outside a JavaScript string breaks script parsing.
+    assert "\\n$(" not in TERMINAL_HTML
