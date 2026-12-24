@@ -385,8 +385,32 @@ def run_daily_fundamental_refresh_job() -> dict:
 
 
 def _load_stale_refresh_task_ids(after_task_id, stale_before, limit):
-    """Load one bounded keyset page of stale refresh IDs."""
-    from ashare.database import CollectTask, SessionLocal
+    """Load stale leases and retryable partial parents in one bounded keyset page."""
+    from sqlalchemy import and_, exists, or_
+    from ashare.database import CollectTask, DataSource, SessionLocal
+
+    now = now_shanghai_naive()
+    source_available = exists().where(
+        DataSource.source == "baostock",
+        DataSource.enabled == 1,
+        or_(
+            DataSource.cooldown_until.is_(None),
+            DataSource.cooldown_until <= now,
+        ),
+    )
+    stale_lease = and_(
+        CollectTask.status.in_(("running", "resuming")),
+        or_(
+            CollectTask.heartbeat_at.is_(None),
+            CollectTask.heartbeat_at <= stale_before,
+        ),
+    )
+    retryable_partial = and_(
+        CollectTask.status == "partial",
+        CollectTask.failed_count > 0,
+        CollectTask.finished_at <= stale_before,
+        source_available,
+    )
 
     session = SessionLocal()
     try:
@@ -395,11 +419,7 @@ def _load_stale_refresh_task_ids(after_task_id, stale_before, limit):
             .filter(
                 CollectTask.id > after_task_id,
                 CollectTask.task_type == "market_refresh",
-                CollectTask.status.in_(("running", "resuming")),
-                (
-                    (CollectTask.heartbeat_at.is_(None))
-                    | (CollectTask.heartbeat_at <= stale_before)
-                ),
+                or_(stale_lease, retryable_partial),
             )
             .order_by(CollectTask.id.asc())
             .limit(limit)
