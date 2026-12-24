@@ -114,6 +114,21 @@ def _apply_task_lease(database: Path) -> Path | None:
         migration.get_migration_engine = original_engine
 
 
+def _apply_collect_task_adjust_type(database: Path) -> Path | None:
+    import upgrade_collect_task_adjust_type as migration
+    import upgrade_db as base
+
+    original_backup = migration.backup_database
+    original_engine = migration.get_migration_engine
+    migration.backup_database = lambda: base.backup_database(database)
+    migration.get_migration_engine = lambda: base.get_migration_engine(database)
+    try:
+        return migration.upgrade()
+    finally:
+        migration.backup_database = original_backup
+        migration.get_migration_engine = original_engine
+
+
 def _apply_collect_log_index(database: Path) -> Path | None:
     import upgrade_collect_log_index as migration
 
@@ -238,6 +253,12 @@ MIGRATIONS = (
         "模拟订单显式有效日期与到期释放预留",
         ("upgrade_paper_order_expiry.py",),
         _apply_paper_order_expiry,
+    ),
+    Migration(
+        "0013_collect_task_adjust_type",
+        "采集任务持久化行情复权口径",
+        ("upgrade_collect_task_adjust_type.py",),
+        _apply_collect_task_adjust_type,
     ),
 )
 
