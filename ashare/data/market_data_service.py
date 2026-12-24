@@ -224,6 +224,7 @@ def plan_daily_bar_update(
     start_date=None,
     end_date=None,
     active_only=True,
+    adjust_type="qfq",
 ):
     """生成日线行情更新计划，不执行真实采集。
 
@@ -256,6 +257,8 @@ def plan_daily_bar_update(
         raise ValueError(
             f"不支持的更新模式：{mode}"
         )
+    if adjust_type not in ("qfq", "hfq", "none"):
+        raise ValueError("adjust_type 仅支持 qfq、hfq、none")
 
     start_fallback = (
         _parse_date(start_date, "start_date")
@@ -295,7 +298,7 @@ def plan_daily_bar_update(
                 "scope": scope,
                 "mode": mode,
                 "source": SOURCE,
-                "adjust_type": "qfq",
+                "adjust_type": adjust_type,
                 "start_date": start_fallback.isoformat(),
                 "end_date": end.isoformat(),
                 "total_count": 0,
@@ -317,7 +320,7 @@ def plan_daily_bar_update(
             .where(
                 DailyBar.code.in_(stock_codes),
                 DailyBar.source == SOURCE,
-                DailyBar.adjust_type == "qfq",
+                DailyBar.adjust_type == adjust_type,
             )
             .group_by(DailyBar.code)
         ).all()
@@ -386,7 +389,7 @@ def plan_daily_bar_update(
             "scope": scope,
             "mode": mode,
             "source": SOURCE,
-            "adjust_type": "qfq",
+            "adjust_type": adjust_type,
             "start_date": start_fallback.isoformat(),
             "end_date": end.isoformat(),
             "total_count": len(stocks),
@@ -419,10 +422,9 @@ def execute_daily_bar_update(plan):
             "更新计划的数据源与当前采集器不一致"
         )
 
-    if plan.get("adjust_type") != "qfq":
-        raise ValueError(
-            "当前 Baostock 采集器只支持 qfq"
-        )
+    adjust_type = plan.get("adjust_type", "qfq")
+    if adjust_type not in ("qfq", "hfq", "none"):
+        raise ValueError("更新计划 adjust_type 仅支持 qfq、hfq、none")
 
     from ashare.data.collection_service import collect_daily_bars
 
@@ -468,6 +470,7 @@ def execute_daily_bar_update(plan):
                 codes=normalized_codes,
                 start_date=start.isoformat(),
                 end_date=end.isoformat(),
+                adjust_type=adjust_type,
             )
 
             task_results.append(result)
@@ -504,6 +507,7 @@ def update_daily_bars(
     start_date=None,
     end_date=None,
     active_only=True,
+    adjust_type="qfq",
 ):
     """一站式生成并执行日线行情更新计划。
 
@@ -518,6 +522,7 @@ def update_daily_bars(
         start_date=start_date,
         end_date=end_date,
         active_only=active_only,
+        adjust_type=adjust_type,
     )
 
     result = execute_daily_bar_update(plan)
