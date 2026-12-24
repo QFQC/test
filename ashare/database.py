@@ -909,6 +909,9 @@ class CollectTask(Base):
     source: Mapped[str] = mapped_column(
         String(30), nullable=False
     )
+    adjust_type: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="qfq", server_default="'qfq'"
+    )
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="pending"
     )
