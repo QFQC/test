@@ -385,19 +385,19 @@ def test_market_refresh_job_refreshes_both_adjustment_types_and_alerts(monkeypat
     result = scheduler.run_market_refresh_job()
 
     assert result["status"] == "partial"
-    assert [item["adjust_type"] for item in captured_options] == ["qfq", "none"]
+    assert [item["adjust_type"] for item in captured_options] == ["none", "qfq"]
     assert all(item["include_current_trade_day"] is True for item in captured_options)
     assert all(
         item["calendar_end_date"] == scheduler.now_shanghai_naive().date().isoformat()
         for item in captured_options
     )
-    assert [item["adjust_type"] for item in result["task_results"]] == ["qfq", "none"]
+    assert [item["adjust_type"] for item in result["task_results"]] == ["none", "qfq"]
     assert alerts == [
         (
             "market_refresh_incomplete",
             {
                 "task_id": "parent-1",
-                "adjust_type": "qfq",
+                "adjust_type": "none",
                 "status": "partial",
                 "warning_count": 1,
             },
@@ -406,7 +406,7 @@ def test_market_refresh_job_refreshes_both_adjustment_types_and_alerts(monkeypat
             "market_refresh_incomplete",
             {
                 "task_id": "parent-2",
-                "adjust_type": "none",
+                "adjust_type": "qfq",
                 "status": "partial",
                 "warning_count": 1,
             },
