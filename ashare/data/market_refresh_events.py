@@ -250,6 +250,9 @@ def rebuild_state(events):
             plan = payload.get("plan")
             if not isinstance(plan, dict) or not isinstance(plan.get("groups"), list):
                 raise MarketRefreshEventError("日线计划事件格式无效")
+            adjust_type = plan.get("adjust_type", "qfq")
+            if adjust_type not in ("qfq", "hfq", "none"):
+                raise MarketRefreshEventError("日线计划复权口径无效")
             for index, group in enumerate(plan["groups"], start=1):
                 if (
                     not isinstance(group, dict)
