@@ -191,7 +191,7 @@ def test_rebuild_state_rejects_duplicate_child_group():
         session.close()
 
 
-def test_daily_stage_propagates_parent_lease_loss_from_child_creation():
+def test_daily_stage_propagates_parent_lease_loss_from_child_creation(monkeypatch):
     from ashare.data.task_lease import TaskLeaseLostError
 
     session = SessionLocal()
@@ -219,6 +219,7 @@ def test_daily_stage_propagates_parent_lease_loss_from_child_creation():
     def lose_parent_lease(**kwargs):
         raise TaskLeaseLostError("parent lease was taken over")
 
+    monkeypatch.setattr("ashare.source_manager.is_source_available", lambda source: True)
     with pytest.raises(TaskLeaseLostError, match="taken over"):
         _execute_daily_stage(
             parent_id,
@@ -285,6 +286,7 @@ def test_daily_stage_stops_before_child_work_after_parent_lease_loss(monkeypatch
         raise AssertionError("child must not resume after parent lease loss")
 
     monkeypatch.setattr(market_refresh_service, "validate_task_lease", lost_lease)
+    monkeypatch.setattr("ashare.source_manager.is_source_available", lambda source: True)
     monkeypatch.setattr(
         "ashare.data.collection_service.resume_collect_task",
         unexpected_resume,
@@ -336,6 +338,7 @@ def test_daily_stage_stops_after_resumed_child_if_parent_lease_was_lost(monkeypa
         "validate_task_lease",
         lose_lease_after_child_resume,
     )
+    monkeypatch.setattr("ashare.source_manager.is_source_available", lambda source: True)
     monkeypatch.setattr(
         "ashare.data.collection_service.resume_collect_task",
         fake_resume,
@@ -378,6 +381,7 @@ def test_daily_stage_resumes_failed_child_using_original_id(monkeypatch):
         "ashare.data.collection_service.resume_collect_task",
         fake_resume,
     )
+    monkeypatch.setattr("ashare.source_manager.is_source_available", lambda source: True)
 
     plan, result, errors = _execute_daily_stage(
         parent_id,
