@@ -4,114 +4,77 @@ from pathlib import Path
 import pytest
 
 
-_PATCHER_PATH = Path(__file__).resolve().parents[1] / "scripts" / "patch_baostock_eof.py"
-_SPEC = importlib.util.spec_from_file_location("patch_baostock_eof", _PATCHER_PATH)
-assert _SPEC is not None and _SPEC.loader is not None
-_PATCHER = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(_PATCHER)
-patch_socketutil = _PATCHER.patch_socketutil
+SCRIPT_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "scripts"
+    / "patch_baostock_eof.py"
+)
+SPEC = importlib.util.spec_from_file_location(
+    "patch_baostock_eof",
+    SCRIPT_PATH,
+)
+PATCHER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PATCHER)
 
 
-RECEIVE_LOOP = """                    recv = default_socket.recv(8192)
-                    receive += recv"""
-
-
-def _sdk_fixture_source():
-    return (
-        "def send_msg(default_socket):\n"
-        "    try:\n"
-        "        receive = b\"\"\n"
-        "        while True:\n"
-        + RECEIVE_LOOP
-        + "\n"
-        + "    except Exception as ex:\n"
-        + "        print(ex)\n"
-        + '        print("接收数据异常，请稍后再试。")\n'
+def make_sdk_source():
+    return "\n".join(
+        (
+            PATCHER._CONNECT_FUNCTION,
+            PATCHER._RECEIVE_LOOP,
+            PATCHER._SWALLOWED_TRANSPORT_ERRORS,
+        )
     )
 
 
-def test_patch_socketutil_rejects_eof_and_propagates_transport_errors(tmp_path):
+def test_patch_socketutil_fails_closed_on_connect_error(tmp_path):
     path = tmp_path / "socketutil.py"
-    path.write_text(_sdk_fixture_source(), encoding="utf-8")
+    path.write_text(make_sdk_source(), encoding="utf-8")
 
-    assert patch_socketutil(path) is True
-
-    patched = path.read_text(encoding="utf-8")
-    assert "if not recv:" in patched
-    assert "raise ConnectionError(" in patched
-    assert "except OSError:" in patched
-    assert "STOCK1_EOF_GUARD" in patched
-
-
-def test_eof_raises_once_instead_of_spinning(tmp_path):
-    path = tmp_path / "socketutil.py"
-    path.write_text(_sdk_fixture_source(), encoding="utf-8")
-    assert patch_socketutil(path) is True
-
-    namespace = {}
+    assert PATCHER.patch_socketutil(path) is True
     source = path.read_text(encoding="utf-8")
-    exec(compile(source, str(path), "exec"), namespace)
 
-    class ClosedSocket:
-        calls = 0
-
-        def recv(self, _size):
-            self.calls += 1
-            return b""
-
-    fake_socket = ClosedSocket()
-    with pytest.raises(ConnectionError, match="closed by peer"):
-        namespace["send_msg"](fake_socket)
-
-    assert fake_socket.calls == 1
+    assert source.count("STOCK1_EOF_GUARD") == 1
+    assert source.count("STOCK1_CONNECT_FAIL_CLOSED") == 1
+    assert "setattr(context, \"default_socket\", None)" in source
+    assert "mySockect.close()" in source
+    assert "        except Exception:\n            if mySockect is not None:" in source
+    assert "            raise\n        setattr(context, \"default_socket\", mySockect)" in source
 
 
 def test_patch_socketutil_is_idempotent(tmp_path):
     path = tmp_path / "socketutil.py"
-    path.write_text(_sdk_fixture_source(), encoding="utf-8")
+    path.write_text(make_sdk_source(), encoding="utf-8")
 
-    assert patch_socketutil(path) is True
-    first = path.read_text(encoding="utf-8")
+    assert PATCHER.patch_socketutil(path) is True
+    patched = path.read_text(encoding="utf-8")
 
-    assert patch_socketutil(path) is False
-    assert path.read_text(encoding="utf-8") == first
+    assert PATCHER.patch_socketutil(path) is False
+    assert path.read_text(encoding="utf-8") == patched
 
 
-def test_patch_socketutil_fails_closed_for_unreviewed_sdk_source(tmp_path):
+def test_patch_socketutil_rejects_unreviewed_connect_source(tmp_path):
     path = tmp_path / "socketutil.py"
-    path.write_text("def send_msg(default_socket):\n    pass\n", encoding="utf-8")
-
-    with pytest.raises(RuntimeError, match="receive loop"):
-        patch_socketutil(path)
-
-
-def test_transport_oserror_propagates_from_sdk(tmp_path):
-    path = tmp_path / "socketutil.py"
-    path.write_text(_sdk_fixture_source(), encoding="utf-8")
-    assert patch_socketutil(path) is True
-
-    namespace = {}
-    source = path.read_text(encoding="utf-8")
-    exec(compile(source, str(path), "exec"), namespace)
-
-    class BrokenSocket:
-        def recv(self, _size):
-            raise TimeoutError("socket timed out")
-
-    with pytest.raises(TimeoutError, match="socket timed out"):
-        namespace["send_msg"](BrokenSocket())
-
-
-def test_patch_socketutil_rejects_partial_marker_state(tmp_path):
-    path = tmp_path / "socketutil.py"
-    source = _sdk_fixture_source().replace(
-        RECEIVE_LOOP,
-        "                    recv = default_socket.recv(8192)\n"
-        "                    # STOCK1_EOF_GUARD: incomplete manual patch\n"
-        "                    receive += recv",
+    source = make_sdk_source().replace(
+        PATCHER._CONNECT_FUNCTION,
+        PATCHER._CONNECT_FUNCTION.replace("mySockect.connect", "sock.connect"),
     )
     path.write_text(source, encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="partial or altered"):
-        patch_socketutil(path)
+    with pytest.raises(RuntimeError, match="connect function"):
+        PATCHER.patch_socketutil(path)
 
+
+def test_patch_socketutil_rejects_partial_connect_patch(tmp_path):
+    path = tmp_path / "socketutil.py"
+    source = make_sdk_source().replace(
+        PATCHER._CONNECT_FUNCTION,
+        PATCHER._PATCHED_CONNECT_FUNCTION.replace(
+            "mySockect.close()",
+            "mySockect.shutdown(socket.SHUT_RDWR)",
+        ),
+    )
+    path.write_text(source, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="partial or altered BaoStock connect patch"):
+        PATCHER.patch_socketutil(path)

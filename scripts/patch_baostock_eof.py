@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Apply a narrowly-scoped EOF/transport-error fix to the installed BaoStock SDK.
+"""Apply narrowly-scoped transport fixes to the installed BaoStock SDK.
 
-The upstream 00.9.40 socketutil.send_msg() loop does not handle recv() == b''.
+The upstream 00.9.40 socketutil has two unsafe behaviours:
+- recv() == b'' is not treated as a closed transport;
+- connect() swallows connection errors and stores an unconnected socket.
+
 This build-time patch fails closed if the expected upstream source shape changes.
 """
 
@@ -28,15 +31,44 @@ _PROPAGATED_TRANSPORT_ERRORS = """    except OSError:
         print(ex)
         print("接收数据异常，请稍后再试。")"""
 
+_CONNECT_FUNCTION = """    def connect(self,api_key):
+        try:
+            mySockect = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            if api_key.startswith("bs-"):
+                mySockect.connect((cons.BAOSTOCK_VIP_SERVER_IP, cons.BAOSTOCK_SERVER_PORT))
+            else:
+                mySockect.connect((cons.BAOSTOCK_SERVER_IP, cons.BAOSTOCK_SERVER_PORT))
+        except Exception:
+            print("服务器连接失败，请稍后再试。")
+        setattr(context, "default_socket", mySockect)"""
+
+_PATCHED_CONNECT_FUNCTION = """    def connect(self,api_key):
+        # STOCK1_CONNECT_FAIL_CLOSED: never retain a stale or unconnected socket.
+        setattr(context, "default_socket", None)
+        mySockect = None
+        try:
+            mySockect = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            if api_key.startswith("bs-"):
+                mySockect.connect((cons.BAOSTOCK_VIP_SERVER_IP, cons.BAOSTOCK_SERVER_PORT))
+            else:
+                mySockect.connect((cons.BAOSTOCK_SERVER_IP, cons.BAOSTOCK_SERVER_PORT))
+        except Exception:
+            if mySockect is not None:
+                try:
+                    mySockect.close()
+                except Exception:
+                    pass
+            raise
+        setattr(context, "default_socket", mySockect)"""
+
 
 def patch_socketutil(path: Path) -> bool:
     """Patch one BaoStock socketutil.py. Return True only when changed."""
     path = Path(path)
     source = path.read_text(encoding="utf-8")
+    changed = False
 
     if "STOCK1_EOF_GUARD" in source:
-        # Idempotence is safe only when both reviewed edits are fully present.
-        # A marker alone is insufficient: reject partial/manual modifications.
         if (
             source.count(_PATCHED_RECEIVE_LOOP) != 1
             or source.count(_PROPAGATED_TRANSPORT_ERRORS) != 1
@@ -45,27 +77,47 @@ def patch_socketutil(path: Path) -> bool:
                 f"{path}: partial or altered BaoStock EOF patch detected; "
                 "refusing to continue"
             )
-        return False
-
-    if source.count(_RECEIVE_LOOP) != 1:
-        raise RuntimeError(
-            f"{path}: expected exactly one BaoStock receive loop; "
-            "SDK source differs from the reviewed version"
+    else:
+        if source.count(_RECEIVE_LOOP) != 1:
+            raise RuntimeError(
+                f"{path}: expected exactly one BaoStock receive loop; "
+                "SDK source differs from the reviewed version"
+            )
+        if source.count(_SWALLOWED_TRANSPORT_ERRORS) != 1:
+            raise RuntimeError(
+                f"{path}: expected exactly one broad transport exception handler; "
+                "SDK source differs from the reviewed version"
+            )
+        source = source.replace(_RECEIVE_LOOP, _PATCHED_RECEIVE_LOOP, 1)
+        source = source.replace(
+            _SWALLOWED_TRANSPORT_ERRORS,
+            _PROPAGATED_TRANSPORT_ERRORS,
+            1,
         )
-    if source.count(_SWALLOWED_TRANSPORT_ERRORS) != 1:
-        raise RuntimeError(
-            f"{path}: expected exactly one broad transport exception handler; "
-            "SDK source differs from the reviewed version"
-        )
+        changed = True
 
-    patched = source.replace(_RECEIVE_LOOP, _PATCHED_RECEIVE_LOOP, 1)
-    patched = patched.replace(
-        _SWALLOWED_TRANSPORT_ERRORS,
-        _PROPAGATED_TRANSPORT_ERRORS,
-        1,
-    )
-    path.write_text(patched, encoding="utf-8")
-    return True
+    if "STOCK1_CONNECT_FAIL_CLOSED" in source:
+        if source.count(_PATCHED_CONNECT_FUNCTION) != 1:
+            raise RuntimeError(
+                f"{path}: partial or altered BaoStock connect patch detected; "
+                "refusing to continue"
+            )
+    else:
+        if source.count(_CONNECT_FUNCTION) != 1:
+            raise RuntimeError(
+                f"{path}: expected exactly one BaoStock connect function; "
+                "SDK source differs from the reviewed version"
+            )
+        source = source.replace(
+            _CONNECT_FUNCTION,
+            _PATCHED_CONNECT_FUNCTION,
+            1,
+        )
+        changed = True
+
+    if changed:
+        path.write_text(source, encoding="utf-8")
+    return changed
 
 
 def main() -> None:
@@ -81,9 +133,9 @@ def main() -> None:
 
     changed = patch_socketutil(candidates[0])
     print(
-        "Applied BaoStock EOF guard"
+        "Applied BaoStock transport guards"
         if changed
-        else "BaoStock EOF guard already present"
+        else "BaoStock transport guards already present"
     )
 
 
