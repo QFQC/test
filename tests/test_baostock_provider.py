@@ -596,6 +596,80 @@ def test_all_market_snapshot_uses_supported_sdk_api_and_normalizes_fields(
     assert frame.loc[0, "adjust_type"] == "none"
 
 
+def test_all_market_snapshot_normalizes_blank_turnover_for_suspended_rows(
+    monkeypatch,
+):
+    import ashare.data.baostock_provider as module
+
+    fields = [
+        "date", "code", "open", "high", "low", "close", "preclose",
+        "volume", "amount", "adjustflag", "turn", "tradestatus",
+        "pctChg", "peTTM", "pbMRQ", "psTTM", "pcfNcfTTM", "isST",
+    ]
+    row = [
+        "2026-12-16", "sh.600000", "10", "10", "10", "10", "10",
+        "", "", "3", "", "0", "0", "10", "1.5", "2", "0.5", "0",
+    ]
+    result = FakeResult([[row]], page_size=2000)
+    result.fields = fields
+    monkeypatch.setattr(
+        module.bs,
+        "query_daily_history_k_AStock",
+        lambda **kwargs: result,
+        raising=False,
+    )
+    provider = BaostockProvider()
+    provider.logged_in = True
+
+    frame = provider.get_daily_market_snapshot("2026-12-16")
+
+    assert frame.loc[0, "volume"] == 0
+    assert frame.loc[0, "amount"] == 0
+    assert frame.loc[0, "tradestatus"] == 0
+
+
+@pytest.mark.parametrize(
+    "tradestatus,volume,amount",
+    [
+        ("1", "", ""),
+        ("1", "", "0"),
+        ("1", "100", ""),
+        ("0", "", "10"),
+        ("0", "10", ""),
+        ("1", "-1", "10"),
+        ("1", "10", "-1"),
+    ],
+)
+def test_all_market_snapshot_rejects_invalid_turnover(
+    monkeypatch, tradestatus, volume, amount
+):
+    import ashare.data.baostock_provider as module
+
+    fields = [
+        "date", "code", "open", "high", "low", "close", "preclose",
+        "volume", "amount", "adjustflag", "turn", "tradestatus",
+        "pctChg", "peTTM", "pbMRQ", "psTTM", "pcfNcfTTM", "isST",
+    ]
+    row = [
+        "2026-12-16", "sh.600000", "10", "10", "10", "10", "10",
+        volume, amount, "3", "", tradestatus, "0", "10", "1.5",
+        "2", "0.5", "0",
+    ]
+    result = FakeResult([[row]], page_size=2000)
+    result.fields = fields
+    monkeypatch.setattr(
+        module.bs,
+        "query_daily_history_k_AStock",
+        lambda **kwargs: result,
+        raising=False,
+    )
+    provider = BaostockProvider()
+    provider.logged_in = True
+
+    with pytest.raises(ValueError, match="成交量|成交额"):
+        provider.get_daily_market_snapshot("2026-12-16")
+
+
 def test_all_market_snapshot_rejects_response_for_another_date(monkeypatch):
     import ashare.data.baostock_provider as module
 

@@ -632,6 +632,25 @@ class BaostockProvider:
         if missing:
             raise ValueError(f"Baostock 全市场快照缺少字段：{missing}")
 
+        # BaoStock may return blank volume and amount together for suspended
+        # securities. Normalize only that documented pair; all other missing
+        # turnover values remain invalid and fail closed.
+        suspended = frame["tradestatus"].astype(str).str.strip().eq("0")
+        volume_missing = (
+            frame["volume"].isna()
+            | frame["volume"].astype(str).str.strip().eq("")
+        )
+        amount_missing = (
+            frame["amount"].isna()
+            | frame["amount"].astype(str).str.strip().eq("")
+        )
+        suspended_missing_turnover = (
+            suspended & volume_missing & amount_missing
+        )
+        frame.loc[
+            suspended_missing_turnover, ["volume", "amount"]
+        ] = "0"
+
         frame = frame.rename(columns={
             "pctChg": "pct_chg",
             "peTTM": "pe_ttm",
@@ -671,6 +690,12 @@ class BaostockProvider:
                     f"Baostock 全市场快照字段 {column} 包含非数字内容"
                 )
             frame[column] = parsed
+
+        for column, label in (("volume", "成交量"), ("amount", "成交额")):
+            if frame[column].isna().any() or (frame[column] < 0).any():
+                raise ValueError(
+                    f"Baostock 全市场快照{label}数据异常"
+                )
 
         for column in ("tradestatus", "is_st"):
             if not frame[column].dropna().isin([0, 1]).all():
