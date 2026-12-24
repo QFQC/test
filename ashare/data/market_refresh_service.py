@@ -681,7 +681,10 @@ def _execute_daily_stage(
         task_id, worker_id, lease_version,
         "daily_bars",
         "stage_failed" if child_errors else "stage_finished",
-        {"error": f"{len(child_errors)} 个日线分组尚未完成"}
+        {
+            "error": f"{len(child_errors)} 个日线分组尚未完成",
+            "result": daily_result,
+        }
         if child_errors else {"result": daily_result},
     )
     return plan, daily_result, child_errors
