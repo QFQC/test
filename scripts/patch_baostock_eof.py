@@ -8,6 +8,9 @@ The upstream 00.9.40 socketutil has two unsafe behaviours:
 This build-time patch fails closed if the expected upstream source shape changes.
 """
 
+import ast
+import re
+import textwrap
 from pathlib import Path
 
 
@@ -61,6 +64,51 @@ _PATCHED_CONNECT_FUNCTION = """    def connect(self,api_key):
             raise
         setattr(context, "default_socket", mySockect)"""
 
+_CONNECT_FUNCTION_PATTERN = re.compile(
+    r'(?ms)^    def connect\(\s*self\s*,\s*api_key\s*\):[ \t]*\n'
+    r'.*?^        setattr\(context, "default_socket", mySockect\)[ \t]*$'
+)
+
+
+def _function_ast(source: str) -> str:
+    """Return a location-independent AST dump for one indented method."""
+    parsed = ast.parse(textwrap.dedent(source))
+    if len(parsed.body) != 1 or not isinstance(parsed.body[0], ast.FunctionDef):
+        raise RuntimeError("BaoStock connect source is not one function")
+    return ast.dump(parsed.body[0], include_attributes=False)
+
+
+def _patch_connect_function(source: str, path: Path) -> tuple[str, bool]:
+    if "STOCK1_CONNECT_FAIL_CLOSED" in source:
+        if source.count("STOCK1_CONNECT_FAIL_CLOSED") != 1:
+            raise RuntimeError(
+                f"{path}: duplicate BaoStock connect patch marker detected; refusing"
+            )
+        matches = list(_CONNECT_FUNCTION_PATTERN.finditer(source))
+        if len(matches) != 1 or _function_ast(matches[0].group(0)) != _function_ast(
+            _PATCHED_CONNECT_FUNCTION
+        ):
+            raise RuntimeError(
+                f"{path}: partial or altered BaoStock connect patch detected; "
+                "refusing to continue"
+            )
+        return source, False
+
+    matches = list(_CONNECT_FUNCTION_PATTERN.finditer(source))
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"{path}: expected exactly one BaoStock connect function; "
+            "SDK source differs from the reviewed version"
+        )
+    match = matches[0]
+    if _function_ast(match.group(0)) != _function_ast(_CONNECT_FUNCTION):
+        raise RuntimeError(
+            f"{path}: BaoStock connect function semantics differ from the "
+            "reviewed version"
+        )
+    patched = source[: match.start()] + _PATCHED_CONNECT_FUNCTION + source[match.end() :]
+    return patched, True
+
 
 def patch_socketutil(path: Path) -> bool:
     """Patch one BaoStock socketutil.py. Return True only when changed."""
@@ -96,24 +144,8 @@ def patch_socketutil(path: Path) -> bool:
         )
         changed = True
 
-    if "STOCK1_CONNECT_FAIL_CLOSED" in source:
-        if source.count(_PATCHED_CONNECT_FUNCTION) != 1:
-            raise RuntimeError(
-                f"{path}: partial or altered BaoStock connect patch detected; "
-                "refusing to continue"
-            )
-    else:
-        if source.count(_CONNECT_FUNCTION) != 1:
-            raise RuntimeError(
-                f"{path}: expected exactly one BaoStock connect function; "
-                "SDK source differs from the reviewed version"
-            )
-        source = source.replace(
-            _CONNECT_FUNCTION,
-            _PATCHED_CONNECT_FUNCTION,
-            1,
-        )
-        changed = True
+    source, connect_changed = _patch_connect_function(source, path)
+    changed = changed or connect_changed
 
     if changed:
         path.write_text(source, encoding="utf-8")
