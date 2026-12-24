@@ -832,6 +832,12 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
             plan_daily_bar_update, collect_daily_bars,
         )
         stage_results["daily_bars"] = daily_result
+        # Reload the journal after restarting daily_bars: the new stage_started
+        # event invalidates all downstream audits that were based on old bars.
+        state = _load_parent_state(task_id)
+        stage_results = dict(state.get("stage_results", {}))
+        warnings = []
+        _append_resumed_stage_warnings(stage_results, warnings)
     if child_errors or plan.get("skipped"):
         warnings.append("日线采集存在失败分组或跳过股票")
     if plan.get("planned_count", 0) == 0:
