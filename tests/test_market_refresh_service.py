@@ -49,6 +49,21 @@ def _cleanup(task_id):
         session.close()
 
 
+def test_snapshot_options_preserves_supported_adjustment_type():
+    options = service._snapshot_options({
+        "scope": "codes",
+        "codes": ["sh600000"],
+        "adjust_type": "none",
+    })
+    assert options["adjust_type"] == "none"
+    with pytest.raises(ValueError, match="adjust_type"):
+        service._snapshot_options({
+            "scope": "codes",
+            "codes": ["sh600000"],
+            "adjust_type": "raw",
+        })
+
+
 def test_create_market_refresh_persists_parent_and_created_event():
     created = _create_parent()
     try:
@@ -191,8 +206,8 @@ def test_quality_scope_uses_each_incremental_group_start_date():
     })
 
     assert scopes == [
-        (["sh600000"], date(2026, 12, 15), date(2026, 12, 17)),
-        (["sz000001"], date(2026, 12, 1), date(2026, 12, 17)),
+        (["sh600000"], date(2026, 12, 15), date(2026, 12, 17), "qfq"),
+        (["sz000001"], date(2026, 12, 1), date(2026, 12, 17), "qfq"),
     ]
 
 
