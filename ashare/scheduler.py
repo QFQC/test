@@ -206,8 +206,10 @@ def run_market_refresh_job() -> dict:
     today = now_shanghai_naive().date()
     task_results = []
     warnings = []
-    for adjust_type in ("none", "qfq"):
-        if not is_source_available("baostock"):
+    for index, adjust_type in enumerate(("none", "qfq")):
+        # The first parent refresh registers default sources before checking
+        # availability; only gate the second adjustment pass on that result.
+        if index > 0 and not is_source_available("baostock"):
             warnings.append(
                 f"Baostock 当前不可用或处于冷却期；"
                 f"本次 {adjust_type} 口径刷新延后到下一次计划任务"
