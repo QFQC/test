@@ -301,6 +301,7 @@ def create_market_refresh(options=None):
             task = CollectTask(
                 task_type=PARENT_TASK_TYPE,
                 source=SOURCE,
+                adjust_type=options.get("adjust_type", "qfq"),
                 status="running",
                 total_count=7,
                 success_count=0,
