@@ -656,6 +656,74 @@ def test_stale_refresh_id_loader_uses_ordered_bounded_keyset_pages(
         engine.dispose()
 
 
+def test_stale_refresh_loader_retries_partial_parent_only_after_source_cooldown(
+    monkeypatch,
+):
+    from datetime import timedelta
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from ashare import database
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    database.Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(database, "SessionLocal", factory)
+    now = scheduler.now_shanghai_naive()
+    stale_before = now - timedelta(seconds=300)
+    session = factory()
+    try:
+        session.add(database.DataSource(
+            source="baostock",
+            provider="baostock",
+            enabled=1,
+            status="healthy",
+        ))
+        retryable = database.CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="partial",
+            failed_count=1,
+            finished_at=now - timedelta(seconds=600),
+        )
+        warning_only = database.CollectTask(
+            task_type="market_refresh",
+            source="baostock",
+            status="partial",
+            failed_count=0,
+            finished_at=now - timedelta(seconds=600),
+        )
+        session.add_all([retryable, warning_only])
+        session.commit()
+        retryable_id = retryable.id
+    finally:
+        session.close()
+
+    try:
+        assert scheduler._load_stale_refresh_task_ids(
+            0, stale_before, 10
+        ) == [retryable_id]
+
+        session = factory()
+        try:
+            source = session.get(database.DataSource, "baostock")
+            source.cooldown_until = now + timedelta(seconds=1800)
+            session.commit()
+        finally:
+            session.close()
+
+        assert scheduler._load_stale_refresh_task_ids(
+            0, stale_before, 10
+        ) == []
+    finally:
+        database.Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
 def test_scheduler_drains_running_jobs_and_restores_signal_on_start_error(
     monkeypatch,
 ):
