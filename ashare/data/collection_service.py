@@ -68,6 +68,16 @@ def _save_stock_result(
                     f"任务明细不存在：{task_id}, {code}"
                 )
 
+            if not df.empty:
+                if "adjust_type" not in df.columns:
+                    raise ValueError("行情结果缺少 adjust_type，拒绝写入")
+                actual_adjust_types = set(df["adjust_type"].dropna().unique())
+                if actual_adjust_types != {task.adjust_type}:
+                    raise ValueError(
+                        f"行情复权口径与采集任务不一致："
+                        f"task={task.adjust_type}, data={sorted(actual_adjust_types)}"
+                    )
+
             task.last_code = code
 
             if df.empty:
@@ -451,6 +461,9 @@ def resume_collect_task(task_id):
 
         start_date = task.start_date.isoformat()
         end_date = task.end_date.isoformat()
+        adjust_type = task.adjust_type or "qfq"
+        if adjust_type not in ("qfq", "hfq", "none"):
+            raise ValueError(f"任务复权口径无效：{adjust_type}")
 
     finally:
         session.close()
@@ -527,6 +540,7 @@ def resume_collect_task(task_id):
             end_date=end_date,
             worker_id=worker_id,
             lease_version=lease_version,
+            adjust_type=adjust_type,
         )
 
         # 汇总任务，验证租约后再更新任务状态
@@ -582,6 +596,7 @@ def _fetch_daily_history_with_retry(
     end_date,
     task_id,
     heartbeat,
+    adjust_type,
 ):
     """Retry transient Baostock failures with bounded reconnect and backoff."""
     try:
@@ -605,6 +620,7 @@ def _fetch_daily_history_with_retry(
                 code=code,
                 start_date=start_date,
                 end_date=end_date,
+                adjust_type=adjust_type,
             )
         except ValueError:
             # Invalid response data is not a transient transport failure.
@@ -646,6 +662,7 @@ def _process_task_items(
     end_date,
     worker_id,
     lease_version,
+    adjust_type,
 ):
     """
     带后台心跳保护的股票行情采集处理。
@@ -695,6 +712,7 @@ def _process_task_items(
                             end_date=end_date,
                             task_id=task_id,
                             heartbeat=heartbeat,
+                            adjust_type=adjust_type,
                         )
 
                     except ValueError as exc:
@@ -872,7 +890,9 @@ def _process_task_items(
     }
 
 
-def collect_daily_bars(codes, start_date, end_date, task_created_callback=None):
+def collect_daily_bars(
+    codes, start_date, end_date, task_created_callback=None, adjust_type="qfq"
+):
     """
     批量采集股票日线行情。
 
@@ -889,6 +909,8 @@ def collect_daily_bars(codes, start_date, end_date, task_created_callback=None):
 
     if start > end:
         raise ValueError("开始日期不能晚于结束日期")
+    if adjust_type not in ("qfq", "hfq", "none"):
+        raise ValueError("adjust_type 仅支持 qfq、hfq、none")
 
     if not is_source_available(SOURCE):
         raise RuntimeError(
@@ -906,6 +928,7 @@ def collect_daily_bars(codes, start_date, end_date, task_created_callback=None):
             task = CollectTask(
                 task_type="daily_bars",
                 source=SOURCE,
+                adjust_type=adjust_type,
                 status="running",
                 total_count=len(codes),
                 success_count=0,
@@ -961,6 +984,7 @@ def collect_daily_bars(codes, start_date, end_date, task_created_callback=None):
         end_date=end_date,
         worker_id=worker_id,
         lease_version=lease_version,
+        adjust_type=adjust_type,
     )
 
     error_messages = process_result["error_messages"]
