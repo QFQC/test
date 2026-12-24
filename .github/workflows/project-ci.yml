@@ -38,6 +38,7 @@ jobs:
               python -m pip install -r requirements-dev.txt &&
               python -m pip check &&\
               bash -n scripts/apply_v130_mysql_migrations.sh &&
+              bash -n scripts/apply_0057_market_collection_mysql_migration.sh &&
               python -m compileall -q ashare &&
               # Full V1.3.0 functional suites, including owner isolation, AI research, alerts, paper ledger and model lifecycle coverage, are blocking.
               pytest -q tests \
@@ -130,6 +131,8 @@ jobs:
           mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0055_v1_3_0_research_note_strategy_link.sql
           mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0056_v1_3_0_corporate_action_fact_versions.sql
           MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-v1.3.0 ./scripts/apply_v130_mysql_migrations.sh
+          MYSQL_DATABASE=stock1 MYSQL_DEFAULTS_EXTRA_FILE=/tmp/stock1-ci.cnf STOCK1_MIGRATION_CONFIRM=apply-0057 bash scripts/apply_0057_market_collection_mysql_migration.sh
+          mysql --defaults-extra-file=/tmp/stock1-ci.cnf stock1 < sql/0057_market_collection_adjust_type.sql
           rm -f /tmp/stock1-ci.cnf
 
           docker run --rm -i --network host \

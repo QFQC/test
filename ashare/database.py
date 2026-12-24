@@ -1407,9 +1407,10 @@ def assert_schema_migrated(db_engine=None) -> dict:
             "0010_daily_price_limits",
             "0011_paper_execution_watermark",
             "0012_paper_order_expiry",
-            "0013_collect_task_adjust_type",
         }
-        if target_engine.dialect.name == "mysql":
+        if target_engine.dialect.name == "sqlite":
+            required_versions.add("0013_collect_task_adjust_type")
+        elif target_engine.dialect.name == "mysql":
             required_versions.update(MYSQL_REQUIRED_MIGRATION_VERSIONS)
         missing_versions = sorted(required_versions - applied_versions)
         if missing_versions:
