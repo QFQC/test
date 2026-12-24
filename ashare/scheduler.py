@@ -207,10 +207,10 @@ def run_market_refresh_job() -> dict:
     task_results = []
     warnings = []
     for adjust_type in ("none", "qfq"):
-        if adjust_type == "none" and not is_source_available("baostock"):
+        if not is_source_available("baostock"):
             warnings.append(
-                "Baostock 在 qfq 刷新后仍不可用或处于冷却期；"
-                "本次 none 口径刷新延后到下一次计划任务"
+                f"Baostock 当前不可用或处于冷却期；"
+                f"本次 {adjust_type} 口径刷新延后到下一次计划任务"
             )
             break
 
