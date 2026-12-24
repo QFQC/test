@@ -254,7 +254,7 @@ def plan_daily_bar_update(
 
     注意：
         增量更新以每只股票在 baostock/{adjust_type} 口径下的
-        最新行情日期为基准，不负责自动扫描历史断档。none 首次增量仅采集最新计划交易日；历史补齐必须显式使用 history 模式。
+        最新行情日期为基准，不负责自动扫描历史断档。没有显式 start_date 的首次增量仅采集最新计划交易日；历史补齐必须显式提供日期范围或使用 history 模式。
         历史断档应使用 history 模式补齐。
     """
     if mode not in SUPPORTED_MODES:
@@ -354,12 +354,10 @@ def plan_daily_bar_update(
                 latest_date = latest_dates.get(code)
 
                 if latest_date is None:
-                    # A first incremental none refresh must not silently turn
-                    # into a full historical backfill. Bootstrap only the
-                    # latest planned trading day; history mode is explicit.
-                    stock_start = (
-                        end if adjust_type == "none" else start_fallback
-                    )
+                    # Never turn an implicit incremental refresh into a
+                    # historical backfill. A caller-supplied start_date is
+                    # explicit; otherwise bootstrap only the latest session.
+                    stock_start = start_fallback if start_date is not None else end
                 else:
                     stock_start = latest_date + timedelta(days=1)
 
@@ -405,11 +403,11 @@ def plan_daily_bar_update(
             grouped_index_codes = defaultdict(list)
             for index_code in MARKET_INDEX_CODES:
                 latest_date = latest_index_dates.get(index_code)
-                if mode == "history":
+                if mode == "history" or start_date is not None:
                     index_start = start_fallback
                 elif latest_date is None:
-                    # Bootstrap only the latest planned trading day. Historical
-                    # index backfill requires a separate explicit history request.
+                    # Bootstrap only the latest planned trading day unless
+                    # the caller explicitly supplied a start date.
                     index_start = end
                 else:
                     index_start = latest_date + timedelta(days=1)

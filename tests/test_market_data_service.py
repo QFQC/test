@@ -57,7 +57,7 @@ def test_none_incremental_plan_bootstraps_latest_day_and_market_indices(
     ]
 
 
-def test_qfq_incremental_plan_keeps_existing_first_collection_semantics(
+def test_qfq_incremental_plan_does_not_implicitly_backfill_history(
     market_session_factory, monkeypatch
 ):
     monkeypatch.setattr(
@@ -79,5 +79,5 @@ def test_qfq_incremental_plan_keeps_existing_first_collection_semantics(
     assert plan["adjust_type"] == "qfq"
     assert plan["total_count"] == 1
     assert plan["planned_count"] == 1
-    assert plan["groups"][0]["start_date"] == "2020-01-01"
+    assert plan["groups"][0]["start_date"] == "2026-12-22"
     assert all(group.get("kind") != "index" for group in plan["groups"])

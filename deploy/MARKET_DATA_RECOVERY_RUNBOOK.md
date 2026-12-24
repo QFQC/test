@@ -12,7 +12,7 @@ It adds:
 - Safe deferral of later collection groups while Baostock is unavailable or cooling down.
 - Durable failure details and downstream quality-audit replay after a resumed daily collection.
 
-The first incremental none collection for a security or index starts at the latest planned trading day. It does not trigger a historical backfill. Historical collection remains a separate, explicitly authorized operation.
+A first incremental collection without an explicitly supplied start date, for any adjustment type and for benchmark indices, starts at the latest planned trading day. It does not trigger a historical backfill. Historical collection remains a separate, explicitly authorized operation.
 
 ## Production database migration
 

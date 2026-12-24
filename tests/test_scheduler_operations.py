@@ -420,10 +420,8 @@ def test_market_refresh_job_defers_qfq_when_none_leaves_source_cooling(monkeypat
     alerts = []
     captured_options = []
     monkeypatch.setattr(scheduler, "assert_schema_migrated", lambda: None)
-    availability = iter((True, False))
     monkeypatch.setattr(
-        "ashare.source_manager.is_source_available",
-        lambda source: next(availability),
+        "ashare.source_manager.is_source_available", lambda source: False
     )
 
     def create_parent(options):
