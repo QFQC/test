@@ -62,6 +62,17 @@ def test_mysql_init_script_contains_bootstrap_and_all_legacy_migration_versions(
         assert version in sql
 
 
+def test_mysql_collection_adjustment_migration_is_additive_and_registered():
+    migration = (PROJECT_ROOT / "sql" / "0057_market_collection_adjust_type.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "ADD COLUMN IF NOT EXISTS adjust_type VARCHAR(8) NOT NULL DEFAULT 'qfq'" in migration
+    assert "0057_market_collection_adjust_type" in migration
+    assert "DELETE FROM" not in migration.upper()
+    assert "DROP TABLE" not in migration.upper()
+    assert "daily_bars" not in migration
+
+
 def test_mysql_init_script_has_user_account_ownership_constraints():
     sql = (PROJECT_ROOT / "sql" / "v1.2.0_init_mysql.sql").read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS app_users" in sql
