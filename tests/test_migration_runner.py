@@ -215,6 +215,15 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert connection.execute("SELECT COUNT(*) FROM stocks").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM collect_tasks").fetchone()[0] == 1
+        task_columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(collect_tasks)"
+            ).fetchall()
+        }
+        assert "adjust_type" in task_columns
+        assert connection.execute(
+            "SELECT adjust_type FROM collect_tasks LIMIT 1"
+        ).fetchone()[0] == "qfq"
         assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == len(migrate.MIGRATIONS)
         bootstrap_record = connection.execute(
             "SELECT backup_path FROM schema_migration_bootstrap WHERE id=1"
@@ -225,7 +234,7 @@ def test_legacy_migration_pipeline_is_idempotent_and_preserves_rows(tmp_path, mo
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         # The versioned runner must apply migration 0008, not merely expose
         # the standalone migration script.
-        assert migrate.migration_status(database)[-1]["version"] == "0012_paper_order_expiry"
+        assert migrate.migration_status(database)[-1]["version"] == "0013_collect_task_adjust_type"
         assert migrate.migration_status(database)[-1]["status"] == "applied"
         account_columns = {
             row[1] for row in connection.execute(
