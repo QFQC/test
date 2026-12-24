@@ -26,6 +26,7 @@ REQUIRED_VERSIONS = (
     "0010_daily_price_limits",
     "0011_paper_execution_watermark",
     "0012_paper_order_expiry",
+    "0013_collect_task_adjust_type",
 )
 
 
@@ -101,6 +102,7 @@ def test_mysql_schema_guard_requires_every_v120_v121_migration():
         "0054_v1_3_0_watchlist_notes_preferences",
         "0055_v1_3_0_research_note_strategy_link",
         "0056_v1_3_0_corporate_action_fact_versions",
+        "0057_market_collection_adjust_type",
     }
 
 
