@@ -913,6 +913,10 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
         integrity_results = []
         integrity_errors = []
         for group in plan["groups"]:
+            if group.get("kind") == "index":
+                # Benchmark indices are not members of the stock master; their
+                # row-level data quality is still checked in the shared audit.
+                continue
             internal_codes = [code.replace(".", "") for code in group["codes"]]
             try:
                 report = check_daily_bar_integrity(
