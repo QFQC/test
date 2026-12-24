@@ -102,6 +102,49 @@ def test_task_creation_and_no_data(test_codes):
             cleanup_task(result["task_id"])
 
 
+def test_none_adjust_type_is_persisted_and_requested():
+    result = None
+    try:
+        with patch(
+            "ashare.data.collection_service.is_source_available",
+            return_value=True,
+        ), patch(
+            "ashare.data.collection_service.BaostockProvider"
+        ) as mock_provider:
+            provider = mock_provider.return_value.__enter__.return_value
+            provider.get_daily_history.return_value = pd.DataFrame()
+            result = collect_daily_bars(
+                codes=["sh.600000"],
+                start_date="2026-12-15",
+                end_date="2026-12-15",
+                adjust_type="none",
+            )
+
+        session = SessionLocal()
+        try:
+            task = session.get(CollectTask, result["task_id"])
+            assert task is not None
+            assert task.adjust_type == "none"
+            assert task.status == "completed"
+        finally:
+            session.close()
+
+        assert provider.get_daily_history.call_args.kwargs["adjust_type"] == "none"
+    finally:
+        if result is not None:
+            cleanup_task(result["task_id"])
+
+
+def test_collect_daily_bars_rejects_unknown_adjust_type():
+    with pytest.raises(ValueError, match="adjust_type"):
+        collect_daily_bars(
+            codes=["sh.600000"],
+            start_date="2026-12-15",
+            end_date="2026-12-15",
+            adjust_type="invalid",
+        )
+
+
 def test_database_error_stops_collection(test_codes):
     """数据库写入失败时，必须停止后续股票采集。"""
     result = None
