@@ -94,7 +94,7 @@ def _snapshot_options(options):
         raise ValueError("刷新参数必须是字典")
     value = dict(options or {})
     allowed_keys = {
-        "scope", "pool_id", "codes", "mode", "active_only",
+        "scope", "pool_id", "codes", "mode", "active_only", "adjust_type",
         "calendar_start_date", "calendar_end_date", "start_date", "end_date",
         "include_current_trade_day",
     }
@@ -104,6 +104,9 @@ def _snapshot_options(options):
     value.setdefault("scope", "all")
     value.setdefault("mode", "incremental")
     value.setdefault("active_only", True)
+    value.setdefault("adjust_type", "qfq")
+    if value["adjust_type"] not in ("qfq", "hfq", "none"):
+        raise ValueError("adjust_type 仅支持 qfq、hfq、none")
     value.setdefault("calendar_start_date", "2020-01-01")
     value.setdefault("calendar_end_date", _today().isoformat())
     value.setdefault("include_current_trade_day", False)
@@ -192,7 +195,7 @@ def _iter_market_quality_audit_batches(
     if isinstance(code_batch_size, bool) or not isinstance(code_batch_size, int) or code_batch_size < 1:
         raise ValueError("code_batch_size must be a positive integer")
 
-    for codes, start_date, end_date in quality_scopes:
+    for codes, start_date, end_date, adjust_type in quality_scopes:
         for offset in range(0, len(codes), code_batch_size):
             code_batch = codes[offset:offset + code_batch_size]
             after_id = 0
@@ -207,7 +210,7 @@ def _iter_market_quality_audit_batches(
                             DailyBar.trade_date >= start_date,
                             DailyBar.trade_date <= end_date,
                             DailyBar.source == SOURCE,
-                            DailyBar.adjust_type == "qfq",
+                            DailyBar.adjust_type == adjust_type,
                         )
                         .order_by(DailyBar.id.asc())
                         .limit(batch_size)
@@ -466,6 +469,7 @@ def _quality_scopes(plan):
             [code.replace(".", "") for code in group["codes"]],
             date.fromisoformat(group["start_date"]),
             date.fromisoformat(group["end_date"]),
+            plan.get("adjust_type", "qfq"),
         )
         for group in plan["groups"] if group.get("codes")
     ]
@@ -509,6 +513,8 @@ def _execute_daily_stage(
             start_date=options.get("start_date"),
             end_date=options.get("end_date"),
             active_only=options["active_only"],
+            adjust_type=options.get("adjust_type", "qfq"),
+            adjust_type=options.get("adjust_type", "qfq"),
         )
         _parent_event(
             task_id, worker_id, lease_version,
@@ -542,6 +548,7 @@ def _execute_daily_stage(
                         "start_date": group["start_date"],
                         "end_date": group["end_date"],
                         "codes": codes,
+                        "adjust_type": plan.get("adjust_type", "qfq"),
                     },
                 )
 
@@ -551,6 +558,7 @@ def _execute_daily_stage(
                     start_date=group["start_date"],
                     end_date=group["end_date"],
                     task_created_callback=on_child_created,
+                    adjust_type=plan.get("adjust_type", "qfq"),
                 )
                 _assert_parent_lease(task_id, worker_id, lease_version)
                 child_summary = _safe_child_task_summary(result)
@@ -585,6 +593,7 @@ def _execute_daily_stage(
             if (
                 child.task_type != "daily_bars"
                 or child.source != SOURCE
+                or child.adjust_type != plan.get("adjust_type", "qfq")
                 or child.start_date != date.fromisoformat(group["start_date"])
                 or child.end_date != date.fromisoformat(group["end_date"])
             ):
@@ -641,6 +650,7 @@ def _execute_daily_stage(
             })
 
     daily_result = {
+        "adjust_type": plan.get("adjust_type", "qfq"),
         "planned_count": plan.get("planned_count", 0),
         "skipped_count": plan.get("skipped_count", 0),
         "child_task_count": len(child_results),
@@ -650,8 +660,10 @@ def _execute_daily_stage(
     }
     _record_stage(
         task_id, worker_id, lease_version,
-        "daily_bars", "stage_finished",
-        {"result": daily_result},
+        "daily_bars",
+        "stage_failed" if child_errors else "stage_finished",
+        {"error": f"{len(child_errors)} 个日线分组尚未完成"}
+        if child_errors else {"result": daily_result},
     )
     return plan, daily_result, child_errors
 
@@ -856,11 +868,12 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                 lease_version,
                 "valuation_snapshot",
                 "stage_failed",
-                {"error": type(exc).__name__},
+                {"error": type(exc).__name__, "message": str(exc)[:1000]},
             )
             stage_results["valuation_snapshot"] = {
                 "status": "failed",
                 "error": type(exc).__name__,
+                "message": str(exc)[:1000],
             }
             warnings.append("全市场估值与历史 ST 快照采集失败")
 
@@ -899,7 +912,7 @@ def _run_stages(task_id, worker_id, lease_version, options, state=None):
                     group["start_date"],
                     group["end_date"],
                     source=SOURCE,
-                    adjust_type="qfq",
+                    adjust_type=plan.get("adjust_type", "qfq"),
                     market="cn",
                     include_details=False,
                 )
