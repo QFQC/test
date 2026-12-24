@@ -46,7 +46,7 @@ def test_market_quality_audit_streams_bounded_pages_without_losing_rows(monkeypa
     try:
         batches = list(
             market_refresh_service._iter_market_quality_audit_batches(
-                [(codes, start, start + timedelta(days=1499))],
+                [(codes, start, start + timedelta(days=1499), "qfq")],
                 batch_size=1000,
                 code_batch_size=2,
             )

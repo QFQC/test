@@ -882,6 +882,17 @@ def test_finalize_rejects_non_json_stage_payloads(monkeypatch):
         },
     }
 
+    resumed_state = {
+        **state,
+        "stage_results": {
+            **state["stage_results"],
+            "daily_bars": {"unexpected": object()},
+        },
+    }
+    monkeypatch.setattr(
+        service, "_load_parent_state", lambda task_id: resumed_state
+    )
+
     with pytest.raises(ValueError, match="not JSON serializable"):
         service._run_stages(
             99, "worker-99", 1, state["options"], state=state

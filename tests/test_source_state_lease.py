@@ -365,8 +365,10 @@ def test_resume_collect_task_retries_only_failed_items(
         end_date,
         worker_id,
         lease_version,
+        adjust_type,
     ):
         processed_codes.extend(codes)
+        received_lease["adjust_type"] = adjust_type
 
         received_lease["worker_id"] = worker_id
         received_lease["lease_version"] = lease_version
@@ -411,6 +413,7 @@ def test_resume_collect_task_retries_only_failed_items(
     # 恢复使用新的执行器身份和递增后的租约版本。
     assert received_lease["worker_id"] != "worker-A"
     assert received_lease["lease_version"] == 2
+    assert received_lease["adjust_type"] == "qfq"
 
     # 检查最终任务状态和统计。
     assert result["status"] == "completed"
