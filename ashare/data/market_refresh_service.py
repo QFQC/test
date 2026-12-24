@@ -514,7 +514,6 @@ def _execute_daily_stage(
             end_date=options.get("end_date"),
             active_only=options["active_only"],
             adjust_type=options.get("adjust_type", "qfq"),
-            adjust_type=options.get("adjust_type", "qfq"),
         )
         _parent_event(
             task_id, worker_id, lease_version,
