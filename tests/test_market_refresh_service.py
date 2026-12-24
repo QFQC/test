@@ -726,7 +726,11 @@ def test_market_refresh_detail_redacts_error_messages(monkeypatch):
     secret = "postgres://private-user:private-password@db.internal/stock"
     events = [{
         "event_type": "stage_failed",
-        "payload": {"stage": "daily_bars", "error": secret},
+        "payload": {
+            "stage": "daily_bars",
+            "error": secret,
+            "result": {"errors": [{"group": 1, "message": secret}]},
+        },
     }]
 
     class FakeSession:
@@ -752,6 +756,9 @@ def test_market_refresh_detail_redacts_error_messages(monkeypatch):
         return {
             "last_error": secret,
             "stage_status": {"daily_bars": "failed"},
+            "stage_results": {
+                "daily_bars": {"errors": [{"group": 1, "message": secret}]}
+            },
         }
 
     monkeypatch.setattr(service, "rebuild_state", rebuild_and_consume)
@@ -763,8 +770,12 @@ def test_market_refresh_detail_redacts_error_messages(monkeypatch):
     assert result["state"]["last_error"] is None
     assert result["events"][0]["payload"] == {
         "stage": "daily_bars",
+        "result": {"errors": [{"group": 1, "has_error": True}]},
         "has_error": True,
     }
+    assert result["state"]["stage_results"]["daily_bars"]["errors"] == [
+        {"group": 1, "has_error": True}
+    ]
     assert secret not in repr(result)
 
 

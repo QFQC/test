@@ -1117,6 +1117,24 @@ def resume_market_refresh(task_id):
     return run_market_refresh(task_id, worker_id, lease_version)
 
 
+def _redact_market_refresh_error_fields(value):
+    """Remove raw provider/SQL exception text from user-facing task details."""
+    if isinstance(value, dict):
+        sanitized = {}
+        has_error = False
+        for key, item in value.items():
+            if key in {"error", "message", "error_message", "traceback", "raw_provider_response"}:
+                has_error = has_error or item is not None
+                continue
+            sanitized[key] = _redact_market_refresh_error_fields(item)
+        if has_error:
+            sanitized["has_error"] = True
+        return sanitized
+    if isinstance(value, list):
+        return [_redact_market_refresh_error_fields(item) for item in value]
+    return value
+
+
 def get_market_refresh_detail(task_id, *, event_limit=None):
     """Return parent metadata, reconstructed state, and bounded ordered events."""
     if event_limit is not None:
@@ -1145,18 +1163,14 @@ def get_market_refresh_detail(task_id, *, event_limit=None):
             state = rebuild_state(track_events())
             events = list(recent_events)
 
-        safe_events = []
-        for event in events:
-            safe_event = dict(event)
-            payload = dict(event.get("payload") or {})
-            if "error" in payload:
-                payload.pop("error", None)
-                payload["has_error"] = True
-            safe_event["payload"] = payload
-            safe_events.append(safe_event)
+        safe_events = [
+            _redact_market_refresh_error_fields(event)
+            for event in events
+        ]
 
         has_error = bool(task.error_message) or state.get("last_error") is not None
-        safe_state = {**state, "last_error": None}
+        safe_state = _redact_market_refresh_error_fields(state)
+        safe_state["last_error"] = None
         return {
             "task_id": task.id,
             "status": task.status,
